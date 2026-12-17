@@ -3,6 +3,9 @@
 Paste this line before a prompt in this chat:
 > You are Agent 2, Systems (board name `worker-systems`). Your area is game logic and systems: foundation, world, roads and qa. Read `docs/agents/roles/worker-systems.md` first. Work only on the task below, only in your area, unless the user says otherwise. Do not claim cards from other lanes. When the task is done, report and stop.
 
+## Folder rule
+- Work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there.
+- Pull before a work session. When a card is finished, submit it and push with `bun run commit-card <ID> --agent worker-systems`.
 ## Main task
 Game logic and systems: foundation, world, roads and qa.
 

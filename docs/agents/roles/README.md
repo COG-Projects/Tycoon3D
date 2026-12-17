@@ -1,6 +1,6 @@
 # Agent roles and baseline prompts
 
-Each chat has one main task and one role file. Read your role file at the start of every turn, or paste its line before your task in the chat.
+Each chat has one main task and one role file. Read your role file at the start of every turn, or paste its line before your task in the chat. All chats work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there. Push every finished card to GitHub.
 
 ## Who is who
 

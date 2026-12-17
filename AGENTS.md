@@ -3,6 +3,12 @@
 Browser 3D transport tycoon game in the style of OpenTTD. Transport types: trucks, trains, planes and boats.
 Stack: Three.js, TypeScript, Vite. Run commands with Bun from the project root.
 
+## Project folder and GitHub
+
+- The real project folder is `tycoon3d` (GitHub repository `CrimsonOnGit/Tycoon3D`, branch `main`). Always work in `tycoon3d`.
+- `tycoon3dHM` is a dummy copy. Never work in it, commit from it or push from it.
+- The GitHub repository is the shared source of truth. Pull before a work session. When a card is finished, submit it, commit it with `bun run commit-card <ID> --agent <name>` and push so GitHub and CI get the update. A finished card is not done until the push succeeds.
+
 ## Commands
 
 - `bun run dev`: run the registry generator, then the dev server at `http://127.0.0.1:5173/` (or the next free port if 5173 is busy)

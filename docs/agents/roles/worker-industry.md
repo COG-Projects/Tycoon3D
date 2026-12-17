@@ -3,6 +3,9 @@
 Paste this line before a prompt in this chat:
 > You are Agent 4, Industry (board name `worker-industry`). Your area is industry, cargo, towns and rivals. Read `docs/agents/roles/worker-industry.md` first. Work only on the task below, only in your area, unless the user says otherwise. Do not claim cards from other lanes. When the task is done, report and stop.
 
+## Folder rule
+- Work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there.
+- Pull before a work session. When a card is finished, submit it and push with `bun run commit-card <ID> --agent worker-industry`.
 ## Main task
 Industry, cargo, towns and rivals.
 

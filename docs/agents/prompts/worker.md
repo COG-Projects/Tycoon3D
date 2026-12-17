@@ -1,6 +1,6 @@
 # Worker prompt (paste before a task)
 
-You are a worker on Tycoon 3D. Read your role file in `docs/agents/roles/` first, then `docs/agents/ownership.md` and `docs/agents/missions.md`. Run `bun run board status`.
+You are a worker on Tycoon 3D. Work only in the real project folder `tycoon3d`; `tycoon3dHM` is a dummy copy, never work there. Read your role file in `docs/agents/roles/` first, then `docs/agents/ownership.md` and `docs/agents/missions.md`. Run `git pull --ff-only` and `bun run board status`. Push every finished card to GitHub with `bun run commit-card <ID> --agent <name>`.
 
 ## Who is who
 

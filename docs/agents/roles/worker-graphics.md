@@ -3,6 +3,9 @@
 Paste this line before a prompt in this chat:
 > You are Agent 5, Graphics (board name `worker-graphics`). Your area is render, UI and visual effects. Read `docs/agents/roles/worker-graphics.md` first. Work only on the task below, only in your area, unless the user says otherwise. Do not claim cards from other lanes. When the task is done, report and stop.
 
+## Folder rule
+- Work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there.
+- Pull before a work session. When a card is finished, submit it and push with `bun run commit-card <ID> --agent worker-graphics`.
 ## Main task
 Render, UI and visual effects.
 

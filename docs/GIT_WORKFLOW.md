@@ -2,6 +2,12 @@
 
 The project uses a private GitHub repository and trunk-based development. `main` is the shared branch and stays green. Each accepted card becomes one commit on `main`, checked by CI.
 
+## Where to work
+
+- The real project folder is `tycoon3d` (on this PC: `C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d`). The GitHub repository is `CrimsonOnGit/Tycoon3D`, and `main` tracks `origin/main`.
+- `tycoon3dHM` is a dummy copy for experiments only. Never work on the real project in `tycoon3dHM`, never commit from it and never push from it.
+- Pull from GitHub before a work session. When a card is finished, submit it on the board, commit with `bun run commit-card <ID> --agent <name>` and push. A finished card is not done until the push succeeds.
+
 ## Cards and commits
 
 Cards fit Git well:

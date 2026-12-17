@@ -131,8 +131,9 @@ Cleanup: stop and close every browser, browser tab, preview server, dev server a
 
 ## 14. Git and commits
 
+- Work only in the real project folder `tycoon3d` (GitHub repository `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy: never work in it, commit from it or push from it.
 - The project uses a private GitHub repository with `main` as the shared branch. Run `git pull --ff-only` before a work session and `bun install` when `bun.lock` changed. Keep `main` green.
-- One accepted card = one commit. Run `bun run commit-card <ID> --agent <name>` after `bun run board submit`. The helper commits only the card's write paths, `.agents/board/state.json` and `docs/agents/missions.md` when changed, then pushes to `origin`.
+- One accepted card = one commit. Run `bun run commit-card <ID> --agent <name>` after `bun run board submit`. The helper commits only the card's write paths, `.agents/board/state.json` and `docs/agents/missions.md` when changed, then pushes to `origin`. A finished card is not done until its push succeeds.
 - Never use `git add -A` or `git add .` while other agents may be working, never force-push or rewrite `main`, and never commit secrets, `node_modules/`, `dist/`, `.freebuff/` or `.agents/board/board.lock`.
 - Only one account or clone should change board state at a time. The board lock protects one folder only.
 - Full workflow, commit format and the account handoff checklist: `docs/GIT_WORKFLOW.md`.

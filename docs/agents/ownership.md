@@ -1,5 +1,11 @@
 # Agent ownership
 
+## Project folder and GitHub
+
+- The real project folder is `tycoon3d` (GitHub repository `CrimsonOnGit/Tycoon3D`, branch `main`). Always work in `tycoon3d`.
+- `tycoon3dHM` is a dummy copy. Never work in it, commit from it or push from it.
+- Push every finished card to GitHub with `bun run commit-card <ID> --agent <name>`. A card is not done until the push succeeds.
+
 ## Agents and main tasks
 
 | Agent | Name | Old name | Board name (stable tool ID) | Role | Main task | Lanes |
