@@ -180,7 +180,7 @@ describe('save and load', () => {
     expect(validateGameState(null)).toBeNull();
     expect(validateGameState('nope')).toBeNull();
     expect(validateGameState({ ...clone(), version: SAVE_VERSION + 1 })).toBeNull();
-    // Unknown old versions are rejected. Valid v5 to v8 saves migrate (see FND-007 and CRG-021 tests).
+    // Unknown old versions are rejected. Valid v5 to v9 saves migrate (see FND-007, CRG-021 and VEH-014 tests).
     expect(validateGameState({ ...clone(), version: 4 })).toBeNull();
     expect(validateGameState({ ...clone(), version: 0 })).toBeNull();
     expect(validateGameState({ ...clone(), mapSize: 64 })).toBeNull();

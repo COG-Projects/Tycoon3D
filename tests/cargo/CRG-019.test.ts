@@ -561,10 +561,10 @@ describe('CRG-019 generator placement', () => {
 
 describe('CRG-019 save compatibility', () => {
   test('existing v7 saves and new-game states with new cargo and industry ids validate', () => {
-    expect(SAVE_VERSION).toBe(9);
+    expect(SAVE_VERSION).toBe(10);
     const sim = Simulation.newGame(BEHAVIOUR_SEED);
     const fresh = sim.state;
-    expect(fresh.version).toBe(9);
+    expect(fresh.version).toBe(10);
     expect(fresh.industries.length).toBe(24);
     expect(fresh.industries.some((ind) => ind.typeId === 'sorting_hub')).toBe(true);
     expect(fresh.industries.some((ind) => ind.typeId === 'refinery')).toBe(true);
@@ -572,7 +572,7 @@ describe('CRG-019 save compatibility', () => {
     expect(validateGameState(JSON.parse(JSON.stringify(fresh)))).not.toBeNull();
 
     // A v7 save from before the roster widening holds only the original eight industries.
-    // Strip the v8 and v9 fields and mark version 7 so validation migrates through to v9.
+    // Strip the v8 and v9 fields and mark version 7 so validation migrates through to v10.
     const legacyEight = new Set(FIRST_EIGHT_INDUSTRY_IDS);
     const legacy = JSON.parse(JSON.stringify(fresh));
     legacy.industries = legacy.industries.filter((ind: IndustryState) =>
@@ -612,7 +612,7 @@ describe('CRG-019 save compatibility', () => {
       expect(validateGameState(badFootprint)).toBeNull();
     }
 
-    // A real played state hauls the new parcels cargo to a sorting hub and validates as v9.
+    // A real played state hauls the new parcels cargo to a sorting hub and validates as v10.
     const played = Simulation.newGame(BEHAVIOUR_SEED);
     const hubIndustry = played.state.industries.find(
       (ind) => ind.typeId === 'sorting_hub',

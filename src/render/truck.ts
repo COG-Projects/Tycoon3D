@@ -43,12 +43,10 @@ export function getLiveryKey(livery: CompanyLivery): string {
   ].join(':');
 }
 
-// Saved company livery from the v8 GameState. A save can carry company.livery;
-// when it is missing or invalid the default company_red livery is used.
+// Saved company livery from the typed GameState.company.livery field. A save loaded
+// without valid livery data falls back to the default company_red livery.
 export function readCompanyLivery(state: GameState): CompanyLivery {
-  const company: unknown = state.company;
-  const raw = typeof company === 'object' && company !== null ? (company as { livery?: unknown }).livery : undefined;
-  return validateCompanyLivery(raw) ?? createCompanyLivery();
+  return validateCompanyLivery(state.company?.livery) ?? createCompanyLivery();
 }
 
 // A simple low-poly truck made in code. The front of the truck points along +Z.

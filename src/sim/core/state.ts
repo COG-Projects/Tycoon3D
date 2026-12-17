@@ -1,4 +1,5 @@
 import { SETTINGS } from '../../data/settings';
+import { createCompanyLivery, validateCompanyLivery } from '../../data/vehicles/liveries';
 import { createIndustryRuntimeMaps } from '../cargo/runtime';
 import { createFleetState, syncFleetFromTruck } from '../fleet/state';
 import type { FleetState } from '../fleet/types';
@@ -7,7 +8,7 @@ import { generateHeights } from '../terrain';
 import { generateTowns } from '../townGen';
 import type { GameState, TileCoord } from '../types';
 
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 
 export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -122,6 +123,7 @@ export function createNewGameState(seed?: number): GameState {
       cash: SETTINGS.startingMoney,
       debt: 0,
       stats: {},
+      livery: createCompanyLivery('company_red'),
     },
     vehicles: fleet.vehicles,
     routes: fleet.routes,
@@ -136,6 +138,10 @@ export function createNewGameState(seed?: number): GameState {
 }
 
 export function loadSimState(ctx: SimContext, state: GameState): void {
+  // Older or hand-edited saves without a valid typed livery fall back to company_red.
+  if (state.company && !validateCompanyLivery(state.company.livery)) {
+    state.company = { ...state.company, livery: createCompanyLivery('company_red') };
+  }
   ctx.state = state;
   ctx.roadVersion++;
   ctx.structureVersion++;

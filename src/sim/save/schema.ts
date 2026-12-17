@@ -1,3 +1,4 @@
+import { createCompanyLivery } from '../../data/vehicles/liveries';
 import { SAVE_VERSION } from '../simulation';
 import type { CompanyState } from '../types';
 
@@ -29,5 +30,6 @@ export function createDefaultCompany(cash: number): CompanyState {
     cash: Number.isFinite(cash) ? cash : 0,
     debt: 0,
     stats: {},
+    livery: createCompanyLivery('company_red'),
   };
 }

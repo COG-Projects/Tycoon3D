@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { SETTINGS } from '../../src/data/settings';
+import { createCompanyLivery } from '../../src/data/vehicles/liveries';
 import { hasSave, loadGame, saveGame, validateGameState } from '../../src/save';
 import { migrateSave } from '../../src/sim/save/migrate';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
@@ -296,6 +297,7 @@ describe('FND-015 save migration regression suite', () => {
         cash: state.money,
         debt: 0,
         stats: {},
+        livery: createCompanyLivery('company_red'),
       });
       expect(state.unlocks).toEqual({ unlockedTypeIds: [], milestones: {}, completedContracts: [] });
       expect(state.ledger).toEqual([]);

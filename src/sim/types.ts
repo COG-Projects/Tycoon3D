@@ -1,5 +1,6 @@
 import type { Orientation } from '../data/orientation';
 import type { TownKind } from '../data/towns';
+import type { CompanyLivery } from '../data/vehicles/liveries';
 import type { Route, RouteGroup } from './routes/types';
 import type { UnlockState, VehicleState } from './fleet/types';
 import type { ConsumerDemandState } from './cargo/consumerDemand';
@@ -133,6 +134,8 @@ export interface CompanyState {
   debt: number;
   // Company counters used by unlocks and contracts, for example deliveries and routes.
   stats: Record<string, number>;
+  // Saved company livery colors and pattern. Older saves default to company_red.
+  livery: CompanyLivery;
 }
 
 // One income or expense line. Ids come from GameState.nextId.
