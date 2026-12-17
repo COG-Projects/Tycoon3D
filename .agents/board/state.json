@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:10:05.958Z",
+  "updatedAt": "2026-12-17T23:10:13.982Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -472,7 +472,7 @@
       "acceptedBy": "worker-fleet"
     },
     "ECO-005": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -645,7 +645,7 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -669,12 +669,8 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-008": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T22:55:37.782Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:48:33.423Z",
@@ -692,8 +688,16 @@
           "event": "parked",
           "agent": "worker-fleet",
           "note": "Blocked by active UI-003 worker-graphics file src/ui/panels/orderEditor.ts typecheck errors; FLT-008 files typecheck and tests pass"
+        },
+        {
+          "at": "2026-12-17T23:10:13.982Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (971 pass, 0 fail, 135 files; typecheck/build/board verify pass); focused tests/sim/routes/manager.test.ts 8 pass, 0 fail, 316 expects. Covers per-route stops/vehicles/cargo/load/income/cost/profit for truck/train/boat/plane, zero-truck routes, once-per-tick caching, hubs, group chain P&L, ledger reconciliation and route finance panel."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:10:13.982Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-009": {
       "status": "accepted",
@@ -2155,7 +2159,7 @@
       "history": []
     },
     "VEH-009": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
