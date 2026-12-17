@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:08:21.326Z",
+  "updatedAt": "2026-12-17T23:09:04.058Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2509,18 +2509,23 @@
       "acceptedBy": "worker-systems"
     },
     "WLD-010": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:03:22.939Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:03:22.939Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:09:04.058Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check pass (971 pass, 0 fail, 135 files; typecheck/build/board verify PASS). Focused bun test tests/world/regression.test.ts -> 4 pass, 0 fail, 1108 expects; bun test tests/world -> 43 pass, 0 fail. 13 fixed generator/size/seed cases (10 at 128x128, 3 at 256x256) lock golden SHA-256 hashes of heights/industries/towns/preview plus height, water, industry and town invariants; fresh regeneration stays deterministic."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:09:04.058Z",
+      "acceptedBy": "worker-systems"
     },
     "FND-016": {
       "status": "accepted",
@@ -4298,14 +4303,22 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-019": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:08:34.720Z"
+      },
       "history": [
         {
           "at": "2026-12-17T22:58:50.506Z",
           "event": "added",
           "agent": "worker-audio",
           "note": "Make the player perform tracks with feel"
+        },
+        {
+          "at": "2026-12-17T23:08:34.720Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
