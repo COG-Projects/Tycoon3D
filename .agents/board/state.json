@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:31:06.054Z",
+  "updatedAt": "2026-12-17T23:32:55.859Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2015,6 +2015,17 @@
           "event": "released",
           "agent": "worker-graphics",
           "note": "Releasing to stop for now; no edits made."
+        },
+        {
+          "at": "2026-12-17T23:31:08.928Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-17T23:32:55.859Z",
+          "event": "released",
+          "agent": "worker-graphics",
+          "note": "Handover: claim made by mistake; released for Agent 5."
         }
       ]
     },
@@ -4514,14 +4525,22 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-020": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:31:20.493Z"
+      },
       "history": [
         {
           "at": "2026-12-17T22:58:50.570Z",
           "event": "added",
           "agent": "worker-audio",
           "note": "Turn the four tracks into songs with hooks and variation"
+        },
+        {
+          "at": "2026-12-17T23:31:20.493Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
@@ -5200,11 +5219,5 @@
       "agent": "advisor",
       "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
     }
-  ],
-  "live": {
-    "worker-audio": {
-      "note": "AUD-019 and AUD-004 done; waiting for green check gate",
-      "since": "2026-12-17T23:29:43.523Z"
-    }
-  }
+  ]
 }
