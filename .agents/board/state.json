@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:38:45.821Z",
+  "updatedAt": "2026-12-17T22:48:23.832Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -369,13 +369,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-17T22:33:45.497Z"
+        "at": "2026-12-17T22:41:48.793Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T22:33:45.497Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T22:41:48.793Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code and focused tests complete: src/sim/cargo/demand.ts + tests/cargo/CRG-012.test.ts, 6 pass 0 fail, typecheck/build/board verify PASS. bun run check fails only in VIS-009 tests/render/VIS-009.test.ts (3 failures) under active claim VIS-009 worker-graphics."
         }
       ]
     },
@@ -630,18 +637,23 @@
       "history": []
     },
     "FLT-007": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T22:36:17.784Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:36:17.784Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T22:48:23.832Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "Implemented src/ui/panels/fleetList.ts and tests/ui/fleetList.test.ts. Pure buildFleetListView returns rows for every vehicle with status, route, group, cargo amount/capacity/fill, profit and per-day profit, alert, age, condition, type class, era, cargo classes and train unit details (unit rows, 'N wagons' summary, loco capacity 0). Filters cover transport, class, era, cargo class, route, group, status, alert, profit/loss, condition/needs-service and age range; deterministic sort for all 12 columns with name/id tie-break; built-in views All, Trucks, Trains, Boats, Planes, Idle, Alerts, Needs service, Losing money; player-saved views persist filters+sort in localStorage/serialized records with validation, delete and duplicate guards. FleetListPanel renders only the visible row window (fixed row height, overscan), patches dirty visible rows only, batches tick updates in one microtask flush, skips unchanged frames with zero DOM work, expands train unit rows, selects rows via callback, and wires sort headers, filter selects and view buttons. Focused: bun test tests/ui/fleetList.test.ts -> 11 pass, 0 fail, 435 expect() calls (124-vehicle mixed fleet, filters, sorts, views, virtualization, dirty patches, saved views, lifecycle, source purity). bun run check -> 883 pass, 0 fail, 1241970 expect() calls, 123 files; PASS typecheck/build/board verify/tests."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:48:23.832Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-008": {
       "status": "ready",
@@ -1132,9 +1144,18 @@
       "acceptedBy": "worker-systems"
     },
     "FND-015": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T22:46:11.995Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:46:11.995Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "QA-001": {
       "status": "accepted",
@@ -1470,9 +1491,25 @@
       "history": []
     },
     "RD-013": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T22:46:06.645Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:39:00.023Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T22:46:06.645Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Code and focused tests complete: src/sim/roads/congestion.ts + tests/sim/roads/congestion.test.ts, 6 pass 0 fail, 236 expects; typecheck/build/board verify PASS. bun run check fails only in FLT-007 tests/ui/fleetList.test.ts (10 failures) under active claim FLT-007 worker-fleet."
+        }
+      ]
     },
     "RD-014": {
       "status": "accepted",
@@ -1582,9 +1619,18 @@
       "history": []
     },
     "RIV-006": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T22:41:50.212Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:41:50.212Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-007": {
       "status": "blocked",
@@ -1682,7 +1728,7 @@
       "history": []
     },
     "UI-004": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2100,20 +2146,36 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-graphics",
-        "at": "2026-12-17T22:33:37.069Z"
+        "at": "2026-12-17T22:43:27.442Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T22:33:37.069Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-17T22:43:27.442Z",
+          "event": "parked",
+          "agent": "worker-graphics",
+          "note": "Code + tests done (6 pass, 2219 expects); check fails only in active RD-013 src/sim/roads/congestion.ts and FLT-007 src/ui/panels/fleetList.ts typecheck"
         }
       ]
     },
     "VIS-010": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-17T22:43:36.736Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:43:36.736Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "VIS-011": {
       "status": "blocked",
