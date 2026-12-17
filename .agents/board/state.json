@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:51:22.071Z",
+  "updatedAt": "2026-12-17T22:54:26.862Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1553,9 +1553,18 @@
       "acceptedBy": "worker-systems"
     },
     "RD-015": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T22:51:41.712Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:51:41.712Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "RIV-001": {
       "status": "accepted",
@@ -1670,18 +1679,23 @@
       "history": []
     },
     "RIV-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T22:50:59.538Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:50:59.538Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T22:54:26.862Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 904 pass, 0 fail, 1244275 expects); focused bun test tests/rivals/RIV-009.test.ts 5 pass, 0 fail, 252 expects. Added src/data/rivals/difficulty.ts (frozen rival difficulty profiles matching ECO-009 rivalStrength 0.75/1/1.25 for starting capital and expansion pace, catch-up rules base 10 days, 10% gap threshold, 60% full gap, max +30% pace) and src/sim/rivals/difficulty.ts (validateRivalDifficultyData, profiles, rivalStartingCapital equal to ECO-009 getRivalStartingCash, pace multipliers and expansion interval days, catchUpGap/catchUpBonus, rivalPaceWithCatchUp, rivalCatchUpStandings where every leader/ties get bonus 0 and base pace, trailing companies get a capped bonus, createScaledRival via RIV-001 factory). Rules, costs, vehicle stats and loan rules unchanged."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:54:26.862Z",
+      "acceptedBy": "worker-industry"
     },
     "RIV-010": {
       "status": "blocked",
