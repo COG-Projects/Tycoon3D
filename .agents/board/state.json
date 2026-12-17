@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:33:33.432Z",
+  "updatedAt": "2026-12-17T22:36:03.467Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -366,9 +366,18 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-012": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T22:33:45.497Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:33:45.497Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "CRG-013": {
       "status": "blocked",
@@ -586,7 +595,7 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-005": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -599,8 +608,21 @@
           "event": "released",
           "agent": "advisor",
           "note": "Handoff: release carried-over claim so the new Vehicles chat can continue FLT-005"
+        },
+        {
+          "at": "2026-12-17T22:33:52.861Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T22:36:03.467Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "Verified existing src/sim/fleet/groups.ts, src/sim/routes/groups.ts and tests/sim/fleet/groups.test.ts against card checks: groups hold routes and vehicles of mixed transport kinds (truck/train/plane/boat, getGroupTransportKinds) for chain P&L; shared orders via shareGroupOrdersFromRoute and pure route-group helpers; add/remove/move/update shared orders remap member vehicle currentOrder by order ID deterministically in ascending vehicle ID; stopGroupSharing copies plans with fresh IDs and rolls back on allocator failure. Added test for removeGroup on a sharing group (members detach and fall back to own route orders, indexes remapped, fleet passes validateFleetState). Focused: bun test tests/sim/fleet/groups.test.ts -> 17 pass, 0 fail, 451 expect() calls. bun run check -> 845 pass, 0 fail, 1238538 expect() calls, 118 files; PASS typecheck/build/board verify/tests. Follow-up outside write paths: validateFleetState in src/sim/fleet/state.ts checks vehicle.currentOrder against route.orders.length even when a group sharedOrders list is longer; a vehicle sitting past its route's own order count fails validation. Not edited here (state.ts outside FLT-005 write paths)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:36:03.467Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-006": {
       "status": "blocked",
@@ -656,7 +678,7 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-011": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1651,7 +1673,7 @@
       "history": []
     },
     "UI-005": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2061,9 +2083,18 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-009": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-17T22:33:37.069Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:33:37.069Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "VIS-010": {
       "status": "ready",

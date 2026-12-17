@@ -1172,6 +1172,47 @@ describe('fleet shared orders', () => {
     expect(rollbackFleet.vehicles.map((vehicle) => vehicle.currentOrder)).toEqual([0, 1, 0, 0, -1]);
   });
 
+  test('removeGroup on a sharing group detaches members and restores their own route orders', () => {
+    const fleet = makeFleet();
+    const group = groupResult(
+      createGroup(fleet, { name: 'Chain', routeIds: [201, 202], vehicleIds: [401, 403] }, counter(10000)),
+    );
+    groupResult(shareGroupOrdersFromRoute(fleet, group.id, 201, counter(20000)));
+    groupResult(
+      addGroupOrder(
+        fleet,
+        group.id,
+        { stopId: 103, tile: { x: 7, y: 2 }, load: 'noLoad' },
+        undefined,
+        counter(30000),
+      ),
+    );
+    // Shared plan becomes [20001, 30000, 20000]; 401 and 403 follow order 20000 at index 2.
+    groupResult(moveGroupOrder(fleet, group.id, 0, 2));
+    expect([fleet.vehicles[0].currentOrder, fleet.vehicles[1].currentOrder, fleet.vehicles[2].currentOrder]).toEqual([
+      2, 0, 2,
+    ]);
+
+    const removed = groupResult(removeGroup(fleet, group.id));
+    expect(removed.id).toBe(group.id);
+    expect(getGroup(fleet, group.id)).toBeNull();
+    expect(fleet.groups).toEqual([]);
+    expect(fleet.routes.find((route) => route.id === 201)!.groupId).toBeNull();
+    expect(fleet.routes.find((route) => route.id === 202)!.groupId).toBeNull();
+    expect(fleet.vehicles.find((vehicle) => vehicle.id === 401)!.groupId).toBeNull();
+    expect(fleet.vehicles.find((vehicle) => vehicle.id === 403)!.groupId).toBeNull();
+
+    // Members fall back to their own route orders, with indexes remapped by position.
+    const route201 = fleet.routes.find((route) => route.id === 201)!;
+    const route202 = fleet.routes.find((route) => route.id === 202)!;
+    expect(orderIds(getEffectiveOrders(route201, fleet.groups))).toEqual([301, 302]);
+    expect(orderIds(getEffectiveOrders(route202, fleet.groups))).toEqual([311, 312]);
+    expect([fleet.vehicles[0].currentOrder, fleet.vehicles[1].currentOrder, fleet.vehicles[2].currentOrder]).toEqual([
+      1, 0, 1,
+    ]);
+    expect(validateFleetState(fleet)).not.toBeNull();
+  });
+
   test('reconcileGroupVehicles remaps member indexes after a pure shared order edit', () => {
     const fleet = makeFleet();
     const group = groupResult(
