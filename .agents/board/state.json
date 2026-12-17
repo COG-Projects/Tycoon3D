@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T20:54:23.914Z",
+  "updatedAt": "2026-12-17T21:46:34.480Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -336,16 +336,19 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-011": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T20:30:57.592Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T20:30:57.592Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T21:46:34.318Z",
+          "event": "released",
+          "agent": "advisor",
+          "note": "Handoff: release carried-over claim so the new Industry chat can continue CRG-011"
         }
       ]
     },
@@ -570,16 +573,19 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-005": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T20:49:03.173Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T20:49:03.173Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T21:46:34.373Z",
+          "event": "released",
+          "agent": "advisor",
+          "note": "Handoff: release carried-over claim so the new Vehicles chat can continue FLT-005"
         }
       ]
     },
@@ -1347,16 +1353,19 @@
       "acceptedBy": "worker-systems"
     },
     "RD-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T20:54:23.914Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T20:54:23.914Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T21:46:34.428Z",
+          "event": "released",
+          "agent": "advisor",
+          "note": "Handoff: release carried-over claim so the new Systems chat can continue RD-009"
         }
       ]
     },
@@ -4497,6 +4506,11 @@
       "at": "2026-12-17T20:48:37.749Z",
       "agent": "worker-fleet",
       "note": "FLT-004 pre-submit + audit: ran the required audit on src/sim/fleet/orders.ts and tests/sim/fleet/orders.test.ts. Fixed worthwhile findings: (1) full-load feasibility is now an exact backtracking check over holds x offered cargo types, so flexible multi-wagon loads no longer depend on wagon order (regression tests for [free4, free6] accepting grain/milk with supply grain6/milk4 in both wagon orders); (2) duplicate unload entries for one cargo now add their room (and one unlimited entry makes it unlimited), shared across holds during execution; (3) plan stop fields are derived from ORDER_RULE_INFO so editor flags and runtime behavior cannot drift; (4) removed unreachable filter branches in the full-load path; (5) added executeOrderService for pure per-stop cargo moves (unload, transfer subset, load with per-hold compatibility, one cargo type per hold, available leftovers, shared unload room); (6) tests cover all rules, combinations, invalid inputs, save/serialize, editor updates, execution and source purity. Documented follow-ups: rule validation is still duplicated in routes/draftEdits.ts, routes/plans.ts and fleet/drafts.ts (shared helper left untouched outside card write paths); cargo-hold/stop input types are a pure schema that FLT-017/FLT-021 wiring must adapt to VehicleState/stations; wait loads then waits and skip serves a full vehicle only when the stop offers/unloads its cargo (documented in ORDER_RULE_INFO descriptions); transfer metadata/execution kept for FLT-021 compatibility. Post-fix verification: bun test tests/sim/fleet/orders.test.ts -> 21 pass, 0 fail, 377 expect() calls, 21 tests across 1 file; bun run typecheck -> clean (exit 0); bun run check -> 757 pass, 0 fail, 1196147 expect() calls, 113 files; PASS typecheck (252 ms), PASS build (513 ms), PASS board verify (102 ms), PASS tests (23146 ms), check exit=0."
+    },
+    {
+      "at": "2026-12-17T21:46:34.480Z",
+      "agent": "advisor",
+      "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
     }
   ]
 }
