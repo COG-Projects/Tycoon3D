@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:41:59.163Z",
+  "updatedAt": "2026-12-17T23:43:56.083Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1492,18 +1492,23 @@
       "acceptedBy": "worker-systems"
     },
     "RD-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:36:36.231Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:36:36.231Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:43:56.083Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check PASS (1095 pass, 0 fail, 149 files; typecheck/build/board verify); focused tests/sim/roads/bridges.test.ts 6 pass 229 expects. Added src/sim/roads/bridges.ts (state.bridges span state, checkBridge span/grade/terrain/road/overlap rules, bridgeCost, buildBridge charges money/nextId/buildSpend, removeBridge/removeBridgeAtTile/bulldozeBridgeAt bump graphVersion, findBridgePath uses RD-002 A* over bridged road graph view), src/render/models/road/bridges.ts (getBridgeRenderSpans, createBridgeRoadMeshes, disposeBridgeRoadMeshes), tests/sim/roads/bridges.test.ts."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:43:56.083Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-004": {
       "status": "ready",
@@ -4094,7 +4099,7 @@
       "acceptedBy": "worker-fleet"
     },
     "RD-016": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4663,14 +4668,22 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-022": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:42:09.644Z"
+      },
       "history": [
         {
           "at": "2026-12-17T22:58:50.697Z",
           "event": "added",
           "agent": "worker-audio",
           "note": "Add music radio with track rotation and smooth crossfades"
+        },
+        {
+          "at": "2026-12-17T23:42:09.644Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
@@ -5328,8 +5341,8 @@
   ],
   "live": {
     "worker-audio": {
-      "note": "AUD-021: Boogie 108 to 96 BPM; add Sunday Drive track",
-      "since": "2026-12-17T23:38:35.693Z"
+      "note": "AUD-022: radio modes, track rotation, smooth crossfades",
+      "since": "2026-12-17T23:42:09.706Z"
     }
   }
 }
