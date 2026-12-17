@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:59:08.542Z",
+  "updatedAt": "2026-12-17T23:07:51.249Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -214,9 +214,18 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-005": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T23:03:20.845Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:03:20.845Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "CRG-006": {
       "status": "blocked",
@@ -1578,13 +1587,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-17T22:51:41.712Z"
+        "at": "2026-12-17T23:03:09.838Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T22:51:41.712Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:03:09.838Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Blocked by active FLT-012 (worker-fleet) typecheck errors in src/ui/panels/fleetAlerts.ts and active UI-004 (worker-graphics) typecheck errors in src/ui/panels/fleetPanel.ts. Focused RD-015 soak test passes 1/1 (50 trucks, 5 game years, no deadlock), 169 expects, ~3.4s."
         }
       ]
     },
@@ -1660,13 +1676,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-17T22:54:37.473Z"
+        "at": "2026-12-17T23:03:13.552Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T22:54:37.473Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:03:13.552Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "bun run check blocked only by active FLT-012 (worker-fleet) src/ui/panels/fleetAlerts.ts unused FleetAlertKind and active UI-004 (worker-graphics) src/ui/panels/fleetPanel.ts unused isTransportKind/FLEET_TRANSPORT_LABELS typecheck errors; RIV-003 focused test 11 pass, 0 fail, 280 expects and own files typecheck clean. Ready to submit when gate is green."
         }
       ]
     },
@@ -1823,23 +1846,46 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-004": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-17T22:57:03.804Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:57:03.804Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-17T23:03:50.841Z",
+          "event": "parked",
+          "agent": "worker-graphics",
+          "note": "Code + focused tests complete (tests/ui/UI-004.test.ts: 8 pass, 0 fail, 374 expects); fleetPanel.ts typechecks clean. bun run check fails only in active FLT-012 src/ui/panels/fleetAlerts.ts (TS6133 unused FleetAlertKind). Waiting on FLT-012."
+        },
+        {
+          "at": "2026-12-17T23:07:51.248Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "bun run check pass (971 pass, 0 fail, 135 files; typecheck, build, board verify pass); focused bun test tests/ui/UI-004.test.ts -> 8 pass, 0 fail, 374 expects. Adds fleet manager panel: rows from FLT-007 fleet list view with status, route, cargo, profit, alerts and unit counts for all modes; mode summary counts and All/Trucks/Trains/Planes/Boats tabs; selecting a row calls the focus action and opens actions (locate, follow, orders, route assign, clone, sell, close); action callbacks and errors shown in the panel; disabled states for sold vehicles and missing routes."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:07:51.248Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-005": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-17T23:03:55.184Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-17T23:07:16.265Z",
+          "event": "released",
+          "agent": "worker-graphics",
+          "note": "Releasing to stop for now; no edits made."
+        }
+      ]
     },
     "UI-006": {
       "status": "accepted",
@@ -1895,7 +1941,7 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-011": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2463,9 +2509,18 @@
       "acceptedBy": "worker-systems"
     },
     "WLD-010": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:03:22.939Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:03:22.939Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "FND-016": {
       "status": "accepted",
@@ -4190,7 +4245,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-17T22:59:08.542Z"
+        "at": "2026-12-17T23:02:25.274Z",
+        "parked": true
       },
       "history": [
         {
@@ -4203,18 +4259,32 @@
           "at": "2026-12-17T22:59:08.542Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-17T23:02:25.274Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "Blocked by active FLT-012 (worker-fleet) typecheck errors in src/ui/panels/fleetAlerts.ts and fleetPanel.ts; AUD-017 focused test 40 pass"
         }
       ]
     },
     "AUD-018": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:02:25.331Z"
+      },
       "history": [
         {
           "at": "2026-12-17T22:58:50.444Z",
           "event": "added",
           "agent": "worker-audio",
           "note": "Add a music feel engine"
+        },
+        {
+          "at": "2026-12-17T23:02:25.331Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
