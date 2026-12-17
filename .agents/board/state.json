@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T21:46:34.480Z",
+  "updatedAt": "2026-12-17T22:33:33.432Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -336,7 +336,7 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-011": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -349,11 +349,24 @@
           "event": "released",
           "agent": "advisor",
           "note": "Handoff: release carried-over claim so the new Industry chat can continue CRG-011"
+        },
+        {
+          "at": "2026-12-17T22:32:56.087Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T22:33:33.432Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 844 pass, 0 fail, 1238526 expects); focused bun test tests/cargo/CRG-011.test.ts 13 pass, 0 fail, 1031 expects. Verified producers make stock per day at catalog rate up to output cap, processors consume inputs and respect caps, consumers accept compatible cargo and consume it over time, seeded RNG (FND-005) reproduced from seed, save/load via versioned JSON and live GameState adapter incl. saveGame/loadGame v9; corrupt saves rejected; no Three.js or Math.random in sim modules."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:33:33.432Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-012": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1353,8 +1366,11 @@
       "acceptedBy": "worker-systems"
     },
     "RD-009": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T22:32:14.424Z"
+      },
       "history": [
         {
           "at": "2026-12-17T20:54:23.914Z",
@@ -1366,6 +1382,11 @@
           "event": "released",
           "agent": "advisor",
           "note": "Handoff: release carried-over claim so the new Systems chat can continue RD-009"
+        },
+        {
+          "at": "2026-12-17T22:32:14.424Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
