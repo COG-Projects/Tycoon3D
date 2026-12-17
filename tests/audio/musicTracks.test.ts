@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AudioEngine } from '../../src/audio/audioEngine';
 import {
+  MUSIC_FEEL_SEED,
   TRACK_SWITCH_DELAY_SECONDS,
   LayeredMusic,
   type LayerEvent,
@@ -63,6 +64,17 @@ import {
   type MusicTrack,
   type MusicTrackId,
 } from '../../src/audio/musicTracks';
+import {
+  FEEL_BOUNDS,
+  TRACK_FEELS,
+  humanTimingSeconds,
+  ornamentsForBar,
+  phraseFill,
+  shapeNoteLength,
+  shapeVelocity,
+  swingDelayBeats,
+  type TrackFeel,
+} from '../../src/audio/musicFeel';
 import { mtof } from '../../src/audio/synth';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
@@ -1468,5 +1480,288 @@ describe('music track purity', () => {
     } finally {
       (globalThis as { localStorage?: unknown }).localStorage = previous;
     }
+  });
+});
+
+// --- Performance feel in the player -------------------------------------------
+
+const FEEL_SEED = MUSIC_FEEL_SEED;
+const r6 = (value: number): number => {
+  const rounded = Math.round(value * 1e6) / 1e6;
+  return rounded === 0 ? 0 : rounded;
+};
+
+function expectedStart(
+  t0: number,
+  feel: TrackFeel,
+  beat: number,
+  layer: LayerId,
+  beatSeconds: number,
+  loopBar: number,
+): number {
+  return Math.max(
+    t0,
+    t0 + (beat + swingDelayBeats(feel, beat)) * beatSeconds + humanTimingSeconds(feel, layer, FEEL_SEED, loopBar, beat),
+  );
+}
+
+function startsIn(ctx: FakeContext, layerGain: unknown, from: number, to: number): number[] {
+  const found = new Set<number>();
+  const voices: Array<FakeOsc | FakeSource> = [...ctx.oscs, ...ctx.sources];
+  for (const voice of voices) {
+    if (voice.startedAt === null || !reaches(voice, layerGain)) continue;
+    const t = r6(voice.startedAt);
+    if (t >= from - 1e-6 && t < to - 1e-6) found.add(t);
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+function expectedRhythmStarts(
+  track: MusicTrack,
+  feel: TrackFeel,
+  loopBar: number,
+  t0: number,
+  beatSeconds: number,
+): number[] {
+  const hits = rhythmHitsForTrackBar(track, loopBar);
+  const beats = [
+    ...hits.brushes.map((hit) => hit.beat),
+    ...hits.thumps.map((hit) => hit.beat),
+    ...hits.kicks.map((hit) => hit.beat),
+    ...hits.snares.map((hit) => hit.beat),
+    ...hits.hats.map((hit) => hit.beat),
+    ...hits.shakers.map((hit) => hit.beat),
+    ...phraseFill(feel, loopBar, track.barBeats, FEEL_SEED).map((hit) => hit.beat),
+  ];
+  return [...new Set(beats.map((beat) => r6(expectedStart(t0, feel, beat, 'rhythm', beatSeconds, loopBar))))].sort(
+    (a, b) => a - b,
+  );
+}
+
+describe('track-aware performance feel', () => {
+  test('the player uses the feel profile of the selected track', () => {
+    const { player } = makePlayer('capital', 'calm');
+    expect(player.getFeel()).toBe(TRACK_FEELS.capital);
+    for (const id of TRACK_IDS) expect(makePlayer(id).player.getFeel()).toBe(TRACK_FEELS[id]);
+    player.setTrack('night');
+    expect(player.getFeel()).toBe(TRACK_FEELS.night);
+    player.setTrack('nope' as MusicTrackId);
+    expect(player.getFeel()).toBe(TRACK_FEELS.night);
+    player.setTrack('boogie');
+    expect(player.getFeel()).toBe(TRACK_FEELS.boogie);
+  });
+
+  test('bass and lead start times, lead velocities and note lengths follow the feel engine', () => {
+    for (const id of TRACK_IDS) {
+      const track = TRACKS[id];
+      const feel = TRACK_FEELS[id];
+      const beatSeconds = beatSecondsForTrack(track);
+      const barSeconds = barSecondsForTrack(track);
+      const { ctx, player } = makePlayer(id, 'drive');
+      player.start(0);
+      run(ctx, player, 0, barSeconds + 0.1, 0.1);
+
+      // Bass: every note starts at its swung, humanized time with shaped length.
+      const bass = bassNotesForTrackBar(track, 0);
+      const bassExpected = [
+        ...new Set(bass.map((note) => r6(expectedStart(0, feel, note.beat, 'bass', beatSeconds, 0)))),
+      ].sort((a, b) => a - b);
+      expect(startsIn(ctx, player.layers.bass, 0, barSeconds)).toEqual(bassExpected);
+
+      // Lead: authored notes plus the ornaments from the feel engine.
+      const lead = leadNotesForTrackBar(track, 0);
+      const ornaments = ornamentsForBar(feel, lead, {
+        seed: FEEL_SEED,
+        bar: 0,
+        barBeats: track.barBeats,
+        pool: chordForTrackBar(track, 0).arp,
+      });
+      const leadExpected = [
+        ...new Set([
+          ...lead.map((note) => r6(expectedStart(0, feel, note.beat, 'lead', beatSeconds, 0))),
+          ...ornaments.map((o) => r6(expectedStart(0, feel, o.beat, 'lead', beatSeconds, 0))),
+        ]),
+      ].sort((a, b) => a - b);
+      expect(startsIn(ctx, player.layers.lead, 0, barSeconds)).toEqual(leadExpected);
+
+      // Lead envelope peaks equal style.level * shaped velocity for every note and ornament.
+      // Lead sustain envelopes have two exponential ramps; breath noise envelopes have one.
+      const leadPeaks = ctx.gains
+        .filter((g) => g.destinations.includes(player.layers.lead) && g.gain.events.length >= 5)
+        .map((g) => g.gain.events.find((e) => e.kind === 'linear'))
+        .filter((e): e is { kind: 'linear'; value: number; time: number } => e !== undefined && e.time < barSeconds)
+        .map((e) => e.value)
+        .sort((a, b) => a - b);
+      const expectedPeaks = [
+        ...lead.map((note) => shapeVelocity(feel, 'lead', note.velocity, FEEL_SEED, 0, note.beat)),
+        ...ornaments.map((o) => shapeVelocity(feel, 'lead', o.velocity, FEEL_SEED, 0, o.beat)),
+      ]
+        .map((velocity) => track.style.lead.level * velocity)
+        .sort((a, b) => a - b);
+      expect(leadPeaks.length).toBe(expectedPeaks.length);
+      for (let i = 0; i < leadPeaks.length; i += 1) expect(leadPeaks[i]).toBeCloseTo(expectedPeaks[i], 9);
+
+      // Lead lengths follow shapeNoteLength: the longest note ends earlier than written.
+      const longestLead = [...lead].sort((a, b) => b.beats - a.beats)[0];
+      const shapedLeadBeats = shapeNoteLength(feel, 'lead', longestLead.beats, FEEL_SEED, 0, longestLead.beat);
+      const whenLead = expectedStart(0, feel, longestLead.beat, 'lead', beatSeconds, 0);
+      const attack = track.style.lead.attack;
+      const durLead = shapedLeadBeats * beatSeconds;
+      const endLead = Math.max(whenLead + Math.max(attack + 0.05, durLead * 0.9), whenLead + durLead) + track.style.lead.release;
+      const rawDur = longestLead.beats * beatSeconds;
+      const rawEndLead =
+        Math.max(whenLead + Math.max(attack + 0.05, rawDur * 0.9), whenLead + rawDur) + track.style.lead.release;
+      const leadOscs = ctx.oscs.filter(
+        (osc) => reaches(osc, player.layers.lead) && osc.startedAt !== null && Math.abs(osc.startedAt - whenLead) < 1e-6,
+      );
+      expect(leadOscs.length).toBeGreaterThan(0);
+      for (const osc of leadOscs) expect(osc.stoppedAt as number).toBeCloseTo(endLead + 0.04, 9);
+      expect(endLead).toBeLessThan(rawEndLead - 1e-4);
+
+      // Bass lengths follow shapeNoteLength: at least one voice stops at the shaped end.
+      const longestBass = [...bass].sort((a, b) => b.beats - a.beats)[0];
+      const shapedBassBeats = shapeNoteLength(feel, 'bass', longestBass.beats, FEEL_SEED, 0, longestBass.beat);
+      const whenBass = expectedStart(0, feel, longestBass.beat, 'bass', beatSeconds, 0);
+      const bassDur = Math.max(0.06, shapedBassBeats * beatSeconds);
+      const bassHold = Math.max(0.02, bassDur * track.style.bass.decayFraction);
+      const bassEnd = whenBass + Math.max(track.style.bass.attack + bassHold + 0.07, bassDur);
+      const rawBassDur = Math.max(0.06, longestBass.beats * beatSeconds);
+      const rawBassHold = Math.max(0.02, rawBassDur * track.style.bass.decayFraction);
+      const rawBassEnd = whenBass + Math.max(track.style.bass.attack + rawBassHold + 0.07, rawBassDur);
+      const bassOscs = ctx.oscs.filter(
+        (osc) => reaches(osc, player.layers.bass) && osc.startedAt !== null && Math.abs(osc.startedAt - whenBass) < 1e-6,
+      );
+      expect(bassOscs.some((osc) => Math.abs((osc.stoppedAt as number) - (bassEnd + 0.03)) < 1e-6)).toBe(true);
+      expect(bassEnd).toBeLessThan(rawBassEnd - 1e-4);
+
+      // Human movement: at least one voice starts off the half-beat grid, and every
+      // voice stays inside the bar plus the feel bounds.
+      const allStarts = [...bassExpected, ...leadExpected];
+      const halfBeat = beatSeconds * 0.5;
+      expect(allStarts.some((t) => Math.abs(t - Math.round(t / halfBeat) * halfBeat) > 1e-4)).toBe(true);
+      const maxStart =
+        (track.barBeats + FEEL_BOUNDS.maxSwingDelayBeats) * beatSeconds +
+        FEEL_BOUNDS.maxJitterSeconds +
+        FEEL_BOUNDS.maxLaidBackSeconds +
+        1e-9;
+      for (const t of allStarts) {
+        expect(Number.isFinite(t)).toBe(true);
+        expect(t).toBeGreaterThanOrEqual(0);
+        expect(t).toBeLessThanOrEqual(maxStart);
+      }
+      assertClickFree(ctx, MUSIC_BUS);
+      assertSmoothLayerChanges(player.layers, 2 * beatSeconds);
+    }
+  });
+
+  test('drum hits follow the rhythm feel and phrase fills join on phrase-end bars only', () => {
+    for (const id of TRACK_IDS) {
+      const track = TRACKS[id];
+      const feel = TRACK_FEELS[id];
+      const beatSeconds = beatSecondsForTrack(track);
+      const barSeconds = barSecondsForTrack(track);
+      const fillBar = feel.fill.everyBars - 1;
+      const { ctx, player } = makePlayer(id, 'drive');
+      player.start(0);
+      run(ctx, player, 0, (fillBar + 1) * barSeconds + 0.1, 0.1);
+
+      // Bar 0 is not a phrase-end bar: only the written hits play.
+      expect(phraseFill(feel, 0, track.barBeats, FEEL_SEED)).toEqual([]);
+      expect(startsIn(ctx, player.layers.rhythm, 0, barSeconds)).toEqual(expectedRhythmStarts(track, feel, 0, 0, beatSeconds));
+
+      // The phrase-end bar adds every fill hit on top of the written hits.
+      const fillStart = fillBar * barSeconds;
+      const fills = phraseFill(feel, fillBar, track.barBeats, FEEL_SEED);
+      expect(fills.length).toBe(feel.fill.maxHits);
+      const fillActual = startsIn(ctx, player.layers.rhythm, fillStart, fillStart + barSeconds);
+      expect(fillActual).toEqual(expectedRhythmStarts(track, feel, fillBar, fillStart, beatSeconds));
+      for (const hit of fills) {
+        expect(fillActual).toContain(r6(expectedStart(fillStart, feel, hit.beat, 'rhythm', beatSeconds, fillBar)));
+      }
+      assertClickFree(ctx, MUSIC_BUS);
+    }
+  });
+
+  test('lead ornaments play as extra short voices on their bars', () => {
+    for (const id of TRACK_IDS) {
+      const track = TRACKS[id];
+      const feel = TRACK_FEELS[id];
+      const beatSeconds = beatSecondsForTrack(track);
+      const barSeconds = barSecondsForTrack(track);
+      let targetBar = -1;
+      let targetOrnaments: ReturnType<typeof ornamentsForBar> = [];
+      for (let bar = 0; bar < loopBarsForTrack(track); bar += 1) {
+        const lead = leadNotesForTrackBar(track, bar);
+        const ornaments = ornamentsForBar(feel, lead, {
+          seed: FEEL_SEED,
+          bar,
+          barBeats: track.barBeats,
+          pool: chordForTrackBar(track, bar).arp,
+        });
+        if (ornaments.length > 0) {
+          targetBar = bar;
+          targetOrnaments = ornaments;
+          break;
+        }
+      }
+      expect(targetBar).toBeGreaterThanOrEqual(0);
+      expect(targetOrnaments.length).toBeGreaterThan(0);
+
+      const { ctx, player } = makePlayer(id, 'drive');
+      player.start(0);
+      run(ctx, player, 0, (targetBar + 1) * barSeconds + 0.1, 0.2);
+      const barStart = targetBar * barSeconds;
+      const lead = leadNotesForTrackBar(track, targetBar);
+      const expected = [
+        ...new Set([
+          ...lead.map((note) => r6(expectedStart(barStart, feel, note.beat, 'lead', beatSeconds, targetBar))),
+          ...targetOrnaments.map((o) => r6(expectedStart(barStart, feel, o.beat, 'lead', beatSeconds, targetBar))),
+        ]),
+      ].sort((a, b) => a - b);
+      const actual = startsIn(ctx, player.layers.lead, barStart, barStart + barSeconds);
+      expect(actual).toEqual(expected);
+      for (const ornament of targetOrnaments) {
+        const when = expectedStart(barStart, feel, ornament.beat, 'lead', beatSeconds, targetBar);
+        expect(actual).toContain(r6(when));
+        const oscs = ctx.oscs.filter(
+          (osc) => reaches(osc, player.layers.lead) && osc.startedAt !== null && Math.abs(osc.startedAt - when) < 1e-6,
+        );
+        expect(oscs.length).toBeGreaterThan(0);
+        // Ornament notes are short: they stop long before a full beat has passed.
+        for (const osc of oscs) expect((osc.stoppedAt as number) - (osc.startedAt as number)).toBeLessThan(beatSeconds);
+      }
+      assertClickFree(ctx, MUSIC_BUS);
+    }
+  });
+
+  test('the 16-bar loop repeats with the same performance and notes never start before the bar line', () => {
+    const track = TRACKS.capital;
+    const barSeconds = barSecondsForTrack(track);
+    const { ctx, player, events } = makePlayer('capital', 'drive');
+    player.start(0);
+    run(ctx, player, 0, 32 * barSeconds + 0.1, 0.2);
+    const bars = barEvents(events);
+    expect(bars.length).toBeGreaterThanOrEqual(33);
+    for (let k = 1; k < bars.length; k += 1) expect(bars[k].time - bars[k - 1].time).toBeCloseTo(barSeconds, 9);
+
+    const offsets: number[][] = Array.from({ length: 32 }, () => []);
+    for (const voice of [...ctx.oscs, ...ctx.sources] as Array<FakeOsc | FakeSource>) {
+      if (voice.startedAt === null) continue;
+      const t = voice.startedAt;
+      expect(Number.isFinite(t)).toBe(true);
+      expect(t).toBeGreaterThanOrEqual(-1e-9);
+      if (t >= 32 * barSeconds - 1e-6) continue; // bar 32 was only pre-scheduled by the lookahead
+      const k = Math.min(31, Math.max(0, Math.floor((t + 1e-6) / barSeconds)));
+      expect(t).toBeGreaterThanOrEqual(k * barSeconds - 1e-6);
+      offsets[k].push(r6(t - k * barSeconds));
+    }
+    for (let k = 0; k < 16; k += 1) {
+      offsets[k].sort((a, b) => a - b);
+      offsets[k + 16].sort((a, b) => a - b);
+      expect(offsets[k].length).toBeGreaterThan(0);
+      // The second pass performs exactly like the first: same times, swings, ornaments and fills.
+      expect(offsets[k + 16]).toEqual(offsets[k]);
+    }
+    assertClickFree(ctx, MUSIC_BUS);
   });
 });

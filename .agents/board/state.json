@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:30:30.272Z",
+  "updatedAt": "2026-12-17T23:30:52.179Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4478,12 +4478,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-019": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:19:17.958Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:58:50.506Z",
@@ -4501,11 +4497,19 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Code + focused tests complete (musicTracks 44 pass, AUD-009/AUD-010/AUD-018 pass); bun run check blocked only by active VEH-009 (worker-fleet) untracked src/sim/fleet/milestoneHooks.ts + src/sim/unlocks/milestones.ts typecheck errors. Ready to submit when gate is green."
+        },
+        {
+          "at": "2026-12-17T23:30:52.179Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS: typecheck, build, board verify, 1038 pass 0 fail (144 files, 1321937 expects). Focused: musicTracks 44 pass, AUD-009, AUD-010, AUD-018 pass. musicLayers applies the feel engine to bass/lead/pluck/bell/rhythm timing (swing + human timing), velocities, lengths, lead ornaments and phrase-end drum fills, seeded by loopBar so the 16-bar loop repeats exactly. Added 5 tests: profile selection, start times/lead velocities/lead+bass lengths, rhythm fills, ornaments, 32-bar repeat equality and bounds. Also fixed ornamentsForBar/leadOrnaments in musicFeel.ts + AUD-018 test (separate commit 344b16d) so ornaments reach tight legato lines and short boogie notes: all tracks now get ornaments in their loop (capital 10, harbor 15, night 6, boogie 19)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:30:52.179Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-020": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4529,7 +4533,7 @@
       ]
     },
     "AUD-022": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4541,7 +4545,7 @@
       ]
     },
     "AUD-023": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {

@@ -5,6 +5,7 @@ import {
   bassNotesForTrackBar,
   beatSecondsForTrack,
   bellNotesForTrackBar,
+  chordForTrackBar,
   getTrack,
   isTrackId,
   leadNotesForTrackBar,
@@ -36,6 +37,16 @@ import {
   type SnareStyle,
   type ThumpStyle,
 } from './musicTracks';
+import {
+  getTrackFeel,
+  humanTimingSeconds,
+  ornamentsForBar,
+  phraseFill,
+  shapeNoteLength,
+  shapeVelocity,
+  swingDelayBeats,
+  type TrackFeel,
+} from './musicFeel';
 
 // Layered music player for Tycoon 3D.
 //
@@ -138,6 +149,9 @@ const LAYER_FADE_BEATS = 2;
 export const LAYER_FADE_SECONDS = LAYER_FADE_BEATS * (60 / 72);
 // Delay between picking a new track and its bar 0, so old voices fade away.
 export const TRACK_SWITCH_DELAY_SECONDS = 0.12;
+// Fixed seed for the feel engine. It is mixed with the loop bar and the beat,
+// so the 16-bar loop performs with the same human movement on every pass.
+export const MUSIC_FEEL_SEED = 17;
 // A pin event just after each fade holds the target value. It is inaudible when
 // the ramp lands on time, and it stops a stalled interpolation from leaving a
 // layer at the wrong level until the next phrase.
@@ -360,8 +374,11 @@ function playPluck(
   note: PluckNote,
   when: number,
   style: PluckStyle,
+  decayScale = 1,
 ): void {
   const freq = mtof(note.midi);
+  const scale = Number.isFinite(decayScale) && decayScale > 0 ? decayScale : 1;
+  const decay = style.decay * scale;
   const panner = ctx.createStereoPanner();
   panner.pan.value = note.pan;
   panner.connect(destination);
@@ -372,7 +389,7 @@ function playPluck(
     f.type = 'lowpass';
     f.frequency.value = style.filterCutoff;
     f.frequency.setValueAtTime(style.filterCutoff * 2.4, when);
-    f.frequency.exponentialRampToValueAtTime(style.filterCutoff, when + Math.min(0.12, style.decay * 0.7));
+    f.frequency.exponentialRampToValueAtTime(style.filterCutoff, when + Math.min(0.12, decay * 0.7));
     f.Q.value = style.filterQ ?? 1;
     f.connect(panner);
     filter = f;
@@ -386,12 +403,12 @@ function playPluck(
   const peak = style.level * note.velocity;
   env.gain.setValueAtTime(START_EPSILON, when);
   env.gain.linearRampToValueAtTime(peak, when + style.attack);
-  env.gain.exponentialRampToValueAtTime(START_EPSILON, when + style.decay);
-  env.gain.setValueAtTime(0, when + style.decay + 0.02);
+  env.gain.exponentialRampToValueAtTime(START_EPSILON, when + decay);
+  env.gain.setValueAtTime(0, when + decay + 0.02);
   osc.connect(env);
   env.connect(out);
   osc.start(when);
-  osc.stop(when + style.decay + 0.06);
+  osc.stop(when + decay + 0.06);
 
   const harm = ctx.createOscillator();
   harm.type = style.harmonicWave;
@@ -660,6 +677,7 @@ export class LayeredMusic {
   private stateName: MusicStateName;
   private trackId: MusicTrackId;
   private track: MusicTrack;
+  private feel: TrackFeel;
   private beatSeconds: number;
   private barSeconds: number;
   private fadeSeconds: number;
@@ -676,6 +694,7 @@ export class LayeredMusic {
     this.stateName = options.state ?? 'calm';
     this.trackId = resolveTrackId(options.track);
     this.track = getTrack(this.trackId);
+    this.feel = getTrackFeel(this.trackId);
     this.beatSeconds = beatSecondsForTrack(this.track);
     this.barSeconds = barSecondsForTrack(this.track);
     this.fadeSeconds = LAYER_FADE_BEATS * this.beatSeconds;
@@ -715,6 +734,11 @@ export class LayeredMusic {
 
   getTrack(): MusicTrack {
     return this.track;
+  }
+
+  // Feel profile the player performs the current track with.
+  getFeel(): TrackFeel {
+    return this.feel;
   }
 
   getLoopBars(): number {
@@ -762,6 +786,7 @@ export class LayeredMusic {
     const next = getTrack(trackId);
     this.trackId = next.id;
     this.track = next;
+    this.feel = getTrackFeel(this.trackId);
     this.beatSeconds = beatSecondsForTrack(next);
     this.barSeconds = barSecondsForTrack(next);
     this.fadeSeconds = LAYER_FADE_BEATS * this.beatSeconds;
@@ -810,6 +835,8 @@ export class LayeredMusic {
   private scheduleBar(bar: number, t0: number): void {
     const state = this.stateName;
     const track = this.track;
+    const feel = this.feel;
+    const seed = MUSIC_FEEL_SEED;
     const beatSeconds = this.beatSeconds;
     const loopBar = normalizeTrackBar(track, bar);
     const targets = targetsForTrackBar(track, state, bar);
@@ -838,6 +865,14 @@ export class LayeredMusic {
     // Only layers that play in this bar schedule notes.
     const layers: LayerId[] = [];
 
+    // Human feel is seeded with the loop bar, so the 16-bar loop repeats its
+    // movement on every pass. Notes never start before the bar line.
+    const hitTime = (beat: number, layer: LayerId): number =>
+      Math.max(
+        t0,
+        t0 + (beat + swingDelayBeats(feel, beat)) * beatSeconds + humanTimingSeconds(feel, layer, seed, loopBar, beat),
+      );
+
     if (targets.pad > 0) {
       for (const seg of segmentsForTrackBar(track, bar)) {
         playPad(
@@ -854,21 +889,53 @@ export class LayeredMusic {
 
     if (targets.bass > 0) {
       for (const note of bassNotesForTrackBar(track, bar)) {
-        playBass(this.ctx, this.layers.bass, this.noise, note, t0 + note.beat * beatSeconds, beatSeconds, track.style.bass);
+        const shaped: BassNote = {
+          ...note,
+          velocity: shapeVelocity(feel, 'bass', note.velocity, seed, loopBar, note.beat),
+          beats: shapeNoteLength(feel, 'bass', note.beats, seed, loopBar, note.beat),
+        };
+        playBass(this.ctx, this.layers.bass, this.noise, shaped, hitTime(note.beat, 'bass'), beatSeconds, track.style.bass);
       }
       layers.push('bass');
     }
 
     if (targets.lead > 0) {
-      for (const note of leadNotesForTrackBar(track, bar)) {
-        playLead(this.ctx, this.layers.lead, this.noise, note, t0 + note.beat * beatSeconds, beatSeconds, track.style.lead);
+      const lead = leadNotesForTrackBar(track, bar);
+      const ornaments = ornamentsForBar(feel, lead, {
+        seed,
+        bar: loopBar,
+        barBeats: track.barBeats,
+        pool: chordForTrackBar(track, loopBar).arp,
+      });
+      for (const note of lead) {
+        const shaped: LeadNote = {
+          ...note,
+          velocity: shapeVelocity(feel, 'lead', note.velocity, seed, loopBar, note.beat),
+          beats: shapeNoteLength(feel, 'lead', note.beats, seed, loopBar, note.beat),
+        };
+        playLead(this.ctx, this.layers.lead, this.noise, shaped, hitTime(note.beat, 'lead'), beatSeconds, track.style.lead);
+      }
+      // Ornaments keep their short authored length and get shaped velocity.
+      for (const ornament of ornaments) {
+        const shaped: LeadNote = {
+          beat: ornament.beat,
+          midi: ornament.midi,
+          beats: ornament.beats,
+          velocity: shapeVelocity(feel, 'lead', ornament.velocity, seed, loopBar, ornament.beat),
+        };
+        playLead(this.ctx, this.layers.lead, this.noise, shaped, hitTime(ornament.beat, 'lead'), beatSeconds, track.style.lead);
       }
       layers.push('lead');
     }
 
     if (targets.pluck > 0) {
       for (const note of pluckNotesForTrackBar(track, bar)) {
-        playPluck(this.ctx, this.layers.pluck, note, t0 + note.beat * beatSeconds, track.style.pluck);
+        const shaped: PluckNote = {
+          ...note,
+          velocity: shapeVelocity(feel, 'pluck', note.velocity, seed, loopBar, note.beat),
+        };
+        const decayScale = shapeNoteLength(feel, 'pluck', 1, seed, loopBar, note.beat);
+        playPluck(this.ctx, this.layers.pluck, shaped, hitTime(note.beat, 'pluck'), track.style.pluck, decayScale);
       }
       layers.push('pluck');
     }
@@ -876,34 +943,70 @@ export class LayeredMusic {
     if (targets.rhythm > 0) {
       const hits = rhythmHitsForTrackBar(track, bar);
       const drums = track.style.drums;
+      const shapedVelocity = (velocity: number, beat: number): number =>
+        shapeVelocity(feel, 'rhythm', velocity, seed, loopBar, beat);
       if (drums.brush) {
         for (const hit of hits.brushes) {
-          playBrush(this.ctx, this.layers.rhythm, this.noise, t0 + hit.beat * beatSeconds, hit.accent, hit.velocity, drums.brush);
+          playBrush(
+            this.ctx,
+            this.layers.rhythm,
+            this.noise,
+            hitTime(hit.beat, 'rhythm'),
+            hit.accent,
+            shapedVelocity(hit.velocity, hit.beat),
+            drums.brush,
+          );
         }
       }
       if (drums.thump) {
         for (const hit of hits.thumps) {
-          playThump(this.ctx, this.layers.rhythm, t0 + hit.beat * beatSeconds, hit.velocity, drums.thump);
+          playThump(this.ctx, this.layers.rhythm, hitTime(hit.beat, 'rhythm'), shapedVelocity(hit.velocity, hit.beat), drums.thump);
         }
       }
       if (drums.kick) {
         for (const hit of hits.kicks) {
-          playKick(this.ctx, this.layers.rhythm, this.noise, t0 + hit.beat * beatSeconds, hit.velocity, drums.kick);
+          playKick(this.ctx, this.layers.rhythm, this.noise, hitTime(hit.beat, 'rhythm'), shapedVelocity(hit.velocity, hit.beat), drums.kick);
         }
       }
       if (drums.snare) {
         for (const hit of hits.snares) {
-          playSnare(this.ctx, this.layers.rhythm, this.noise, t0 + hit.beat * beatSeconds, hit.velocity, drums.snare);
+          playSnare(this.ctx, this.layers.rhythm, this.noise, hitTime(hit.beat, 'rhythm'), shapedVelocity(hit.velocity, hit.beat), drums.snare);
         }
       }
       if (drums.hat) {
         for (const hit of hits.hats) {
-          playHat(this.ctx, this.layers.rhythm, this.noise, t0 + hit.beat * beatSeconds, hit.velocity, hit.open === true, drums.hat);
+          playHat(
+            this.ctx,
+            this.layers.rhythm,
+            this.noise,
+            hitTime(hit.beat, 'rhythm'),
+            shapedVelocity(hit.velocity, hit.beat),
+            hit.open === true,
+            drums.hat,
+          );
         }
       }
       if (drums.shaker) {
         for (const hit of hits.shakers) {
-          playShaker(this.ctx, this.layers.rhythm, this.noise, t0 + hit.beat * beatSeconds, hit.velocity, drums.shaker);
+          playShaker(this.ctx, this.layers.rhythm, this.noise, hitTime(hit.beat, 'rhythm'), shapedVelocity(hit.velocity, hit.beat), drums.shaker);
+        }
+      }
+      // Phrase-end fill: seeded by the loop bar, played only with drums the track has.
+      for (const hit of phraseFill(feel, loopBar, track.barBeats, seed)) {
+        const when = hitTime(hit.beat, 'rhythm');
+        const velocity = shapedVelocity(hit.velocity, hit.beat);
+        if (hit.kind === 'brush' && drums.brush) {
+          playBrush(this.ctx, this.layers.rhythm, this.noise, when, velocity > 0.35, velocity, drums.brush);
+        } else if (hit.kind === 'thump' && drums.thump) {
+          playThump(this.ctx, this.layers.rhythm, when, velocity, drums.thump);
+        } else if (hit.kind === 'kick' && drums.kick) {
+          playKick(this.ctx, this.layers.rhythm, this.noise, when, velocity, drums.kick);
+        } else if (hit.kind === 'snare' && drums.snare) {
+          playSnare(this.ctx, this.layers.rhythm, this.noise, when, velocity, drums.snare);
+        } else if (hit.kind === 'hat' && drums.hat) {
+          playHat(this.ctx, this.layers.rhythm, this.noise, when, velocity, hit.open === true, drums.hat);
+        } else if (hit.kind === 'shaker' && drums.shaker) {
+          playShaker(this.ctx, this.layers.rhythm, this.noise, when, velocity, drums.shaker);
         }
       }
       layers.push('rhythm');
@@ -911,7 +1014,12 @@ export class LayeredMusic {
 
     if (targets.bells > 0) {
       for (const note of bellNotesForTrackBar(track, bar)) {
-        playBell(this.ctx, this.layers.bells, note, t0 + note.beat * beatSeconds, beatSeconds, track.style.bell);
+        const shaped: BellNote = {
+          ...note,
+          velocity: shapeVelocity(feel, 'bells', note.velocity, seed, loopBar, note.beat),
+          beats: shapeNoteLength(feel, 'bells', note.beats, seed, loopBar, note.beat),
+        };
+        playBell(this.ctx, this.layers.bells, shaped, hitTime(note.beat, 'bells'), beatSeconds, track.style.bell);
       }
       layers.push('bells');
     }
