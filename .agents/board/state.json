@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:20:31.797Z",
+  "updatedAt": "2026-12-17T23:22:15.642Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -182,12 +182,8 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-002": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T23:16:42.169Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:12:41.718Z",
@@ -199,8 +195,16 @@
           "event": "parked",
           "agent": "worker-industry",
           "note": "bun run check blocked only by active VEH-009 (worker-fleet) src/sim/unlocks/milestones.ts typecheck errors (TS7053/TS2345); CRG-002 focused tests 6 pass, 0 fail, 599 expects and own files typecheck clean. Ready to submit when gate is green."
+        },
+        {
+          "at": "2026-12-17T23:22:15.642Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "Focused bun test tests/cargo/CRG-002.test.ts: 6 pass, 0 fail, 599 expects. bun run check green: 1005 pass, 0 fail. Stage 2 roster covers 19 cargo types, six classes, 5 age profiles and chain coverage validation."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:22:15.642Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-003": {
       "status": "ready",
@@ -3906,14 +3910,22 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-014": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-17T23:20:45.829Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:30:19.166Z",
           "event": "added",
           "agent": "advisor",
           "note": "Persist typed company livery in GameState and save"
+        },
+        {
+          "at": "2026-12-17T23:20:45.829Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
