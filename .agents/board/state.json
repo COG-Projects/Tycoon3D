@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:12:26.682Z",
+  "updatedAt": "2026-12-17T23:12:30.035Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -173,12 +173,12 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-002": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
     "CRG-003": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -214,18 +214,23 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-005": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T23:03:20.845Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:03:20.845Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:12:30.035Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 977 pass, 0 fail, 1270544 expects); focused bun test tests/cargo/CRG-005.test.ts 6 pass, 0 fail, 505 expects. Added src/data/industries/chains.ts: five Stage 1 production chains (food, timber, manufacturing, fuel, medicine) with links, producers, processors and consumers, each chain spanning producer to processor to consumer. Added src/sim/cargo/chains.ts: chain link flow from catalog recipes, validation, deterministic simulation on CRG-011 production and CRG-012 consumer demand worlds, deterministic chain industry placement on generated map free flat tiles, and truck route profit estimates via CRG-010 calculatePayment. Tests cover chain inputs/outputs, validation, simulation for all five chains and at least one profitable route for every chain on a generated map."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:12:30.035Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-006": {
       "status": "blocked",
