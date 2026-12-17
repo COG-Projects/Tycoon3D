@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:43:56.083Z",
+  "updatedAt": "2026-12-17T23:43:59.433Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -817,7 +817,7 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-013": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1323,12 +1323,8 @@
       "acceptedBy": "worker-systems"
     },
     "QA-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:36:36.159Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:09:21.030Z",
@@ -1357,8 +1353,16 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "Test tests/fleet/QA-003.test.ts passes (1/1, 500 expects, 13.1s, p95 ~0.6-0.9ms); full check fails only in active AUD-020 musicTracks tests (14 fail in tests/audio/musicTracks.test.ts from modified src/audio/musicTracks.ts)"
+        },
+        {
+          "at": "2026-12-17T23:43:59.433Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check PASS (1095 pass, 0 fail, 149 files; typecheck/build/board verify); focused tests/fleet/QA-003.test.ts 1 pass 500 expects 13s: QA-003 soak report: 150 trucks, 5 routes, 36500 ticks; tick p50 ~0.29 ms, p95 ~0.86 ms, tick max ~10.4 ms; frame target 16.67 ms (60 fps): PASS; ledger reconciled."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:43:59.433Z",
+      "acceptedBy": "worker-systems"
     },
     "QA-004": {
       "status": "blocked",
