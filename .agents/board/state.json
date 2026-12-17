@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:07:51.249Z",
+  "updatedAt": "2026-12-17T23:08:18.234Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4242,12 +4242,8 @@
       "acceptedBy": "worker-graphics"
     },
     "AUD-017": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:02:25.274Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:58:50.380Z",
@@ -4265,8 +4261,16 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Blocked by active FLT-012 (worker-fleet) typecheck errors in src/ui/panels/fleetAlerts.ts and fleetPanel.ts; AUD-017 focused test 40 pass"
+        },
+        {
+          "at": "2026-12-17T23:08:18.234Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Carded and verified the four-track music system. Added purity tests (helpers return fresh data, no sim imports or Web Audio/DOM/random calls, player/mixer/engine never import sim/render/ui/app/data) and a test that every track choice saves and reloads while the default stays out of the JSON. Updated docs/design/music-tracks.md to match. Focused bun test tests/audio/musicTracks.test.ts: 40 pass, 0 fail. bun run check PASS: typecheck, build, board verify, 971 pass, 0 fail."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:08:18.234Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-018": {
       "status": "claimed",

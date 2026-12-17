@@ -1355,3 +1355,118 @@ describe('sound panel track picker wiring', () => {
     expect(src).not.toMatch(/music\.stop\(\)/);
   });
 });
+
+// --- Purity and every-track persistence ---------------------------------------
+
+describe('music track purity', () => {
+  test('note helpers return fresh data, so callers never change the shared track data', () => {
+    for (const id of TRACK_IDS) {
+      const track = TRACKS[id];
+      const snapshot = JSON.stringify({
+        chords: track.chords,
+        melody: track.melody,
+        bass: track.bassPatterns,
+        pluck: track.pluckPatterns,
+        bell: track.bell,
+        rhythm: track.rhythm,
+        arrangement: track.arrangement,
+      });
+      const bass = bassNotesForTrackBar(track, 0);
+      if (bass.length > 0) {
+        bass[0].midi += 24;
+        bass[0].velocity = -1;
+        bass[0].beats = 99;
+      }
+      const lead = leadNotesForTrackBar(track, 0);
+      if (lead.length > 0) {
+        lead[0].midi += 24;
+        lead[0].velocity = -1;
+        lead[0].beats = 99;
+      }
+      for (let bar = 0; bar < loopBarsForTrack(track); bar++) {
+        const plucks = pluckNotesForTrackBar(track, bar);
+        for (const note of plucks) {
+          note.midi += 24;
+          note.beats = 99;
+        }
+        const bells = bellNotesForTrackBar(track, bar);
+        for (const note of bells) {
+          note.midi += 24;
+          note.beats = 99;
+        }
+      }
+      for (const state of MUSIC_STATES) {
+        for (let bar = 0; bar < loopBarsForTrack(track); bar++) {
+          const targets = targetsForTrackBar(track, state, bar);
+          targets.pad = -5;
+          targets.bass = 99;
+        }
+      }
+      for (let bar = 0; bar < loopBarsForTrack(track); bar++) {
+        const hits = rhythmHitsForTrackBar(track, bar);
+        for (const hit of [...hits.brushes, ...hits.thumps, ...hits.kicks, ...hits.snares, ...hits.hats, ...hits.shakers]) {
+          hit.velocity = -1;
+          hit.beat = 99;
+        }
+      }
+      expect(
+        JSON.stringify({
+          chords: track.chords,
+          melody: track.melody,
+          bass: track.bassPatterns,
+          pluck: track.pluckPatterns,
+          bell: track.bell,
+          rhythm: track.rhythm,
+          arrangement: track.arrangement,
+        }),
+      ).toBe(snapshot);
+    }
+  });
+
+  test('track data modules stay pure: no sim imports and no Web Audio, DOM, timers or random calls', () => {
+    const tracksSrc = stripComments(read('../../src/audio/musicTracks.ts'));
+    expect(tracksSrc).not.toMatch(/\bimport\s/);
+    expect(tracksSrc).not.toMatch(/\b(AudioContext|window|document|localStorage|Math\.random|Date\.now|setTimeout|setInterval)\b/);
+
+    const themeSrc = stripComments(read('../../src/audio/musicTheme.ts'));
+    expect(themeSrc).not.toMatch(/from '\.\.\/(sim|render|ui|app|data)\//);
+    expect(themeSrc).not.toMatch(/\b(AudioContext|window|document|localStorage|Math\.random|Date\.now|setTimeout|setInterval)\b/);
+    // The legacy facade imports only the track data module.
+    const imports = [...themeSrc.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
+    expect([...new Set(imports)]).toEqual(['./musicTracks']);
+
+    // The track-aware player, mixer and engine never touch simulation state.
+    for (const file of ['musicLayers.ts', 'musicMixer.ts', 'music.ts']) {
+      const src = stripComments(read(`../../src/audio/${file}`));
+      expect(src).not.toMatch(/from '\.\.\/(sim|render|ui|app|data)\//);
+    }
+  });
+
+  test('every track choice saves and reloads, and the default stays out of the JSON', () => {
+    const { store, storage } = mockStorage();
+    const previous = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = storage;
+    try {
+      for (const id of TRACK_IDS) {
+        store.clear();
+        const engine = new AudioEngine();
+        engine.setMusicVolume(0.4);
+        engine.setMusicTrack(id);
+        const saved = JSON.parse(store.get('tycoon3d.sound.v1') ?? '{}') as Record<string, unknown>;
+        expect(engine.getMusicTrack()).toBe(id);
+        if (id === DEFAULT_TRACK_ID) {
+          expect('track' in saved).toBe(false);
+          expect(saved).toEqual({ muted: false, music: 0.4, sfx: 0.8 });
+        } else {
+          expect(saved.track).toBe(id);
+          expect(saved.music).toBe(0.4);
+        }
+        const reloaded = new AudioEngine();
+        expect(reloaded.getMusicTrack()).toBe(id);
+        expect(reloaded.getSettings().music).toBeCloseTo(0.4, 9);
+      }
+    } finally {
+      (globalThis as { localStorage?: unknown }).localStorage = previous;
+    }
+  });
+});
