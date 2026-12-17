@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:49:49.341Z",
+  "updatedAt": "2026-12-17T22:50:00.906Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1771,7 +1771,7 @@
       "history": []
     },
     "UI-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2152,12 +2152,8 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-17T22:43:27.442Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:33:37.069Z",
@@ -2169,8 +2165,16 @@
           "event": "parked",
           "agent": "worker-graphics",
           "note": "Code + tests done (6 pass, 2219 expects); check fails only in active RD-013 src/sim/roads/congestion.ts and FLT-007 src/ui/panels/fleetList.ts typecheck"
+        },
+        {
+          "at": "2026-12-17T22:50:00.906Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "bun run check pass with VIS-009 files (892 pass, 0 fail, 125 files; typecheck, build, board verify pass); focused bun test tests/render/VIS-009.test.ts -> 6 pass, 0 fail, 2219 expects. Adds network overlay layer: route lines (effective orders, group colors, closed loops, terrain-following ribbons), flow lines from RD-011 flow data (width by congestion, hint colors, side-by-side opposite directions), catchment tiles from CRG-007 per stop, toggles/master/kind/map modes, change-signature rebuild skip and clean disposal."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:50:00.906Z",
+      "acceptedBy": "worker-graphics"
     },
     "VIS-010": {
       "status": "accepted",
