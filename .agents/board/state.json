@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:54:26.862Z",
+  "updatedAt": "2026-12-17T22:56:51.779Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -663,13 +663,26 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-fleet",
-        "at": "2026-12-17T22:48:33.423Z"
+        "at": "2026-12-17T22:55:37.782Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T22:48:33.423Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T22:55:37.723Z",
+          "event": "note",
+          "agent": "worker-fleet",
+          "note": "FLT-008 code and focused tests done (8 pass, 316 expects). bun run check stops at typecheck only in src/ui/panels/orderEditor.ts (TS2459/TS2345/TS2322), not in FLT-008 write paths; parking until that file compiles."
+        },
+        {
+          "at": "2026-12-17T22:55:37.782Z",
+          "event": "parked",
+          "agent": "worker-fleet",
+          "note": "Blocked by active UI-003 worker-graphics file src/ui/panels/orderEditor.ts typecheck errors; FLT-008 files typecheck and tests pass"
         }
       ]
     },
@@ -717,9 +730,18 @@
       "history": []
     },
     "FLT-012": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-17T22:55:46.229Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:55:46.229Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "FLT-013": {
       "status": "blocked",
@@ -1635,9 +1657,18 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T22:54:37.473Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:54:37.473Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-004": {
       "status": "blocked",
@@ -1773,18 +1804,23 @@
       "history": []
     },
     "UI-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-17T22:50:17.343Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:50:17.343Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-17T22:56:51.779Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "bun run check pass (920 pass, 0 fail, 129 files; typecheck, build, board verify pass); focused bun test tests/ui/UI-003.test.ts -> 8 pass, 0 fail, 274 expects. Adds order editor panel: pure view builder (stop names, FLT-004 rule summaries/labels/descriptions, rule previews incl. transfer opt-in, saved cargo/rule validation errors), add/remove/move/rule/ticks/cargo edit methods with DOM controls, validated edits via plans + orders helpers, connected action callbacks per edit, validation and action errors shown in the panel, copies inputs."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:56:51.779Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-004": {
       "status": "ready",
