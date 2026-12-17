@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:51:08.424Z",
+  "updatedAt": "2026-12-17T22:51:22.071Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1509,12 +1509,8 @@
       "history": []
     },
     "RD-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T22:46:06.645Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:39:00.023Z",
@@ -1526,8 +1522,16 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "Code and focused tests complete: src/sim/roads/congestion.ts + tests/sim/roads/congestion.test.ts, 6 pass 0 fail, 236 expects; typecheck/build/board verify PASS. bun run check fails only in FLT-007 tests/ui/fleetList.test.ts (10 failures) under active claim FLT-007 worker-fleet."
+        },
+        {
+          "at": "2026-12-17T22:51:22.071Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Added src/sim/roads/congestion.ts and tests/sim/roads/congestion.test.ts (6 tests, 236 expects): busy and jammed edges add deterministic delay ticks and extra path cost from traffic/capacity using FLOW_RULES thresholds; free flow adds none; congestion hints and ratios match flow overlay data via loadFlow/congestionFromFlow; per-edge capacity/cost options; path cost helper. Earlier check failure was FLT-007 tests/ui/fleetList.test.ts under active FLT-007; now clear. Focused: 6 pass, 0 fail. bun run check PASS: typecheck, build, board verify, 899 tests, 0 fail."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:51:22.071Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-014": {
       "status": "accepted",
@@ -1549,7 +1553,7 @@
       "acceptedBy": "worker-systems"
     },
     "RD-015": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
