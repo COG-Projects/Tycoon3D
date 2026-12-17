@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:40:36.123Z",
+  "updatedAt": "2026-12-17T23:41:59.163Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1948,9 +1948,18 @@
       "acceptedBy": "worker-industry"
     },
     "TWN-004": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T23:40:46.815Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:40:46.815Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "TWN-005": {
       "status": "accepted",
@@ -4629,11 +4638,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-021": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:38:35.607Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:58:50.634Z",
@@ -4645,8 +4651,16 @@
           "at": "2026-12-17T23:38:35.607Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-17T23:41:59.163Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "AUD-021 done. src/audio/musicTracks.ts: Boogie Boulevard slowed 108 to 96 BPM (description/comment updated); added fifth track sunday 'Sunday Drive' at 92 BPM in G major, 32-bar song (A/B/A'/B', hook return, rests, fills), round boppy triangle+sine bass (3 patterns), singable lead, soft brushes+kick+hats, bells, marimba plucks; added to MusicTrackId, TRACK_IDS, TRACKS and picker via TRACK_IDS. src/audio/musicFeel.ts: Boogie feel loosened (swing 0.09 to 0.19, laidBack 5 to 9 ms, jitter 6 to 8 ms), added SUNDAY_FEEL and sunday in FEEL_TRACK_IDS/TRACK_FEELS. Out-of-card edits needed because AUD-021 write paths omitted them: musicFeel.ts (FEEL_TRACK_IDS must equal TRACK_IDS for AUD-018 and MusicTrackId typing) and tests/audio/AUD-018.test.ts line 86 (distinct swing count 4 to FEEL_TRACK_IDS.length). tests/audio/musicTracks.test.ts: 73 pass, 0 fail (registry/blooper/sunday tests, old saved ids load). tests/audio/: 171 pass, 0 fail, 13 files. Full bun run check PASS: typecheck, build, board verify, 1089 pass, 0 fail, 1453744 expects, 148 files. docs/design/music-tracks.md updated with Sunday Drive, 96 BPM Boogie and notes."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:41:59.163Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-022": {
       "status": "ready",

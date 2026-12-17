@@ -410,6 +410,7 @@ const ALLOWED_PCS: Record<MusicTrackId, Set<number>> = {
   harbor: new Set([1, 2, 4, 6, 7, 9, 11]), // D major
   night: new Set([0, 2, 4, 5, 7, 9, 11]), // A natural minor
   boogie: new Set([0, 2, 4, 5, 6, 7, 8, 9, 11]), // A minor funk with F# and G#
+  sunday: new Set([7, 9, 11, 0, 2, 4, 6]), // G major
 };
 
 const CHROMATIC_BASS_KINDS = new Set(['approach', 'chromatic', 'below']);
@@ -418,7 +419,7 @@ const CHROMATIC_BASS_KINDS = new Set(['approach', 'chromatic', 'below']);
 
 describe('music track registry', () => {
   test('lists the original track plus three new tracks with unique names and blurbs', () => {
-    expect(TRACK_IDS).toEqual(['capital', 'harbor', 'night', 'boogie']);
+    expect(TRACK_IDS).toEqual(['capital', 'harbor', 'night', 'boogie', 'sunday']);
     expect(DEFAULT_TRACK_ID).toBe('capital');
     expect(DEFAULT_TRACK.id).toBe('capital');
     expect(TRACK_LAYER_IDS).toEqual(LAYER_IDS);
@@ -441,6 +442,7 @@ describe('music track registry', () => {
     expect([...labels]).toContain('Harbor Shuffle');
     expect([...labels]).toContain('Night Freight');
     expect([...labels]).toContain('Capital Morning');
+    expect([...labels]).toContain('Sunday Drive');
 
     // Saving and loading: valid ids pass, unknown values fall back safely.
     for (const id of TRACK_IDS) expect(isTrackId(id)).toBe(true);
@@ -478,8 +480,8 @@ describe('music track registry', () => {
 
   test('tracks differ in tempo, key, mood, instrument voices and stinger', () => {
     const bpms = TRACK_IDS.map((id) => TRACKS[id].bpm);
-    expect(bpms).toEqual([72, 88, 60, 108]);
-    expect(new Set(bpms).size).toBe(4);
+    expect(bpms).toEqual([72, 88, 60, 96, 92]);
+    expect(new Set(bpms).size).toBe(5);
     expect(Math.max(...bpms)).toBe(TRACKS.boogie.bpm);
     expect(Math.min(...bpms)).toBe(TRACKS.night.bpm);
 
@@ -502,7 +504,7 @@ describe('music track registry', () => {
     expect(padWaves.has('sine')).toBe(true);
     expect(padWaves.has('sawtooth')).toBe(true);
     const leadStacks = new Set(TRACK_IDS.map((id) => JSON.stringify(TRACKS[id].style.lead.voices)));
-    expect(leadStacks.size).toBe(4);
+    expect(leadStacks.size).toBe(5);
     expect(TRACKS.capital.style.drums.kick).toBeNull();
     expect(TRACKS.harbor.style.drums.shaker).not.toBeNull();
     expect(TRACKS.harbor.style.drums.snare).toBeNull();
@@ -519,6 +521,10 @@ describe('music track registry', () => {
     expect(TRACKS.harbor.stinger.run).toEqual([74, 78, 81, 86]);
     expect(TRACKS.night.stinger.run).toEqual([69, 72, 76, 81]);
     expect(TRACKS.boogie.stinger.run).toEqual([69, 72, 76, 79]);
+    expect(TRACKS.sunday.stinger.run).toEqual([67, 71, 74, 79]);
+    expect(TRACKS.sunday.bpm).toBe(92);
+    expect(scalePcs(TRACKS.sunday.chords[0].arp)).toContain(11); // B: G major
+    expect(scalePcs(TRACKS.sunday.chords[3].arp)).toContain(6); // F#: D chord, G major
   });
 });
 
@@ -740,7 +746,7 @@ describe('Boogie Boulevard bopping bassline', () => {
   const loopBars = loopBarsForTrack(boogie);
 
   test('the bass is a busy sixteen-step funk line with pops, ghosts, slides and pickups', () => {
-    expect(boogie.bpm).toBe(108);
+    expect(boogie.bpm).toBe(96);
     expect(boogie.bassPatterns.length).toBeGreaterThanOrEqual(4);
     for (const pattern of boogie.bassPatterns) {
       expect(pattern.length).toBeGreaterThanOrEqual(12);
@@ -819,6 +825,66 @@ describe('Boogie Boulevard bopping bassline', () => {
       expect(hits.kicks.some((k) => k.beat === 0)).toBe(true);
       expect(hits.snares.some((s) => s.beat === 1)).toBe(true);
       expect(hits.snares.some((s) => s.beat === 3)).toBe(true);
+    }
+  });
+});
+
+// --- Sunday Drive: bright, boppy open-road theme (AUD-021) -------------------
+
+describe('Sunday Drive boppy bright track', () => {
+  const sunday = TRACKS.sunday;
+  const loopBars = loopBarsForTrack(sunday);
+
+  test('sunday is a 92 BPM G-major song with a round boppy bass and singable lead', () => {
+    expect(sunday.id).toBe('sunday');
+    expect(sunday.label).toBe('Sunday Drive');
+    expect(sunday.bpm).toBe(92);
+    expect(loopBars).toBe(32);
+    expect(TRACK_IDS).toContain('sunday');
+    expect(TRACKS.sunday).toBe(sunday);
+    expect(sunday.description).toContain('92 BPM');
+    expect(sunday.label).not.toBe(TRACKS.boogie.label);
+
+    // Bright G major key: every chord tone and melody note sits in G major.
+    const gMajor = ALLOWED_PCS.sunday;
+    for (const chord of sunday.chords) {
+      for (const midi of [...chord.pad, ...chord.arp]) expect(gMajor.has(pitchClass(midi))).toBe(true);
+    }
+
+    // Round boppy bass: two or more patterns, bouncy octave/fifth/third steps and a pickup.
+    expect(sunday.bassPatterns.length).toBeGreaterThanOrEqual(2);
+    const kinds = new Set(sunday.bassPatterns.flat().map((s) => s.kind));
+    for (const kind of ['root', 'octave', 'fifth', 'approach']) expect(kinds.has(kind)).toBe(true);
+    expect(sunday.style.bass.oscs.some((o) => o.type === 'sine')).toBe(true);
+    expect(sunday.style.bass.oscs.some((o) => o.type === 'triangle')).toBe(true);
+    expect(sunday.style.bass.filterSweep).toBeNull();
+    expect(sunday.style.bass.slapNoise).toBe(0);
+
+    // Singable lead: small steps (at most a fifth inside a bar) and a clear range.
+    let notes = 0;
+    for (let bar = 0; bar < loopBars; bar++) {
+      const row = leadNotesForTrackBar(sunday, bar);
+      notes += row.length;
+      for (let i = 1; i < row.length; i++) {
+        expect(Math.abs(row[i].midi - row[i - 1].midi)).toBeLessThanOrEqual(12);
+      }
+    }
+    expect(notes).toBeGreaterThanOrEqual(96);
+    const pitches = new Set<number>();
+    for (let bar = 0; bar < loopBars; bar++) {
+      for (const note of leadNotesForTrackBar(sunday, bar)) pitches.add(note.midi);
+    }
+    expect(pitches.size).toBeGreaterThanOrEqual(8);
+    const range = Math.max(...pitches) - Math.min(...pitches);
+    expect(range).toBeGreaterThanOrEqual(7);
+    expect(range).toBeLessThanOrEqual(24);
+
+    // Claps or brushes: soft brushes on every bar and brushes in the fills.
+    expect(sunday.style.drums.brush).not.toBeNull();
+    for (let bar = 0; bar < loopBars; bar++) {
+      const hits = rhythmHitsForTrackBar(sunday, bar);
+      expect(hits.brushes.length).toBeGreaterThanOrEqual(2);
+      expect(hits.brushes.some((h) => h.accent)).toBe(true);
     }
   });
 });
