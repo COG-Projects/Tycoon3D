@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:30:11.941Z",
+  "updatedAt": "2026-12-17T23:30:30.272Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -679,9 +679,18 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-006": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-17T23:30:30.272Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:30:30.272Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "FLT-007": {
       "status": "accepted",
@@ -2029,7 +2038,7 @@
       "history": []
     },
     "UI-008": {
-      "status": "ready",
+      "status": "blocked",
       "claim": null,
       "history": []
     },
