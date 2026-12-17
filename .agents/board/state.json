@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:30:52.179Z",
+  "updatedAt": "2026-12-17T23:31:06.054Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -85,18 +85,23 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-004": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:19:18.022Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:19:18.022Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-17T23:31:06.054Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS: typecheck, build, board verify, 1038 pass 0 fail (144 files, 1321937 expects). Focused tests tests/audio/AUD-004.test.ts: 10 pass, 0 fail, 274 expects. Added pure src/audio/positional.ts (listener from live CameraRig + CameraFollowController in orbit/follow/top-down, pan by camera right axis, smooth distance attenuation with max distance cutoff, road/rail/water/air vehicle kinds and tunings, readVehicleSources incl. rail/water/air and the legacy truck, capped at 64) and src/audio/positionalMix.ts (PositionalMix: gain -> stereo panner -> one destination, voice cap 24, silent on muted/hidden/paused, fades removed/far sources; registerPositionalCamera + wirePositionalAudio with rAF loop). Wired through src/app/wiring/audio.ts: wireAudio(sim, options) keeps connectSimEvents/bridgeSimEventActions/installAudio(sim) and installs the positional wiring (camera provider + host {ctx, destination, isMuted, isHidden, isPaused}); it never touches music state, volumes, preset or mute. Note: main.ts currently calls wireAudio(sim) with no options and AudioEngine does not yet expose its ctx/SFX destination and live camera to wiring (both outside this card's write paths), so the seam is ready and tested but the live app needs that pass-through in a follow-up wiring change."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:31:06.054Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-005": {
       "status": "accepted",
@@ -135,7 +140,7 @@
       "history": []
     },
     "AUD-007": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -4228,7 +4233,7 @@
       ]
     },
     "AUD-015": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
