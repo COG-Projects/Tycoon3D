@@ -23,7 +23,12 @@ All tracks share the same six layers (`pad`, `bass`, `lead`, `pluck`, `rhythm`, 
 | `night` | Night Freight | 60 BPM | A minor | Slow night haul. Deep filtered-saw pad, round sub bass, sparse electric-piano lead, chimes and a soft locomotive chug (thumps and brushes). |
 | `boogie` | Boogie Boulevard | 108 BPM | A minor (funk) | Cheeky funk showpiece. Slapping, popping sixteen-step bass, four-on-the-floor drums, clavinet comping, horn stabs and a brassy lead. |
 
-Each track has 16 bars in four 4-bar phrases. `DEFAULT_TRACK_ID` is `capital`, and `TRACK_IDS` gives the order in the picker: `capital`, `harbor`, `night`, `boogie`.
+`DEFAULT_TRACK_ID` is `capital`, and `TRACK_IDS` gives the order in the picker: `capital`, `harbor`, `night`, `boogie`.
+
+### Song form (AUD-020)
+
+- **Capital Morning** keeps its 16-bar shape because the pinned `AUD-009` tests lock it: sections `A` (bars 0-7) and `B` (bars 8-15). The hook returns on bars 8-9 with the same rhythm as bars 0-1 and chord-realised pitches that lift the last note.
+- **Harbor Shuffle, Night Freight and Boogie Boulevard** are now 32-bar songs with four 8-bar sections: `A` (0-7), `B` (8-15), `A'` (16-23) and `B'` (24-31). `A'` restates the hook exactly on bars 16-17 and develops it on bars 18-19. `B'` opens with a short call and rest on bars 24-25. The second half of the arrangement carries a small layer lift in all states except `alert`. The chords and arrangement repeat the 16-bar base twice, so the 8 phrases per loop match the four sections.
 
 ## 3. Data model
 
@@ -33,10 +38,17 @@ A `MusicTrack` is plain data. It holds:
 - `chords`: one `ChordDef` per bar. A bar can split at `splitAtBeat` into a second half (`padAfter`, `arpAfter`, `bassAfter`), for example a sus4 to seventh resolution.
 - `bassPatterns`, `melody`, `pluckPatterns`, `pluckIndexPatterns`, `bell`, `rhythm`
 - `arrangement`: layer target levels for each music state and phrase
+- `song`: `SongForm` with `hookBars` and `sections`. A section has `id` (`A`, `B`, `A'`, `B'`), `label`, `startBar`, `bars`, its `hookBars` and its `responseBars`.
 - `style`: voice settings for pad, bass, lead, pluck, bell and drums
 - `stinger`: note run, bell note, chord and sparkle for reward cues, in the track's key
 
 Pure helpers read one bar of a track: `beatSecondsForTrack`, `barSecondsForTrack`, `loopBarsForTrack`, `loopSecondsForTrack`, `normalizeTrackBar`, `chordForTrackBar`, `phraseForTrackBar`, `segmentsForTrackBar`, `bassNotesForTrackBar`, `leadNotesForTrackBar`, `pluckNotesForTrackBar`, `bellNotesForTrackBar`, `rhythmHitsForTrackBar` and `targetsForTrackBar`.
+
+Song form helpers: `songSectionsForTrack`, `sectionForTrackBar`, `sectionIndexForTrackBar`, `isSectionEndBar`, `isHookBar`, `isResponseBar` and `trailingLeadRestBeats`. Melody rows are built by `buildSongMelody`:
+
+- **Response bars** stop the lead at beat 2 (cutting the last note if needed) and leave at least 2 beats of rest. Plucks or bells answer inside that rest window. Response bars exist in every section (bars 3, 7, 11, 15, and on 32-bar songs also 23, 27 and 31).
+- **Developed hook bars** keep the hook rhythm, move the pitches to chord tones inside the track's own pitch-class set and lift the last note to the next chord tone. This keeps every note in key.
+- **Fills** come from the performance feel profile (`phraseFill`). Every section end bar (7, 15, and on 32-bar songs 23 and 31) lands on a fill bar for every track.
 
 `TRACKS` maps every id to its track. `isTrackId` checks an id. `resolveTrackId` and `getTrack` fall back to the default track for unknown values, so old or unknown saved ids never break the music.
 
@@ -52,7 +64,7 @@ Pure helpers read one bar of a track: `beatSecondsForTrack`, `barSecondsForTrack
 
 ## 5. Tests
 
-`tests/audio/musicTracks.test.ts` holds 40 tests. Run `bun test tests/audio/musicTracks.test.ts`. Last result: 40 pass, 0 fail.
+`tests/audio/musicTracks.test.ts` holds 62 tests. Run `bun test tests/audio/musicTracks.test.ts`. Last result: 62 pass, 0 fail.
 
 They cover:
 
@@ -68,6 +80,7 @@ They cover:
 - Sound panel wiring: select, labels, blurb, live switch, saved restore, panel order
 - purity: note helpers return fresh data, so callers never change shared track data; the track data modules have no sim imports and no Web Audio, DOM, timer or random calls; the player, mixer and engine do not import sim, render, UI, app or data modules
 - every track choice saves and reloads; the default track stays out of the saved JSON
+- song form (AUD-020): sections cover the loop with at least `A` and `B`, fills land on every section end, hook bars share one rhythm while developed hook bars change pitch, response bars keep at least 1.75 beats of lead rest with plucks or bells in the rest window, sections vary (including `A` vs `A'` and `B` vs `B'`), all six layers and four states work across the songs, the player crosses the loop seam to bar 0 cleanly, and old saved track ids still load
 
 ## 6. How to add a track
 

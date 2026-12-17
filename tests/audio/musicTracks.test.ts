@@ -58,9 +58,15 @@ import {
   phraseForTrackBar,
   pluckNotesForTrackBar,
   resolveTrackId,
+  isHookBar,
+  isResponseBar,
+  isSectionEndBar,
   rhythmHitsForTrackBar,
+  sectionForTrackBar,
   segmentsForTrackBar,
+  songSectionsForTrack,
   targetsForTrackBar,
+  trailingLeadRestBeats,
   type MusicTrack,
   type MusicTrackId,
 } from '../../src/audio/musicTracks';
@@ -525,23 +531,24 @@ describe('music track content', () => {
     const beatSeconds = beatSecondsForTrack(track);
     const barSeconds = barSecondsForTrack(track);
     const allowed = ALLOWED_PCS[id];
+    const loopBars = loopBarsForTrack(track);
 
-    test(`${track.label}: 16-bar loop, in-key harmony and segments that fill every bar`, () => {
+    test(`${track.label}: ${loopBars}-bar song loop, in-key harmony and segments that fill every bar`, () => {
       expect(track.barBeats).toBe(4);
       expect(track.phraseBars).toBe(4);
-      expect(track.phrasesPerLoop).toBe(4);
-      expect(loopBarsForTrack(track)).toBe(16);
+      expect(track.phrasesPerLoop).toBe(loopBars / 4);
+      expect(loopBars).toBe(id === 'capital' ? 16 : 32);
       expect(barSeconds).toBeCloseTo((60 / track.bpm) * 4, 9);
-      expect(loopSecondsForTrack(track)).toBeCloseTo(16 * barSeconds, 9);
-      expect(track.chords.length).toBe(16);
-      expect(normalizeTrackBar(track, 16)).toBe(0);
-      expect(normalizeTrackBar(track, -1)).toBe(15);
-      expect(chordForTrackBar(track, 16)).toBe(chordForTrackBar(track, 0));
+      expect(loopSecondsForTrack(track)).toBeCloseTo(loopBars * barSeconds, 9);
+      expect(track.chords.length).toBe(loopBars);
+      expect(normalizeTrackBar(track, loopBars)).toBe(0);
+      expect(normalizeTrackBar(track, -1)).toBe(loopBars - 1);
+      expect(chordForTrackBar(track, loopBars)).toBe(chordForTrackBar(track, 0));
       expect(phraseForTrackBar(track, 0)).toBe(0);
-      expect(phraseForTrackBar(track, 15)).toBe(3);
-      expect(phraseForTrackBar(track, 16)).toBe(0);
+      expect(phraseForTrackBar(track, loopBars - 1)).toBe(track.phrasesPerLoop - 1);
+      expect(phraseForTrackBar(track, loopBars)).toBe(0);
 
-      for (let bar = 0; bar < 16; bar++) {
+      for (let bar = 0; bar < loopBars; bar++) {
         const chord = chordForTrackBar(track, bar);
         expect(chord.name.length).toBeGreaterThan(0);
         expect(chord.bass).toBeGreaterThanOrEqual(32);
@@ -567,7 +574,7 @@ describe('music track content', () => {
     test(`${track.label}: melody is a real, in-key line in every bar with rests and variety`, () => {
       const pitches = new Set<number>();
       let totalNotes = 0;
-      for (let bar = 0; bar < 16; bar++) {
+      for (let bar = 0; bar < loopBars; bar++) {
         const notes = leadNotesForTrackBar(track, bar);
         expect(notes.length).toBeGreaterThan(0);
         let prevEnd = 0;
@@ -590,8 +597,8 @@ describe('music track content', () => {
       const rows = new Set(track.melody.map((row) => JSON.stringify(row)));
       expect(rows.size).toBeGreaterThanOrEqual(12);
       // Looping repeats notes exactly.
-      for (let bar = 0; bar < 16; bar++) {
-        expect(leadNotesForTrackBar(track, bar + 16)).toEqual(leadNotesForTrackBar(track, bar));
+      for (let bar = 0; bar < loopBars; bar++) {
+        expect(leadNotesForTrackBar(track, bar + loopBars)).toEqual(leadNotesForTrackBar(track, bar));
       }
     });
 
@@ -599,7 +606,7 @@ describe('music track content', () => {
       expect(track.bassPatterns.length).toBeGreaterThanOrEqual(2);
       const accents = new Set<number>();
       let notesTotal = 0;
-      for (let bar = 0; bar < 16; bar++) {
+      for (let bar = 0; bar < loopBars; bar++) {
         const notes = bassNotesForTrackBar(track, bar);
         const segments = segmentsForTrackBar(track, bar);
         const pattern = track.bassPatterns[bar % track.bassPatterns.length];
@@ -620,7 +627,7 @@ describe('music track content', () => {
           accents.add(pitchClass(note.midi));
         }
         notesTotal += notes.length;
-        expect(bassNotesForTrackBar(track, bar + 16)).toEqual(notes);
+        expect(bassNotesForTrackBar(track, bar + loopBars)).toEqual(notes);
       }
       expect(notesTotal).toBeGreaterThanOrEqual(64);
       expect(accents.size).toBeGreaterThanOrEqual(6);
@@ -634,7 +641,7 @@ describe('music track content', () => {
     });
 
     test(`${track.label}: plucks, bells and rhythm parts stay inside each bar and in key`, () => {
-      for (let bar = 0; bar < 16; bar++) {
+      for (let bar = 0; bar < loopBars; bar++) {
         const plucks = pluckNotesForTrackBar(track, bar);
         expect(plucks.length).toBeGreaterThan(0);
         for (const n of plucks) {
@@ -677,8 +684,8 @@ describe('music track content', () => {
         }
         for (const hit of hits.brushes) expect(typeof hit.accent).toBe('boolean');
       }
-      for (let bar = 0; bar < 16; bar++) {
-        expect(rhythmHitsForTrackBar(track, bar + 16)).toEqual(rhythmHitsForTrackBar(track, bar));
+      for (let bar = 0; bar < loopBars; bar++) {
+        expect(rhythmHitsForTrackBar(track, bar + loopBars)).toEqual(rhythmHitsForTrackBar(track, bar));
       }
     });
 
@@ -696,9 +703,9 @@ describe('music track content', () => {
         }
         const signatures = new Set(phrases.map((m) => LAYER_IDS.map((l) => m[l]).join(',')));
         expect(signatures.size).toBeGreaterThan(1);
-        for (let bar = 0; bar < 16; bar++) {
+        for (let bar = 0; bar < loopBars; bar++) {
           expect(targetsForTrackBar(track, state, bar)).toEqual(phrases[phraseForTrackBar(track, bar)]);
-          expect(targetsForTrackBar(track, state, bar + 16)).toEqual(targetsForTrackBar(track, state, bar));
+          expect(targetsForTrackBar(track, state, bar + loopBars)).toEqual(targetsForTrackBar(track, state, bar));
         }
       }
       const joinsOrLeaves = (state: MusicStateName): boolean =>
@@ -730,6 +737,7 @@ describe('music track content', () => {
 
 describe('Boogie Boulevard bopping bassline', () => {
   const boogie = TRACKS.boogie;
+  const loopBars = loopBarsForTrack(boogie);
 
   test('the bass is a busy sixteen-step funk line with pops, ghosts, slides and pickups', () => {
     expect(boogie.bpm).toBe(108);
@@ -758,12 +766,12 @@ describe('Boogie Boulevard bopping bassline', () => {
       expect(allDevices.has(kind)).toBe(true);
     }
 
-    // Over the whole 16-bar loop: hundreds of notes, loads of off-grid pops.
+    // Over the whole song loop: hundreds of notes, loads of off-grid pops.
     let total = 0;
     let offGridTotal = 0;
     const pitches = new Set<number>();
     const kinds = new Set<string>();
-    for (let bar = 0; bar < 16; bar++) {
+    for (let bar = 0; bar < loopBars; bar++) {
       const notes = bassNotesForTrackBar(boogie, bar);
       expect(notes.length).toBeGreaterThanOrEqual(12);
       for (const note of notes) {
@@ -799,7 +807,7 @@ describe('Boogie Boulevard bopping bassline', () => {
     expect(boogie.style.pluck.filterCutoff).toBeGreaterThan(0);
 
     // Every bar has a full kit: kick, snare and eighth-note hats.
-    for (let bar = 0; bar < 16; bar++) {
+    for (let bar = 0; bar < loopBars; bar++) {
       const hits = rhythmHitsForTrackBar(boogie, bar);
       expect(hits.kicks.length).toBeGreaterThanOrEqual(4);
       expect(hits.snares.length).toBeGreaterThanOrEqual(2);
@@ -830,7 +838,7 @@ describe('track-aware layered player', () => {
       run(calm.ctx, calm.player, 0, barSeconds + 0.1);
       expect(calm.player.isRunning()).toBe(true);
       expect(calm.player.getTrackId()).toBe(id);
-      expect(calm.player.getLoopBars()).toBe(16);
+      expect(calm.player.getLoopBars()).toBe(loopBarsForTrack(track));
       expect(calm.player.getBarSeconds()).toBeCloseTo(barSeconds, 9);
       const calmBars = barEvents(calm.events);
       expect(calmBars.length).toBe(2);
@@ -840,7 +848,7 @@ describe('track-aware layered player', () => {
       expect(calmBars[1].time).toBeCloseTo(barSeconds, 9);
       for (let k = 0; k < calmBars.length; k++) {
         const barEvent = calmBars[k];
-        expect(barEvent.loopBar).toBe(k % 16);
+        expect(barEvent.loopBar).toBe(k % loopBarsForTrack(track));
         expect(barEvent.state).toBe('calm');
         expect(barEvent.targets).toEqual(targetsForTrackBar(track, 'calm', k));
         for (const layer of LAYER_IDS) {
@@ -965,7 +973,7 @@ describe('track-aware layered player', () => {
     player.setTrack('boogie');
     expect(player.getTrackId()).toBe('boogie');
     expect(player.getBarSeconds()).toBeCloseTo(barSecondsForTrack(TRACKS.boogie), 9);
-    expect(player.getLoopBars()).toBe(16);
+    expect(player.getLoopBars()).toBe(32);
     expect(player.isRunning()).toBe(true);
     expect(player.layers.pad).not.toBe(oldLayers.pad);
     for (const id of LAYER_IDS) expect(player.layers[id]).not.toBe(oldLayers[id]);
@@ -1062,23 +1070,23 @@ describe('track-aware music mixer', () => {
     const nightBar = barSecondsForTrack(TRACKS.night);
     expect(nightBar).toBe(4);
 
-    // Run through the whole 16-bar night loop while muted. Bars still schedule.
-    run(ctx, mixer, 0, 16 * nightBar + 0.6, 0.5);
+    // Run through the whole 32-bar night loop while muted. Bars still schedule.
+    run(ctx, mixer, 0, 32 * nightBar + 0.6, 0.5);
     let bars = mixerBars();
-    expect(bars.length).toBeGreaterThanOrEqual(17);
+    expect(bars.length).toBeGreaterThanOrEqual(33);
     expect(bars[0].time).toBe(0);
     expect(bars[1].time).toBeCloseTo(nightBar, 9);
-    expect(bars[16].bar).toBe(16);
-    expect(bars[16].loopBar).toBe(0);
-    expect(bars[16].time).toBeCloseTo(16 * nightBar, 9);
-    expect(mixer.getLastBar()).toBe(16);
+    expect(bars[32].bar).toBe(32);
+    expect(bars[32].loopBar).toBe(0);
+    expect(bars[32].time).toBeCloseTo(32 * nightBar, 9);
+    expect(mixer.getLastBar()).toBe(32);
     expect(mixer.getLoopBar()).toBe(0);
     expect(mixer.getLoopCount()).toBe(1);
     expect(mixer.getGateTarget()).toBe(0);
     expect(mixer.isAudible()).toBe(false);
 
     // Unmute: gate fades open, loop position and track stay.
-    ctx.currentTime = 16 * nightBar + 0.8;
+    ctx.currentTime = 32 * nightBar + 0.8;
     mixer.setMuted(false);
     expect(mixer.isAudible()).toBe(true);
     expect(mixer.getGateTarget()).toBe(1);
@@ -1106,7 +1114,7 @@ describe('track-aware music mixer', () => {
     expect(bars[0].state).toBe('work');
     expect(bars[0].targets).toEqual(targetsForTrackBar(TRACKS.harbor, 'work', 0));
     expect(mixer.getLastBar()).toBeGreaterThanOrEqual(2);
-    expect(mixer.getLoopBar()).toBe(mixer.getLastBar() % 16);
+    expect(mixer.getLoopBar()).toBe(mixer.getLastBar() % 32);
     expect(mixer.getLoopCount()).toBe(0);
 
     // Same track again is a no-op; unknown track ids are ignored.
@@ -1763,5 +1771,180 @@ describe('track-aware performance feel', () => {
       expect(offsets[k + 16]).toEqual(offsets[k]);
     }
     assertClickFree(ctx, MUSIC_BUS);
+  });
+});
+
+// --- Song form: hooks, rests, call-and-response and section fills (AUD-020) ---
+
+const rhythmSignature = (notes: readonly { beat: number; beats: number }[]): string =>
+  notes.map((note) => `${note.beat}:${note.beats}`).join(',');
+
+describe('song form: hooks, rests, call-and-response and section fills', () => {
+  for (const id of TRACK_IDS) {
+    const track = TRACKS[id];
+    const loopBars = loopBarsForTrack(track);
+    const barSeconds = barSecondsForTrack(track);
+
+    test(`${track.label}: sections cover the loop with at least A and B and fills at every section end`, () => {
+      const sections = songSectionsForTrack(track);
+      expect(sections.length).toBeGreaterThanOrEqual(2);
+      expect(sections.some((s) => s.id.startsWith('A'))).toBe(true);
+      expect(sections.some((s) => s.id.startsWith('B'))).toBe(true);
+      expect(new Set(sections.map((s) => s.id)).size).toBe(sections.length);
+      let cursor = 0;
+      for (const section of sections) {
+        expect(section.startBar).toBe(cursor);
+        expect(section.bars).toBeGreaterThanOrEqual(4);
+        expect(section.label.length).toBeGreaterThan(2);
+        cursor += section.bars;
+        const endBar = section.startBar + section.bars - 1;
+        expect(isSectionEndBar(track, endBar)).toBe(true);
+        expect(isSectionEndBar(track, endBar + 1)).toBe(false);
+        expect(sectionForTrackBar(track, endBar)).toBe(section);
+        const hasHook = track.song.hookBars.some((bar) => bar >= section.startBar && bar < section.startBar + section.bars);
+        expect(hasHook).toBe(section.hookBars.length > 0);
+        // A performance fill lands on every section end bar.
+        const fill = phraseFill(TRACK_FEELS[id], endBar, track.barBeats, MUSIC_FEEL_SEED);
+        expect(fill.length).toBeGreaterThan(0);
+        expect(isSectionEndBar(track, endBar + loopBars)).toBe(true);
+      }
+      expect(cursor).toBe(loopBars);
+      expect(sectionForTrackBar(track, loopBars)).toBe(sections[0]);
+      expect(sectionForTrackBar(track, loopBars + 3)).toBe(sections[0]);
+      expect(sections.length).toBe(loopBars === 16 ? 2 : 4);
+    });
+
+    test(`${track.label}: hook bars share one rhythm; the hook repeats and develops with new pitches`, () => {
+      const hookBars = track.song.hookBars;
+      expect(hookBars.length).toBeGreaterThanOrEqual(4);
+      for (const bar of hookBars) expect(isHookBar(track, bar)).toBe(true);
+      expect(isHookBar(track, 2)).toBe(false);
+      expect(isHookBar(track, 4)).toBe(false);
+
+      const statement = [leadNotesForTrackBar(track, 0), leadNotesForTrackBar(track, 1)];
+      const statementRhythm = statement.map(rhythmSignature);
+      for (const row of statement) expect(row.length).toBeGreaterThan(0);
+      for (const bar of hookBars) {
+        const row = leadNotesForTrackBar(track, bar);
+        expect(rhythmSignature(row)).toBe(statementRhythm[bar % 2]);
+      }
+
+      // Developed hook bars keep the rhythm but change the pitches.
+      const developedBars = loopBars === 16 ? [8, 9] : [18, 19];
+      for (const bar of developedBars) {
+        expect(leadNotesForTrackBar(track, bar).map((n) => n.midi)).not.toEqual(statement[bar % 2].map((n) => n.midi));
+      }
+      if (loopBars === 32) {
+        // The longer songs restate the hook exactly on bars 16-17 before developing it.
+        for (const bar of [16, 17]) {
+          expect(leadNotesForTrackBar(track, bar)).toEqual(statement[bar - 16]);
+        }
+      }
+    });
+
+    test(`${track.label}: response bars rest the lead while plucks or bells answer`, () => {
+      let responses = 0;
+      for (let bar = 0; bar < loopBars; bar++) {
+        if (!isResponseBar(track, bar)) continue;
+        responses++;
+        const lead = leadNotesForTrackBar(track, bar);
+        expect(lead.length).toBeGreaterThan(0);
+        // The call stops early: at least 1.75 beats of rest before the bar line.
+        expect(trailingLeadRestBeats(track, bar)).toBeGreaterThanOrEqual(1.75);
+        const leadEnd = Math.max(...lead.map((n) => n.beat + n.beats));
+        expect(leadEnd).toBeLessThanOrEqual(track.barBeats - 1.75);
+        // Plucks or bells answer inside the rest window.
+        const plucks = pluckNotesForTrackBar(track, bar).filter((n) => n.beat >= leadEnd - 1e-9);
+        const bells = bellNotesForTrackBar(track, bar).filter((n) => n.beat >= leadEnd - 1e-9);
+        expect(plucks.length + bells.length).toBeGreaterThan(0);
+        expect(sectionForTrackBar(track, bar).responseBars).toContain(bar);
+      }
+      expect(responses).toBe(loopBars === 16 ? 4 : 7);
+      for (const bar of [0, 1, 2]) expect(isResponseBar(track, bar)).toBe(false);
+    });
+
+    test(`${track.label}: songs vary between sections; all six layers and four states work across the songs`, () => {
+      const sections = songSectionsForTrack(track);
+      const sectionRows = (section: { startBar: number; bars: number }): string =>
+        Array.from({ length: section.bars }, (_, i) => JSON.stringify(leadNotesForTrackBar(track, section.startBar + i))).join('|');
+      expect(new Set(sections.map(sectionRows)).size).toBeGreaterThanOrEqual(2);
+      if (loopBars === 32) {
+        const a = sections.find((s) => s.id === 'A');
+        const a2 = sections.find((s) => s.id === 'A2');
+        const b = sections.find((s) => s.id === 'B');
+        const b2 = sections.find((s) => s.id === 'B2');
+        expect(a && a2 && b && b2).toBeTruthy();
+        expect(sectionRows(a2 as (typeof sections)[number])).not.toBe(sectionRows(a as (typeof sections)[number]));
+        expect(sectionRows(b2 as (typeof sections)[number])).not.toBe(sectionRows(b as (typeof sections)[number]));
+        // The second half of the arrangement carries a lift on every state except alert.
+        for (const state of MUSIC_STATES) {
+          const phrases = track.arrangement[state];
+          expect(phrases.length).toBe(8);
+          if (state !== 'alert') {
+            const first = phrases.slice(0, 4).map((m) => LAYER_IDS.map((l) => m[l]).join(','));
+            const second = phrases.slice(4).map((m) => LAYER_IDS.map((l) => m[l]).join(','));
+            expect(second).not.toEqual(first);
+          }
+        }
+      }
+      expect(LAYER_IDS.length).toBe(6);
+      expect(MUSIC_STATES).toEqual(['calm', 'work', 'drive', 'alert']);
+      for (const state of MUSIC_STATES) {
+        const used = new Set<LayerId>();
+        for (let bar = 0; bar < loopBars; bar++) {
+          const mix = targetsForTrackBar(track, state, bar);
+          expect(mix.pad).toBeGreaterThan(0);
+          expect(mix.bass).toBeGreaterThan(0);
+          for (const layer of LAYER_IDS) {
+            expect(mix[layer]).toBeGreaterThanOrEqual(0);
+            expect(mix[layer]).toBeLessThanOrEqual(1);
+            if (mix[layer] > 0) used.add(layer);
+          }
+          if (state === 'alert') {
+            expect(mix.pluck).toBe(0);
+            expect(mix.rhythm).toBe(0);
+            expect(mix.bells).toBe(0);
+          }
+        }
+        expect(used.has('pad')).toBe(true);
+        expect(used.has('bass')).toBe(true);
+        if (state === 'drive') expect(used.size).toBe(6);
+      }
+
+      // The player carries the longer song across its loop seam without a gap.
+      const { ctx, player, events } = makePlayer(id, 'drive');
+      player.start(0);
+      run(ctx, player, 0, loopBars * barSeconds + 1.0, 0.5);
+      const bars = barEvents(events);
+      const seam = bars.find((b) => b.bar === loopBars);
+      expect(seam).toBeDefined();
+      expect(seam?.loopBar).toBe(0);
+      expect(seam?.time).toBeCloseTo(loopBars * barSeconds, 9);
+      expect(seam?.targets).toEqual(targetsForTrackBar(track, 'drive', loopBars));
+      expect(bars.some((b) => b.bar === loopBars - 1 && b.loopBar === loopBars - 1)).toBe(true);
+      assertClickFree(ctx, MUSIC_BUS);
+    });
+  }
+
+  test('old saved track ids still load from storage', () => {
+    const { storage } = mockStorage();
+    const previous = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = storage;
+    try {
+      for (const id of TRACK_IDS) {
+        storage.setItem('tycoon3d.sound.v1', JSON.stringify({ muted: false, music: 0.5, sfx: 0.7, track: id }));
+        const engine = new AudioEngine();
+        expect(engine.getMusicTrack()).toBe(id);
+        expect(engine.getSettings()).toEqual({ muted: false, music: 0.5, sfx: 0.7 });
+        expect(isTrackId(id)).toBe(true);
+      }
+      // Saves written before the tracks existed have no track key and load Capital Morning.
+      storage.setItem('tycoon3d.sound.v1', JSON.stringify({ muted: true, music: 0.2, sfx: 0.3 }));
+      const legacy = new AudioEngine();
+      expect(legacy.getMusicTrack()).toBe('capital');
+      expect(legacy.isMuted()).toBe(true);
+    } finally {
+      (globalThis as { localStorage?: unknown }).localStorage = previous;
+    }
   });
 });

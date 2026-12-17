@@ -313,6 +313,25 @@ export interface TrackBellDef {
   lastBarShift: number;
 }
 
+// One section of a song (A, B, A', B'...). Bars are absolute loop bar indexes.
+export interface SongSection {
+  readonly id: string;
+  readonly label: string;
+  readonly startBar: number;
+  readonly bars: number;
+  // Bars in this section that state, repeat or develop the hook.
+  readonly hookBars: readonly number[];
+  // Bars where the lead stops early and plucks or bells answer.
+  readonly responseBars: readonly number[];
+}
+
+// Song form: sections plus the hook bars. Hook bars all share the same rhythm;
+// the first pair states the hook, later bars repeat or develop it.
+export interface SongForm {
+  readonly hookBars: readonly number[];
+  readonly sections: readonly SongSection[];
+}
+
 export interface MusicTrack {
   id: MusicTrackId;
   label: string;
@@ -329,6 +348,7 @@ export interface MusicTrack {
   bell: TrackBellDef;
   rhythm: RhythmDef;
   arrangement: Record<MusicStateName, readonly MixLevels[]>;
+  song: SongForm;
   style: TrackStyle;
   stinger: StingerDef;
 }
@@ -341,6 +361,129 @@ function leadRows(rows: readonly (readonly NoteTuple[])[]): readonly (readonly L
 
 function steps(stepsIn: readonly (readonly [beat: number, velocity: number])[]): readonly DrumStep[] {
   return stepsIn.map(([beat, velocity]) => ({ beat, velocity }));
+}
+
+// --- Song form helpers -------------------------------------------------------
+// Lead rows are shaped into songs: response bars keep the call short and leave
+// a rest for plucks and bells, and developed bars keep the rhythm while chord
+// tones move the tune (hook returns use the same rhythm as the hook statement).
+
+const RESPONSE_REST_BEATS = 2;
+
+function restLeadRow(row: readonly LeadNote[], cutoff = RESPONSE_REST_BEATS): LeadNote[] {
+  const kept = row
+    .filter((note) => note.beat < cutoff - 1e-9)
+    .map((note) => ({ ...note, beats: Math.max(0.05, Math.min(note.beats, cutoff - note.beat)) }));
+  if (kept.length > 0) return kept;
+  const first = row[0];
+  if (!first) return [];
+  return [{ ...first, beats: Math.min(first.beats, cutoff) }];
+}
+
+// Same rhythm, chord-realised pitches kept inside the track's key. With liftLast
+// the final note steps to the next chord tone so a developed hook never repeats
+// the statement verbatim.
+function developLeadRow(
+  row: readonly LeadNote[],
+  pool: readonly number[],
+  liftLast = false,
+  allowedPcs?: ReadonlySet<number>,
+): LeadNote[] {
+  const tones = [...new Set(pool.filter((tone) => tone >= 57 && tone <= 84 && (!allowedPcs || allowedPcs.has(((tone % 12) + 12) % 12))))].sort(
+    (a, b) => a - b,
+  );
+  if (tones.length === 0 || row.length === 0) return row.map((note) => ({ ...note }));
+  const snap = (midi: number): number => {
+    let best = tones[0];
+    for (const tone of tones) {
+      const d = Math.abs(tone - midi);
+      const bd = Math.abs(best - midi);
+      if (d < bd || (d === bd && tone > best)) best = tone;
+    }
+    return best;
+  };
+  const out = row.map((note) => ({ ...note, midi: snap(note.midi) }));
+  if (liftLast) {
+    const last = out[out.length - 1];
+    const index = tones.indexOf(last.midi);
+    last.midi = tones[(index + 1) % tones.length] ?? last.midi;
+  }
+  return out;
+}
+
+// Build a song melody from a 16-bar base melody and the full song chords.
+// - 16-bar songs keep two 8-bar sections (A, B); the hook returns developed on bars 8-9.
+// - 32-bar songs use A (0-7), B (8-15), A' (16-23) and B' (24-31): A' restates the
+//   hook on bars 16-17 and develops it on bars 18-19; B' opens with a call and rest.
+function buildSongMelody(
+  base: readonly (readonly LeadNote[])[],
+  chords: readonly ChordDef[],
+  responseBars: readonly number[],
+): readonly (readonly LeadNote[])[] {
+  const loopBars = chords.length;
+  const isResponse = (bar: number): boolean => responseBars.includes(bar);
+  const clean = (row: readonly LeadNote[]): LeadNote[] => row.map((note) => ({ ...note }));
+  const allowedPcs = new Set<number>();
+  for (const row of base) {
+    for (const note of row) allowedPcs.add(((note.midi % 12) + 12) % 12);
+  }
+  const rows: LeadNote[][] = [];
+
+  if (loopBars === 16) {
+    for (let bar = 0; bar < 16; bar += 1) {
+      const row = clean(base[bar]);
+      rows.push(isResponse(bar) ? restLeadRow(row) : row);
+    }
+    rows[8] = developLeadRow(base[0], chords[8].arp, true, allowedPcs);
+    rows[9] = developLeadRow(base[1], chords[9].arp, true, allowedPcs);
+    return rows;
+  }
+
+  for (let bar = 0; bar < 16; bar += 1) {
+    const row = clean(base[bar]);
+    rows.push(isResponse(bar) ? restLeadRow(row) : row);
+  }
+  for (let bar = 16; bar < 24; bar += 1) {
+    const src = bar - 16;
+    let row: LeadNote[];
+    if (src === 0 || src === 1) row = clean(base[src]);
+    else if (src === 2 || src === 3) row = developLeadRow(base[src - 2], chords[bar].arp, true, allowedPcs);
+    else row = developLeadRow(base[src], chords[bar].arp, src === 7, allowedPcs);
+    rows.push(isResponse(bar) ? restLeadRow(row) : row);
+  }
+  for (let bar = 24; bar < 32; bar += 1) {
+    const src = bar - 24;
+    const sourceRow = base[8 + src];
+    let row: LeadNote[];
+    if (src === 0 || src === 1) row = restLeadRow(clean(sourceRow));
+    else row = developLeadRow(sourceRow, chords[bar].arp, src === 7, allowedPcs);
+    rows.push(isResponse(bar) ? restLeadRow(row) : row);
+  }
+  return rows;
+}
+
+// A 32-bar song repeats the four-phrase arrangement with a small lift in the
+// second half, so songs grow without changing the bed or the alert hush.
+function doubledArrangement(base: Record<MusicStateName, readonly MixLevels[]>): Record<MusicStateName, readonly MixLevels[]> {
+  const out = {} as Record<MusicStateName, readonly MixLevels[]>;
+  for (const state of MUSIC_STATES) {
+    const first = base[state];
+    const second = first.map((mix) => {
+      const copy: MixLevels = { ...mix };
+      if (state !== 'alert') {
+        for (const id of LAYER_IDS) {
+          if (copy[id] > 0) copy[id] = Math.min(1, Math.round((copy[id] + 0.05) * 100) / 100);
+        }
+      }
+      return copy;
+    });
+    out[state] = [...first.map((mix) => ({ ...mix })), ...second];
+  }
+  return out;
+}
+
+function songFor(hookBars: readonly number[], sections: readonly SongSection[]): SongForm {
+  return { hookBars, sections };
 }
 
 // --- Capital Morning: the original theme ------------------------------------
@@ -440,6 +583,13 @@ const CAPITAL_PLUCK_INDEX_PATTERNS: readonly (readonly number[])[] = [
   [2, 3, 5, 4, 3, 4, 5, 3],
 ];
 
+const CAPITAL_RESPONSE_BARS: readonly number[] = [3, 7, 11, 15];
+const CAPITAL_SONG_MELODY = buildSongMelody(CAPITAL_MELODY, CAPITAL_CHORDS, CAPITAL_RESPONSE_BARS);
+const CAPITAL_SONG: SongForm = songFor([0, 1, 8, 9], [
+  { id: 'A', label: 'A · Main theme', startBar: 0, bars: 8, hookBars: [0, 1], responseBars: [3, 7] },
+  { id: 'B', label: 'B · Lifted answer', startBar: 8, bars: 8, hookBars: [8, 9], responseBars: [11, 15] },
+]);
+
 const CAPITAL_ARRANGEMENT: Record<MusicStateName, readonly MixLevels[]> = {
   calm: [
     { pad: 1, bass: 0.55, lead: 0.85, pluck: 0, rhythm: 0, bells: 0 },
@@ -493,7 +643,7 @@ const CAPITAL_TRACK: MusicTrack = {
   phrasesPerLoop: 4,
   chords: CAPITAL_CHORDS,
   bassPatterns: CAPITAL_BASS,
-  melody: CAPITAL_MELODY,
+  melody: CAPITAL_SONG_MELODY,
   pluckPatterns: CAPITAL_PLUCK_PATTERNS,
   pluckIndexPatterns: CAPITAL_PLUCK_INDEX_PATTERNS,
   bell: {
@@ -514,6 +664,7 @@ const CAPITAL_TRACK: MusicTrack = {
     ],
   },
   arrangement: CAPITAL_ARRANGEMENT,
+  song: CAPITAL_SONG,
   style: {
     pad: {
       wave: 'triangle',
@@ -697,6 +848,16 @@ const HARBOR_PLUCK_INDEX_PATTERNS: readonly (readonly number[])[] = [
   [2, 3, 4, 5, 6, 5, 4, 3],
 ];
 
+const HARBOR_RESPONSE_BARS: readonly number[] = [3, 7, 11, 15, 23, 27, 31];
+const HARBOR_SONG_CHORDS: readonly ChordDef[] = [...HARBOR_CHORDS, ...HARBOR_CHORDS];
+const HARBOR_SONG_MELODY = buildSongMelody(HARBOR_MELODY, HARBOR_SONG_CHORDS, HARBOR_RESPONSE_BARS);
+const HARBOR_SONG: SongForm = songFor([0, 1, 16, 17, 18, 19], [
+  { id: 'A', label: 'A · Shuffle theme', startBar: 0, bars: 8, hookBars: [0, 1], responseBars: [3, 7] },
+  { id: 'B', label: 'B · Sunny answer', startBar: 8, bars: 8, hookBars: [], responseBars: [11, 15] },
+  { id: 'A2', label: "A' · Hook return", startBar: 16, bars: 8, hookBars: [16, 17, 18, 19], responseBars: [23] },
+  { id: 'B2', label: "B' · Call and answer", startBar: 24, bars: 8, hookBars: [], responseBars: [27, 31] },
+]);
+
 const HARBOR_ARRANGEMENT: Record<MusicStateName, readonly MixLevels[]> = {
   calm: [
     { pad: 1, bass: 0.5, lead: 0.85, pluck: 0, rhythm: 0, bells: 0 },
@@ -731,6 +892,8 @@ const HARBOR_SHAKER_ODD: readonly DrumStep[] = [0.72, 0.5, 0.82, 0.52, 0.74, 0.5
   (velocity, slot) => ({ beat: slot * 0.5, velocity }),
 );
 
+const HARBOR_SONG_ARRANGEMENT = doubledArrangement(HARBOR_ARRANGEMENT);
+
 const HARBOR_TRACK: MusicTrack = {
   id: 'harbor',
   label: 'Harbor Shuffle',
@@ -738,10 +901,10 @@ const HARBOR_TRACK: MusicTrack = {
   bpm: 88,
   barBeats: 4,
   phraseBars: 4,
-  phrasesPerLoop: 4,
-  chords: HARBOR_CHORDS,
+  phrasesPerLoop: 8,
+  chords: HARBOR_SONG_CHORDS,
   bassPatterns: HARBOR_BASS,
-  melody: HARBOR_MELODY,
+  melody: HARBOR_SONG_MELODY,
   pluckPatterns: HARBOR_PLUCK_PATTERNS,
   pluckIndexPatterns: HARBOR_PLUCK_INDEX_PATTERNS,
   bell: {
@@ -761,7 +924,8 @@ const HARBOR_TRACK: MusicTrack = {
     ],
     shakers: [HARBOR_SHAKER_EVEN, HARBOR_SHAKER_ODD],
   },
-  arrangement: HARBOR_ARRANGEMENT,
+  arrangement: HARBOR_SONG_ARRANGEMENT,
+  song: HARBOR_SONG,
   style: {
     pad: {
       wave: 'sine',
@@ -933,6 +1097,16 @@ const NIGHT_PLUCK_INDEX_PATTERNS: readonly (readonly number[])[] = [
   [0, 3, 5, 3, 2, 4, 3, 1],
 ];
 
+const NIGHT_RESPONSE_BARS: readonly number[] = [3, 7, 11, 15, 23, 27, 31];
+const NIGHT_SONG_CHORDS: readonly ChordDef[] = [...NIGHT_CHORDS, ...NIGHT_CHORDS];
+const NIGHT_SONG_MELODY = buildSongMelody(NIGHT_MELODY, NIGHT_SONG_CHORDS, NIGHT_RESPONSE_BARS);
+const NIGHT_SONG: SongForm = songFor([0, 1, 16, 17, 18, 19], [
+  { id: 'A', label: 'A · Night theme', startBar: 0, bars: 8, hookBars: [0, 1], responseBars: [3, 7] },
+  { id: 'B', label: 'B · Distant answer', startBar: 8, bars: 8, hookBars: [], responseBars: [11, 15] },
+  { id: 'A2', label: "A' · Hook return", startBar: 16, bars: 8, hookBars: [16, 17, 18, 19], responseBars: [23] },
+  { id: 'B2', label: "B' · Call and chimes", startBar: 24, bars: 8, hookBars: [], responseBars: [27, 31] },
+]);
+
 const NIGHT_ARRANGEMENT: Record<MusicStateName, readonly MixLevels[]> = {
   calm: [
     { pad: 1, bass: 0.55, lead: 0.85, pluck: 0, rhythm: 0, bells: 0 },
@@ -960,6 +1134,8 @@ const NIGHT_ARRANGEMENT: Record<MusicStateName, readonly MixLevels[]> = {
   ],
 };
 
+const NIGHT_SONG_ARRANGEMENT = doubledArrangement(NIGHT_ARRANGEMENT);
+
 const NIGHT_TRACK: MusicTrack = {
   id: 'night',
   label: 'Night Freight',
@@ -967,10 +1143,10 @@ const NIGHT_TRACK: MusicTrack = {
   bpm: 60,
   barBeats: 4,
   phraseBars: 4,
-  phrasesPerLoop: 4,
-  chords: NIGHT_CHORDS,
+  phrasesPerLoop: 8,
+  chords: NIGHT_SONG_CHORDS,
   bassPatterns: NIGHT_BASS,
-  melody: NIGHT_MELODY,
+  melody: NIGHT_SONG_MELODY,
   pluckPatterns: NIGHT_PLUCK_PATTERNS,
   pluckIndexPatterns: NIGHT_PLUCK_INDEX_PATTERNS,
   bell: {
@@ -1003,7 +1179,8 @@ const NIGHT_TRACK: MusicTrack = {
       steps([[0, 0.95], [0.75, 0.46], [2, 0.8], [2.75, 0.42]]),
     ],
   },
-  arrangement: NIGHT_ARRANGEMENT,
+  arrangement: NIGHT_SONG_ARRANGEMENT,
+  song: NIGHT_SONG,
   style: {
     pad: {
       wave: 'sawtooth',
@@ -1228,6 +1405,16 @@ const BOOGIE_PLUCK_INDEX_PATTERNS: readonly (readonly number[])[] = [
   [0, 3, 5, 2, 4, 6, 3, 5],
 ];
 
+const BOOGIE_RESPONSE_BARS: readonly number[] = [3, 7, 11, 15, 23, 27, 31];
+const BOOGIE_SONG_CHORDS: readonly ChordDef[] = [...BOOGIE_CHORDS, ...BOOGIE_CHORDS];
+const BOOGIE_SONG_MELODY = buildSongMelody(BOOGIE_MELODY, BOOGIE_SONG_CHORDS, BOOGIE_RESPONSE_BARS);
+const BOOGIE_SONG: SongForm = songFor([0, 1, 16, 17, 18, 19], [
+  { id: 'A', label: 'A · Boogie theme', startBar: 0, bars: 8, hookBars: [0, 1], responseBars: [3, 7] },
+  { id: 'B', label: 'B · Cheeky answer', startBar: 8, bars: 8, hookBars: [], responseBars: [11, 15] },
+  { id: 'A2', label: "A' · Hook return", startBar: 16, bars: 8, hookBars: [16, 17, 18, 19], responseBars: [23] },
+  { id: 'B2', label: "B' · Stab and answer", startBar: 24, bars: 8, hookBars: [], responseBars: [27, 31] },
+]);
+
 const BOOGIE_ARRANGEMENT: Record<MusicStateName, readonly MixLevels[]> = {
   calm: [
     { pad: 0.75, bass: 0.85, lead: 0.7, pluck: 0.35, rhythm: 0.3, bells: 0 },
@@ -1262,6 +1449,8 @@ const BOOGIE_HATS_ODD: readonly DrumStep[] = [0.55, 0.85, 0.5, 0.9, 0.6, 0.86, 0
   (velocity, slot) => ({ beat: slot * 0.5, velocity, ...(slot === 7 ? { open: true } : {}) }),
 );
 
+const BOOGIE_SONG_ARRANGEMENT = doubledArrangement(BOOGIE_ARRANGEMENT);
+
 const BOOGIE_TRACK: MusicTrack = {
   id: 'boogie',
   label: 'Boogie Boulevard',
@@ -1269,10 +1458,10 @@ const BOOGIE_TRACK: MusicTrack = {
   bpm: 108,
   barBeats: 4,
   phraseBars: 4,
-  phrasesPerLoop: 4,
-  chords: BOOGIE_CHORDS,
+  phrasesPerLoop: 8,
+  chords: BOOGIE_SONG_CHORDS,
   bassPatterns: BOOGIE_BASS,
-  melody: BOOGIE_MELODY,
+  melody: BOOGIE_SONG_MELODY,
   pluckPatterns: BOOGIE_PLUCK_PATTERNS,
   pluckIndexPatterns: BOOGIE_PLUCK_INDEX_PATTERNS,
   bell: {
@@ -1296,7 +1485,8 @@ const BOOGIE_TRACK: MusicTrack = {
     ],
     hats: [BOOGIE_HATS_EVEN, BOOGIE_HATS_ODD],
   },
-  arrangement: BOOGIE_ARRANGEMENT,
+  arrangement: BOOGIE_SONG_ARRANGEMENT,
+  song: BOOGIE_SONG,
   style: {
     pad: {
       wave: 'sawtooth',
@@ -1598,4 +1788,47 @@ export function rhythmHitsForTrackBar(track: MusicTrack, bar: number): BarRhythm
 
 export function targetsForTrackBar(track: MusicTrack, state: MusicStateName, bar: number): MixLevels {
   return { ...track.arrangement[state][phraseForTrackBar(track, bar)] };
+}
+
+// --- Song form helpers (AUD-020) ----------------------------------------------
+
+export function songSectionsForTrack(track: MusicTrack): readonly SongSection[] {
+  return track.song.sections;
+}
+
+export function sectionIndexForTrackBar(track: MusicTrack, bar: number): number {
+  const b = normalizeTrackBar(track, bar);
+  const index = track.song.sections.findIndex((section) => b >= section.startBar && b < section.startBar + section.bars);
+  return index < 0 ? 0 : index;
+}
+
+export function sectionForTrackBar(track: MusicTrack, bar: number): SongSection {
+  return track.song.sections[sectionIndexForTrackBar(track, bar)];
+}
+
+// True on the last bar of a song section (where fills and turnarounds land).
+export function isSectionEndBar(track: MusicTrack, bar: number): boolean {
+  const b = normalizeTrackBar(track, bar);
+  const section = sectionForTrackBar(track, b);
+  return b === section.startBar + section.bars - 1;
+}
+
+// True on a bar where the lead stops early and plucks or bells answer.
+export function isResponseBar(track: MusicTrack, bar: number): boolean {
+  const b = normalizeTrackBar(track, bar);
+  return sectionForTrackBar(track, b).responseBars.includes(b);
+}
+
+// True on a bar that states, repeats or develops the hook.
+export function isHookBar(track: MusicTrack, bar: number): boolean {
+  const b = normalizeTrackBar(track, bar);
+  return track.song.hookBars.includes(b);
+}
+
+// Beats of silence at the end of a bar after the last lead note.
+export function trailingLeadRestBeats(track: MusicTrack, bar: number): number {
+  const notes = leadNotesForTrackBar(track, bar);
+  if (notes.length === 0) return track.barBeats;
+  const end = Math.max(...notes.map((note) => note.beat + note.beats));
+  return Math.max(0, track.barBeats - end);
 }

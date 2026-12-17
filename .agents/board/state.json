@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:35:16.566Z",
+  "updatedAt": "2026-12-17T23:38:14.983Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -687,13 +687,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-fleet",
-        "at": "2026-12-17T23:30:30.272Z"
+        "at": "2026-12-17T23:36:19.662Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T23:30:30.272Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T23:36:19.662Z",
+          "event": "parked",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (tests/sim/routes/templates.test.ts 8 pass, 159 expects; typecheck/build/board verify pass). bun run check tests stopped only by active AUD-020 (worker-audio) music tests: 14 fail in musicLayers/musicTracks (1042 pass). Ready to submit when gate is green."
         }
       ]
     },
@@ -1319,7 +1326,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-17T23:35:13.419Z"
+        "at": "2026-12-17T23:36:36.159Z",
+        "parked": true
       },
       "history": [
         {
@@ -1343,6 +1351,12 @@
           "at": "2026-12-17T23:35:13.419Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:36:36.159Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Test tests/fleet/QA-003.test.ts passes (1/1, 500 expects, 13.1s, p95 ~0.6-0.9ms); full check fails only in active AUD-020 musicTracks tests (14 fail in tests/audio/musicTracks.test.ts from modified src/audio/musicTracks.ts)"
         }
       ]
     },
@@ -1478,9 +1492,18 @@
       "acceptedBy": "worker-systems"
     },
     "RD-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:36:36.231Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:36:36.231Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "RD-004": {
       "status": "ready",
@@ -1930,9 +1953,18 @@
       "history": []
     },
     "TWN-005": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T23:36:46.162Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:36:46.162Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "TWN-006": {
       "status": "ready",
@@ -4158,14 +4190,22 @@
       ]
     },
     "FLT-021": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-17T23:36:26.179Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.865Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add transfer orders and multimodal hubs"
+        },
+        {
+          "at": "2026-12-17T23:36:26.179Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
@@ -4559,11 +4599,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-020": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:31:20.493Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:58:50.570Z",
@@ -4575,11 +4612,19 @@
           "at": "2026-12-17T23:31:20.493Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-17T23:38:14.983Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "AUD-020 done. src/audio/musicTracks.ts: added SongForm/SongSection data (song.hookBars, sections with id/label/startBar/bars/hookBars/responseBars) and pure helpers songSectionsForTrack, sectionForTrackBar/Index, isSectionEndBar, isHookBar, isResponseBar, trailingLeadRestBeats; buildSongMelody/build restRow/developLeadRow/doubledArrangement. Capital Morning stays the pinned 16-bar A/B theme with hook return developed on bars 8-9; Harbor Shuffle, Night Freight and Boogie Boulevard are now 32-bar songs with A (0-7), B (8-15), A' (16-23), B' (24-31), 8 phrases/loop, exact hook restatement on bars 16-17, developed hook on 18-19, chord/layer lift in the second half (alert unchanged), lead rests of 2+ beats with pluck/bell answers on response bars 3,7,11,15,23,27,31 (capital 3,7,11,15), and fills on every section end bar (7,15,23,31). Developed pitches stay in each track's key pitch-class set. tests/audio/musicTracks.test.ts: 62 pass, 0 fail (focused audio run 111 pass across 7 files including AUD-009/010/013/016/018/019 and audioWiring). Full bun run check PASS: typecheck, build, board verify, 1073 pass, 0 fail, 1408535 expects across 147 files. docs/design/music-tracks.md updated with song form, helpers and tests."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:38:14.983Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-021": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
