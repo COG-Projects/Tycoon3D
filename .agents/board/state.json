@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:50:00.906Z",
+  "updatedAt": "2026-12-17T22:50:32.229Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1628,18 +1628,23 @@
       "history": []
     },
     "RIV-006": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T22:41:50.212Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:41:50.212Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T22:50:32.229Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 892 pass, 0 fail, 1242471 expects); focused bun test tests/rivals/RIV-006.test.ts 5 pass, 0 fail, 176 expects. Added src/data/scenarios/framework.ts (ScenarioDef with startMoney, mapSize, seed, goals, rivals, unlocks, deadlineDays; goal types cash/stat/routes/vehicles) and src/sim/scenarios/framework.ts (validateScenarioDef, setupScenario via createNewGameStateWithMapSize + createRivalCompany + unlock state, deterministic same-definition setup, goal tracking updateScenarioRun/refreshScenarioState with win at all goals, loss at deadline and sticky result, scenarioRun saved as extra root field kept by v9 save/load, rivals round-trip with RIV-001 save helpers)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:50:32.229Z",
+      "acceptedBy": "worker-industry"
     },
     "RIV-007": {
       "status": "blocked",
@@ -1732,9 +1737,18 @@
       "history": []
     },
     "UI-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-17T22:50:17.343Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:50:17.343Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "UI-004": {
       "status": "ready",
