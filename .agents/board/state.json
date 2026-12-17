@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:56:51.779Z",
+  "updatedAt": "2026-12-17T22:59:08.542Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1823,9 +1823,18 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-004": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-17T22:57:03.804Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:57:03.804Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "UI-005": {
       "status": "ready",
@@ -4176,6 +4185,98 @@
       ],
       "acceptedAt": "2026-12-17T17:27:08.308Z",
       "acceptedBy": "worker-graphics"
+    },
+    "AUD-017": {
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T22:59:08.542Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.380Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Card and verify the four-track music system"
+        },
+        {
+          "at": "2026-12-17T22:59:08.542Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        }
+      ]
+    },
+    "AUD-018": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.444Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Add a music feel engine"
+        }
+      ]
+    },
+    "AUD-019": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.506Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Make the player perform tracks with feel"
+        }
+      ]
+    },
+    "AUD-020": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.570Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Turn the four tracks into songs with hooks and variation"
+        }
+      ]
+    },
+    "AUD-021": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.634Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Slow Boogie Boulevard and add one more boppy track"
+        }
+      ]
+    },
+    "AUD-022": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.697Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Add music radio with track rotation and smooth crossfades"
+        }
+      ]
+    },
+    "AUD-023": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-17T22:58:50.759Z",
+          "event": "added",
+          "agent": "worker-audio",
+          "note": "Add a warm music bus and richer voices"
+        }
+      ]
     }
   },
   "notes": [
