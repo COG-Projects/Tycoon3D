@@ -370,8 +370,9 @@ export function leadOrnaments(
 
   const roll = rand01(options.seed, options.bar, note.beat, note.midi, 41);
 
-  // Grace note: one short chord neighbour just before the note.
-  if (grace > 0 && note.beats >= 0.5 && note.beat >= 0.25 && roll < grace) {
+  // Grace note: one short chord neighbour just before the note. Short notes
+  // (down to 0.2 beats, as in the boogie lead line) can still take a grace.
+  if (grace > 0 && note.beats >= 0.2 && note.beat >= 0.25 && roll < grace) {
     out.push({
       kind: 'grace',
       beat: Math.max(0, note.beat - 0.25),
@@ -406,7 +407,10 @@ export function leadOrnaments(
 }
 
 // Ornaments for a whole bar: capped by maxPerBar, sorted, and never overlapping
-// another lead note or another ornament.
+// another ornament. Turns stay inside their host note. A grace note sits just
+// before its note, so it may sound over the short tail of the note before it
+// (lead notes are played detached); it still never overlaps a note that runs
+// past its target's beat.
 export function ornamentsForBar(
   feel: TrackFeel,
   notes: readonly LeadNote[],
@@ -426,6 +430,8 @@ export function ornamentsForBar(
       let clash = false;
       for (let j = 0; j < sorted.length; j += 1) {
         if (j === i) continue;
+        // A grace may play over the tail of a note that ends before its target starts.
+        if (candidate.kind === 'grace' && sorted[j].beat + sorted[j].beats <= sorted[i].beat + 1e-9) continue;
         if (overlaps(candidate.beat, candidate.beats, sorted[j].beat, sorted[j].beats)) {
           clash = true;
           break;

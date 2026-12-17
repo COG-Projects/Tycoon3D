@@ -332,7 +332,12 @@ describe('lead ornaments', () => {
 
     // Chances set to zero give nothing; so do short notes and notes on the bar line.
     expect(leadOrnaments({ ...feel, ornament: { ...feel.ornament, graceChance: 0, turnChance: 0 } }, note, options)).toEqual([]);
-    expect(leadOrnaments(feel, leadNote({ beats: 0.25 }), options)).toEqual([]);
+    expect(leadOrnaments(feel, leadNote({ beats: 0.1 }), options)).toEqual([]);
+    // Short notes (down to 0.2 beats) can still take a grace.
+    const shortGraceFeel: TrackFeel = { ...feel, ornament: { ...feel.ornament, graceChance: 1, turnChance: 0 } };
+    const shortGrace = leadOrnaments(shortGraceFeel, leadNote({ beat: 1, beats: 0.2 }), options);
+    expect(shortGrace.length).toBe(1);
+    expect(shortGrace[0].kind).toBe('grace');
     expect(leadOrnaments(feel, leadNote({ beat: 0 }), options)).toEqual([]);
     expect(leadOrnaments(feel, leadNote({ beat: 3.5, beats: 1 }), options)).toEqual([]);
     expect(leadOrnaments(feel, leadNote({ beat: Number.NaN }), options)).toEqual([]);
@@ -416,13 +421,31 @@ describe('lead ornaments', () => {
         expect(clash).toBe(false);
       }
     }
-    // A grace note that would land on top of the previous note is dropped.
+    // A grace may sound over the tail of the note before it, but ends before its target.
     const legato: LeadNote[] = [
       { beat: 0, midi: 67, beats: 1, velocity: 0.8 },
       { beat: 1, midi: 69, beats: 0.5, velocity: 0.8 },
     ];
     const crowded = ornamentsForBar({ ...feel, ornament: { ...feel.ornament, maxPerBar: 3 } }, legato, options);
-    expect(crowded).toEqual([]);
+    expect(crowded.length).toBeGreaterThan(0);
+    for (const grace of crowded) {
+      expect(grace.kind).toBe('grace');
+      expect(grace.beat).toBeCloseTo(0.75, 12);
+      expect(grace.beat + grace.beats).toBeLessThanOrEqual(1);
+    }
+
+    // A grace still avoids a note that runs past its target's beat.
+    const stacked: LeadNote[] = [
+      { beat: 0.8, midi: 72, beats: 0.4, velocity: 0.8 },
+      { beat: 1, midi: 69, beats: 0.5, velocity: 0.8 },
+    ];
+    const stackedOrnaments = ornamentsForBar({ ...feel, ornament: { ...feel.ornament, maxPerBar: 3 } }, stacked, options);
+    // Only the first note gets a grace (at 0.55); the grace for the note at beat 1
+    // would land on the note at beat 0.8 that runs to 1.2, so it is dropped.
+    expect(stackedOrnaments.length).toBe(1);
+    expect(stackedOrnaments[0].kind).toBe('grace');
+    expect(stackedOrnaments[0].beat).toBeCloseTo(0.55, 12);
+    expect(stackedOrnaments.some((ornament) => ornament.beat >= 0.7)).toBe(false);
 
     // Caps and empty inputs.
     expect(ornamentsForBar({ ...feel, ornament: { ...feel.ornament, maxPerBar: 0 } }, notes, options)).toEqual([]);
