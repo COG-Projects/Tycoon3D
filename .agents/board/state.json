@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:12:30.035Z",
+  "updatedAt": "2026-12-17T23:20:31.797Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -85,9 +85,18 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-004": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:19:18.022Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:19:18.022Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        }
+      ]
     },
     "AUD-005": {
       "status": "accepted",
@@ -173,9 +182,25 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-002": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T23:16:42.169Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:12:41.718Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:16:42.169Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "bun run check blocked only by active VEH-009 (worker-fleet) src/sim/unlocks/milestones.ts typecheck errors (TS7053/TS2345); CRG-002 focused tests 6 pass, 0 fail, 599 expects and own files typecheck clean. Ready to submit when gate is green."
+        }
+      ]
     },
     "CRG-003": {
       "status": "ready",
@@ -1262,13 +1287,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-17T23:09:21.030Z"
+        "at": "2026-12-17T23:16:34.733Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-17T23:09:21.030Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:16:34.733Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Blocked by active AUD-019 (worker-audio): 3 failing tests in tests/audio/musicTracks.test.ts (track-aware performance feel) from modified music work; QA-003 focused test passes 1/1 (500 expects, ~11s), typecheck/build/board verify pass, all other tests pass (980 pass, 3 fail)."
         }
       ]
     },
@@ -1788,9 +1820,18 @@
       "history": []
     },
     "TWN-001": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T23:16:42.230Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:16:42.230Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "TWN-002": {
       "status": "blocked",
@@ -2168,18 +2209,23 @@
       "history": []
     },
     "VEH-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T23:10:26.727Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:10:26.727Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T23:20:31.797Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1001 pass, 0 fail, 139 files; typecheck/build/board verify pass); focused tests/vehicles/VEH-009.test.ts 12 pass, 0 fail, 252 expects. Covers company counters (deliveries, routes, vehicles, company value, ownedByTransport, unitsByCargoClass), milestone progress, unlock events with no duplicates, game.unlocks sync and dealership availability updates."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:20:31.797Z",
+      "acceptedBy": "worker-fleet"
     },
     "VEH-010": {
       "status": "accepted",
@@ -2449,9 +2495,18 @@
       "acceptedBy": "worker-systems"
     },
     "WLD-004": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:16:34.806Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:16:34.806Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "WLD-005": {
       "status": "accepted",
@@ -4346,7 +4401,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-17T23:08:34.720Z"
+        "at": "2026-12-17T23:19:17.958Z",
+        "parked": true
       },
       "history": [
         {
@@ -4359,6 +4415,12 @@
           "at": "2026-12-17T23:08:34.720Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-17T23:19:17.958Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "Code + focused tests complete (musicTracks 44 pass, AUD-009/AUD-010/AUD-018 pass); bun run check blocked only by active VEH-009 (worker-fleet) untracked src/sim/fleet/milestoneHooks.ts + src/sim/unlocks/milestones.ts typecheck errors. Ready to submit when gate is green."
         }
       ]
     },
