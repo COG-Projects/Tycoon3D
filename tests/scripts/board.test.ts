@@ -284,26 +284,26 @@ describe('board v2 flow', () => {
     // Lane/prefix mismatch is rejected.
     expect(() => quiet(() => run(dir, ['add', '--id', 'FND-099', '--title', 'Bad prefix', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/audio/x.ts', '--accept', 'Works']))).toThrow(/prefix/);
     // Glob in a non-integration card is rejected.
-    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-020', '--title', 'Glob', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/audio/*.ts', '--accept', 'Works']))).toThrow(/glob/);
+    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-900', '--title', 'Glob', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/audio/*.ts', '--accept', 'Works']))).toThrow(/glob/);
     // Overlap with an existing non-integration card is rejected.
-    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-020', '--title', 'Overlap', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/sim/testGate.ts', '--accept', 'Works']))).toThrow(/overlap/i);
+    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-900', '--title', 'Overlap', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/sim/testGate.ts', '--accept', 'Works']))).toThrow(/overlap/i);
     // Overlap between two integration cards is rejected only when both would
     // be active; the board verify check enforces the non-integration rule.
     // Shared file in a non-integration card is rejected.
-    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-020', '--title', 'Shared', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/main.ts', '--accept', 'Works']))).toThrow(/integration/);
+    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-900', '--title', 'Shared', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/main.ts', '--accept', 'Works']))).toThrow(/integration/);
 
     // A valid card is created and becomes ready (deps empty).
-    expect(quiet(() => run(dir, ['add', '--id', 'AUD-020', '--title', 'Add audio ambience test', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/audio/ambienceTest.ts,tests/audio/AUD-020.test.ts', '--accept', 'Ambience test passes|No Three.js import']))).toBe(0);
+    expect(quiet(() => run(dir, ['add', '--id', 'AUD-900', '--title', 'Add audio ambience test', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/audio/ambienceTest.ts,tests/audio/AUD-900.test.ts', '--accept', 'Ambience test passes|No Three.js import']))).toBe(0);
     const state = readState(dir);
-    expect(state.tasks['AUD-020'].status).toBe('ready');
-    const cardText = readFileSync(path.join(dir, 'docs', 'backlog', 'AUD-020.md'), 'utf8');
-    expect(cardText).toContain('id: AUD-020');
+    expect(state.tasks['AUD-900'].status).toBe('ready');
+    const cardText = readFileSync(path.join(dir, 'docs', 'backlog', 'AUD-900.md'), 'utf8');
+    expect(cardText).toContain('id: AUD-900');
     expect(cardText).toContain('planned: false');
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
 
     // The new card shows up for worker-audio.
     const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-audio', '--limit', '100']));
-    expect(audioOut).toContain('AUD-020');
+    expect(audioOut).toContain('AUD-900');
   });
 
   test('v1 state migrates to v2 and review tasks return to ready without a claim', () => {
