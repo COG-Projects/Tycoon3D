@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:50:35.495Z",
+  "updatedAt": "2026-12-17T22:51:08.424Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1157,18 +1157,23 @@
       "acceptedBy": "worker-systems"
     },
     "FND-015": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T22:46:11.995Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:46:11.995Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T22:51:08.424Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Added tests/save/FND-015.test.ts (7 tests): played and fresh v5/v6/v7 fixtures, full migration invariants and determinism, save/load and legacy-key load without drift, truncated/corrupt JSON strings, missing required fields, corrupt field values, unknown versions and bad legacy keys. Focused bun test tests/save: 16 pass, 0 fail, 2196 expects, 3 files. bun run check PASS: typecheck, build, board verify, 899 tests, 0 fail."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:51:08.424Z",
+      "acceptedBy": "worker-systems"
     },
     "QA-001": {
       "status": "accepted",
@@ -1661,9 +1666,18 @@
       "history": []
     },
     "RIV-009": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-17T22:50:59.538Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:50:59.538Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-010": {
       "status": "blocked",
@@ -1842,7 +1856,7 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-013": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
