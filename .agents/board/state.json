@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:09:04.058Z",
+  "updatedAt": "2026-12-17T23:09:07.458Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1245,7 +1245,7 @@
       "acceptedBy": "worker-systems"
     },
     "QA-003": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1584,12 +1584,8 @@
       "acceptedBy": "worker-systems"
     },
     "RD-015": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:03:09.838Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:51:41.712Z",
@@ -1601,8 +1597,16 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "Blocked by active FLT-012 (worker-fleet) typecheck errors in src/ui/panels/fleetAlerts.ts and active UI-004 (worker-graphics) typecheck errors in src/ui/panels/fleetPanel.ts. Focused RD-015 soak test passes 1/1 (50 trucks, 5 game years, no deadlock), 169 expects, ~3.4s."
+        },
+        {
+          "at": "2026-12-17T23:09:07.458Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check pass (971 pass, 0 fail, 135 files; typecheck/build/board verify PASS). Focused bun test tests/sim/roads/trafficSoak.test.ts -> 1 pass, 0 fail, 169 expects, ~3.2s. 50 trucks on a 16x16 road grid with 9 junctions over 5 game years (36,500 ticks); queue deadlock check every tick; 73,580 units delivered (all 50 trucks delivered, min 1,160 units each, max gap 474 ticks <= 1,000); queues bounded and stable (max 20 entries, max 13 waiting total, 11 per stop, yearly max 13/13/12/12/12); flow/congestion delays exercised (max 45 congested edges, 16 jammed)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:09:07.458Z",
+      "acceptedBy": "worker-systems"
     },
     "RIV-001": {
       "status": "accepted",
