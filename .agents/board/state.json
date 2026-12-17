@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:35:09.220Z",
+  "updatedAt": "2026-12-17T23:35:13.600Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -516,7 +516,7 @@
       "history": []
     },
     "ECO-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1316,8 +1316,11 @@
       "acceptedBy": "worker-systems"
     },
     "QA-003": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:35:13.419Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:09:21.030Z",
@@ -1335,6 +1338,11 @@
           "event": "released",
           "agent": "worker-systems",
           "note": "Test file tests/fleet/QA-003.test.ts is written and passes focused (1/1, 500 expects); full check blocked by TWN-003 save v10 and VEH-014 livery; releasing to free slot, will resubmit when check is green"
+        },
+        {
+          "at": "2026-12-17T23:35:13.419Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -1887,12 +1895,8 @@
       ]
     },
     "TWN-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T23:28:47.925Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:22:30.884Z",
@@ -1904,11 +1908,19 @@
           "event": "parked",
           "agent": "worker-industry",
           "note": "Code and focused tests complete: bun test tests/towns/TWN-003.test.ts -> 6 pass, 0 fail, 299 expects. typecheck clean. bun run check blocked only by active VEH-014 (worker-fleet): SAVE_VERSION bumped to 10 breaks stale pins in tests/cargo/CRG-011/CRG-021/CRG-022 and tests/save or core split not in TWN-003 write paths (CRG-011 line 928 expected 9 got 10). Ready to submit when gate is green."
+        },
+        {
+          "at": "2026-12-17T23:35:13.600Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "Focused bun test tests/towns/TWN-003.test.ts: 6 pass, 0 fail, 299 expects. bun run check green: 1048 pass, 0 fail. Daily food/goods/fuel/mail demand rates per town kind, stock consumption and shortage, demand affects growth threshold (6/8/16), demand rating and CRG-010 delivery payment factor, save-safe townDemand field."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:35:13.600Z",
+      "acceptedBy": "worker-industry"
     },
     "TWN-004": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1918,7 +1930,7 @@
       "history": []
     },
     "TWN-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
