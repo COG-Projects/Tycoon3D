@@ -1,0 +1,345 @@
+// UI-012 remappable keyboard shortcuts.
+//
+// The manager is pure: it stores one physical key code per action, rejects
+// conflicts and invalid keys, and resolves a physical event.code to the
+// canonical code the main input switch and the camera rig already use. The
+// settings panel owns persistence and the key capture UI.
+
+export type KeybindGroup = 'Tools' | 'Roads' | 'Game' | 'Camera';
+
+export const KEYBIND_GROUP_ORDER: readonly KeybindGroup[] = Object.freeze([
+  'Tools',
+  'Roads',
+  'Game',
+  'Camera',
+]);
+
+export interface KeybindActionDefinition {
+  readonly id: KeybindActionId;
+  readonly label: string;
+  readonly group: KeybindGroup;
+  readonly defaultCode: string;
+  readonly description: string;
+}
+
+export const KEYBIND_ACTION_IDS = [
+  'toolView',
+  'toolRoad',
+  'toolBulldoze',
+  'toolDepot',
+  'toolStation',
+  'toolBuyTruck',
+  'toolOrders',
+  'roadBuild',
+  'roadRemove',
+  'pause',
+  'cancel',
+  'rotateBuilding',
+  'toggleIsometric',
+  'cameraPanUp',
+  'cameraPanDown',
+  'cameraPanLeft',
+  'cameraPanRight',
+  'cameraRotateLeft',
+  'cameraRotateRight',
+  'cameraTiltUp',
+  'cameraTiltDown',
+] as const;
+
+export type KeybindActionId = (typeof KEYBIND_ACTION_IDS)[number];
+
+export type KeybindMap = Record<KeybindActionId, string>;
+
+// The canonical codes match the existing main.ts switch and CameraRig keys.
+export const KEYBIND_RESOLVED_CODE: Readonly<Record<KeybindActionId, string>> = Object.freeze({
+  toolView: 'Digit1',
+  toolRoad: 'Digit2',
+  toolBulldoze: 'Digit3',
+  toolDepot: 'Digit4',
+  toolStation: 'Digit5',
+  toolBuyTruck: 'Digit6',
+  toolOrders: 'Digit7',
+  roadBuild: 'KeyB',
+  roadRemove: 'KeyM',
+  pause: 'Space',
+  cancel: 'Escape',
+  rotateBuilding: 'KeyR',
+  toggleIsometric: 'KeyI',
+  cameraPanUp: 'KeyW',
+  cameraPanDown: 'KeyS',
+  cameraPanLeft: 'KeyA',
+  cameraPanRight: 'KeyD',
+  cameraRotateLeft: 'KeyQ',
+  cameraRotateRight: 'KeyE',
+  cameraTiltUp: 'KeyZ',
+  cameraTiltDown: 'KeyX',
+});
+
+export const KEYBIND_UNBOUND_CODE = '__unbound__';
+
+const DEFINITIONS: KeybindActionDefinition[] = [
+  { id: 'toolView', label: 'View tool', group: 'Tools', defaultCode: 'Digit1', description: 'Select the view tool.' },
+  { id: 'toolRoad', label: 'Road tool', group: 'Tools', defaultCode: 'Digit2', description: 'Select the road tool.' },
+  { id: 'toolBulldoze', label: 'Bulldoze tool', group: 'Tools', defaultCode: 'Digit3', description: 'Select the bulldoze tool.' },
+  { id: 'toolDepot', label: 'Build depot', group: 'Tools', defaultCode: 'Digit4', description: 'Select the depot placement tool.' },
+  { id: 'toolStation', label: 'Build truck stop', group: 'Tools', defaultCode: 'Digit5', description: 'Select the truck stop placement tool.' },
+  { id: 'toolBuyTruck', label: 'Buy truck', group: 'Tools', defaultCode: 'Digit6', description: 'Select the buy truck tool.' },
+  { id: 'toolOrders', label: 'Add order', group: 'Tools', defaultCode: 'Digit7', description: 'Select the add order tool.' },
+  { id: 'roadBuild', label: 'Road build mode', group: 'Roads', defaultCode: 'KeyB', description: 'Switch the road tool to build mode.' },
+  { id: 'roadRemove', label: 'Road remove mode', group: 'Roads', defaultCode: 'KeyM', description: 'Switch the road tool to remove mode.' },
+  { id: 'pause', label: 'Pause / resume', group: 'Game', defaultCode: 'Space', description: 'Pause or resume simulation time.' },
+  { id: 'cancel', label: 'Cancel tool or order', group: 'Game', defaultCode: 'Escape', description: 'Cancel a road line or return to the view tool.' },
+  { id: 'rotateBuilding', label: 'Rotate building', group: 'Game', defaultCode: 'KeyR', description: 'Rotate a depot or truck stop before placing it.' },
+  { id: 'toggleIsometric', label: 'Isometric camera', group: 'Game', defaultCode: 'KeyI', description: 'Toggle the isometric camera angle.' },
+  { id: 'cameraPanUp', label: 'Pan camera up', group: 'Camera', defaultCode: 'KeyW', description: 'Pan the camera up.' },
+  { id: 'cameraPanDown', label: 'Pan camera down', group: 'Camera', defaultCode: 'KeyS', description: 'Pan the camera down.' },
+  { id: 'cameraPanLeft', label: 'Pan camera left', group: 'Camera', defaultCode: 'KeyA', description: 'Pan the camera left.' },
+  { id: 'cameraPanRight', label: 'Pan camera right', group: 'Camera', defaultCode: 'KeyD', description: 'Pan the camera right.' },
+  { id: 'cameraRotateLeft', label: 'Rotate camera left', group: 'Camera', defaultCode: 'KeyQ', description: 'Orbit the camera left.' },
+  { id: 'cameraRotateRight', label: 'Rotate camera right', group: 'Camera', defaultCode: 'KeyE', description: 'Orbit the camera right.' },
+  { id: 'cameraTiltUp', label: 'Tilt camera up', group: 'Camera', defaultCode: 'KeyZ', description: 'Tilt the camera toward the horizon.' },
+  { id: 'cameraTiltDown', label: 'Tilt camera down', group: 'Camera', defaultCode: 'KeyX', description: 'Tilt the camera toward the ground.' },
+];
+
+export const KEYBIND_ACTIONS: readonly KeybindActionDefinition[] = Object.freeze(
+  DEFINITIONS.map((definition) => Object.freeze(definition)),
+);
+
+const ACTION_BY_ID = new Map<KeybindActionId, KeybindActionDefinition>(
+  KEYBIND_ACTIONS.map((action) => [action.id, action]),
+);
+
+const ACTION_BY_DEFAULT_CODE = new Map<string, KeybindActionId>(
+  KEYBIND_ACTIONS.map((action) => [action.defaultCode, action.id]),
+);
+
+function buildDefaultRecord(): KeybindMap {
+  const record = {} as KeybindMap;
+  for (const action of KEYBIND_ACTIONS) record[action.id] = action.defaultCode;
+  return record;
+}
+
+export const DEFAULT_KEYBINDS: Readonly<KeybindMap> = Object.freeze(buildDefaultRecord());
+
+export function createDefaultKeybinds(): KeybindMap {
+  return { ...DEFAULT_KEYBINDS };
+}
+
+export function getKeybindAction(id: KeybindActionId): KeybindActionDefinition {
+  const action = ACTION_BY_ID.get(id);
+  if (!action) throw new Error(`Unknown shortcut action: ${String(id)}`);
+  return action;
+}
+
+const MODIFIER_CODES = new Set([
+  'ShiftLeft',
+  'ShiftRight',
+  'ControlLeft',
+  'ControlRight',
+  'AltLeft',
+  'AltRight',
+  'MetaLeft',
+  'MetaRight',
+  'CapsLock',
+  'ContextMenu',
+  'OSLeft',
+  'OSRight',
+]);
+
+const BINDABLE_PATTERN =
+  /^(?:Key[A-Z]|Digit[0-9]|Numpad[0-9]|F(?:[1-9]|1[0-2])|Arrow(?:Up|Down|Left|Right)|Space|Enter|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Backquote)$/;
+
+export function isBindableCode(code: string): boolean {
+  if (typeof code !== 'string' || code.length === 0) return false;
+  if (code === 'Tab' || MODIFIER_CODES.has(code)) return false;
+  return BINDABLE_PATTERN.test(code);
+}
+
+export function formatKeyCode(code: string): string {
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3);
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  if (code.startsWith('Numpad') && code.length === 7) return `Num ${code.slice(6)}`;
+  if (code.startsWith('Arrow')) {
+    const arrow = code.slice(5);
+    if (arrow === 'Up') return '↑';
+    if (arrow === 'Down') return '↓';
+    if (arrow === 'Left') return '←';
+    if (arrow === 'Right') return '→';
+  }
+  switch (code) {
+    case 'Space':
+      return 'Space';
+    case 'Escape':
+      return 'Esc';
+    case 'Backspace':
+      return 'Backspace';
+    case 'Delete':
+      return 'Del';
+    case 'Insert':
+      return 'Ins';
+    case 'PageUp':
+      return 'PgUp';
+    case 'PageDown':
+      return 'PgDn';
+    case 'Enter':
+      return 'Enter';
+    case 'Minus':
+      return '-';
+    case 'Equal':
+      return '=';
+    case 'BracketLeft':
+      return '[';
+    case 'BracketRight':
+      return ']';
+    case 'Backslash':
+      return '\\';
+    case 'Semicolon':
+      return ';';
+    case 'Quote':
+      return "'";
+    case 'Comma':
+      return ',';
+    case 'Period':
+      return '.';
+    case 'Slash':
+      return '/';
+    case 'Backquote':
+      return '`';
+    default:
+      return code;
+  }
+}
+
+const FALLBACK_CODES: string[] = [
+  ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
+  ...Array.from({ length: 26 }, (_, index) => `Key${String.fromCharCode(65 + index)}`),
+  ...Array.from({ length: 10 }, (_, index) => `Digit${index}`),
+  ...Array.from({ length: 10 }, (_, index) => `Numpad${index}`),
+];
+
+export function normalizeKeybinds(value: unknown): KeybindMap {
+  const result = createDefaultKeybinds();
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return result;
+  const raw = value as Record<string, unknown>;
+  const used = new Set<string>();
+  const assigned = new Set<KeybindActionId>();
+
+  // Keep valid, unique saved bindings first so an intentional swap survives a reload.
+  for (const action of KEYBIND_ACTIONS) {
+    const candidate = raw[action.id];
+    if (typeof candidate !== 'string' || !isBindableCode(candidate) || used.has(candidate)) continue;
+    result[action.id] = candidate;
+    used.add(candidate);
+    assigned.add(action.id);
+  }
+
+  // Fill the rest with defaults where free, then any still-free bindable code.
+  for (const action of KEYBIND_ACTIONS) {
+    if (assigned.has(action.id)) continue;
+    let code = action.defaultCode;
+    if (used.has(code)) {
+      code = FALLBACK_CODES.find((candidate) => !used.has(candidate)) ?? action.defaultCode;
+    }
+    result[action.id] = code;
+    used.add(code);
+    assigned.add(action.id);
+  }
+  return result;
+}
+
+export type KeybindResult =
+  | { readonly ok: true; readonly bindings: KeybindMap }
+  | { readonly ok: false; readonly error: string };
+
+export class KeybindManager {
+  private current: KeybindMap;
+  private readonly actionByCode = new Map<string, KeybindActionId>();
+
+  constructor(initial?: unknown) {
+    this.current = normalizeKeybinds(initial);
+    this.rebuildIndex();
+  }
+
+  get bindings(): KeybindMap {
+    return Object.freeze({ ...this.current }) as KeybindMap;
+  }
+
+  codeFor(action: KeybindActionId): string {
+    return this.current[action];
+  }
+
+  actionFor(code: string): KeybindActionId | null {
+    return this.actionByCode.get(code) ?? null;
+  }
+
+  replaceAll(value: unknown): KeybindMap {
+    this.current = normalizeKeybinds(value);
+    this.rebuildIndex();
+    return this.bindings;
+  }
+
+  setBinding(action: KeybindActionId, code: string): KeybindResult {
+    const definition = ACTION_BY_ID.get(action);
+    if (!definition) return { ok: false, error: 'Unknown shortcut action.' };
+    if (code === 'Tab') return { ok: false, error: 'Tab is reserved for keyboard navigation.' };
+    if (!isBindableCode(code)) return { ok: false, error: 'This key cannot be used as a shortcut.' };
+    const existing = this.actionByCode.get(code);
+    if (existing !== undefined && existing !== action) {
+      return {
+        ok: false,
+        error: `${formatKeyCode(code)} is already bound to ${getKeybindAction(existing).label}.`,
+      };
+    }
+    if (this.current[action] === code) return { ok: true, bindings: this.bindings };
+    this.current = { ...this.current, [action]: code };
+    this.rebuildIndex();
+    return { ok: true, bindings: this.bindings };
+  }
+
+  resetAction(action: KeybindActionId): KeybindResult {
+    const definition = ACTION_BY_ID.get(action);
+    if (!definition) return { ok: false, error: 'Unknown shortcut action.' };
+    const target = definition.defaultCode;
+    if (this.current[action] === target) return { ok: true, bindings: this.bindings };
+    const existing = this.actionByCode.get(target);
+    if (existing !== undefined && existing !== action) {
+      return {
+        ok: false,
+        error: `${formatKeyCode(target)} is already bound to ${getKeybindAction(existing).label}.`,
+      };
+    }
+    this.current = { ...this.current, [action]: target };
+    this.rebuildIndex();
+    return { ok: true, bindings: this.bindings };
+  }
+
+  resetAll(): KeybindMap {
+    this.current = createDefaultKeybinds();
+    this.rebuildIndex();
+    return this.bindings;
+  }
+
+  // Translate a physical event code into the canonical code used by main.ts and
+  // CameraRig. A default key that moved to another binding resolves to an
+  // unbound code so the old shortcut stops firing.
+  resolveCode(eventCode: string): string {
+    const boundAction = this.actionByCode.get(eventCode);
+    if (boundAction !== undefined) return KEYBIND_RESOLVED_CODE[boundAction];
+    const defaultAction = ACTION_BY_DEFAULT_CODE.get(eventCode);
+    if (defaultAction !== undefined && this.current[defaultAction] !== eventCode) {
+      return KEYBIND_UNBOUND_CODE;
+    }
+    return eventCode;
+  }
+
+  private rebuildIndex(): void {
+    this.actionByCode.clear();
+    for (const action of KEYBIND_ACTIONS) {
+      this.actionByCode.set(this.current[action.id], action.id);
+    }
+  }
+}
+
+export function createKeybindManager(initial?: unknown): KeybindManager {
+  return new KeybindManager(initial);
+}

@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tycoon 3D — Trucks</title>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Game world"></canvas>
+    <div id="label-layer" aria-hidden="true"></div>
+    <div id="ui">
+      <header id="top-bar">
+        <div class="stat">
+          <span class="label">Money</span>
+          <span id="money" class="value">$0</span>
+        </div>
+        <div class="stat">
+          <span class="label">Date</span>
+          <span id="date" class="value">1 Jan 2000</span>
+        </div>
+        <div id="speed-controls" class="group">
+          <button type="button" data-speed="0" title="Pause (Space)">Pause</button>
+          <button type="button" data-speed="1" title="Normal speed">1x</button>
+          <button type="button" data-speed="2" title="Double speed">2x</button>
+          <button type="button" data-speed="4" title="Quadruple speed">4x</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="group">
+          <button type="button" id="btn-menu" title="Quit to menu">Menu</button>
+          <button type="button" id="btn-save" title="Save the game in this browser">Save</button>
+          <button type="button" id="btn-load" title="Load the saved game">Load</button>
+          <button type="button" id="btn-settings" title="Settings (sound, graphics, camera, labels, keybinds)">Settings</button>
+        </div>
+      </header>
+
+      <div id="left-column">
+        <nav id="toolbar" class="panel">
+          <h2>Tools</h2>
+          <button type="button" data-tool="view" title="Shortcut: 1">
+            <span class="key">1</span> View
+          </button>
+          <button type="button" data-tool="road" title="Shortcut: 2 — builds or removes a straight road line">
+            <span class="key">2</span> Road <span class="cost" id="road-cost"></span>
+          </button>
+          <button type="button" data-tool="bulldoze" title="Shortcut: 3 — removes a road, depot or truck stop">
+            <span class="key">3</span> Bulldoze
+          </button>
+          <button type="button" data-tool="depot" title="Shortcut: 4 — R rotates before you place it">
+            <span class="key">4</span> Build depot <span class="cost" id="depot-cost"></span>
+          </button>
+          <button type="button" data-tool="station" title="Shortcut: 5 — R rotates before you place it">
+            <span class="key">5</span> Build truck stop <span class="cost" id="station-cost"></span>
+          </button>
+          <button type="button" data-tool="buytruck" title="Shortcut: 6 — click a road tile or a connected depot">
+            <span class="key">6</span> Buy truck <span class="cost" id="truck-cost"></span>
+          </button>
+          <button type="button" data-tool="orders" title="Shortcut: 7 — click a truck stop to add it to the orders">
+            <span class="key">7</span> Add order
+          </button>
+        </nav>
+
+        <section id="road-panel" class="panel hidden">
+          <h2>Road tool</h2>
+          <div class="row mode-row">
+            <button type="button" id="road-mode-build" title="Shortcut: B">Build</button>
+            <button type="button" id="road-mode-remove" title="Shortcut: M">Remove</button>
+          </div>
+          <p id="road-hint"></p>
+        </section>
+
+        <section id="chains-panel" class="panel">
+          <h2>Supply chains</h2>
+          <div id="chains-list"></div>
+        </section>
+      </div>
+
+      <div id="right-column">
+        <section id="truck-panel" class="panel">
+          <h2>Truck</h2>
+          <div id="truck-empty">
+            No truck yet. Build a road, then buy a truck on a road tile or at a connected depot.
+          </div>
+          <div id="truck-info" class="hidden">
+            <div class="row"><span class="label">Name</span><span id="truck-name">-</span></div>
+            <div class="row"><span class="label">Status</span><span id="truck-status">-</span></div>
+            <div class="row"><span class="label">Cargo</span><span id="truck-cargo">-</span></div>
+            <div id="truck-alert" class="alert hidden"></div>
+          </div>
+        </section>
+
+        <section id="profit-panel" class="panel hidden">
+          <h2>Profit</h2>
+          <div class="row"><span class="label">Income / trip</span><span id="profit-income">-</span></div>
+          <div class="row"><span class="label">Running cost / min</span><span id="profit-running">-</span></div>
+          <div class="row"><span class="label">Invested</span><span id="profit-invested">-</span></div>
+          <div class="row"><span class="label">Payback (truck + setup)</span><span id="profit-payback">-</span></div>
+          <p class="note">Invested = truck price + all roads, depot and stops built so far. Payback = invested ÷ net income per minute since the truck was bought.</p>
+        </section>
+
+        <section id="orders-panel" class="panel hidden">
+          <h2>Orders</h2>
+          <p id="orders-empty" class="muted">
+            No orders yet. Click "Add stop on map", then click a truck stop or its road entry tile.
+          </p>
+          <div id="orders-list"></div>
+          <div class="row order-buttons">
+            <button type="button" id="btn-order-add" class="primary" title="Shortcut: 7">Add stop on map</button>
+            <button type="button" id="btn-orders-clear" title="Remove all orders and stop the truck">Clear</button>
+          </div>
+        </section>
+      </div>
+
+      <aside id="help" class="panel">
+        <h2>How to play</h2>
+        <p>
+          Industries cover several tiles in their own shapes. Put a truck stop on any free tile next
+          to any part of one. R rotates a building; the arrow marks its entry tile, which must be a
+          road connected to the truck.
+        </p>
+        <p>
+          Build or remove roads with the Road tool. Bulldoze roads, stops and depots at any time. Buy
+          a truck on a road or at a connected depot, then add stops to its orders. A processor stop
+          unloads its input and loads its output in one visit. A truck whose path breaks waits until
+          a route is back.
+        </p>
+        <p>
+          WASD or arrows: pan. Q / E: rotate camera. Z / X: tilt. Wheel: zoom. Middle-drag: pan.
+          Right-drag: rotate camera. I: isometric. Space: pause. R: rotate building. 1-7: tools.
+          B / M: road build / remove. Esc: cancel.
+        </p>
+      </aside>
+
+      <div id="cursor-info" class="hidden"></div>
+      <div id="toast" role="status"></div>
+    </div>
+
+    <div id="main-menu" class="menu-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+      <div class="menu-card">
+        <section id="menu-main" class="menu-view">
+          <h1 id="menu-title">Tycoon 3D</h1>
+          <p class="menu-subtitle">Build roads, connect industries and grow your trucking company.</p>
+          <div class="menu-actions">
+            <button type="button" id="menu-resume" class="menu-button hidden">Resume</button>
+            <button type="button" id="menu-new-game" class="menu-button primary">New game</button>
+            <button type="button" id="menu-load-game" class="menu-button">Load game</button>
+            <button type="button" id="menu-save-game" class="menu-button hidden">Save game</button>
+            <button type="button" id="menu-settings" class="menu-button">Settings</button>
+          </div>
+        </section>
+        <section id="menu-slots" class="menu-view hidden">
+          <div class="menu-head">
+            <h2 id="menu-slots-title">Load game</h2>
+            <button type="button" id="menu-slots-back" class="menu-back">Back</button>
+          </div>
+          <div id="menu-slot-list" class="slot-list"></div>
+          <p id="menu-slots-message" class="menu-message" role="status"></p>
+        </section>
+        <section id="menu-settings-panel" class="menu-view hidden">
+          <div class="menu-head">
+            <h2>Settings</h2>
+            <button type="button" id="menu-settings-back" class="menu-back">Back</button>
+          </div>
+          <label class="menu-setting-row" for="menu-setting-help">
+            <input type="checkbox" id="menu-setting-help" />
+            <span>
+              <strong>Show help panel</strong>
+              <small>Show the How to play panel while you play.</small>
+            </span>
+          </label>
+          <button type="button" id="menu-open-settings" class="menu-button">All settings…</button>
+          <p class="menu-note">Sound, graphics, camera, labels, keybinds, contrast and reduced motion live in All settings.</p>
+          <p id="menu-settings-message" class="menu-message" role="status"></p>
+        </section>
+      </div>
+    </div>
+
+    <div id="settings-overlay" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-hidden="true">
+      <div class="settings-card" id="settings-card" tabindex="-1">
+        <div class="settings-head">
+          <div>
+            <h2 id="settings-title">Settings</h2>
+            <p class="settings-hint">Changes apply at once and are saved in this browser. Tab moves between controls, Escape closes.</p>
+          </div>
+          <button type="button" id="btn-settings-close" class="menu-back" title="Close settings">Close</button>
+        </div>
+
+        <section class="settings-section" aria-labelledby="settings-sound-heading">
+          <h3 id="settings-sound-heading">Sound</h3>
+          <label class="settings-check" for="settings-sound-muted">
+            <input type="checkbox" id="settings-sound-muted" />
+            <span>Mute all sound</span>
+          </label>
+          <div class="settings-row">
+            <label for="settings-sound-music">Music volume</label>
+            <input type="range" id="settings-sound-music" min="0" max="100" step="1" />
+            <output id="settings-sound-music-value" for="settings-sound-music">65%</output>
+          </div>
+          <div class="settings-row">
+            <label for="settings-sound-sfx">Effects volume</label>
+            <input type="range" id="settings-sound-sfx" min="0" max="100" step="1" />
+            <output id="settings-sound-sfx-value" for="settings-sound-sfx">80%</output>
+          </div>
+          <div class="settings-row">
+            <label for="settings-sound-ambience">Ambience volume</label>
+            <input type="range" id="settings-sound-ambience" min="0" max="100" step="1" />
+            <output id="settings-sound-ambience-value" for="settings-sound-ambience">80%</output>
+          </div>
+          <p class="settings-note">Sound changes also update the top bar Sound controls.</p>
+        </section>
+
+        <section class="settings-section" aria-labelledby="settings-graphics-heading">
+          <h3 id="settings-graphics-heading">Graphics and accessibility</h3>
+          <div class="settings-row">
+            <label for="settings-graphics-quality">Graphics quality</label>
+            <select id="settings-graphics-quality">
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+          <label class="settings-check" for="settings-graphics-reduced-motion">
+            <input type="checkbox" id="settings-graphics-reduced-motion" />
+            <span>
+              Reduce motion
+              <small>Turn off UI transitions and animations. System reduced motion is also honored.</small>
+            </span>
+          </label>
+          <label class="settings-check" for="settings-graphics-high-contrast">
+            <input type="checkbox" id="settings-graphics-high-contrast" />
+            <span>
+              High contrast
+              <small>Use stronger text, border and focus colors.</small>
+            </span>
+          </label>
+        </section>
+
+        <section class="settings-section" aria-labelledby="settings-camera-heading">
+          <h3 id="settings-camera-heading">Camera</h3>
+          <div class="settings-row">
+            <label for="settings-camera-zoom">Zoom speed</label>
+            <input type="range" id="settings-camera-zoom" min="50" max="200" step="5" />
+            <output id="settings-camera-zoom-value" for="settings-camera-zoom">100%</output>
+          </div>
+          <div class="settings-row">
+            <label for="settings-camera-fov">Field of view</label>
+            <input type="range" id="settings-camera-fov" min="30" max="75" step="1" />
+            <output id="settings-camera-fov-value" for="settings-camera-fov">45°</output>
+          </div>
+          <label class="settings-check" for="settings-camera-invert-zoom">
+            <input type="checkbox" id="settings-camera-invert-zoom" />
+            <span>Invert mouse wheel zoom</span>
+          </label>
+        </section>
+
+        <section class="settings-section" aria-labelledby="settings-labels-heading">
+          <h3 id="settings-labels-heading">Labels</h3>
+          <label class="settings-check" for="settings-labels-visible">
+            <input type="checkbox" id="settings-labels-visible" />
+            <span>Show labels and nameplates</span>
+          </label>
+          <label class="settings-check" for="settings-labels-distant">
+            <input type="checkbox" id="settings-labels-distant" />
+            <span>
+              Show distant labels
+              <small>Keep industry nameplates visible farther from the camera.</small>
+            </span>
+          </label>
+        </section>
+
+        <section class="settings-section" aria-labelledby="settings-keybinds-heading">
+          <h3 id="settings-keybinds-heading">Keybinds</h3>
+          <div id="settings-keybind-list" class="keybind-list"></div>
+          <div class="settings-actions">
+            <button type="button" id="settings-keybinds-reset" class="settings-secondary">Reset keybinds</button>
+          </div>
+          <p id="settings-keybind-message" class="settings-message" role="status"></p>
+        </section>
+
+        <div class="settings-footer">
+          <button type="button" id="btn-settings-reset-all" class="settings-secondary">Restore defaults</button>
+          <p id="settings-message" class="settings-message" role="status"></p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

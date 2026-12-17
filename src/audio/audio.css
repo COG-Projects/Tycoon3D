@@ -1,0 +1,125 @@
+/* Sound controls in the top bar and their small settings popover. */
+
+.sound-controls {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.sound-controls #btn-sound-menu {
+  padding-left: 7px;
+  padding-right: 7px;
+  min-width: 0;
+}
+
+.sound-controls #btn-sound.sound-off {
+  color: var(--muted, #9aa7b4);
+}
+
+#sound-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 40;
+  width: 216px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 12px 14px 10px;
+  background: var(--panel-bg, rgba(20, 27, 36, 0.92));
+  border: 1px solid var(--panel-border, rgba(255, 255, 255, 0.14));
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  color: var(--text, #e8eef5);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  backdrop-filter: blur(8px);
+}
+
+#sound-panel.hidden {
+  display: none;
+}
+
+#sound-panel .sound-row {
+  display: block;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+
+#sound-panel .sound-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+#sound-panel label {
+  color: var(--text, #e8eef5);
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+}
+
+#sound-panel .sound-value {
+  flex: none;
+  color: var(--muted, #9aa7b4);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mix preset select and the ambience volume row use the same sound-row layout. */
+#sound-panel .sound-row select,
+#sound-panel .sound-row input[type='range'] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+#sound-panel .sound-row select {
+  padding: 5px 8px;
+  border: 1px solid var(--panel-border, rgba(255, 255, 255, 0.14));
+  border-radius: 6px;
+  background: var(--panel-bg, rgba(20, 27, 36, 0.92));
+  color: var(--text, #e8eef5);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+#sound-panel .sound-row select:hover {
+  border-color: var(--accent, #f0b35b);
+}
+
+#sound-panel .sound-row select:focus-visible,
+#sound-panel .sound-row input[type='range']:focus-visible {
+  outline: 2px solid var(--accent, #f0b35b);
+  outline-offset: 2px;
+}
+
+#sound-panel .sound-row input[type='range'] {
+  height: 20px;
+  accent-color: var(--accent, #f0b35b);
+  cursor: pointer;
+}
+
+#sound-panel .sound-row input[type='range']:focus-visible {
+  border-radius: 4px;
+}
+
+#sound-panel .sound-note {
+  margin: 2px 0 0;
+  color: var(--muted, #9aa7b4);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+#sound-panel .sound-track-blurb {
+  margin-top: 4px;
+  margin-bottom: 0;
+}

@@ -1,0 +1,39 @@
+# dependencies (bun install)
+node_modules/
+
+# build output
+dist/
+out/
+*.tgz
+
+# code coverage
+coverage/
+*.lcov
+
+# logs
+logs/
+*.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_*.json
+
+# local environment files
+.env
+.env.*
+!.env.example
+
+# caches
+.eslintcache
+.cache/
+*.tsbuildinfo
+
+# editors and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# local Freebuff workspace data
+.freebuff/
+
+# task board lock and temp files (state.json is tracked)
+.agents/board/board.lock
+.agents/board/state.json.tmp.*

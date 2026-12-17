@@ -1,0 +1,686 @@
+import './style.css';
+import { wireAudio } from './app/wiring/audio';
+import { COSTS } from './data/costs';
+import { getIndustryType } from './data/industries';
+import { getOrientation, nextOrientation, type Orientation } from './data/orientation';
+import { SETTINGS } from './data/settings';
+import { tileCenterX, tileCenterZ } from './render/coords';
+import { createLabelOverlay, type LabelOverlay } from './render/layers/labels';
+import { Renderer, type HoverColor } from './render/renderer';
+import { hasSave, loadGame, saveGame } from './save';
+import { Simulation } from './sim/simulation';
+import { findLandNearCenter } from './sim/terrain';
+import type { ActionResult, GameState, TileCoord } from './sim/types';
+import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
+import { KeybindManager } from './ui/panels/keybinds';
+import { MenuController } from './ui/panels/menu';
+import {
+  DEFAULT_GAME_SETTINGS,
+  SettingsController,
+  applyCameraFieldOfView,
+  labelMaxDistance,
+  resolveGraphicsPixelRatio,
+  type CameraPreferences,
+  type GameSettings,
+  type GraphicsPreferences,
+  type LabelPreferences,
+  type SettingsSection,
+} from './ui/panels/settings';
+
+const canvasEl = document.getElementById('scene');
+if (!(canvasEl instanceof HTMLCanvasElement)) throw new Error('Canvas #scene not found.');
+const canvas = canvasEl;
+
+const sim = Simulation.newGame();
+wireAudio(sim);
+const renderer = new Renderer(canvas);
+let menu: MenuController;
+const labelContainer = document.getElementById('label-layer');
+let labelOverlay: LabelOverlay | null = null;
+let labelViewKey = '';
+
+// Rebuild the world for a menu-started or menu-loaded game. The startup and legacy Load
+// paths keep their own direct calls; this helper uses a parameter so the rebuild count
+// stays one per path.
+function rebuildWorldForState(target: Simulation): void {
+  renderer.rebuildWorld(target);
+}
+
+function applyGraphicsSettings(graphics: GraphicsPreferences): void {
+  renderer.webgl.setPixelRatio(resolveGraphicsPixelRatio(graphics.quality, window.devicePixelRatio || 1));
+  renderer.resize();
+}
+
+function applyCameraSettings(camera: CameraPreferences): void {
+  cameraSettings = { ...camera };
+  applyCameraFieldOfView(renderer.rig.camera, camera.fieldOfView);
+}
+
+function applyLabelSettings(labels: LabelPreferences): void {
+  if (!labelContainer) return;
+  const key = `${labels.visible ? '1' : '0'}:${labels.showDistant ? '1' : '0'}`;
+  if (!labelOverlay || key !== labelViewKey) {
+    labelOverlay?.dispose();
+    labelOverlay = createLabelOverlay(labelContainer, {
+      visible: labels.visible,
+      maxDistance: labelMaxDistance(labels.showDistant),
+    });
+    labelViewKey = key;
+  } else {
+    labelOverlay.setVisible(labels.visible);
+  }
+}
+
+let speed = 1;
+let lastRunSpeed = 1;
+let tool: Tool = 'view';
+let roadMode: RoadMode = 'build';
+let orientation: Orientation = 0;
+let hoverTile: TileCoord | null = null;
+let lastPointer: { x: number; y: number } | null = null;
+let roadAnchor: TileCoord | null = null;
+let roadPressing = false;
+let roadPressStart: TileCoord | null = null;
+let roadDragging = false;
+let panDrag: { x: number; y: number } | null = null;
+let orbitDrag: { x: number; y: number } | null = null;
+const keys = new Set<string>();
+const keybinds = new KeybindManager();
+let settingsController: SettingsController | null = null;
+let cameraSettings: CameraPreferences = { ...DEFAULT_GAME_SETTINGS.camera };
+
+function isSameTile(a: TileCoord | null, b: TileCoord | null): boolean {
+  return !!a && !!b && a.x === b.x && a.y === b.y;
+}
+
+function setSpeed(next: number): void {
+  speed = next;
+  if (next > 0) lastRunSpeed = next;
+  hud.setSpeed(speed);
+}
+
+function togglePause(): void {
+  if (speed === 0) setSpeed(lastRunSpeed);
+  else {
+    lastRunSpeed = speed;
+    setSpeed(0);
+  }
+}
+
+interface RoadPreview {
+  tiles: TileCoord[];
+  valid: boolean;
+  message: string;
+}
+
+function roadPreview(): RoadPreview | null {
+  if (tool !== 'road' || !roadAnchor || !hoverTile) return null;
+  const plan = sim.checkRoadLine(roadAnchor, hoverTile, roadMode);
+  if (plan.ok) {
+    const n = plan.tiles.length;
+    const message =
+      roadMode === 'build'
+        ? `Build ${n} road tile${n === 1 ? '' : 's'}: ${formatMoney(plan.cost)}. Click the end tile (or release) to build. Esc cancels.`
+        : `Remove ${n} road tile${n === 1 ? '' : 's'}. Click the end tile (or release) to remove. Esc cancels.`;
+    return { tiles: plan.tiles, valid: true, message };
+  }
+  const line = sim.roadLineTiles(roadAnchor, hoverTile);
+  const tiles = roadMode === 'remove' ? line.filter((c) => sim.hasRoad(c.x, c.y)) : line;
+  const n = tiles.length;
+  const message =
+    roadMode === 'build'
+      ? `Cannot build ${n} tile${n === 1 ? '' : 's'}: ${plan.error ?? 'blocked.'}`
+      : plan.error ?? 'Nothing to remove.';
+  return { tiles, valid: false, message };
+}
+
+function updateCursorInfo(preview: RoadPreview | null = null): void {
+  if (!hoverTile || !lastPointer) {
+    hud.hideCursorInfo();
+    return;
+  }
+  const { x, y } = hoverTile;
+  let text = '';
+  if (preview) {
+    text = preview.message;
+  } else if (tool === 'depot' || tool === 'station') {
+    const isDepot = tool === 'depot';
+    const check = isDepot ? sim.checkDepot(x, y) : sim.checkStation(x, y);
+    const o = getOrientation(orientation);
+    if (!check.ok) {
+      text = `${check.error ?? 'Cannot build here.'} Press R to rotate (facing ${o.label}).`;
+    } else {
+      const entry = sim.entryTile(hoverTile, orientation);
+      const roadHere = sim.hasRoad(entry.x, entry.y);
+      let extra: string;
+      if (isDepot) {
+        extra = roadHere
+          ? 'road at entry tile, the depot will work'
+          : 'no road at entry tile, the depot will show "not connected"';
+      } else {
+        const ind = sim.adjacentIndustry(x, y);
+        const serves = ind ? `serves ${getIndustryType(ind.typeId).name}` : 'no industry next to it';
+        extra = `${serves}; ${roadHere ? 'road at entry tile' : 'no road at entry tile, not connected'}`;
+      }
+      text = `Place ${isDepot ? 'depot' : 'truck stop'} facing ${o.label} (${extra}). R: rotate.`;
+    }
+  } else if (tool === 'orders') {
+    const st = sim.stationForOrderClick(x, y);
+    text = st
+      ? `Click to add order: ${sim.stationName(st)}. ${sim.describeTile(st.tile.x, st.tile.y)}`
+      : 'Click a truck stop or its road entry tile to add an order.';
+  } else if (tool === 'buytruck') {
+    const chk = sim.checkBuyTruck(x, y);
+    text = chk.ok ? 'Click to buy a truck here.' : chk.error ?? 'Cannot buy a truck here.';
+  } else {
+    text = sim.describeTile(x, y);
+  }
+  if (text) hud.showCursorInfo(text, lastPointer.x, lastPointer.y);
+  else hud.hideCursorInfo();
+}
+
+function updateHoverVisual(): void {
+  const ghostKind = tool === 'depot' || tool === 'station' ? tool : null;
+  renderer.setPlacementGhost(ghostKind, ghostKind ? hoverTile : null, orientation, sim);
+  const preview = roadPreview();
+  renderer.setBuildPreview(preview ? preview.tiles : [], preview ? preview.valid : true, sim);
+  if (!hoverTile) {
+    renderer.setHover(null, 'neutral', sim);
+    hud.hideCursorInfo();
+    return;
+  }
+  let kind: HoverColor = 'neutral';
+  const { x, y } = hoverTile;
+  switch (tool) {
+    case 'road':
+      if (roadAnchor) kind = preview?.valid ? 'good' : 'bad';
+      else kind = (roadMode === 'build' ? sim.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
+      break;
+    case 'bulldoze':
+      kind = sim.hasRoad(x, y) || !!sim.depotAt(x, y) || !!sim.stationAt(x, y) ? 'good' : 'bad';
+      break;
+    case 'depot':
+      kind = sim.checkDepot(x, y).ok ? 'good' : 'bad';
+      break;
+    case 'station':
+      kind = sim.checkStation(x, y).ok ? 'good' : 'bad';
+      break;
+    case 'buytruck':
+      kind = sim.checkBuyTruck(x, y).ok ? 'good' : 'bad';
+      break;
+    case 'orders':
+      kind = sim.stationForOrderClick(x, y) ? 'good' : 'bad';
+      break;
+    default:
+      break;
+  }
+  renderer.setHover(hoverTile, kind, sim);
+  updateCursorInfo(preview);
+}
+
+function resetRoadLine(): void {
+  roadAnchor = null;
+  roadPressing = false;
+  roadPressStart = null;
+  roadDragging = false;
+}
+
+function setTool(next: Tool): void {
+  if (next === tool) return;
+  if (next === 'buytruck' && sim.state.truck) {
+    hud.toast('You already have a truck. One truck for now.', 'error');
+    return;
+  }
+  if (next === 'orders' && !sim.state.truck) {
+    hud.toast('Buy a truck first.', 'error');
+    return;
+  }
+  resetRoadLine();
+  tool = next;
+  hud.setTool(tool);
+  hud.setRoadPanel(tool === 'road');
+  updateHoverVisual();
+  if (next === 'orders') hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
+  if (next === 'depot' || next === 'station') {
+    hud.toast(`Facing ${getOrientation(orientation).label}. Press R to rotate before you place it.`, 'info');
+  }
+}
+
+function commitRoadLine(from: TileCoord, to: TileCoord): void {
+  const before = sim.state.money;
+  const res = roadMode === 'build' ? sim.buildRoadLine(from, to) : sim.removeRoadLine(from, to);
+  if (!res.ok) {
+    if (res.error) hud.toast(res.error, 'error');
+  } else if (roadMode === 'build') {
+    const spent = before - sim.state.money;
+    const n = Math.round(spent / COSTS.roadPerTile);
+    hud.toast(`Built ${n} road tile${n === 1 ? '' : 's'} for ${formatMoney(spent)}.`, 'info');
+  } else {
+    hud.toast('Road removed.', 'info');
+  }
+  updateHoverVisual();
+}
+
+function applyBuildTool(tile: TileCoord): void {
+  let res: ActionResult | null = null;
+  if (tool === 'depot') res = sim.buildDepot(tile.x, tile.y, orientation);
+  else if (tool === 'station') res = sim.buildStation(tile.x, tile.y, orientation);
+  else if (tool === 'bulldoze') res = sim.bulldoze(tile.x, tile.y);
+  if (res && !res.ok && res.error) hud.toast(res.error, 'error');
+  updateHoverVisual();
+}
+
+function doBuyTruck(tile: TileCoord): void {
+  const res = sim.buyTruck(tile.x, tile.y);
+  if (!res.ok) {
+    hud.toast(res.error ?? 'Cannot buy a truck here.', 'error');
+    return;
+  }
+  hud.toast('Truck bought. Use "Add order" (7) to add stops to its orders.', 'info');
+  setTool('view');
+  updateHoverVisual();
+}
+
+function addOrderAtTile(tile: TileCoord): void {
+  const res = sim.addOrderAt(tile.x, tile.y);
+  if (!res.ok) {
+    hud.toast(res.error ?? 'Cannot add this order.', 'error');
+    return;
+  }
+  hud.toast('Stop added to the orders.', 'info');
+  updateHoverVisual();
+}
+
+function resetInteraction(): void {
+  pointerDown = false;
+  roadPressing = false;
+  roadPressStart = null;
+  roadDragging = false;
+  panDrag = null;
+  orbitDrag = null;
+}
+
+let pointerDown = false;
+
+function capturePointer(event: PointerEvent): void {
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch {
+    // Pointer capture is optional. The click still works without it.
+  }
+}
+
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.button === 1) {
+    event.preventDefault();
+    panDrag = { x: event.clientX, y: event.clientY };
+    capturePointer(event);
+    return;
+  }
+  if (event.button === 2) {
+    event.preventDefault();
+    orbitDrag = { x: event.clientX, y: event.clientY };
+    capturePointer(event);
+    return;
+  }
+  if (event.button !== 0) return;
+  capturePointer(event);
+  pointerDown = true;
+  lastPointer = { x: event.clientX, y: event.clientY };
+  const tile = renderer.pickTile(event.clientX, event.clientY);
+  hoverTile = tile;
+  if (tile) {
+    if (tool === 'road') {
+      if (roadAnchor && !roadPressing) {
+        // Second click of the click-click flow.
+        const start = roadAnchor;
+        roadAnchor = null;
+        commitRoadLine(start, tile);
+      } else {
+        // First click: anchor the start tile. It becomes a drag or waits for the second click.
+        roadAnchor = { x: tile.x, y: tile.y };
+        roadPressStart = { x: tile.x, y: tile.y };
+        roadPressing = true;
+        roadDragging = false;
+      }
+    } else if (tool === 'depot' || tool === 'station' || tool === 'bulldoze') {
+      applyBuildTool(tile);
+    } else if (tool === 'buytruck') {
+      doBuyTruck(tile);
+    } else if (tool === 'orders') {
+      addOrderAtTile(tile);
+    }
+  }
+  updateHoverVisual();
+});
+
+canvas.addEventListener('pointermove', (event) => {
+  if (panDrag) {
+    const dx = event.clientX - panDrag.x;
+    const dy = event.clientY - panDrag.y;
+    panDrag = { x: event.clientX, y: event.clientY };
+    renderer.rig.panByPixels(dx, dy, window.innerHeight);
+    return;
+  }
+  if (orbitDrag) {
+    const dx = event.clientX - orbitDrag.x;
+    const dy = event.clientY - orbitDrag.y;
+    orbitDrag = { x: event.clientX, y: event.clientY };
+    renderer.rig.orbitBy(dx, dy);
+    return;
+  }
+  lastPointer = { x: event.clientX, y: event.clientY };
+  const tile = renderer.pickTile(event.clientX, event.clientY);
+  const changed = !isSameTile(tile, hoverTile);
+  hoverTile = tile;
+  if (tool === 'road' && roadPressing && roadAnchor && tile && !isSameTile(tile, roadPressStart)) {
+    roadDragging = true;
+  }
+  if (changed) updateHoverVisual();
+  else updateCursorInfo(roadPreview());
+});
+
+function finishRoadPointer(): void {
+  if (!roadPressing) return;
+  roadPressing = false;
+  const start = roadAnchor;
+  const end = hoverTile;
+  const dragged = roadDragging;
+  roadDragging = false;
+  roadPressStart = null;
+  if (dragged && start && end) {
+    // Drag flow: build or remove the line when the mouse button goes up.
+    roadAnchor = null;
+    commitRoadLine(start, end);
+  } else {
+    updateHoverVisual();
+  }
+}
+
+function endPointer(event: PointerEvent): void {
+  if (event.button === 0) finishRoadPointer();
+  pointerDown = false;
+  if (event.button === 1) panDrag = null;
+  if (event.button === 2) orbitDrag = null;
+  try {
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  } catch {
+    // The browser already released the pointer.
+  }
+}
+
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('lostpointercapture', () => resetInteraction());
+canvas.addEventListener('pointercancel', (event) => {
+  pointerDown = false;
+  if (event.button === 1) panDrag = null;
+  if (event.button === 2) orbitDrag = null;
+  resetInteraction();
+  updateHoverVisual();
+});
+canvas.addEventListener('pointerleave', () => {
+  if (pointerDown || panDrag || orbitDrag || roadPressing) return;
+  hoverTile = null;
+  lastPointer = null;
+  updateHoverVisual();
+});
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+canvas.addEventListener(
+  'wheel',
+  (event) => {
+    event.preventDefault();
+    renderer.rig.zoomBy(event.deltaY * cameraSettings.zoomSpeed * (cameraSettings.invertZoom ? -1 : 1));
+  },
+  { passive: false },
+);
+
+window.addEventListener('keydown', (event) => {
+  if (settingsController?.isOpen) return;
+  if (menu.isOpen) {
+    if (event.code === 'Escape' && menu.currentView !== 'main') menu.backToMain();
+    return;
+  }
+  const code = keybinds.resolveCode(event.code);
+  keys.add(code);
+  if (event.repeat) return;
+  switch (code) {
+    case 'Space':
+      event.preventDefault();
+      togglePause();
+      break;
+    case 'Digit1':
+      setTool('view');
+      break;
+    case 'Digit2':
+      setTool('road');
+      break;
+    case 'Digit3':
+      setTool('bulldoze');
+      break;
+    case 'Digit4':
+      setTool('depot');
+      break;
+    case 'Digit5':
+      setTool('station');
+      break;
+    case 'Digit6':
+      setTool('buytruck');
+      break;
+    case 'Digit7':
+      setTool('orders');
+      break;
+    case 'KeyI':
+      renderer.rig.toggleIsometric();
+      break;
+    case 'KeyR':
+      if (tool === 'depot' || tool === 'station') {
+        orientation = nextOrientation(orientation);
+        updateHoverVisual();
+      }
+      break;
+    case 'KeyB':
+      if (tool === 'road' && roadMode !== 'build') {
+        roadMode = 'build';
+        hud.setRoadMode(roadMode);
+        updateHoverVisual();
+      }
+      break;
+    case 'KeyM':
+      if (tool === 'road' && roadMode !== 'remove') {
+        roadMode = 'remove';
+        hud.setRoadMode(roadMode);
+        updateHoverVisual();
+      }
+      break;
+    case 'Escape':
+      if (roadAnchor) {
+        resetRoadLine();
+        updateHoverVisual();
+      } else if (tool !== 'view') {
+        setTool('view');
+      }
+      break;
+    default:
+      break;
+  }
+});
+window.addEventListener('keyup', (event) => keys.delete(keybinds.resolveCode(event.code)));
+window.addEventListener('blur', () => keys.clear());
+window.addEventListener('resize', () => renderer.resize());
+
+function handleLoad(): void {
+  const res = loadGame();
+  if (!res.ok) {
+    hud.toast(res.error, 'error');
+    return;
+  }
+  sim.loadState(res.state);
+  resetInteraction();
+  roadAnchor = null;
+  hoverTile = null;
+  lastPointer = null;
+  roadMode = 'build';
+  orientation = 0;
+  tool = 'view';
+  renderer.rebuildWorld(sim);
+  const spot = findLandNearCenter(sim.state.heights, sim.size);
+  renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
+  renderer.setHover(null, 'neutral', sim);
+  renderer.setPlacementGhost(null, null, orientation, sim);
+  renderer.setBuildPreview([], true, sim);
+  hud.hideCursorInfo();
+  hud.setTool('view');
+  hud.setRoadMode('build');
+  hud.setRoadPanel(false);
+  hud.toast('Game loaded.', 'info');
+  updateHoverVisual();
+  menu.setInGame(true);
+  menu.close();
+}
+
+const hud = new Hud({
+  onTool: (next) => setTool(next),
+  onSpeed: (next) => setSpeed(next),
+  onSave: () => {
+    const res = saveGame(sim.state);
+    if (!res.ok) {
+      hud.toast(res.error, 'error');
+      return;
+    }
+    hud.setLoadAvailable(true);
+    hud.toast('Game saved in this browser.', 'info');
+  },
+  onLoad: () => handleLoad(),
+  onRoadMode: (mode) => {
+    if (roadMode === mode) return;
+    roadMode = mode;
+    resetRoadLine();
+    hud.setRoadMode(mode);
+    updateHoverVisual();
+  },
+  onOrderAdd: () => {
+    if (!sim.state.truck) return;
+    if (tool !== 'orders') setTool('orders');
+    else hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
+  },
+  onOrderRemove: (index) => {
+    const res = sim.removeOrder(index);
+    if (!res.ok && res.error) hud.toast(res.error, 'error');
+    updateHoverVisual();
+  },
+  onOrderMove: (index, dir) => {
+    const res = sim.moveOrder(index, dir);
+    if (!res.ok && res.error) hud.toast(res.error, 'error');
+  },
+  onOrderLoad: (index) => {
+    sim.toggleOrderLoad(index);
+  },
+  onOrdersClear: () => {
+    sim.clearOrders();
+    hud.toast('Orders cleared. Truck stopped.', 'info');
+    updateHoverVisual();
+  },
+});
+
+function resetViewForState(state: GameState, message: string): void {
+  sim.loadState(state);
+  resetInteraction();
+  roadAnchor = null;
+  hoverTile = null;
+  lastPointer = null;
+  roadMode = 'build';
+  orientation = 0;
+  tool = 'view';
+  keys.clear();
+  rebuildWorldForState(sim);
+  const spot = findLandNearCenter(sim.state.heights, sim.size);
+  renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
+  renderer.setHover(null, 'neutral', sim);
+  renderer.setPlacementGhost(null, null, orientation, sim);
+  renderer.setBuildPreview([], true, sim);
+  hud.hideCursorInfo();
+  hud.setTool('view');
+  hud.setRoadMode('build');
+  hud.setRoadPanel(false);
+  setSpeed(1);
+  hud.setLoadAvailable(hasSave());
+  menu.setInGame(true);
+  menu.close();
+  updateHoverVisual();
+  if (message) hud.toast(message, 'info');
+}
+
+menu = new MenuController({
+  onNewGame: () => {
+    resetViewForState(Simulation.newGame().state, 'New game started.');
+  },
+  onLoadGame: (state) => {
+    resetViewForState(state, 'Game loaded.');
+  },
+  onSaveSlot: () => sim.state,
+  onResume: () => {
+    updateHoverVisual();
+  },
+  onQuitToMenu: () => {
+    resetInteraction();
+    hoverTile = null;
+    lastPointer = null;
+    roadAnchor = null;
+    keys.clear();
+    hud.hideCursorInfo();
+    renderer.setHover(null, 'neutral', sim);
+    renderer.setPlacementGhost(null, null, orientation, sim);
+    renderer.setBuildPreview([], true, sim);
+  },
+});
+
+renderer.rebuildWorld(sim);
+const startSpot = findLandNearCenter(sim.state.heights, sim.size);
+renderer.rig.setTarget(tileCenterX(startSpot.x, sim.size), tileCenterZ(startSpot.y, sim.size));
+hud.setLoadAvailable(hasSave());
+hud.setSpeed(speed);
+hud.setTool(tool);
+hud.setRoadMode(roadMode);
+hud.update(sim);
+
+settingsController = new SettingsController({
+  keybinds,
+  callbacks: {
+    onApply: (settings: GameSettings, changed: readonly SettingsSection[]) => {
+      if (changed.includes('graphics')) applyGraphicsSettings(settings.graphics);
+      if (changed.includes('camera')) applyCameraSettings(settings.camera);
+      if (changed.includes('labels')) applyLabelSettings(settings.labels);
+    },
+  },
+});
+
+const STEP_MS = 1000 / SETTINGS.ticksPerSecond;
+let lastTime = performance.now();
+let accumulator = 0;
+
+function frame(now: number): void {
+  const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+  lastTime = now;
+  renderer.rig.update(dt, keys);
+
+  if (speed > 0 && !menu.isOpen) {
+    accumulator += dt * 1000 * speed;
+    let steps = 0;
+    while (accumulator >= STEP_MS && steps < 40) {
+      sim.tick();
+      accumulator -= STEP_MS;
+      steps++;
+    }
+    if (steps >= 40) accumulator = 0;
+  } else {
+    accumulator = 0;
+  }
+
+  renderer.sync(sim);
+  renderer.render();
+  labelOverlay?.update(sim, renderer.rig.camera, { width: window.innerWidth, height: window.innerHeight });
+  hud.update(sim);
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);

@@ -1,0 +1,18 @@
+# Normalize text files to LF in the repository and the working tree.
+* text=auto eol=lf
+
+# Windows launchers and scripts keep CRLF (tests check the launcher line endings).
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.mp3 binary
+*.ogg binary

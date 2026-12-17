@@ -1,0 +1,217 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export type RegistryKind = 'sim' | 'render' | 'ui' | 'audio' | 'data' | 'save';
+
+export interface RegistrySpec {
+  kind: RegistryKind;
+  roots: string[];
+  pattern: RegExp;
+  contractImport: string;
+  contractType: string;
+  exportName: string;
+}
+
+export const REGISTRY_SPECS: RegistrySpec[] = [
+  {
+    kind: 'sim',
+    roots: ['src/sim'],
+    pattern: /\.module\.ts$/,
+    contractImport: '../contracts/sim',
+    contractType: 'SimModule',
+    exportName: 'simModules',
+  },
+  {
+    kind: 'render',
+    roots: ['src/render'],
+    pattern: /\.module\.ts$/,
+    contractImport: '../render/contracts',
+    contractType: 'RenderLayer',
+    exportName: 'renderLayers',
+  },
+  {
+    kind: 'ui',
+    roots: ['src/ui'],
+    pattern: /\.module\.ts$/,
+    contractImport: '../ui/contracts',
+    contractType: 'UiPanel',
+    exportName: 'uiPanels',
+  },
+  {
+    kind: 'audio',
+    roots: ['src/audio'],
+    pattern: /\.module\.ts$/,
+    contractImport: '../audio/contracts',
+    contractType: 'AudioCue',
+    exportName: 'audioCues',
+  },
+  {
+    kind: 'data',
+    roots: ['src/data'],
+    pattern: /\.module\.ts$/,
+    contractImport: '../contracts/data',
+    contractType: 'DataPack',
+    exportName: 'dataPacks',
+  },
+  {
+    kind: 'save',
+    roots: ['src/sim/save'],
+    pattern: /\.migration\.ts$/,
+    contractImport: '../contracts/save',
+    contractType: 'SaveMigration',
+    exportName: 'saveMigrations',
+  },
+];
+
+const IMPORT_PATTERNS = [
+  /\bimport\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g,
+  /\bexport\s+(?:type\s+)?(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g,
+  /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+  /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+];
+
+function importSpecifiers(source: string): string[] {
+  const specs: string[] = [];
+  for (const pattern of IMPORT_PATTERNS) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(source)) !== null) specs.push(match[1]);
+  }
+  return specs;
+}
+
+function resolveRelativeImport(rootDir: string, fromFile: string, spec: string): string | null {
+  const base = path.resolve(path.dirname(path.join(rootDir, fromFile)), spec);
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.mts`,
+    `${base}.cts`,
+    `${base}.js`,
+    `${base}.jsx`,
+    `${base}.mjs`,
+    `${base}.cjs`,
+    `${base}.json`,
+    path.join(base, 'index.ts'),
+    path.join(base, 'index.tsx'),
+    path.join(base, 'index.js'),
+    path.join(base, 'index.mjs'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (statSync(candidate).isFile()) {
+        return path.relative(rootDir, candidate).split(path.sep).join('/');
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null;
+}
+
+function specFor(kind: RegistryKind): RegistrySpec {
+  const spec = REGISTRY_SPECS.find((item) => item.kind === kind);
+  if (!spec) throw new Error(`Unknown registry kind: ${kind}`);
+  return spec;
+}
+
+function walk(dir: string, out: string[]): void {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (entry.isFile()) out.push(full);
+  }
+}
+
+export function scanModuleFiles(rootDir: string, kind: RegistryKind): string[] {
+  const spec = specFor(kind);
+  const files: string[] = [];
+  for (const root of spec.roots) walk(path.join(rootDir, root), files);
+  return files
+    .filter((file) => spec.pattern.test(file))
+    .map((file) => path.relative(rootDir, file).split(path.sep).join('/'))
+    .sort();
+}
+
+function assertSimIsPlain(rootDir: string, files: string[]): void {
+  const seen = new Set<string>();
+  const visit = (file: string, root: string): void => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const source = readFileSync(path.join(rootDir, file), 'utf8');
+    for (const spec of importSpecifiers(source)) {
+      if (spec === 'three' || spec.startsWith('three/')) {
+        throw new Error(`Sim module ${root} must not import Three.js (found in ${file}).`);
+      }
+      if (spec.startsWith('.')) {
+        const resolved = resolveRelativeImport(rootDir, file, spec);
+        if (resolved) visit(resolved, root);
+      }
+    }
+  };
+  for (const file of files) visit(file, file);
+}
+
+export function buildRegistryFile(rootDir: string, kind: RegistryKind): string {
+  const spec = specFor(kind);
+  const files = scanModuleFiles(rootDir, kind);
+  if (kind === 'sim') assertSimIsPlain(rootDir, files);
+
+  const lines: string[] = [
+    '// AUTO-GENERATED by scripts/gen-registries.ts. Do not edit by hand.',
+    `import type { ${spec.contractType} } from '${spec.contractImport}';`,
+  ];
+
+  if (files.length === 0) {
+    lines.push('');
+    lines.push(`export const ${spec.exportName}: ${spec.contractType}[] = [];`);
+    lines.push('');
+    return lines.join('\n');
+  }
+
+  const names: string[] = [];
+  files.forEach((file, index) => {
+    const name = `module${index}`;
+    names.push(name);
+    const importPath = path.posix.relative('src/generated', file).replace(/\.ts$/, '');
+    lines.push(`import ${name} from '${importPath}';`);
+  });
+  lines.push('');
+  lines.push(`export const ${spec.exportName}: ${spec.contractType}[] = [${names.join(', ')}];`);
+  lines.push('');
+  return lines.join('\n');
+}
+
+export function buildRegistries(rootDir: string): Record<RegistryKind, string> {
+  const result = {} as Record<RegistryKind, string>;
+  for (const spec of REGISTRY_SPECS) {
+    result[spec.kind] = buildRegistryFile(rootDir, spec.kind);
+  }
+  return result;
+}
+
+export function generateRegistries(rootDir: string): string[] {
+  const outDir = path.join(rootDir, 'src', 'generated');
+  mkdirSync(outDir, { recursive: true });
+  const written: string[] = [];
+  for (const spec of REGISTRY_SPECS) {
+    const content = buildRegistryFile(rootDir, spec.kind);
+    const file = path.join(outDir, `${spec.kind}.ts`);
+    const current = existsSync(file) ? readFileSync(file, 'utf8') : null;
+    if (current !== content) {
+      writeFileSync(file, content, 'utf8');
+      written.push(path.relative(rootDir, file).split(path.sep).join('/'));
+    }
+  }
+  return written;
+}
+
+const isCli = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isCli) {
+  const written = generateRegistries(process.cwd());
+  console.log(`Generated ${written.length} registry file(s).`);
+}

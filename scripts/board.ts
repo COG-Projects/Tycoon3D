@@ -1,0 +1,1928 @@
+#!/usr/bin/env bun
+// Tycoon 3D task board (v2).
+// Task cards in docs/backlog/ are read-only definitions. Runtime state lives in
+// .agents/board/state.json. Every command takes the board lock, so claims are
+// atomic across parallel chats.
+//
+// Flow: blocked -> ready -> claimed -> accepted. A worker accepts its own task
+// with evidence (submit --note). Only `claimed` counts as active, so accepted
+// work frees the worker at once. There is no Foreman gate and no review queue.
+// Agent 1 (Taskmaster, board name `advisor`) is optional: it audits, reopens weak work and adds cards.
+
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  buildBoardPageData,
+  DEFAULT_BOARD_PAGE_PORT,
+  parseBoardPageArgs,
+  runBoardPageCli,
+  startBoardPageServer,
+} from './board-page';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BACKLOG_REL = path.join('docs', 'backlog');
+const BOARD_REL = path.join('.agents', 'board');
+
+export const LOCK_STALE_MS = 30_000;
+export const LOCK_WAIT_MS = 8_000;
+export const CLAIM_LEASE_MS = 90 * 60 * 1000;
+export const LIVE_LEASE_MS = CLAIM_LEASE_MS;
+export const LIVE_NOTE_MAX = 80;
+export const DEFAULT_REQUIRED_EVIDENCE = 'bun run check';
+
+export type LaneId =
+  | 'foundation'
+  | 'world'
+  | 'roads'
+  | 'vehicles'
+  | 'fleet'
+  | 'cargo'
+  | 'towns'
+  | 'economy'
+  | 'visuals'
+  | 'ui'
+  | 'audio'
+  | 'rivals'
+  | 'qa';
+
+export interface LaneDef {
+  id: LaneId;
+  prefix: string;
+  label: string;
+  planned: number;
+}
+
+export const LANES: LaneDef[] = [
+  { id: 'foundation', prefix: 'FND', label: 'Foundation', planned: 15 },
+  { id: 'world', prefix: 'WLD', label: 'World', planned: 10 },
+  { id: 'roads', prefix: 'RD', label: 'Roads and traffic', planned: 15 },
+  { id: 'vehicles', prefix: 'VEH', label: 'Vehicles and unlocks', planned: 12 },
+  { id: 'fleet', prefix: 'FLT', label: 'Fleet and routes', planned: 14 },
+  { id: 'cargo', prefix: 'CRG', label: 'Cargo and industry', planned: 14 },
+  { id: 'towns', prefix: 'TWN', label: 'Towns', planned: 8 },
+  { id: 'economy', prefix: 'ECO', label: 'Economy', planned: 10 },
+  { id: 'visuals', prefix: 'VIS', label: '3D and camera', planned: 14 },
+  { id: 'ui', prefix: 'UI', label: 'UI and UX', planned: 14 },
+  { id: 'audio', prefix: 'AUD', label: 'Audio', planned: 8 },
+  { id: 'rivals', prefix: 'RIV', label: 'Rivals and scenarios', planned: 10 },
+  { id: 'qa', prefix: 'QA', label: 'QA and release', planned: 16 },
+];
+
+const LANE_BY_ID = new Map<string, LaneDef>(LANES.map((lane) => [lane.id, lane]));
+const LANE_ORDER = new Map<string, number>(LANES.map((lane, index) => [lane.id, index]));
+
+const STAGE_PLANNED: Record<number, number> = { 0: 20, 1: 45, 2: 45, 3: 25, 4: 25 };
+const PLANNED_TOTAL = 160;
+
+const SHARED_FILES = [
+  'src/main.ts',
+  'src/save.ts',
+  'index.html',
+  'src/style.css',
+  'src/data/settings.ts',
+];
+
+const SHARED_AREAS = ['src/contracts', 'src/app'];
+
+// Hot files that two workers could want at the same time (for example adding
+// an export or hook). Non-integration cards still list explicit files, but
+// these are routed through the integration queue so parallel agents do not
+// overwrite each other. A card that lists a hot file belongs to the worker
+// whose lanes include the card's lane. The board does not block these; it
+// shows the queue and blocks only real path overlaps with a claimed task.
+const INTEGRATION_QUEUE_FILES: Array<{ path: string }> = [
+  { path: 'src/data/cargoTypes.ts' },
+  { path: 'src/data/industries.ts' },
+  { path: 'src/data/truckTypes.ts' },
+  { path: 'src/data/costs.ts' },
+  { path: 'src/render/renderer.ts' },
+  { path: 'src/render/terrain.ts' },
+  { path: 'src/render/towns.ts' },
+  { path: 'src/ui/hud.ts' },
+  { path: 'src/audio/music.ts' },
+  { path: 'src/audio/director.ts' },
+];
+
+const GATE_IDS = ['QA-012', 'QA-013', 'QA-014', 'QA-015', 'QA-016'];
+const FORBIDDEN_WRITE_PREFIXES = ['docs/backlog', '.agents/board', 'src/generated'];
+
+const HELD_LOCKS = new Set<string>();
+
+const STATUSES = ['blocked', 'ready', 'claimed', 'accepted'] as const;
+export type Status = (typeof STATUSES)[number];
+
+// Worker lanes. Each worker claims only cards in its own lanes. Integration,
+// qa and hot-file cards belong to the worker whose lane the card lists.
+// Agent 1 (Taskmaster, board name `advisor`) is not a worker lane: it can add, release, reopen and
+// accept with evidence, but never claims worker cards and never blocks work.
+export const WORKER_LANES: Record<string, string[]> = {
+  'worker-systems': ['foundation', 'world', 'roads', 'qa'],
+  'worker-audio': ['audio'],
+  'worker-industry': ['cargo', 'towns', 'rivals'],
+  'worker-graphics': ['visuals', 'ui'],
+  'worker-fleet': ['vehicles', 'fleet', 'economy'],
+};
+
+/** Known agent names: the Taskmaster (`advisor`) and the five workers. */
+export const AGENT_IDS: string[] = ['advisor', ...Object.keys(WORKER_LANES)];
+
+export function isKnownAgent(agent: string): boolean {
+  return agent === 'advisor' || agent in WORKER_LANES;
+}
+
+export interface TaskCard {
+  id: string;
+  title: string;
+  stage: number;
+  lane: LaneId;
+  size: 'S' | 'M' | 'L';
+  deps: string[];
+  writePaths: string[];
+  acceptance: string[];
+  integration: boolean;
+  seed: boolean;
+  planned: boolean;
+  file: string;
+}
+
+export interface Claim {
+  agent: string;
+  at: string;
+  // A parked claim is code-complete work that waits for another worker's
+  // red check. The claim stays owned and still blocks overlapping paths, but
+  // the worker may hold one more active claim at the same time.
+  parked?: boolean;
+}
+
+export interface HistoryEntry {
+  at: string;
+  event: string;
+  agent: string;
+  note?: string;
+}
+
+export interface TaskState {
+  status: Status;
+  claim: Claim | null;
+  acceptedAt?: string;
+  acceptedBy?: string;
+  history: HistoryEntry[];
+}
+
+export interface BoardNote {
+  at: string;
+  agent: string;
+  note: string;
+}
+
+/** A short live status line an agent posts for work that is not on a card. */
+export interface LiveLine {
+  note: string;
+  since: string;
+}
+
+export interface BoardState {
+  version: 2;
+  updatedAt: string;
+  tasks: Record<string, TaskState>;
+  notes: BoardNote[];
+  live?: Record<string, LiveLine>;
+}
+
+interface LiveEntry {
+  agent: string;
+  note: string;
+  since: string;
+}
+
+export interface Flags {
+  [key: string]: string | boolean;
+}
+
+export interface Ctx {
+  root: string;
+  backlogDir: string;
+  boardDir: string;
+  statePath: string;
+  lockPath: string;
+  agent?: string;
+  now: () => number;
+}
+
+export interface ParsedArgs {
+  positional: string[];
+  flags: Flags;
+}
+
+export function makeCtx(root: string, agent?: string, now?: () => number): Ctx {
+  const boardDir = path.join(root, BOARD_REL);
+  return {
+    root,
+    backlogDir: path.join(root, BACKLOG_REL),
+    boardDir,
+    statePath: path.join(boardDir, 'state.json'),
+    lockPath: path.join(boardDir, 'board.lock'),
+    agent,
+    now: now ?? (() => Date.now()),
+  };
+}
+
+function nowIso(ctx: Ctx): string {
+  return new Date(ctx.now()).toISOString();
+}
+
+function stripQuotes(value: string): string {
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+function parseScalar(raw: string): string | number | boolean {
+  const value = raw.trim();
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (/^-?\d+$/.test(value)) return Number(value);
+  return stripQuotes(value);
+}
+
+function parseInlineArray(raw: string): string[] {
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return [];
+  const parts: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ',') {
+      parts.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts.filter((part) => part.length > 0);
+}
+
+export function parseCard(filePath: string, file: string): TaskCard {
+  const text = readFileSync(filePath, 'utf8');
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) throw new Error(`${file}: missing frontmatter block`);
+
+  const data: Record<string, unknown> = {};
+  let listKey: string | null = null;
+  for (const line of match[1].split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const item = line.match(/^\s+-\s+(.*)$/);
+    if (item && listKey) {
+      (data[listKey] as unknown[]).push(parseScalar(item[1]));
+      continue;
+    }
+    const kv = line.match(/^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$/);
+    if (!kv) throw new Error(`${file}: cannot parse frontmatter line: ${line}`);
+    const key = kv[1];
+    const value = kv[2].trim();
+    if (value === '') {
+      data[key] = [];
+      listKey = key;
+    } else if (value.startsWith('[') && value.endsWith(']')) {
+      data[key] = parseInlineArray(value);
+      listKey = null;
+    } else {
+      data[key] = parseScalar(value);
+      listKey = null;
+    }
+  }
+
+  const asStringArray = (value: unknown): string[] => {
+    if (Array.isArray(value)) return value.map((v) => String(v));
+    if (typeof value === 'string' && value.length > 0) return [value];
+    return [];
+  };
+
+  const stageRaw = data.stage;
+  const stage = typeof stageRaw === 'number' ? stageRaw : Number(stageRaw);
+
+  return {
+    id: String(data.id ?? ''),
+    title: String(data.title ?? ''),
+    stage,
+    lane: String(data.lane ?? '') as LaneId,
+    size: String(data.size ?? '') as 'S' | 'M' | 'L',
+    deps: asStringArray(data.deps),
+    writePaths: asStringArray(data.write_paths),
+    acceptance: asStringArray(data.acceptance),
+    integration: data.integration === true,
+    seed: data.seed === true,
+    planned: data.planned === true,
+    file,
+  };
+}
+
+export function loadCards(ctx: Ctx): TaskCard[] {
+  if (!existsSync(ctx.backlogDir)) throw new Error(`Backlog folder not found: ${ctx.backlogDir}`);
+  const files = readdirSync(ctx.backlogDir)
+    .filter((file) => file.endsWith('.md'))
+    .sort();
+  return files.map((file) => parseCard(path.join(ctx.backlogDir, file), file));
+}
+
+function normalizePath(value: string): string {
+  return value
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '');
+}
+
+function hasGlob(value: string): boolean {
+  return /[*?[\]{}]/.test(value);
+}
+
+function globToRegExp(glob: string): RegExp {
+  let out = '^';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        out += '.*';
+        i++;
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else if ('\\^$+.|()[]{}'.includes(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  out += '$';
+  return new RegExp(out);
+}
+
+function staticPrefix(glob: string): string {
+  const index = glob.search(/[*?[\]{}]/);
+  const prefix = index === -1 ? glob : glob.slice(0, index);
+  return prefix.replace(/\/+$/, '');
+}
+
+export function pathCovers(pattern: string, file: string): boolean {
+  const p = normalizePath(pattern);
+  const f = normalizePath(file);
+  if (!hasGlob(p)) return f === p || f.startsWith(`${p}/`);
+  return globToRegExp(p).test(f);
+}
+
+export function pathsOverlap(a: string, b: string): boolean {
+  const pa = normalizePath(a);
+  const pb = normalizePath(b);
+  if (pa === pb) return true;
+  const ga = hasGlob(pa);
+  const gb = hasGlob(pb);
+  if (!ga && !gb) return pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`);
+  if (ga && !gb) {
+    if (pathCovers(pa, pb)) return true;
+    const sa = staticPrefix(pa);
+    return sa === pb || sa.startsWith(`${pb}/`);
+  }
+  if (!ga && gb) {
+    if (pathCovers(pb, pa)) return true;
+    const sb = staticPrefix(pb);
+    return sb === pa || sb.startsWith(`${pa}/`);
+  }
+  const sa = staticPrefix(pa);
+  const sb = staticPrefix(pb);
+  if (sa === sb) return true;
+  if (sa.startsWith(`${sb}/`) || sb.startsWith(`${sa}/`)) return true;
+  return pathCovers(pa, sb) || pathCovers(pb, sa);
+}
+
+function coversSharedFile(writePath: string): string | null {
+  for (const shared of SHARED_FILES) {
+    if (pathCovers(writePath, shared)) return shared;
+  }
+  return null;
+}
+
+function coversSharedArea(writePath: string): string | null {
+  const normalized = normalizePath(writePath);
+  for (const area of SHARED_AREAS) {
+    if (normalized === area || normalized.startsWith(`${area}/`) || pathCovers(writePath, `${area}/x`)) return area;
+  }
+  return null;
+}
+
+export function coversShared(writePath: string): string | null {
+  return coversSharedFile(writePath) ?? coversSharedArea(writePath);
+}
+
+export function coversIntegrationQueue(writePath: string): string | null {
+  for (const hot of INTEGRATION_QUEUE_FILES) {
+    if (pathCovers(writePath, hot.path)) return hot.path;
+  }
+  return null;
+}
+
+export function isIntegrationCard(card: TaskCard): boolean {
+  if (card.integration) return true;
+  return card.writePaths.some((writePath) => coversShared(writePath) !== null || coversIntegrationQueue(writePath) !== null);
+}
+
+export function workerAllowedFor(agent: string, card: TaskCard): boolean {
+  if (!(agent in WORKER_LANES)) return false;
+  return WORKER_LANES[agent].includes(card.lane);
+}
+
+function emptyState(ctx: Ctx): BoardState {
+  return { version: 2, updatedAt: nowIso(ctx), tasks: {}, notes: [] };
+}
+
+function freshTask(): TaskState {
+  return { status: 'blocked', claim: null, history: [] };
+}
+
+function seedStateEntry(ctx: Ctx): TaskState {
+  const at = nowIso(ctx);
+  return {
+    status: 'accepted',
+    claim: null,
+    acceptedAt: at,
+    acceptedBy: 'seed',
+    history: [{ at, event: 'accepted', agent: 'seed', note: 'Seed task from completed work' }],
+  };
+}
+
+function depsAccepted(card: TaskCard, state: BoardState): boolean {
+  return card.deps.every((dep) => state.tasks[dep]?.status === 'accepted');
+}
+
+function initState(ctx: Ctx, cards: TaskCard[]): BoardState {
+  const state = emptyState(ctx);
+  for (const card of cards) {
+    state.tasks[card.id] = card.seed ? seedStateEntry(ctx) : freshTask();
+  }
+  for (const card of cards) {
+    if (card.seed) continue;
+    state.tasks[card.id].status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  }
+  return state;
+}
+
+function migrateV1(raw: BoardState, ctx: Ctx): BoardState {
+  const at = nowIso(ctx);
+  const state = emptyState(ctx);
+  state.notes = Array.isArray(raw.notes) ? raw.notes : [];
+  for (const [id, old] of Object.entries(raw.tasks ?? {})) {
+    const task: TaskState = {
+      status: old.status,
+      claim: old.claim ?? null,
+      history: Array.isArray(old.history) ? old.history : [],
+    };
+    if (old.acceptedAt) task.acceptedAt = old.acceptedAt;
+    if (old.acceptedBy) task.acceptedBy = old.acceptedBy;
+    if (task.status === 'review') {
+      // v1 review tasks are worker-submitted work. Move them back to ready
+      // without a claim so the worker can re-claim and self-accept, or the
+      // Taskmaster (board name `advisor`) can accept them with evidence.
+      task.status = 'ready';
+      task.claim = null;
+      task.history.push({ at, event: 'migrated', agent: 'board', note: 'v1 review -> ready: re-claim and submit with evidence, or Taskmaster (advisor) accepts with evidence' });
+    }
+    state.tasks[id] = task;
+  }
+  return state;
+}
+
+function syncState(cards: TaskCard[], state: BoardState): boolean {
+  let changed = false;
+  if (!Array.isArray(state.notes)) {
+    state.notes = [];
+    changed = true;
+  }
+  for (const card of cards) {
+    if (!state.tasks[card.id]) {
+      state.tasks[card.id] = freshTask();
+      changed = true;
+    }
+    const task = state.tasks[card.id];
+    if (task.claim === undefined) {
+      task.claim = null;
+      changed = true;
+    }
+    if (!Array.isArray(task.history)) {
+      task.history = [];
+      changed = true;
+    }
+  }
+  for (const card of cards) {
+    const task = state.tasks[card.id];
+    if (task.status === 'accepted' || task.status === 'claimed') continue;
+    const next: Status = depsAccepted(card, state) ? 'ready' : 'blocked';
+    if (task.status !== next) {
+      task.status = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function writeState(ctx: Ctx, state: BoardState): void {
+  state.updatedAt = nowIso(ctx);
+  mkdirSync(ctx.boardDir, { recursive: true });
+  const tmp = `${ctx.statePath}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  try {
+    renameSync(tmp, ctx.statePath);
+  } catch {
+    rmSync(ctx.statePath, { force: true });
+    renameSync(tmp, ctx.statePath);
+  }
+}
+
+export function loadState(ctx: Ctx, cards: TaskCard[] = loadCards(ctx)): BoardState {
+  if (!existsSync(ctx.statePath)) {
+    const state = initState(ctx, cards);
+    writeState(ctx, state);
+    return state;
+  }
+  const raw = readFileSync(ctx.statePath, 'utf8');
+  const parsed = JSON.parse(raw) as { version?: number; tasks?: Record<string, TaskState>; notes?: BoardNote[] };
+  if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
+    throw new Error('Board state is invalid. Restore .agents/board/state.json or remove it to reinitialize.');
+  }
+  let state: BoardState;
+  if (parsed.version === 1) {
+    state = migrateV1(parsed as unknown as BoardState, ctx);
+    releaseStale(ctx, cards, state, { quiet: true });
+    syncState(cards, state);
+    writeState(ctx, state);
+    return state;
+  }
+  state = parsed as BoardState;
+  const released = releaseStale(ctx, cards, state, { quiet: true });
+  const synced = syncState(cards, state);
+  const pruned = pruneLive(state, ctx.now());
+  if (released || synced || pruned) writeState(ctx, state);
+  return state;
+}
+
+function readStateFile(ctx: Ctx, cards: TaskCard[]): BoardState {
+  if (!existsSync(ctx.statePath)) {
+    const state = initState(ctx, cards);
+    writeState(ctx, state);
+    return state;
+  }
+  const raw = readFileSync(ctx.statePath, 'utf8');
+  const parsed = JSON.parse(raw) as { version?: number; tasks?: Record<string, TaskState>; notes?: BoardNote[] };
+  if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
+    throw new Error('Board state is invalid. Restore .agents/board/state.json or remove it to reinitialize.');
+  }
+  let state: BoardState;
+  if (parsed.version === 1) {
+    state = migrateV1(parsed as unknown as BoardState, ctx);
+    let changed = true;
+    if (releaseStale(ctx, cards, state, { quiet: true })) changed = true;
+    if (syncState(cards, state)) changed = true;
+    if (changed) writeState(ctx, state);
+    return state;
+  }
+  state = parsed as BoardState;
+  let changed = releaseStale(ctx, cards, state, { quiet: true });
+  if (syncState(cards, state)) changed = true;
+  if (pruneLive(state, ctx.now())) changed = true;
+  if (changed) writeState(ctx, state);
+  return state;
+}
+
+function withLock<T>(ctx: Ctx, fn: () => T): T {
+  mkdirSync(ctx.boardDir, { recursive: true });
+  // Re-entrant lock within one process (for example a test calling `run`
+  // while console.log is redirected). Cross-process locking uses the file.
+  const key = path.resolve(ctx.lockPath);
+  if (HELD_LOCKS.has(key)) return fn();
+  const start = Date.now();
+  let fd: number | null = null;
+  while (fd === null) {
+    try {
+      fd = openSync(ctx.lockPath, 'wx');
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, at: nowIso(ctx) }));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw error;
+      try {
+        const stat = statSync(ctx.lockPath);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+          unlinkSync(ctx.lockPath);
+          continue;
+        }
+      } catch {
+        // Lock vanished between checks. Retry.
+      }
+      if (Date.now() - start > LOCK_WAIT_MS) {
+        throw new Error('Board is locked by another process. Try again in a moment.');
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  HELD_LOCKS.add(key);
+  try {
+    return fn();
+  } finally {
+    HELD_LOCKS.delete(key);
+    try {
+      closeSync(fd);
+    } catch {
+      // Ignore close errors.
+    }
+    try {
+      unlinkSync(ctx.lockPath);
+    } catch {
+      // Ignore unlock errors.
+    }
+  }
+}
+
+export function parseArgs(argv: string[]): ParsedArgs {
+  const positional: string[] = [];
+  const flags: Flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      if (eq !== -1) {
+        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      } else {
+        const key = arg.slice(2);
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('--')) {
+          flags[key] = next;
+          i++;
+        } else {
+          // Boolean flags do not swallow the next positional argument.
+          if (['json', 'integration', 'all', 'help'].includes(key)) flags[key] = true;
+          else flags[key] = true;
+        }
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
+function requireAgent(ctx: Ctx, flags: Flags): string {
+  const fromFlag = typeof flags.agent === 'string' ? flags.agent.trim() : '';
+  const fromCtx = (ctx.agent ?? '').trim();
+  const fromEnv = (process.env.BOARD_AGENT ?? '').trim();
+  const agent = fromFlag || fromCtx || fromEnv;
+  if (!agent) throw new Error('Missing --agent <name> (or set BOARD_AGENT).');
+  return agent;
+}
+
+function liveEntries(state: BoardState): LiveEntry[] {
+  const live = state.live;
+  if (!live || typeof live !== 'object' || Array.isArray(live)) return [];
+  const entries: LiveEntry[] = [];
+  for (const agent of AGENT_IDS) {
+    const line = live[agent];
+    if (!line || typeof line !== 'object') continue;
+    if (typeof line.note !== 'string' || !line.note.trim()) continue;
+    if (typeof line.since !== 'string' || !Number.isFinite(Date.parse(line.since))) continue;
+    entries.push({ agent, note: line.note, since: line.since });
+  }
+  return entries;
+}
+
+function clearLiveLine(state: BoardState, agent: string): boolean {
+  if (!state.live || typeof state.live !== 'object' || Array.isArray(state.live)) return false;
+  if (!(agent in state.live)) return false;
+  delete state.live[agent];
+  if (Object.keys(state.live).length === 0) delete state.live;
+  return true;
+}
+
+function compareTasks(a: TaskCard, b: TaskCard): number {
+  if (a.stage !== b.stage) return a.stage - b.stage;
+  const laneA = LANE_ORDER.get(a.lane) ?? 99;
+  const laneB = LANE_ORDER.get(b.lane) ?? 99;
+  if (laneA !== laneB) return laneA - laneB;
+  return a.id.localeCompare(b.id);
+}
+
+function cardSummary(card: TaskCard): Record<string, unknown> {
+  return {
+    id: card.id,
+    title: card.title,
+    stage: card.stage,
+    lane: card.lane,
+    size: card.size,
+    deps: card.deps,
+    write_paths: card.writePaths,
+    acceptance: card.acceptance,
+    integration: card.integration,
+    seed: card.seed,
+    planned: card.planned,
+  };
+}
+
+function statusCounts(cards: TaskCard[], state: BoardState): Record<Status, number> {
+  const counts: Record<Status, number> = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
+  for (const card of cards) {
+    const status = state.tasks[card.id]?.status;
+    if (status && (STATUSES as readonly string[]).includes(status)) counts[status]++;
+  }
+  return counts;
+}
+
+function activeTaskCards(cards: TaskCard[], state: BoardState): TaskCard[] {
+  return cards.filter((card) => state.tasks[card.id]?.status === 'claimed');
+}
+
+function findPathOverlap(a: TaskCard, b: TaskCard): { pa: string; pb: string } | null {
+  for (const pa of a.writePaths) {
+    for (const pb of b.writePaths) {
+      if (pathsOverlap(pa, pb)) return { pa, pb };
+    }
+  }
+  return null;
+}
+
+function findClaimConflict(card: TaskCard, active: TaskCard[]): { other: TaskCard; pa: string; pb: string } | null {
+  for (const other of active) {
+    const overlap = findPathOverlap(other, card);
+    if (overlap) return { other, ...overlap };
+  }
+  return null;
+}
+
+function latestNote(task: TaskState | undefined): { at: string; agent: string; note: string } | null {
+  if (!task) return null;
+  for (let i = task.history.length - 1; i >= 0; i--) {
+    const entry = task.history[i];
+    if (entry.note && entry.note.trim()) return { at: entry.at, agent: entry.agent, note: entry.note };
+  }
+  return null;
+}
+
+function activeClaims(
+  cards: TaskCard[],
+  state: BoardState,
+): Array<{ id: string; agent: string; at: string; status: Status; parked: boolean; latestNote: { at: string; agent: string; note: string } | null }> {
+  const active: Array<{
+    id: string;
+    agent: string;
+    at: string;
+    status: Status;
+    parked: boolean;
+    latestNote: { at: string; agent: string; note: string } | null;
+  }> = [];
+  for (const card of cards) {
+    const task = state.tasks[card.id];
+    if (task && task.status === 'claimed' && task.claim) {
+      active.push({
+        id: card.id,
+        agent: task.claim.agent,
+        at: task.claim.at,
+        status: task.status,
+        parked: task.claim.parked === true,
+        latestNote: latestNote(task),
+      });
+    }
+  }
+  return active.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function lastActivityMs(task: TaskState): number {
+  let latest = Number.isNaN(Date.parse(task.claim?.at ?? '')) ? 0 : Date.parse(task.claim?.at ?? '');
+  for (const entry of task.history) {
+    const t = Date.parse(entry.at);
+    if (Number.isFinite(t) && t > latest) latest = t;
+  }
+  return latest;
+}
+
+/**
+ * Release claims that have not seen any note for CLAIM_LEASE_MS. Returns true
+ * if the state changed. Notes and submissions refresh the claim timestamp, so
+ * an active worker keeps its claim.
+ */
+export function releaseStale(ctx: Ctx, cards: TaskCard[], state: BoardState, options: { quiet?: boolean } = {}): boolean {
+  const now = ctx.now();
+  let changed = false;
+  for (const card of cards) {
+    const task = state.tasks[card.id];
+    if (!task || task.status !== 'claimed') continue;
+    if (now - lastActivityMs(task) <= CLAIM_LEASE_MS) continue;
+    const at = nowIso(ctx);
+    task.history.push({
+      at,
+      event: 'released',
+      agent: 'board',
+      note: `Auto-released: claim lease expired after ${Math.round(CLAIM_LEASE_MS / 60000)} minutes without activity`,
+    });
+    task.claim = null;
+    task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+    changed = true;
+    if (!options.quiet) console.log(`Auto-released stale claim ${card.id} (${task.status}).`);
+  }
+  return changed;
+}
+
+/**
+ * Drop live lines older than LIVE_LEASE_MS. Returns true if the state changed.
+ * Malformed entries are left for `verify` to report; the live page ignores them.
+ */
+export function pruneLive(state: BoardState, now: number): boolean {
+  if (!state.live || typeof state.live !== 'object' || Array.isArray(state.live)) return false;
+  let changed = false;
+  for (const [agent, line] of Object.entries(state.live)) {
+    if (!line || typeof line !== 'object' || typeof line.since !== 'string') continue;
+    const since = Date.parse(line.since);
+    if (Number.isFinite(since) && now - since > LIVE_LEASE_MS) {
+      delete state.live[agent];
+      changed = true;
+    }
+  }
+  if (changed && Object.keys(state.live).length === 0) delete state.live;
+  return changed;
+}
+
+export function validate(cards: TaskCard[], state: BoardState): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const byId = new Map<string, TaskCard>();
+
+  for (const card of cards) {
+    if (byId.has(card.id)) errors.push(`Duplicate task id ${card.id}`);
+    byId.set(card.id, card);
+    if (!/^[A-Z]+-\d{3}$/.test(card.id)) errors.push(`${card.id}: id must match LANE-000`);
+    if (card.file !== `${card.id}.md`) errors.push(`${card.id}: filename ${card.file} must be ${card.id}.md`);
+    const lane = LANE_BY_ID.get(card.lane);
+    if (!lane) errors.push(`${card.id}: unknown lane ${card.lane}`);
+    else if (!card.id.startsWith(`${lane.prefix}-`)) errors.push(`${card.id}: id prefix must be ${lane.prefix}`);
+    if (!Number.isInteger(card.stage) || card.stage < 0 || card.stage > 4) errors.push(`${card.id}: stage must be 0..4`);
+    if (!['S', 'M', 'L'].includes(card.size)) errors.push(`${card.id}: size must be S, M, or L`);
+    if (!card.title.trim()) errors.push(`${card.id}: title is empty`);
+    if (card.writePaths.length === 0) errors.push(`${card.id}: write_paths is empty`);
+    if (card.acceptance.length === 0) errors.push(`${card.id}: acceptance is empty`);
+    for (const writePath of card.writePaths) {
+      const normalized = normalizePath(writePath);
+      if (!normalized || normalized.startsWith('/') || normalized.includes('..')) {
+        errors.push(`${card.id}: bad write path ${writePath}`);
+      }
+      const shared = coversShared(writePath);
+      if (shared && !card.integration) {
+        errors.push(`${card.id}: write path ${writePath} covers shared file or area ${shared} but integration is not true`);
+      }
+      if (!card.integration && hasGlob(writePath)) {
+        errors.push(`${card.id}: write path ${writePath} uses a glob; non-integration cards must list explicit files`);
+      }
+      for (const forbidden of FORBIDDEN_WRITE_PREFIXES) {
+        if (normalized === forbidden || normalized.startsWith(`${forbidden}/`) || pathCovers(writePath, `${forbidden}/x`)) {
+          errors.push(`${card.id}: write path ${writePath} covers read-only area ${forbidden}`);
+        }
+      }
+    }
+    if (card.integration) {
+      const listsSharedOrQueue = card.writePaths.some(
+        (writePath) => coversShared(writePath) !== null || coversIntegrationQueue(writePath) !== null,
+      );
+      // integration: true is also needed when a card overlaps the write paths of an
+      // accepted non-integration card (hot file or test file). That overlap is valid
+      // justification for integration and must not raise a warning.
+      const overlapsNonIntegration = cards.some(
+        (other) => other.id !== card.id && !other.integration && findPathOverlap(card, other) !== null,
+      );
+      if (!listsSharedOrQueue && !overlapsNonIntegration) {
+        warnings.push(`${card.id}: integration task does not list a shared file or area`);
+      }
+    }
+  }
+
+  const planned = cards.filter((card) => card.planned);
+  if (planned.length !== PLANNED_TOTAL) {
+    errors.push(`Planned cards: expected ${PLANNED_TOTAL}, found ${planned.length}`);
+  }
+  for (const lane of LANES) {
+    const count = planned.filter((card) => card.lane === lane.id).length;
+    if (count !== lane.planned) errors.push(`Lane ${lane.id}: expected ${lane.planned} planned cards, found ${count}`);
+  }
+  for (const [stageKey, expected] of Object.entries(STAGE_PLANNED)) {
+    const stage = Number(stageKey);
+    const count = planned.filter((card) => card.stage === stage).length;
+    if (count !== expected) errors.push(`Stage ${stage}: expected ${expected} planned cards, found ${count}`);
+  }
+  if (cards.length < PLANNED_TOTAL) errors.push(`Total cards: expected at least ${PLANNED_TOTAL}, found ${cards.length}`);
+
+  for (let i = 0; i < cards.length; i++) {
+    const a = cards[i];
+    if (a.integration) continue;
+    for (let j = i + 1; j < cards.length; j++) {
+      const b = cards[j];
+      if (b.integration) continue;
+      const overlap = findPathOverlap(a, b);
+      if (overlap) {
+        errors.push(`Write-path overlap between non-integration cards: ${a.id} (${overlap.pa}) and ${b.id} (${overlap.pb})`);
+      }
+    }
+  }
+
+  for (const card of cards) {
+    for (const depId of card.deps) {
+      if (depId === card.id) errors.push(`${card.id}: depends on itself`);
+      const dep = byId.get(depId);
+      if (!dep) {
+        errors.push(`${card.id}: unknown dependency ${depId}`);
+        continue;
+      }
+      if (dep.stage > card.stage) {
+        errors.push(`${card.id}: stage ${card.stage} depends on later-stage task ${depId} (stage ${dep.stage})`);
+      }
+    }
+  }
+
+  const color = new Map<string, number>();
+  const stack: string[] = [];
+  const visit = (id: string): void => {
+    const current = color.get(id) ?? 0;
+    if (current === 1) {
+      errors.push(`Dependency cycle: ${[...stack, id].join(' -> ')}`);
+      return;
+    }
+    if (current === 2) return;
+    color.set(id, 1);
+    stack.push(id);
+    const card = byId.get(id);
+    if (card) {
+      for (const depId of card.deps) {
+        if (byId.has(depId)) visit(depId);
+      }
+    }
+    stack.pop();
+    color.set(id, 2);
+  };
+  for (const card of cards) visit(card.id);
+
+  for (const gateId of GATE_IDS) {
+    const gate = byId.get(gateId);
+    if (!gate) {
+      errors.push(`Missing gate task ${gateId}`);
+      continue;
+    }
+    const expected = new Set(
+      cards.filter((card) => card.planned && card.stage === gate.stage && card.id !== gateId).map((card) => card.id),
+    );
+    if (gateId === 'QA-016') expected.add('QA-015');
+    const actual = new Set(gate.deps);
+    for (const id of expected) {
+      if (!actual.has(id)) errors.push(`${gateId}: missing gate dependency ${id}`);
+    }
+    for (const id of actual) {
+      if (!expected.has(id)) errors.push(`${gateId}: unexpected gate dependency ${id}`);
+    }
+  }
+
+  if (!state || state.version !== 2 || typeof state.tasks !== 'object' || state.tasks === null) {
+    errors.push('State: invalid shape (expected version 2)');
+    return { errors, warnings };
+  }
+
+  for (const card of cards) {
+    const task = state.tasks[card.id];
+    if (!task) {
+      errors.push(`State: missing task ${card.id}`);
+      continue;
+    }
+    if (!(STATUSES as readonly string[]).includes(task.status)) {
+      errors.push(`State: ${card.id} has invalid status ${task.status}`);
+      continue;
+    }
+    const depsOk = depsAccepted(card, state);
+    if (task.status === 'accepted') {
+      if (!depsOk) errors.push(`State: accepted task ${card.id} has unmet dependencies`);
+      if (task.claim) errors.push(`State: accepted task ${card.id} still has a claim`);
+      if (!task.acceptedAt) errors.push(`State: accepted task ${card.id} has no acceptedAt`);
+    } else if (task.status === 'claimed') {
+      if (!depsOk) errors.push(`State: claimed task ${card.id} has unmet dependencies`);
+      if (!task.claim || !task.claim.agent) errors.push(`State: claimed task ${card.id} has no claim`);
+    } else if (task.status === 'ready') {
+      if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
+      if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
+    } else if (task.status === 'blocked') {
+      if (depsOk) errors.push(`State: blocked task ${card.id} has all dependencies accepted`);
+      if (task.claim) errors.push(`State: blocked task ${card.id} has a claim`);
+    }
+    if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be accepted`);
+  }
+  for (const id of Object.keys(state.tasks)) {
+    if (!byId.has(id)) errors.push(`State: unknown task ${id}`);
+  }
+
+  const active = activeTaskCards(cards, state);
+  const byAgent = new Map<string, string[]>();
+  for (const card of active) {
+    const agent = state.tasks[card.id]?.claim?.agent ?? '';
+    const list = byAgent.get(agent) ?? [];
+    list.push(card.id);
+    byAgent.set(agent, list);
+  }
+  for (const [agent, ids] of byAgent) {
+    const activeIds = ids.filter((id) => state.tasks[id]?.claim?.parked !== true);
+    const parkedIds = ids.filter((id) => state.tasks[id]?.claim?.parked === true);
+    if (activeIds.length > 1) errors.push(`State: agent ${agent} holds multiple active tasks: ${activeIds.join(', ')}`);
+    if (parkedIds.length > 1) errors.push(`State: agent ${agent} holds multiple parked tasks: ${parkedIds.join(', ')}`);
+  }
+  for (let i = 0; i < active.length; i++) {
+    for (let j = i + 1; j < active.length; j++) {
+      const overlap = findPathOverlap(active[i], active[j]);
+      if (overlap) {
+        errors.push(`State: active claims overlap: ${active[i].id} (${overlap.pa}) and ${active[j].id} (${overlap.pb})`);
+      }
+    }
+  }
+
+  if (state.live !== undefined) {
+    if (typeof state.live !== 'object' || state.live === null || Array.isArray(state.live)) {
+      errors.push('State: live must be an object keyed by agent name');
+    } else {
+      for (const [agent, line] of Object.entries(state.live)) {
+        if (!isKnownAgent(agent)) errors.push(`State: live line for unknown agent ${agent}`);
+        if (!line || typeof line !== 'object') {
+          errors.push(`State: live line for ${agent} is invalid`);
+          continue;
+        }
+        const note = line.note;
+        const since = line.since;
+        if (typeof note !== 'string' || !note.trim()) errors.push(`State: live line for ${agent} is empty`);
+        else if (/[\r\n]/.test(note)) errors.push(`State: live line for ${agent} must be one line`);
+        else if (note.length > LIVE_NOTE_MAX) errors.push(`State: live line for ${agent} is longer than ${LIVE_NOTE_MAX} characters`);
+        if (typeof since !== 'string' || !Number.isFinite(Date.parse(since))) {
+          errors.push(`State: live line for ${agent} has an invalid time`);
+        }
+      }
+    }
+  }
+
+  return { errors, warnings };
+}
+
+function validateCardInput(input: {
+  id?: string;
+  title?: string;
+  stage?: number;
+  lane?: string;
+  size?: string;
+  deps?: string[];
+  writePaths?: string[];
+  acceptance?: string[];
+  integration?: boolean;
+}): string[] {
+  const errors: string[] = [];
+  if (!input.id || !/^[A-Z]+-\d{3}$/.test(input.id)) errors.push('id must match LANE-000 (for example FND-017)');
+  if (!input.title || !input.title.trim()) errors.push('--title is required');
+  const lane = input.lane ? LANE_BY_ID.get(input.lane) : undefined;
+  if (!lane) errors.push(`unknown lane ${input.lane ?? '(missing)'}`);
+  else if (input.id && !input.id.startsWith(`${lane.prefix}-`)) errors.push(`id prefix must be ${lane.prefix} for lane ${lane.id}`);
+  if (!Number.isInteger(input.stage) || (input.stage as number) < 0 || (input.stage as number) > 4) errors.push('--stage must be 0..4');
+  if (!input.size || !['S', 'M', 'L'].includes(input.size)) errors.push('--size must be S, M, or L');
+  if (!input.writePaths || input.writePaths.length === 0) errors.push('--write is required');
+  if (!input.acceptance || input.acceptance.length === 0) errors.push('--accept is required');
+  for (const writePath of input.writePaths ?? []) {
+    const normalized = normalizePath(writePath);
+    if (!normalized || normalized.startsWith('/') || normalized.includes('..')) errors.push(`bad write path ${writePath}`);
+    if (!input.integration && hasGlob(writePath)) errors.push(`write path ${writePath} uses a glob; set integration: true or list explicit files`);
+    for (const forbidden of FORBIDDEN_WRITE_PREFIXES) {
+      if (normalized === forbidden || normalized.startsWith(`${forbidden}/`) || pathCovers(writePath, `${forbidden}/x`)) {
+        errors.push(`write path ${writePath} covers read-only area ${forbidden}`);
+      }
+    }
+    const shared = coversShared(writePath);
+    if (shared && !input.integration) errors.push(`write path ${writePath} covers shared file or area ${shared}; set integration: true`);
+  }
+  return errors;
+}
+
+function statusLine(status: Status): string {
+  return status;
+}
+
+function formatNext(ready: TaskCard[], shown: TaskCard[], agent = ''): string {
+  if (shown.length === 0) {
+    if (agent && agent !== 'advisor') {
+      return `No ready card in ${agent}'s lanes. Stop and report; do not claim cards from other lanes.\n`;
+    }
+    return 'No ready tasks match. Run `bun run board status` or `bun run board verify`.\n';
+  }
+  const lines: string[] = [];
+  lines.push(`Ready tasks (${shown.length} of ${ready.length} claimable):`);
+  for (const card of shown) {
+    lines.push('');
+    lines.push(`${card.id}  ${card.title}`);
+    lines.push(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
+    if (card.deps.length > 0) lines.push(`  deps: ${card.deps.join(', ')}`);
+    lines.push(`  write paths: ${card.writePaths.join(', ')}`);
+  }
+  lines.push('', 'Claim one with: bun run board claim <task-id> --agent <name>');
+  return `${lines.join('\n')}\n`;
+}
+
+function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { ready: TaskCard[]; shown: TaskCard[]; agent: string } {
+  const lane = typeof flags.lane === 'string' ? flags.lane : null;
+  const stage = flags.stage !== undefined ? Number(flags.stage) : null;
+  const limit = flags.limit !== undefined ? Math.max(1, Number(flags.limit)) : 5;
+  const agent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
+  if (lane && !LANE_BY_ID.has(lane)) throw new Error(`Unknown lane: ${lane}`);
+  if (stage !== null && (!Number.isInteger(stage) || stage < 0 || stage > 4)) {
+    throw new Error('--stage must be 0, 1, 2, 3, or 4.');
+  }
+  if (!Number.isFinite(limit)) throw new Error('--limit must be a number.');
+  if (agent && agent !== 'advisor' && !(agent in WORKER_LANES)) {
+    throw new Error(`Agent ${agent} is not a worker name. Worker names are: ${Object.keys(WORKER_LANES).join(', ')}.`);
+  }
+  const active = activeTaskCards(cards, state);
+  const base = cards
+    .filter((card) => {
+      if (state.tasks[card.id]?.status !== 'ready') return false;
+      if (lane && card.lane !== lane) return false;
+      if (stage !== null && card.stage !== stage) return false;
+      return findClaimConflict(card, active) === null;
+    })
+    .sort(compareTasks);
+  let ready = base;
+  if (agent && agent !== 'advisor') {
+    ready = base.filter((card) => workerAllowedFor(agent, card));
+  }
+  return { ready, shown: ready.slice(0, limit), agent };
+}
+
+function printCardList(shown: TaskCard[]): void {
+  for (const card of shown) {
+    console.log('');
+    console.log(`${card.id}  ${card.title}`);
+    console.log(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
+    if (card.deps.length > 0) console.log(`  deps: ${card.deps.join(', ')}`);
+    console.log(`  write paths: ${card.writePaths.join(', ')}`);
+  }
+}
+
+export function cmdNext(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const { ready, shown, agent } = nextSelection(cards, state, flags);
+  if (flags.json) {
+    console.log(JSON.stringify(shown.map(cardSummary), null, 2));
+    return;
+  }
+  if (shown.length === 0) {
+    if (agent && agent !== 'advisor') {
+      console.log(`No ready card in ${agent}'s lanes. Stop and report; do not claim cards from other lanes.`);
+    } else {
+      console.log('No ready tasks match. Run `bun run board status` or `bun run board verify`.');
+    }
+    return;
+  }
+  console.log(`Ready tasks (${shown.length} of ${ready.length} claimable):`);
+  printCardList(shown);
+  console.log('');
+  console.log('Claim one with: bun run board claim <task-id> --agent <name>');
+}
+
+export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board claim <task-id> --agent <name>');
+  const agent = requireAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+
+  if (task.status === 'blocked') {
+    const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
+    throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
+  }
+  if (task.status === 'claimed') throw new Error(`Task ${id} is already claimed by ${task.claim?.agent ?? 'unknown'}.`);
+  if (task.status === 'accepted') throw new Error(`Task ${id} is already accepted.`);
+  if (task.status !== 'ready') throw new Error(`Task ${id} is ${task.status}, not ready.`);
+
+  const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
+  if (unmet.length > 0) throw new Error(`Task ${id} has unmet dependencies: ${unmet.join(', ')}`);
+
+  const active = activeTaskCards(cards, state);
+  if (!workerAllowedFor(agent, card)) {
+    if (!(agent in WORKER_LANES)) {
+      throw new Error(`Agent ${agent} is not a worker name. Worker names are: ${Object.keys(WORKER_LANES).join(', ')}. Use --agent advisor (Agent 1 Taskmaster) for card edits and audit actions.`);
+    }
+    const allowed = WORKER_LANES[agent].join(', ');
+    throw new Error(`Task ${id} is in lane ${card.lane}, not in ${agent}'s lanes (${allowed}). Workers claim only cards in their own lanes.`);
+  }
+
+  const held = active.filter(
+    (item) => state.tasks[item.id]?.claim?.agent === agent && state.tasks[item.id]?.claim?.parked !== true,
+  );
+  if (held.length > 0) throw new Error(`Agent ${agent} already holds ${held[0].id}. Submit, park or release it first.`);
+
+  const conflict = findClaimConflict(card, active);
+  if (conflict) throw new Error(`Write path overlap with active task ${conflict.other.id}: ${conflict.pa} vs ${conflict.pb}`);
+
+  const at = nowIso(ctx);
+  task.status = 'claimed';
+  task.claim = { agent, at };
+  task.history.push({ at, event: 'claimed', agent });
+  // Starting card work replaces any special-task live line for this agent.
+  clearLiveLine(state, agent);
+  writeState(ctx, state);
+
+  console.log(`Claimed ${id} for ${agent}.`);
+  console.log(`Title: ${card.title}`);
+  console.log(`Write paths (edit only these): ${card.writePaths.join(', ')}`);
+  console.log('Acceptance checks:');
+  for (const check of card.acceptance) console.log(`  - ${check}`);
+  console.log('Run `bun run check` and the focused tests before you submit.');
+  console.log(`When done: bun run board submit ${id} --agent ${agent} --note "bun run check pass; <focused tests>"`);
+}
+
+export function cmdPark(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board park <task-id> --agent <name> --note "<why>"');
+  const agent = requireAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status !== 'claimed') throw new Error(`Task ${id} is ${task.status}; only claimed tasks can be parked.`);
+  if (task.claim?.agent !== agent) throw new Error(`Task ${id} is claimed by ${task.claim?.agent ?? 'unknown'}, not ${agent}.`);
+  if (task.claim.parked) throw new Error(`Task ${id} is already parked for ${agent}.`);
+  const otherParked = cards.find(
+    (other) =>
+      other.id !== id &&
+      state.tasks[other.id]?.status === 'claimed' &&
+      state.tasks[other.id]?.claim?.agent === agent &&
+      state.tasks[other.id]?.claim?.parked === true,
+  );
+  if (otherParked) throw new Error(`Agent ${agent} already holds parked ${otherParked.id}. Submit or release it first.`);
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Park needs a reason: use --note "<why, for example: check fails only in another claim>".');
+  const at = nowIso(ctx);
+  task.claim.parked = true;
+  task.claim.at = at;
+  task.history.push({ at, event: 'parked', agent, note });
+  writeState(ctx, state);
+  console.log(`Parked ${id} for ${agent}. The claim stays yours and still blocks overlapping write paths.`);
+  console.log('You may hold one active claim plus this parked claim. Report and stop; submit the parked card when check is green.');
+  console.log(`Submit ${id} when bun run check is green: bun run board submit ${id} --agent ${agent} --note "<evidence>"`);
+}
+
+export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board submit <task-id> --agent <name> --note "<evidence>"');
+  const agent = requireAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}`);
+  if (task.status !== 'claimed') throw new Error(`Task ${id} is ${task.status}, not claimed.`);
+  if (task.claim?.agent !== agent) throw new Error(`Task ${id} is claimed by ${task.claim?.agent ?? 'unknown'}, not ${agent}.`);
+  const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
+  if (unmet.length > 0) throw new Error(`Task ${id} has unmet dependencies: ${unmet.join(', ')}`);
+
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Submit needs evidence: use --note "<checks run and results>". This note is the audit trail for the accepted task.');
+  const at = nowIso(ctx);
+  task.status = 'accepted';
+  task.claim = null;
+  task.acceptedAt = at;
+  task.acceptedBy = agent;
+  task.history.push({ at, event: 'accepted', agent, note });
+
+  const unblocked: string[] = [];
+  for (const other of cards) {
+    const otherState = state.tasks[other.id];
+    if (!otherState || otherState.status !== 'blocked') continue;
+    if (depsAccepted(other, state)) {
+      otherState.status = 'ready';
+      unblocked.push(other.id);
+    }
+  }
+  writeState(ctx, state);
+  console.log(`Accepted ${id} by ${agent} (self-certified with evidence).`);
+  console.log(`Evidence: ${note}`);
+  if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
+  console.log('Taskmaster (Agent 1, board name `advisor`) may audit accepted work later; it will reopen the card if it finds a real gap.');
+}
+
+export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  const agent = requireAgent(ctx, flags);
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Usage: bun run board note [<task-id>] --agent <name> --note "<text>"');
+  const at = nowIso(ctx);
+  if (!id) {
+    state.notes.push({ at, agent, note });
+    writeState(ctx, state);
+    console.log(`Check-in added by ${agent}.`);
+    console.log(`Note: ${note}`);
+    return;
+  }
+  if (!cards.some((item) => item.id === id)) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status !== 'claimed' && task.status !== 'accepted' && task.status !== 'ready') {
+    throw new Error(`Task ${id} is ${task.status}; task notes are only for claimed, ready or accepted tasks.`);
+  }
+  if (agent !== 'advisor' && task.status === 'claimed' && task.claim?.agent !== agent) {
+    throw new Error(`Only the claim owner or Taskmaster (advisor) can add a note to claimed task ${id}.`);
+  }
+  task.history.push({ at, event: 'note', agent, note });
+  // A note on a claimed task refreshes the claim lease.
+  if (task.status === 'claimed' && task.claim) task.claim.at = at;
+  writeState(ctx, state);
+  console.log(`Note added to ${id} by ${agent}.`);
+  console.log(`Note: ${note}`);
+}
+
+/**
+ * Post, clear or list an agent's live line: a short status for work that is
+ * not on a card (a special task). Stored in state.live[agent]; lasts
+ * LIVE_LEASE_MS (same as the claim lease).
+ */
+export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags): void {
+  const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
+  const hasNote = flags.note !== undefined;
+  const wantClear = flags.clear !== undefined && flags.clear !== false;
+  if (wantClear && hasNote) throw new Error('Use --note "<short line>" or --clear, not both.');
+  if (!explicitAgent && !hasNote && !wantClear) {
+    const entries = liveEntries(state);
+    if (flags.json) {
+      console.log(JSON.stringify(entries, null, 2));
+      return;
+    }
+    if (entries.length === 0) {
+      console.log('Live now (special tasks): none');
+      return;
+    }
+    console.log('Live now (special tasks):');
+    for (const entry of entries) console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}`);
+    return;
+  }
+  const agent = requireAgent(ctx, flags);
+  if (!isKnownAgent(agent)) {
+    throw new Error(`Unknown agent: ${agent}. Agents are: ${AGENT_IDS.join(', ')}.`);
+  }
+  if (wantClear) {
+    const had = clearLiveLine(state, agent);
+    writeState(ctx, state);
+    console.log(had ? `Live line cleared for ${agent}.` : `No live line was set for ${agent}.`);
+    return;
+  }
+  if (!hasNote) {
+    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now [--json]');
+  }
+  if (typeof flags.note !== 'string') {
+    throw new Error('Missing note text: use --note "<short line>".');
+  }
+  const note = flags.note.trim();
+  if (!note) throw new Error('The live line is empty. Use --note "<short line>" or --clear.');
+  if (/[\r\n]/.test(note)) throw new Error('Keep the live line on one line. Remove line breaks.');
+  if (note.length > LIVE_NOTE_MAX) {
+    throw new Error(`Keep the live line short: ${LIVE_NOTE_MAX} characters or fewer (this one has ${note.length}).`);
+  }
+  const at = nowIso(ctx);
+  if (!state.live) state.live = {};
+  state.live[agent] = { note, since: at };
+  writeState(ctx, state);
+  console.log(`Live line set for ${agent}: ${note}`);
+  console.log(`The live page shows it within 5 seconds. Clear it when done: bun run board now --agent ${agent} --clear`);
+}
+
+export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board accept <task-id> --agent <name> --note "<evidence>"');
+  const agent = requireAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status === 'accepted') throw new Error(`Task ${id} is already accepted.`);
+  if (task.status === 'blocked') {
+    const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
+    throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
+  }
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Accept needs evidence: use --note "<checks run and results>".');
+  const at = nowIso(ctx);
+  task.history.push({ at, event: 'accepted', agent, note });
+  task.status = 'accepted';
+  task.claim = null;
+  task.acceptedAt = at;
+  task.acceptedBy = agent;
+
+  const unblocked: string[] = [];
+  for (const other of cards) {
+    const otherState = state.tasks[other.id];
+    if (!otherState || otherState.status !== 'blocked') continue;
+    if (depsAccepted(other, state)) {
+      otherState.status = 'ready';
+      unblocked.push(other.id);
+    }
+  }
+  writeState(ctx, state);
+  console.log(`Accepted ${id} by ${agent}.`);
+  if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
+}
+
+export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board release <task-id> --agent <name> [--note <text>]');
+  const agent = requireAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status !== 'claimed') throw new Error(`Task ${id} is ${task.status}; only claimed tasks can be released.`);
+  if (agent !== 'advisor' && task.claim?.agent !== agent) {
+    throw new Error(`Only the claim owner or Taskmaster (advisor) can release ${id}.`);
+  }
+  const note = typeof flags.note === 'string' ? flags.note : '';
+  const at = nowIso(ctx);
+  task.claim = null;
+  task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  task.history.push({ at, event: 'released', agent, note });
+  writeState(ctx, state);
+  console.log(`Released ${id} back to ${task.status}.`);
+  if (note) console.log(`Note: ${note}`);
+}
+
+export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board reopen <task-id> --agent <name> --note "<why>"');
+  const agent = requireAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status !== 'accepted') throw new Error(`Task ${id} is ${task.status}; only accepted tasks can be reopened.`);
+  if (card.seed) throw new Error(`Seed task ${id} cannot be reopened.`);
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Reopen needs a reason: use --note "<why>".');
+  const at = nowIso(ctx);
+  task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  task.claim = null;
+  delete task.acceptedAt;
+  delete task.acceptedBy;
+  task.history.push({ at, event: 'reopened', agent, note });
+
+  const reopened: string[] = [id];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const other of cards) {
+      const otherState = state.tasks[other.id];
+      if (!otherState || otherState.status !== 'accepted' || other.seed) continue;
+      if (!depsAccepted(other, state)) {
+        otherState.status = 'ready';
+        otherState.claim = null;
+        delete otherState.acceptedAt;
+        delete otherState.acceptedBy;
+        otherState.history.push({ at, event: 'reopened', agent, note: `Dependency ${id} was reopened` });
+        reopened.push(other.id);
+        changed = true;
+      }
+    }
+  }
+  writeState(ctx, state);
+  console.log(`Reopened ${reopened.join(', ')}.`);
+  console.log(`Reason: ${note}`);
+}
+
+export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): string {
+  const id = typeof flags.id === 'string' ? flags.id.trim() : '';
+  const title = typeof flags.title === 'string' ? flags.title.trim() : '';
+  const stage = Number(flags.stage);
+  const lane = typeof flags.lane === 'string' ? flags.lane.trim() : '';
+  const size = typeof flags.size === 'string' ? flags.size.trim() : '';
+  const deps = typeof flags.deps === 'string' && flags.deps !== 'none' ? flags.deps.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const rawWrite = flags.write;
+  const writePaths = Array.isArray(rawWrite) ? rawWrite.map(String) : typeof rawWrite === 'string' ? rawWrite.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const rawAccept = flags.accept;
+  const acceptance = Array.isArray(rawAccept) ? rawAccept.map(String) : typeof rawAccept === 'string' ? rawAccept.split('|').map((s) => s.trim()).filter(Boolean) : [];
+  const integration = flags.integration === true || flags.integration === 'true';
+  const agent = typeof flags.agent === 'string' ? flags.agent : 'unknown';
+
+  const input = { id, title, stage, lane, size, deps, writePaths, acceptance, integration };
+  const errors = validateCardInput(input);
+  if (errors.length > 0) throw new Error(`Cannot add card:\n  - ${errors.join('\n  - ')}`);
+  if (cards.some((card) => card.id === id)) throw new Error(`Card ${id} already exists.`);
+  const unknownDeps = deps.filter((dep) => !cards.some((card) => card.id === dep));
+  if (unknownDeps.length > 0) throw new Error(`Unknown dependency in --deps: ${unknownDeps.join(', ')}`);
+  for (const depId of deps) {
+    const dep = cards.find((card) => card.id === depId)!;
+    if (dep.stage > stage) throw new Error(`Card ${id} (stage ${stage}) cannot depend on later-stage ${depId} (stage ${dep.stage}).`);
+  }
+  if (!integration) {
+    for (const other of cards) {
+      if (other.integration) continue;
+      const overlap = findPathOverlap(other, { ...other, id, writePaths });
+      if (overlap) throw new Error(`Write-path overlap with ${other.id}: ${overlap.pa} vs ${overlap.pb}`);
+    }
+  }
+
+  const fm: string[] = [
+    '---',
+    `id: ${id}`,
+    `title: ${title}`,
+    `stage: ${stage}`,
+    `lane: ${lane}`,
+    `size: ${size}`,
+    'planned: false',
+    deps.length > 0 ? `deps: [${deps.join(', ')}]` : 'deps: []',
+    'write_paths:',
+    ...writePaths.map((p) => `  - ${p}`),
+    'acceptance:',
+    ...acceptance.map((a) => `  - ${a}`),
+  ];
+  if (integration) fm.push('integration: true');
+  fm.push('---', '');
+  const first = title.charAt(0).toUpperCase();
+  const sentence = `${first}${title.slice(1)}${/[.!?]$/.test(title) ? '' : '.'}`;
+  const body = [
+    `# ${id} — ${title}`,
+    '',
+    '## Summary',
+    '',
+    sentence,
+    '',
+    '## Scope',
+    '',
+    `- Stage: ${stage}`,
+    `- Lane: ${lane}`,
+    `- Size: ${size}`,
+    `- Dependencies: ${deps.length > 0 ? deps.join(', ') : 'none'}`,
+    `- Write paths: ${writePaths.join(', ')}`,
+    ...(integration ? ['- Integration task: yes (shared file, shared area or integration queue file)'] : []),
+    '',
+    '## Acceptance checks',
+    '',
+    ...acceptance.map((check) => `- ${check}`),
+    '',
+    '## Notes',
+    '',
+    `Added by ${agent} (board add). Edit only the write paths above. Run \`bun run check\` and the acceptance checks before you submit. Do not edit task cards or board state.`,
+    '',
+  ].join('\n');
+  const file = path.join(ctx.backlogDir, `${id}.md`);
+  if (!existsSync(ctx.backlogDir)) throw new Error(`Backlog folder not found: ${ctx.backlogDir}`);
+  writeFileSync(file, `${fm.join('\n')}\n${body}`, 'utf8');
+
+  const card: TaskCard = {
+    id, title, stage, lane: lane as LaneId, size: size as 'S' | 'M' | 'L', deps,
+    writePaths, acceptance, integration, seed: false, planned: false, file: `${id}.md`,
+  };
+  cards.push(card);
+  const at = nowIso(ctx);
+  state.tasks[id] = {
+    status: depsAccepted(card, state) ? 'ready' : 'blocked',
+    claim: null,
+    history: [{ at, event: 'added', agent, note: title }],
+  };
+  writeState(ctx, state);
+  return id;
+}
+
+export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const counts = statusCounts(cards, state);
+  const planned = cards.filter((card) => card.planned).length;
+  const extra = cards.length - planned;
+  const byStage: Record<number, Record<Status, number>> = {};
+  for (let stage = 0; stage <= 4; stage++) {
+    byStage[stage] = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
+    for (const card of cards) {
+      if (card.stage !== stage) continue;
+      const status = state.tasks[card.id]?.status;
+      if (status && (STATUSES as readonly string[]).includes(status)) byStage[stage][status]++;
+    }
+  }
+  const byLane: Record<string, Record<Status, number>> = {};
+  for (const lane of LANES) {
+    byLane[lane.id] = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
+    for (const card of cards) {
+      if (card.lane !== lane.id) continue;
+      const status = state.tasks[card.id]?.status;
+      if (status && (STATUSES as readonly string[]).includes(status)) byLane[lane.id][status]++;
+    }
+  }
+  const active = activeClaims(cards, state);
+  const activeCards = activeTaskCards(cards, state);
+  const readyCards = cards.filter((card) => state.tasks[card.id]?.status === 'ready').sort(compareTasks);
+  const readyByAgent: Record<string, string[]> = {};
+  const claimable = readyCards.filter((card) => findClaimConflict(card, activeCards) === null);
+  for (const agent of Object.keys(WORKER_LANES)) {
+    readyByAgent[agent] = claimable
+      .filter((card) => workerAllowedFor(agent, card))
+      .map((card) => card.id);
+  }
+  const ready = readyCards.map((card) => card.id);
+  const checkins = state.notes.slice(-10);
+
+  if (flags.json) {
+    console.log(
+      JSON.stringify(
+        {
+          planned,
+          extra,
+          total: cards.length,
+          counts,
+          byStage,
+          byLane,
+          activeClaims: active,
+          live: liveEntries(state),
+          readyByAgent,
+          ready,
+          checkins,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log(`Tycoon 3D board: ${cards.length} cards (${planned} planned, ${extra} added)`);
+  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | accepted ${counts.accepted} | blocked ${counts.blocked}`);
+  console.log('');
+  console.log('By stage:');
+  for (let stage = 0; stage <= 4; stage++) {
+    const row = byStage[stage];
+    console.log(`  Stage ${stage}: ready ${row.ready}, claimed ${row.claimed}, accepted ${row.accepted}, blocked ${row.blocked}`);
+  }
+  console.log('');
+  console.log('By lane:');
+  for (const lane of LANES) {
+    const row = byLane[lane.id];
+    console.log(`  ${lane.id.padEnd(10)} ready ${String(row.ready).padStart(2)}, claimed ${row.claimed}, accepted ${String(row.accepted).padStart(2)}, blocked ${String(row.blocked).padStart(2)}`);
+  }
+  console.log('');
+  const liveActive = active.filter((claim) => !claim.parked);
+  const parkedActive = active.filter((claim) => claim.parked);
+  if (liveActive.length === 0) {
+    console.log('Active claims: none');
+  } else {
+    console.log('Active claims:');
+    for (const claim of liveActive) {
+      const note = claim.latestNote ? `  — note: ${claim.latestNote.note}` : '';
+      console.log(`  ${claim.id}  ${claim.status}  ${claim.agent}  since ${claim.at}${note}`);
+    }
+  }
+  if (parkedActive.length > 0) {
+    console.log('Parked claims (code complete; waiting for check; owner may hold one more active claim):');
+    for (const claim of parkedActive) {
+      const note = claim.latestNote ? `  — note: ${claim.latestNote.note}` : '';
+      console.log(`  ${claim.id}  ${claim.status}  ${claim.agent}  since ${claim.at}${note}`);
+    }
+  }
+  console.log('');
+  const live = liveEntries(state);
+  if (live.length === 0) {
+    console.log('Live now (special tasks): none');
+  } else {
+    console.log('Live now (special tasks):');
+    for (const entry of live) console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}`);
+  }
+  console.log('');
+  console.log('Ready per worker (own lanes only):');
+  for (const agent of Object.keys(WORKER_LANES)) {
+    const ids = readyByAgent[agent];
+    const shownOwn = `${ids.slice(0, 8).join(', ')}${ids.length > 8 ? `, +${ids.length - 8} more` : ''}`;
+    console.log(`  ${agent.padEnd(16)} ${ids.length}  ${shownOwn}`);
+  }
+  console.log('');
+  console.log('Integration queue (shared/hot files):');
+  const queued = readyCards.filter((card) => !card.integration && isIntegrationCard(card));
+  const claimedQueue = activeCards.filter((card) => !card.integration && isIntegrationCard(card));
+  if (queued.length === 0 && claimedQueue.length === 0) console.log('  none');
+  for (const card of claimedQueue) console.log(`  CLAIMED ${card.id}  ${card.title}`);
+  for (const card of queued) console.log(`  ready   ${card.id}  ${card.title}`);
+  console.log('');
+  if (checkins.length === 0) {
+    console.log('Check-ins: none');
+  } else {
+    console.log(`Check-ins (last ${checkins.length}):`);
+    for (const item of checkins) console.log(`  ${item.at}  ${item.agent}  — ${item.note}`);
+  }
+  console.log('');
+  console.log(`Ready (${ready.length}): ${ready.length > 0 ? ready.join(', ') : 'none'}`);
+}
+
+export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const { errors, warnings } = validate(cards, state);
+  const counts = statusCounts(cards, state);
+  const planned = cards.filter((card) => card.planned).length;
+  const extra = cards.length - planned;
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: errors.length === 0, planned, extra, total: cards.length, counts, errors, warnings }, null, 2));
+    if (errors.length > 0) process.exitCode = 1;
+    return;
+  }
+  if (errors.length > 0) {
+    console.error(`Board verify failed with ${errors.length} error(s):`);
+    for (const error of errors) console.error(`  - ${error}`);
+    if (warnings.length > 0) {
+      console.error(`Warnings (${warnings.length}):`);
+      for (const warning of warnings) console.error(`  - ${warning}`);
+    }
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Board verify passed: ${cards.length} cards (${planned} planned, ${extra} added); accepted ${counts.accepted}, ready ${counts.ready}, claimed ${counts.claimed}, blocked ${counts.blocked}.`);
+  if (warnings.length > 0) {
+    console.log(`Warnings (${warnings.length}):`);
+    for (const warning of warnings) console.log(`  - ${warning}`);
+  }
+}
+
+export function printHelp(): void {
+  console.log(`Tycoon 3D board (v2)
+
+Usage:
+  bun run board serve [--port 5180]
+  bun run board status [--json]
+  bun run board next [--agent <name>] [--lane <lane>] [--stage <0-4>] [--limit <n>] [--json]
+  bun run board claim <task-id> --agent <name>
+  bun run board park <task-id> --agent <name> --note "<why>"
+  bun run board submit <task-id> --agent <name> --note "<evidence>"
+  bun run board note [<task-id>] --agent <name> --note "<text>"
+  bun run board now --agent <name> --note "<short line>"
+  bun run board now --agent <name> --clear
+  bun run board now [--json]
+  bun run board accept <task-id> --agent <name> --note "<evidence>"
+  bun run board release <task-id> --agent <name> [--note <text>]
+  bun run board reopen <task-id> --agent <name> --note "<why>"
+  bun run board add --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration]
+  bun run board verify [--json]
+
+Flow: blocked -> ready -> claimed -> accepted.
+Each worker claims only cards in its own lanes, edits only their write paths,
+runs \`bun run check\`, then submits with evidence. Submit accepts the task and
+unblocks dependents at once. If your lanes have no ready card, stop and report.
+If your work is done but check fails only in another worker's active card, park
+your claim (\`park\`) and submit it when check is green. A claim with no note for
+90 minutes is released by the board. Any agent can post a short live line for work off the cards
+(a special task) with the 'now' command: 80 characters, one line. A live line lasts 90 minutes, a claim clears
+it, and the live page shows it in place of Idle or Finished.
+Agent 1 (Taskmaster, board name advisor) is optional: it audits,
+reopens weak work and adds cards, but no worker waits for it.
+State lives in .agents/board/state.json. Task cards in docs/backlog/ are read-only.
+\`serve\` starts a read-only live page at http://127.0.0.1:5180/ that refreshes every 5 seconds.
+For a single-file launcher, double-click live-board.cmd or run: bun scripts/board-page.ts`);
+}
+
+const outputBuffers = new WeakMap<object, string[]>();
+
+function captureOutput(text: string): void {
+  if (captureActive) {
+    outputBuffers.get(captureActive)?.push(text);
+    return;
+  }
+  process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
+}
+
+let captureActive: object | null = null;
+
+/** Test helper: collect `next` output from `run` without redirecting console.log. */
+export function withCapturedOutput<T extends object>(target: T, fn: () => void): string {
+  const lines: string[] = [];
+  outputBuffers.set(target, lines);
+  const prev = captureActive;
+  captureActive = target;
+  try {
+    fn();
+  } finally {
+    captureActive = prev;
+  }
+  return lines.join('');
+}
+
+export function run(
+  root: string,
+  argv: string[],
+  options: { agent?: string; quiet?: boolean; now?: () => number } = {},
+): number {
+  const ctx = makeCtx(root, options.agent, options.now);
+  const [command, ...rest] = argv;
+  if (!command || command === 'help' || command === '--help' || command === '-h') {
+    printHelp();
+    return 0;
+  }
+  const { positional, flags } = parseArgs(rest);
+  if (command === 'serve') {
+    const args = parseBoardPageArgs(rest);
+    const port = args.port ?? DEFAULT_BOARD_PAGE_PORT;
+    const server = startBoardPageServer({ port, getData: () => buildBoardPageData(root) });
+    if (!options.quiet) {
+      console.log(`Live board page: http://127.0.0.1:${server.port}/`);
+      console.log('Read-only. Refreshes every 5 seconds. Press Ctrl+C to stop.');
+    }
+    return 0;
+  }
+  const cards = loadCards(ctx);
+  let exitCode = 0;
+  const prevExitCode = process.exitCode;
+  process.exitCode = 0;
+  const originalStdoutWrite = process.stdout.write.bind(process.stdout);
+  try {
+    withLock(ctx, () => {
+      const state = readStateFile(ctx, cards);
+      switch (command) {
+        case 'next': {
+          const result = nextSelection(cards, state, flags);
+          const text = flags.json ? JSON.stringify(result.shown.map(cardSummary), null, 2) : formatNext(result.ready, result.shown, result.agent);
+          captureOutput(text);
+          break;
+        }
+        case 'claim':
+          cmdClaim(ctx, cards, state, positional, flags);
+          break;
+        case 'park':
+          cmdPark(ctx, cards, state, positional, flags);
+          break;
+        case 'submit':
+          cmdSubmit(ctx, cards, state, positional, flags);
+          break;
+        case 'note':
+          cmdNote(ctx, cards, state, positional, flags);
+          break;
+        case 'now':
+          cmdNow(ctx, state, flags);
+          break;
+        case 'accept':
+          cmdAccept(ctx, cards, state, positional, flags);
+          break;
+        case 'release':
+          cmdRelease(ctx, cards, state, positional, flags);
+          break;
+        case 'reopen':
+          cmdReopen(ctx, cards, state, positional, flags);
+          break;
+        case 'add': {
+          const id = cmdAdd(ctx, cards, state, flags);
+          if (!options.quiet) {
+            console.log(`Added ${id} to docs/backlog/${id}.md and the board.`);
+            console.log('Run `bun run board verify` and mention the new card in your report.');
+          }
+          break;
+        }
+        case 'status':
+          cmdStatus(cards, state, flags);
+          break;
+        case 'verify':
+          cmdVerify(cards, state, flags);
+          break;
+        default:
+          throw new Error(`Unknown command: ${command}. Run \`bun run board help\`.`);
+      }
+    });
+    exitCode = process.exitCode ?? 0;
+  } finally {
+    process.exitCode = prevExitCode;
+  }
+  return exitCode;
+}
+
+const isCli = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isCli) {
+  try {
+    const argv = process.argv.slice(2);
+    if (argv[0] === 'serve') {
+      const code = await runBoardPageCli(argv.slice(1));
+      if (code !== 0) process.exit(code);
+    } else {
+      const code = run(ROOT, argv);
+      process.exit(code);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Error: ${message}`);
+    process.exit(1);
+  }
+}

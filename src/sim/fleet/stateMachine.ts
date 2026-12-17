@@ -1,0 +1,1141 @@
+import { SETTINGS } from '../../data/settings';
+import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
+import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
+import { findPath } from '../pathfinding';
+import { getEffectiveOrdersForVehicle, nextValidOrderIndex } from '../routes/plans';
+import type { Route, RouteGroup, RouteOrder } from '../routes/types';
+import type { Dir, DwellReason, TileCoord } from '../types';
+import type {
+  RouteId,
+  RouteOrderId,
+  StopId,
+  StopKind,
+  TransportKind,
+  VehicleId,
+  VehicleState,
+} from './types';
+
+// FLT-003 fleet state machine. Routes hold shared order plans (src/sim/routes/plans.ts); each
+// vehicle runs its own state machine here with its own progress: current order, path, dwell,
+// counters and alert. Every tick the machine reconciles the vehicle's current order by order ID
+// against the live plan (so route edits remap indexes without touching other vehicles), detects
+// moved stops or changed movement networks (path replan) and calls the movement handler of the
+// vehicle's transport kind. Shared plans are never changed here. Ghost timers belong to the plan
+// (advanceGhostTimers in plans.ts), not to one vehicle.
+
+// --- World and handler contracts ---
+
+export interface StopInfo {
+  readonly id: StopId;
+  readonly kind?: StopKind;
+  readonly tile: TileCoord;
+  // Tile where a vehicle serves the stop: road entry, rail platform, dock or airport stand.
+  readonly entryTile: TileCoord;
+  // A disconnected stop cannot be served until it is active again. Missing or true means active.
+  readonly active?: boolean;
+}
+
+export interface StateMachineWorld {
+  readonly mapSize: number;
+  // Road tiles (mapSize * mapSize, indexed y * mapSize + x) for the built-in truck handler.
+  readonly roads?: readonly boolean[];
+  // Stops vehicles can serve. A missing stop gives a waiting alert.
+  readonly stops?: readonly StopInfo[];
+  // Movement network version. A change makes driving vehicles check or replan their path and
+  // makes waiting vehicles try to plan again.
+  readonly version?: number;
+  // Extra data for custom movement handlers (rail graph, air lanes, water graph and so on).
+  readonly data?: unknown;
+}
+
+export interface PlanLegRequest {
+  readonly vehicle: Readonly<VehicleState>;
+  readonly order: Readonly<RouteOrder>;
+  readonly stop: StopInfo;
+  readonly route: Readonly<Route>;
+  readonly world: StateMachineWorld;
+}
+
+export type PlanLegResult =
+  | { ok: true; path: readonly TileCoord[] }
+  | { ok: false; alert: string | null };
+
+export interface DriveRequest {
+  readonly vehicle: Readonly<VehicleState>;
+  readonly order: Readonly<RouteOrder>;
+  readonly stop: StopInfo;
+  readonly route: Readonly<Route>;
+  readonly world: StateMachineWorld;
+  readonly ticksPerSecond: number;
+}
+
+export interface DriveResult {
+  readonly progress: number;
+  readonly pathIndex: number;
+  readonly tile: TileCoord;
+  readonly lastDir: Dir;
+  readonly arrived: boolean;
+  readonly alert?: string | null;
+}
+
+export interface PathUsableRequest {
+  readonly vehicle: Readonly<VehicleState>;
+  readonly order: Readonly<RouteOrder>;
+  readonly stop: StopInfo;
+  readonly route: Readonly<Route>;
+  readonly world: StateMachineWorld;
+}
+
+// One movement strategy per transport kind. planLeg makes a path from the vehicle tile to the
+// stop entry tile. drive advances one tick and returns the new position; it does not mutate the
+// vehicle. isPathUsable runs after a world version change; when it is missing or returns false
+// the machine replans from the tile the vehicle is on.
+export interface MovementHandler {
+  readonly transport: TransportKind;
+  planLeg(request: PlanLegRequest): PlanLegResult;
+  drive(request: DriveRequest): DriveResult;
+  isPathUsable?(request: PathUsableRequest): boolean;
+}
+
+// Optional stop service hooks for loading, unloading and dwell rules. Without a service the
+// machine uses the order waitTicks (for wait orders) or the default station dwell.
+export interface StopArrivalRequest {
+  readonly vehicle: VehicleState;
+  readonly order: Readonly<RouteOrder>;
+  readonly stop: StopInfo;
+  readonly route: Readonly<Route>;
+  readonly world: StateMachineWorld;
+}
+
+export interface StopArrivalOutcome {
+  readonly dwellTicks?: number;
+  readonly dwellReason?: DwellReason;
+  readonly alert?: string | null;
+}
+
+export interface StopDwellRequest {
+  readonly vehicle: VehicleState;
+  readonly order: Readonly<RouteOrder>;
+  readonly stop: StopInfo;
+  readonly route: Readonly<Route>;
+  readonly world: StateMachineWorld;
+}
+
+export interface StopDwellOutcome {
+  readonly dwellTicks?: number;
+  readonly dwellReason?: DwellReason;
+  readonly alert?: string | null;
+  // True when the stop work is done and the vehicle may leave now.
+  readonly leave?: boolean;
+}
+
+export interface StopService {
+  arrive?(request: StopArrivalRequest): StopArrivalOutcome | void;
+  dwell?(request: StopDwellRequest): StopDwellOutcome | void;
+}
+
+export interface StateMachineOptions {
+  // Movement handler per transport kind. A vehicle whose transport has no handler stops with an
+  // alert instead of throwing.
+  readonly handlers: Partial<Record<TransportKind, MovementHandler>>;
+  readonly ticksPerSecond?: number;
+  readonly stopService?: StopService;
+}
+
+// The part of the fleet state the state machine reads.
+export interface FleetLike {
+  readonly routes: readonly Route[];
+  readonly groups?: readonly RouteGroup[];
+}
+
+// --- Per-vehicle machine record ---
+
+export interface VehicleMachineState {
+  readonly vehicleId: VehicleId;
+  // Route the vehicle was following on the last tick, or null.
+  routeId: RouteId | null;
+  // Order ID the vehicle is serving or heading to, or null when it has no valid order.
+  currentOrderId: RouteOrderId | null;
+  // Order the current leg was planned for, or null when no leg is planned.
+  plannedOrderId: RouteOrderId | null;
+  plannedOrderTile: TileCoord | null;
+  plannedStopId: StopId | null;
+  plannedOrderStatus: string | null;
+  plannedStopActive: boolean | null;
+  // Stop entry tile the planned path ends at.
+  plannedTarget: TileCoord | null;
+  // World version when the leg was planned or last checked.
+  plannedVersion: number;
+  // Effective order IDs from the end of the last tick, used to resume from the old position when
+  // the current order is removed from the plan.
+  lastOrderIds: RouteOrderId[];
+  // Number of planLeg calls made for this vehicle.
+  planCount: number;
+}
+
+export type MachineStore = Map<VehicleId, VehicleMachineState>;
+
+export function createMachineStore(): MachineStore {
+  return new Map();
+}
+
+function createMachine(vehicleId: VehicleId): VehicleMachineState {
+  return {
+    vehicleId,
+    routeId: null,
+    currentOrderId: null,
+    plannedOrderId: null,
+    plannedOrderTile: null,
+    plannedStopId: null,
+    plannedOrderStatus: null,
+    plannedStopActive: null,
+    plannedTarget: null,
+    plannedVersion: -1,
+    lastOrderIds: [],
+    planCount: 0,
+  };
+}
+
+function getOrCreateMachine(machines: MachineStore, vehicleId: VehicleId): VehicleMachineState {
+  let machine = machines.get(vehicleId);
+  if (!machine) {
+    machine = createMachine(vehicleId);
+    machines.set(vehicleId, machine);
+  }
+  return machine;
+}
+
+export const ALL_ORDERS_INVALID_ALERT = 'All orders are invalid. Remove them or add a new stop.';
+
+// --- Public tick functions ---
+
+// Advance one vehicle by one tick. Mutates the vehicle position, status, dwell, path, current
+// order, counters and alert, plus its machine record in the store. Route plans are read-only.
+export function tickVehicle(
+  vehicle: VehicleState,
+  fleet: FleetLike,
+  machines: MachineStore,
+  world: StateMachineWorld,
+  options: StateMachineOptions,
+): void {
+  if (!isRecord(vehicle)) throw new TypeError('tickVehicle needs a vehicle.');
+  if (!isRecord(fleet) || !Array.isArray(fleet.routes)) {
+    throw new TypeError('tickVehicle needs a fleet with routes.');
+  }
+  if (!(machines instanceof Map)) throw new TypeError('tickVehicle needs a machine store.');
+  if (!isRecord(world) || !isInt(world.mapSize) || world.mapSize < 1) {
+    throw new TypeError('tickVehicle needs a world with a positive integer mapSize.');
+  }
+  if (!isRecord(options) || !isRecord(options.handlers)) {
+    throw new TypeError('tickVehicle needs options with handlers.');
+  }
+
+  // Depot and paused vehicles are not moved by the route state machine.
+  if (
+    vehicle.status === 'sold' ||
+    vehicle.status === 'paused' ||
+    vehicle.status === 'servicing' ||
+    vehicle.status === 'queued'
+  ) {
+    return;
+  }
+
+  const ticksPerSecond =
+    typeof options.ticksPerSecond === 'number' && options.ticksPerSecond > 0
+      ? options.ticksPerSecond
+      : SETTINGS.ticksPerSecond;
+  const version = typeof world.version === 'number' ? world.version : 0;
+  const groups = Array.isArray(fleet.groups) ? fleet.groups : [];
+
+  // Counters run for every tick of the vehicle, including idle and waiting ticks. A full load
+  // stop is not part of an active trip.
+  if (typeof vehicle.ticksActive !== 'number' || !Number.isFinite(vehicle.ticksActive)) {
+    vehicle.ticksActive = 0;
+  }
+  vehicle.ticksActive += 1;
+  if (vehicleHasCargo(vehicle) && !(vehicle.status === 'dwelling' && vehicle.dwellReason === 'fullLoad')) {
+    vehicle.tripTicks = (vehicle.tripTicks ?? 0) + 1;
+  }
+
+  const machine = getOrCreateMachine(machines, vehicle.id);
+
+  const route = findRoute(fleet, vehicle.routeId);
+  if (route === null) {
+    setIdle(vehicle, -1, vehicle.routeId !== null ? `Route ${vehicle.routeId} is missing.` : null);
+    resetMachinePlan(machine);
+    machine.routeId = null;
+    machine.currentOrderId = null;
+    machine.lastOrderIds = [];
+    return;
+  }
+
+  if (machine.routeId !== null && machine.routeId !== route.id) {
+    // The vehicle switched routes: keep its current tile, drop the old leg and start at the
+    // new plan's first valid order.
+    if (vehicle.status === 'driving') keepPositionOnCurrentTile(vehicle);
+    clearMovement(vehicle);
+    clearDwell(vehicle);
+    vehicle.currentOrder = -1;
+    machine.currentOrderId = null;
+    machine.lastOrderIds = [];
+    clearPlannedLeg(machine);
+  }
+  machine.routeId = route.id;
+
+  if (vehicle.transport !== route.transport) {
+    setIdle(
+      vehicle,
+      -1,
+      `Route ${route.name} is a ${route.transport} route, not a ${vehicle.transport} route.`,
+    );
+    machine.currentOrderId = null;
+    machine.lastOrderIds = [];
+    resetMachinePlan(machine);
+    return;
+  }
+
+  const orders = getEffectiveOrdersForVehicle(route, vehicle, groups);
+  const resolution = resolveOrder(vehicle, orders, machine);
+
+  if (resolution.index === -1) {
+    machine.currentOrderId = null;
+    machine.lastOrderIds = orders.map((order) => order.id);
+    resetMachinePlan(machine);
+    if (resolution.allInvalid) setIdle(vehicle, -1, ALL_ORDERS_INVALID_ALERT);
+    else setIdle(vehicle, -1, null);
+    return;
+  }
+
+  const order = orders[resolution.index];
+  vehicle.currentOrder = resolution.index;
+  machine.currentOrderId = order.id;
+  machine.lastOrderIds = orders.map((entry) => entry.id);
+
+  if (resolution.changed) {
+    // First leg, or a new order after the old one was removed or expired: drop the old leg and
+    // dwell, and plan again from the tile the vehicle is on now.
+    clearMovement(vehicle);
+    clearDwell(vehicle);
+    clearPlannedLeg(machine);
+  }
+
+  const handler = options.handlers[vehicle.transport];
+  if (!handler) {
+    setIdle(vehicle, resolution.index, `No movement handler for ${vehicle.transport}.`);
+    clearPlannedLeg(machine);
+    machine.plannedVersion = version;
+    return;
+  }
+
+  const stop = findStop(world, order.stopId);
+
+  if (resolution.changed || (vehicle.status !== 'driving' && vehicle.status !== 'dwelling')) {
+    if (!resolution.changed && vehicle.status === 'waitingForRoute') {
+      // Retry a waiting leg only when the world or the order target changed.
+      const stopReady = stop !== null && stop.active !== false;
+      const targetChanged =
+        orderTargetChanged(machine, order, stop) ||
+        machine.plannedOrderStatus !== order.status ||
+        machine.plannedStopActive !== stopReady;
+      if (!targetChanged && machine.plannedVersion === version) return;
+    }
+    planLeg(vehicle, order, stop, route, world, handler, machine, options);
+    return;
+  }
+
+  if (vehicle.status === 'driving') {
+    driveTick(vehicle, order, stop, route, world, handler, machine, options, version, ticksPerSecond);
+    return;
+  }
+
+  dwellTick(vehicle, order, stop, route, world, handler, machine, options, orders, resolution.index);
+}
+
+// Advance every vehicle in the list by one tick, in list order. Each vehicle keeps its own state.
+export function tickFleet(
+  vehicles: readonly VehicleState[],
+  fleet: FleetLike,
+  machines: MachineStore,
+  world: StateMachineWorld,
+  options: StateMachineOptions,
+): void {
+  if (!Array.isArray(vehicles)) throw new TypeError('tickFleet needs a vehicle list.');
+  for (const vehicle of vehicles) tickVehicle(vehicle, fleet, machines, world, options);
+}
+
+// Force a new leg for the vehicle's current order from the tile it is on now. Useful after a
+// vehicle is unstuck or after a change outside the world version. Does not advance time.
+export function replanVehicle(
+  vehicle: VehicleState,
+  fleet: FleetLike,
+  machines: MachineStore,
+  world: StateMachineWorld,
+  options: StateMachineOptions,
+): void {
+  if (!isRecord(vehicle)) throw new TypeError('replanVehicle needs a vehicle.');
+  if (!isRecord(fleet) || !Array.isArray(fleet.routes)) {
+    throw new TypeError('replanVehicle needs a fleet with routes.');
+  }
+  if (!(machines instanceof Map)) throw new TypeError('replanVehicle needs a machine store.');
+  const version = typeof world.version === 'number' ? world.version : 0;
+  const groups = Array.isArray(fleet.groups) ? fleet.groups : [];
+  const machine = getOrCreateMachine(machines, vehicle.id);
+
+  if (vehicle.status === 'driving') keepPositionOnCurrentTile(vehicle);
+
+  const route = findRoute(fleet, vehicle.routeId);
+  if (route === null) {
+    setIdle(vehicle, -1, vehicle.routeId !== null ? `Route ${vehicle.routeId} is missing.` : null);
+    resetMachinePlan(machine);
+    return;
+  }
+  if (vehicle.transport !== route.transport) {
+    setIdle(vehicle, -1, `Route ${route.name} is a ${route.transport} route, not a ${vehicle.transport} route.`);
+    machine.currentOrderId = null;
+    resetMachinePlan(machine);
+    return;
+  }
+  if (machine.routeId !== null && machine.routeId !== route.id) {
+    // The vehicle switched routes: start from the new plan's first valid order.
+    vehicle.currentOrder = -1;
+    machine.currentOrderId = null;
+    machine.lastOrderIds = [];
+    clearPlannedLeg(machine);
+  }
+  const orders = getEffectiveOrdersForVehicle(route, vehicle, groups);
+  machine.routeId = route.id;
+  machine.lastOrderIds = orders.map((order) => order.id);
+  if (orders.length === 0) {
+    setIdle(vehicle, -1, null);
+    machine.currentOrderId = null;
+    resetMachinePlan(machine);
+    return;
+  }
+  let index =
+    machine.currentOrderId === null ? -1 : orders.findIndex((order) => order.id === machine.currentOrderId);
+  if (index === -1 || orders[index].status === 'invalid') {
+    const start = index === -1 ? Math.max(0, Math.min(vehicle.currentOrder, orders.length - 1)) : index;
+    index = nextValidOrderIndex(orders, start, index === -1);
+  }
+  if (index === -1) {
+    setIdle(vehicle, -1, ALL_ORDERS_INVALID_ALERT);
+    machine.currentOrderId = null;
+    resetMachinePlan(machine);
+    return;
+  }
+  const order = orders[index];
+  vehicle.currentOrder = index;
+  machine.currentOrderId = order.id;
+  clearMovement(vehicle);
+  clearDwell(vehicle);
+  clearPlannedLeg(machine);
+  machine.plannedVersion = version;
+  const handler = options.handlers[vehicle.transport];
+  if (!handler) {
+    setIdle(vehicle, index, `No movement handler for ${vehicle.transport}.`);
+    return;
+  }
+  planLeg(vehicle, order, findStop(world, order.stopId), route, world, handler, machine, options);
+}
+
+// Point a vehicle at another order index of its plan (-1 clears it). Clears the machine's order
+// id and leg so the next tick resolves the new index against the live plan. Does not advance time.
+export function setVehicleOrderIndex(
+  vehicle: VehicleState,
+  machines: MachineStore,
+  orderIndex: number,
+): void {
+  if (!isRecord(vehicle)) throw new TypeError('setVehicleOrderIndex needs a vehicle.');
+  if (!(machines instanceof Map)) throw new TypeError('setVehicleOrderIndex needs a machine store.');
+  if (!isInt(orderIndex) || orderIndex < -1) {
+    throw new RangeError('Order index must be an integer >= -1.');
+  }
+  vehicle.currentOrder = orderIndex;
+  clearMovement(vehicle);
+  clearDwell(vehicle);
+  vehicle.alert = null;
+  if (
+    vehicle.status === 'driving' ||
+    vehicle.status === 'dwelling' ||
+    vehicle.status === 'waitingForRoute'
+  ) {
+    vehicle.status = 'idle';
+  }
+  const machine = machines.get(vehicle.id);
+  if (machine) {
+    machine.currentOrderId = null;
+    machine.lastOrderIds = [];
+    resetMachinePlan(machine);
+  }
+}
+
+// --- Order reconciliation ---
+
+interface OrderResolution {
+  index: number;
+  orderId: RouteOrderId | null;
+  // True when the vehicle must plan a new leg for a different order.
+  changed: boolean;
+  // True when orders remain but none is valid.
+  allInvalid: boolean;
+}
+
+function resolveOrder(
+  vehicle: VehicleState,
+  orders: readonly RouteOrder[],
+  machine: VehicleMachineState,
+): OrderResolution {
+  if (orders.length === 0) {
+    return { index: -1, orderId: null, changed: true, allInvalid: false };
+  }
+
+  if (machine.currentOrderId === null) {
+    // First tick for this machine: start at the vehicle's stored order index when it exists.
+    const start =
+      vehicle.currentOrder >= 0 && vehicle.currentOrder < orders.length ? vehicle.currentOrder : 0;
+    const index = nextValidOrderIndex(orders, start, true);
+    if (index === -1) return { index: -1, orderId: null, changed: true, allInvalid: true };
+    const order = orders[index];
+    // A loaded vehicle that is already driving keeps its leg when the current order matches.
+    const keepDriving =
+      vehicle.status === 'driving' &&
+      vehicle.currentOrder === index &&
+      Array.isArray(vehicle.path) &&
+      vehicle.path.length >= 2;
+    return { index, orderId: order.id, changed: !keepDriving, allInvalid: false };
+  }
+
+  const oldId = machine.currentOrderId;
+  const sameIndex = orders.findIndex((order) => order.id === oldId);
+  if (sameIndex !== -1 && orders[sameIndex].status !== 'invalid') {
+    // The order still exists: follow its new index (route edits can shift it). The same order id
+    // means no replan unless the stop target moved, which the driving flow checks.
+    return { index: sameIndex, orderId: oldId, changed: false, allInvalid: false };
+  }
+  if (sameIndex !== -1) {
+    // The current order became invalid: move to the next valid order after it.
+    const index = nextValidOrderIndex(orders, sameIndex, false);
+    if (index === -1) return { index: -1, orderId: null, changed: true, allInvalid: true };
+    return { index, orderId: orders[index].id, changed: true, allInvalid: false };
+  }
+  // The current order was removed from the plan: continue from the order now at its old position.
+  const oldIndex = machine.lastOrderIds.indexOf(oldId);
+  const start = oldIndex >= 0 ? Math.min(oldIndex, orders.length - 1) : 0;
+  const index = nextValidOrderIndex(orders, start, true);
+  if (index === -1) return { index: -1, orderId: null, changed: true, allInvalid: true };
+  return { index, orderId: orders[index].id, changed: true, allInvalid: false };
+}
+
+function orderTargetChanged(
+  machine: VehicleMachineState,
+  order: RouteOrder,
+  stop: StopInfo | null,
+): boolean {
+  if (machine.plannedOrderId !== order.id) return true;
+  if (machine.plannedStopId !== order.stopId) return true;
+  if (!sameTile(machine.plannedOrderTile, order.tile)) return true;
+  if (stop === null) return machine.plannedTarget !== null;
+  if (!sameTile(machine.plannedTarget, stop.entryTile)) return true;
+  return false;
+}
+
+// --- Driving ---
+
+function driveTick(
+  vehicle: VehicleState,
+  order: RouteOrder,
+  stop: StopInfo | null,
+  route: Route,
+  world: StateMachineWorld,
+  handler: MovementHandler,
+  machine: VehicleMachineState,
+  options: StateMachineOptions,
+  version: number,
+  ticksPerSecond: number,
+): void {
+  // Defensive: a driving vehicle needs a path with at least one edge ahead.
+  if (!Array.isArray(vehicle.path) || vehicle.path.length < 2 || vehicle.pathIndex >= vehicle.path.length - 1) {
+    if (Array.isArray(vehicle.path) && vehicle.path.length === 1 && isTile(vehicle.path[0])) {
+      vehicle.tile = copyTile(vehicle.path[0]);
+    }
+    clearMovement(vehicle);
+    clearDwell(vehicle);
+    clearPlannedLeg(machine);
+    planLeg(vehicle, order, stop, route, world, handler, machine, options);
+    return;
+  }
+
+  // Adopt an existing leg (for example from a loaded save) when this machine has no record yet.
+  if (machine.plannedOrderId === null) {
+    // Adopt an existing leg (for example from a loaded save) only when it still ends at this stop.
+    const lastTile = vehicle.path[vehicle.path.length - 1];
+    if (stop === null || !sameTile(lastTile, stop.entryTile)) {
+      keepPositionOnCurrentTile(vehicle);
+      clearDwell(vehicle);
+      clearPlannedLeg(machine);
+      planLeg(vehicle, order, stop, route, world, handler, machine, options);
+      return;
+    }
+    machine.plannedOrderId = order.id;
+    machine.plannedOrderTile = copyTile(order.tile);
+    machine.plannedStopId = order.stopId;
+    machine.plannedOrderStatus = order.status;
+    machine.plannedStopActive = stop !== null && stop.active !== false;
+    machine.plannedTarget = stop && isTile(stop.entryTile) ? copyTile(stop.entryTile) : null;
+    machine.plannedVersion = version;
+  }
+
+  if (stop === null) {
+    // The stop vanished while driving: planLeg records the waiting alert from the current tile.
+    keepPositionOnCurrentTile(vehicle);
+    clearDwell(vehicle);
+    clearPlannedLeg(machine);
+    planLeg(vehicle, order, null, route, world, handler, machine, options);
+    return;
+  }
+
+  // The order now points at another stop or a new stop position: replan from where we are.
+  if (orderTargetChanged(machine, order, stop)) {
+    keepPositionOnCurrentTile(vehicle);
+    clearDwell(vehicle);
+    clearPlannedLeg(machine);
+    planLeg(vehicle, order, stop, route, world, handler, machine, options);
+    return;
+  }
+
+  // The movement network changed: keep the leg when the handler says it is still usable,
+  // otherwise replan from the tile the vehicle is on now.
+  if (machine.plannedVersion !== version) {
+    let usable = false;
+    if (handler.isPathUsable) {
+      try {
+        usable = handler.isPathUsable({ vehicle, order, stop, route, world }) === true;
+      } catch {
+        usable = false;
+      }
+    }
+    if (usable) {
+      machine.plannedVersion = version;
+    } else {
+      keepPositionOnCurrentTile(vehicle);
+      clearDwell(vehicle);
+      clearPlannedLeg(machine);
+      planLeg(vehicle, order, stop, route, world, handler, machine, options);
+      return;
+    }
+  }
+
+  let result: unknown;
+  try {
+    result = handler.drive({ vehicle, order, stop, route, world, ticksPerSecond });
+  } catch (error) {
+    setWaiting(vehicle, `Movement handler for ${vehicle.transport} failed: ${errorMessage(error)}`);
+    clearPlannedLeg(machine);
+    machine.plannedVersion = version;
+    return;
+  }
+  if (!isValidDriveResult(result) || result.pathIndex >= vehicle.path.length || result.progress >= 1) {
+    setWaiting(vehicle, `Movement handler for ${vehicle.transport} returned an invalid drive step.`);
+    clearPlannedLeg(machine);
+    machine.plannedVersion = version;
+    return;
+  }
+
+  vehicle.progress = result.progress;
+  vehicle.pathIndex = result.pathIndex;
+  vehicle.tile = copyTile(result.tile);
+  vehicle.lastDir = copyDir(result.lastDir);
+  if (typeof result.alert === 'string') vehicle.alert = result.alert;
+  else if (result.alert === null) vehicle.alert = null;
+
+  if (result.arrived) {
+    arriveAtStop(vehicle, order, stop, route, world, options, machine, version);
+  }
+}
+
+// Move the vehicle back onto the tile its current leg starts from before a replan. While driving
+// the vehicle tile is always the current path tile, so this keeps the vehicle in place.
+function keepPositionOnCurrentTile(vehicle: VehicleState): void {
+  if (!Array.isArray(vehicle.path) || vehicle.path.length < 2) return;
+  const index = Math.max(0, Math.min(vehicle.pathIndex, vehicle.path.length - 1));
+  const from = vehicle.path[index];
+  const to = vehicle.path[index + 1];
+  if (!isTile(from)) return;
+  if (isTile(to)) vehicle.lastDir = { dx: to.x - from.x, dy: to.y - from.y };
+  vehicle.tile = copyTile(from);
+}
+
+// --- Planning ---
+
+function planLeg(
+  vehicle: VehicleState,
+  order: RouteOrder,
+  stop: StopInfo | null,
+  route: Route,
+  world: StateMachineWorld,
+  handler: MovementHandler,
+  machine: VehicleMachineState,
+  options: StateMachineOptions,
+): void {
+  const version = typeof world.version === 'number' ? world.version : 0;
+  machine.planCount += 1;
+  machine.plannedVersion = version;
+  machine.plannedOrderId = order.id;
+  machine.plannedOrderTile = copyTile(order.tile);
+  machine.plannedStopId = order.stopId;
+  machine.plannedOrderStatus = order.status;
+  machine.plannedStopActive = stop !== null && stop.active !== false;
+  machine.plannedTarget = stop && isTile(stop.entryTile) ? copyTile(stop.entryTile) : null;
+
+  if (order.status === 'ghost') {
+    setWaiting(
+      vehicle,
+      `Stop removed at (${order.tile.x},${order.tile.y}). Waiting for it to be rebuilt.`,
+    );
+    return;
+  }
+  if (stop === null) {
+    setWaiting(vehicle, `Stop missing at (${order.tile.x},${order.tile.y}). Waiting for a stop.`);
+    return;
+  }
+  if (!isTile(stop.entryTile)) {
+    setWaiting(vehicle, `Stop ${stop.id} has no entry tile. Waiting for a stop.`);
+    return;
+  }
+  if (stop.active === false) {
+    setWaiting(vehicle, `Stop ${stop.id} is not connected. Waiting for it to open.`);
+    return;
+  }
+  if (!isTile(vehicle.tile)) {
+    setWaiting(vehicle, 'Vehicle has no tile. Waiting for a position.');
+    return;
+  }
+
+  let result: unknown;
+  try {
+    result = handler.planLeg({ vehicle, order, stop, route, world });
+  } catch (error) {
+    setWaiting(vehicle, `Movement handler for ${vehicle.transport} failed: ${errorMessage(error)}`);
+    return;
+  }
+  if (!isRecord(result) || typeof result.ok !== 'boolean') {
+    setWaiting(vehicle, `Movement handler for ${vehicle.transport} returned an invalid plan result.`);
+    return;
+  }
+  if (result.ok === false) {
+    const alert =
+      typeof result.alert === 'string' && result.alert.length > 0
+        ? result.alert
+        : `No route to stop ${stop.id} at (${stop.entryTile.x},${stop.entryTile.y}). Waiting for a route.`;
+    setWaiting(vehicle, alert);
+    return;
+  }
+  const rawPath = result.path;
+  if (!Array.isArray(rawPath) || rawPath.length === 0) {
+    setWaiting(vehicle, `Movement handler for ${vehicle.transport} returned an invalid path.`);
+    return;
+  }
+  const path: TileCoord[] = [];
+  for (const tile of rawPath) {
+    if (!isTile(tile)) {
+      setWaiting(vehicle, `Movement handler for ${vehicle.transport} returned an invalid path.`);
+      return;
+    }
+    path.push(copyTile(tile));
+  }
+  if (!sameTile(path[0], vehicle.tile)) {
+    setWaiting(vehicle, 'Movement handler returned a path that does not start at the vehicle tile.');
+    return;
+  }
+
+  clearDwell(vehicle);
+  vehicle.alert = null;
+  vehicle.path = path;
+  vehicle.pathIndex = 0;
+  vehicle.progress = 0;
+  vehicle.status = 'driving';
+
+  if (path.length < 2) {
+    // Already at the stop entry tile.
+    arriveAtStop(vehicle, order, stop, route, world, options, machine, version);
+    return;
+  }
+  const from = path[0];
+  const to = path[1];
+  vehicle.tile = copyTile(from);
+  vehicle.lastDir = { dx: to.x - from.x, dy: to.y - from.y };
+}
+
+// --- Arrival and dwell ---
+
+function arriveAtStop(
+  vehicle: VehicleState,
+  order: RouteOrder,
+  stop: StopInfo,
+  route: Route,
+  world: StateMachineWorld,
+  options: StateMachineOptions,
+  machine: VehicleMachineState,
+  version: number,
+): void {
+  if (vehicleHasCargo(vehicle) && Array.isArray(vehicle.path) && vehicle.path.length >= 2) {
+    vehicle.tripDistance = (vehicle.tripDistance ?? 0) + (vehicle.path.length - 1);
+  }
+  clearMovement(vehicle);
+  clearDwell(vehicle);
+  vehicle.alert = null;
+  vehicle.status = 'dwelling';
+
+  let outcome: StopArrivalOutcome | void = undefined;
+  const service = options.stopService;
+  if (service?.arrive) {
+    try {
+      outcome = service.arrive({ vehicle, order, stop, route, world });
+    } catch (error) {
+      vehicle.alert = `Stop service failed: ${errorMessage(error)}`;
+      outcome = undefined;
+    }
+  }
+  if (isRecord(outcome)) {
+    if (outcome.dwellTicks !== undefined || outcome.dwellReason !== undefined) {
+      applyDwellTiming(
+        vehicle,
+        outcome.dwellTicks,
+        isDwellReasonValue(outcome.dwellReason) ? outcome.dwellReason : undefined,
+      );
+    } else {
+      applyDefaultDwell(vehicle, order);
+    }
+    if (typeof outcome.alert === 'string') vehicle.alert = outcome.alert;
+    else if (outcome.alert === null) vehicle.alert = null;
+  } else {
+    applyDefaultDwell(vehicle, order);
+  }
+
+  clearPlannedLeg(machine);
+  machine.plannedVersion = version;
+}
+
+function dwellTick(
+  vehicle: VehicleState,
+  order: RouteOrder,
+  stop: StopInfo | null,
+  route: Route,
+  world: StateMachineWorld,
+  handler: MovementHandler,
+  machine: VehicleMachineState,
+  options: StateMachineOptions,
+  orders: readonly RouteOrder[],
+  currentIndex: number,
+): void {
+  // Stop or order became unavailable while dwelling: planLeg records the right waiting alert.
+  if (stop === null || stop.active === false || order.status !== 'active') {
+    clearDwell(vehicle);
+    clearMovement(vehicle);
+    clearPlannedLeg(machine);
+    planLeg(vehicle, order, stop, route, world, handler, machine, options);
+    return;
+  }
+
+  const version = typeof world.version === 'number' ? world.version : 0;
+  machine.plannedVersion = version;
+  let leaveNow = false;
+  const service = options.stopService;
+  if (service?.dwell) {
+    let outcome: StopDwellOutcome | void = undefined;
+    try {
+      outcome = service.dwell({ vehicle, order, stop, route, world });
+    } catch (error) {
+      vehicle.alert = `Stop service failed: ${errorMessage(error)}`;
+      outcome = undefined;
+    }
+    if (isRecord(outcome)) {
+      if (outcome.dwellTicks !== undefined || outcome.dwellReason !== undefined) {
+        applyDwellTiming(
+          vehicle,
+          outcome.dwellTicks ?? vehicle.dwellTicks,
+          isDwellReasonValue(outcome.dwellReason) ? outcome.dwellReason : undefined,
+        );
+      }
+      if (typeof outcome.alert === 'string') vehicle.alert = outcome.alert;
+      else if (outcome.alert === null) vehicle.alert = null;
+      if (outcome.leave === true) leaveNow = true;
+    }
+  }
+
+  if (!leaveNow) {
+    // A full load waits with zero dwell ticks until the stop service ends the wait.
+    if (vehicle.dwellReason === 'fullLoad') return;
+    if (vehicle.dwellTicks > 0) {
+      vehicle.dwellTicks -= 1;
+      return;
+    }
+  }
+
+  const nextIndex = nextValidOrderIndex(orders, currentIndex, false);
+  clearDwell(vehicle);
+  clearMovement(vehicle);
+  clearPlannedLeg(machine);
+  if (nextIndex === -1) {
+    setIdle(vehicle, -1, ALL_ORDERS_INVALID_ALERT);
+    machine.currentOrderId = null;
+    return;
+  }
+  vehicle.currentOrder = nextIndex;
+  machine.currentOrderId = orders[nextIndex].id;
+  planLeg(
+    vehicle,
+    orders[nextIndex],
+    findStop(world, orders[nextIndex].stopId),
+    route,
+    world,
+    handler,
+    machine,
+    options,
+  );
+}
+
+function applyDefaultDwell(vehicle: VehicleState, order: RouteOrder): void {
+  if (order.load === 'wait' && order.waitTicks > 0) {
+    vehicle.dwellTicks = order.waitTicks;
+  } else {
+    vehicle.dwellTicks = SETTINGS.stationDwellTicks;
+  }
+  vehicle.dwellReason = 'dwell';
+}
+
+function applyDwellTiming(
+  vehicle: VehicleState,
+  dwellTicks: unknown,
+  dwellReason: DwellReason | undefined,
+): void {
+  if (typeof dwellTicks === 'number' && Number.isFinite(dwellTicks) && dwellTicks >= 0) {
+    vehicle.dwellTicks = Math.floor(dwellTicks);
+  }
+  if (dwellReason === 'dwell' || dwellReason === 'fullLoad' || dwellReason === null) {
+    vehicle.dwellReason = dwellReason;
+  }
+  if (vehicle.dwellReason === 'fullLoad') {
+    vehicle.dwellTicks = 0;
+  } else if (vehicle.dwellReason === null && vehicle.dwellTicks > 0) {
+    vehicle.dwellReason = 'dwell';
+  }
+}
+
+function isDwellReasonValue(value: unknown): value is DwellReason | undefined {
+  return value === 'dwell' || value === 'fullLoad' || value === null || value === undefined;
+}
+
+// --- State setters and small helpers ---
+
+function setWaiting(vehicle: VehicleState, alert: string): void {
+  clearMovement(vehicle);
+  clearDwell(vehicle);
+  vehicle.status = 'waitingForRoute';
+  vehicle.alert = alert;
+}
+
+function setIdle(vehicle: VehicleState, currentOrder: number, alert: string | null): void {
+  clearMovement(vehicle);
+  clearDwell(vehicle);
+  vehicle.status = 'idle';
+  vehicle.currentOrder = currentOrder;
+  vehicle.alert = alert;
+}
+
+function clearMovement(vehicle: VehicleState): void {
+  vehicle.path = [];
+  vehicle.pathIndex = 0;
+  vehicle.progress = 0;
+}
+
+function clearDwell(vehicle: VehicleState): void {
+  vehicle.dwellTicks = 0;
+  vehicle.dwellReason = null;
+}
+
+function clearPlannedLeg(machine: VehicleMachineState): void {
+  machine.plannedOrderId = null;
+  machine.plannedOrderTile = null;
+  machine.plannedStopId = null;
+  machine.plannedOrderStatus = null;
+  machine.plannedStopActive = null;
+  machine.plannedTarget = null;
+}
+
+function resetMachinePlan(machine: VehicleMachineState): void {
+  clearPlannedLeg(machine);
+  machine.plannedVersion = -1;
+}
+
+function findRoute(fleet: FleetLike, routeId: RouteId | null): Route | null {
+  if (routeId === null || routeId === undefined) return null;
+  return fleet.routes.find((route) => route.id === routeId) ?? null;
+}
+
+function findStop(world: StateMachineWorld, stopId: StopId): StopInfo | null {
+  const stops = world.stops;
+  if (!Array.isArray(stops)) return null;
+  return stops.find((stop) => stop.id === stopId) ?? null;
+}
+
+function vehicleHasCargo(vehicle: VehicleState): boolean {
+  if (!Array.isArray(vehicle.units)) return false;
+  return vehicle.units.some(
+    (unit) => unit.cargo !== null && typeof unit.cargo.amount === 'number' && unit.cargo.amount > 0,
+  );
+}
+
+function isValidDriveResult(result: unknown): result is DriveResult {
+  if (!isRecord(result)) return false;
+  if (typeof result.progress !== 'number' || !Number.isFinite(result.progress) || result.progress < 0) {
+    return false;
+  }
+  if (typeof result.pathIndex !== 'number' || !Number.isInteger(result.pathIndex) || result.pathIndex < 0) {
+    return false;
+  }
+  if (!isTile(result.tile)) return false;
+  if (!isRecord(result.lastDir) || !isInt(result.lastDir.dx) || !isInt(result.lastDir.dy)) {
+    return false;
+  }
+  if (typeof result.arrived !== 'boolean') return false;
+  return true;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function copyTile(tile: TileCoord): TileCoord {
+  return { x: tile.x, y: tile.y };
+}
+
+function copyDir(dir: Dir): Dir {
+  return { dx: dir.dx, dy: dir.dy };
+}
+
+function sameTile(a: TileCoord | null | undefined, b: TileCoord | null | undefined): boolean {
+  return !!a && !!b && a.x === b.x && a.y === b.y;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v);
+}
+
+function isTile(v: unknown): v is TileCoord {
+  return isRecord(v) && isInt(v.x) && isInt(v.y);
+}
+
+// --- Built-in truck movement handler ---
+
+const TRUCK_TYPE_SPEEDS: ReadonlyMap<string, number> = new Map<string, number>(
+  [...STAGE1_VEHICLE_TYPES, ...STAGE2_VEHICLE_TYPES].map((type) => [type.id, type.speedTilesPerSec] as const),
+);
+
+function truckSpeed(vehicle: VehicleState): number {
+  const speed = TRUCK_TYPE_SPEEDS.get(vehicle.typeId);
+  if (typeof speed === 'number' && Number.isFinite(speed) && speed > 0) return speed;
+  // Unknown truck type falls back to one tile per second.
+  return 1;
+}
+
+// Truck movement on the road network: finds a path over world.roads and moves along it at the
+// truck type speed. After a world version change the current path stays usable while every tile
+// ahead is still a road and the path still ends at the stop entry tile.
+export function createTruckMovementHandler(): MovementHandler {
+  return {
+    transport: 'truck',
+
+    planLeg(request: PlanLegRequest): PlanLegResult {
+      const { vehicle, stop, world } = request;
+      const roads = world.roads;
+      const mapSize = world.mapSize;
+      if (!Array.isArray(roads) || roads.length !== mapSize * mapSize) {
+        return { ok: false, alert: 'Road network is not available.' };
+      }
+      if (!isTile(stop.entryTile)) {
+        return { ok: false, alert: `Stop ${stop.id} has no entry tile.` };
+      }
+      if (!isTile(vehicle.tile)) {
+        return { ok: false, alert: 'Vehicle has no tile.' };
+      }
+      const path = findPath(roads as boolean[], mapSize, vehicle.tile, stop.entryTile);
+      if (!path) {
+        return {
+          ok: false,
+          alert: `No route to stop ${stop.id} at (${stop.entryTile.x},${stop.entryTile.y}). Waiting for a road connection.`,
+        };
+      }
+      return { ok: true, path: path.map(copyTile) };
+    },
+
+    drive(request: DriveRequest): DriveResult {
+      const { vehicle, ticksPerSecond } = request;
+      const path = vehicle.path;
+      const speed = truckSpeed(vehicle);
+      const step = speed / (ticksPerSecond > 0 ? ticksPerSecond : SETTINGS.ticksPerSecond);
+      let progress = (vehicle.progress ?? 0) + step;
+      let pathIndex = vehicle.pathIndex;
+      const n = path.length;
+      let guard = 0;
+
+      while (progress >= 1 && guard < 256) {
+        guard++;
+        progress -= 1;
+        if (pathIndex >= n - 2) {
+          const from = path[n - 2];
+          const arrivedAt = path[n - 1];
+          return {
+            progress: 0,
+            pathIndex: n - 1,
+            tile: copyTile(arrivedAt),
+            lastDir: { dx: arrivedAt.x - from.x, dy: arrivedAt.y - from.y },
+            arrived: true,
+          };
+        }
+        pathIndex++;
+      }
+      if (progress >= 1) progress = 0.999999;
+
+      const from = path[pathIndex];
+      const to = path[pathIndex + 1];
+      return {
+        progress,
+        pathIndex,
+        tile: copyTile(from),
+        lastDir: { dx: to.x - from.x, dy: to.y - from.y },
+        arrived: false,
+      };
+    },
+
+    isPathUsable(request: PathUsableRequest): boolean {
+      const { vehicle, stop, world } = request;
+      const roads = world.roads;
+      const mapSize = world.mapSize;
+      if (!Array.isArray(roads) || roads.length !== mapSize * mapSize) return false;
+      if (!isTile(stop.entryTile)) return false;
+      const path = vehicle.path;
+      if (!Array.isArray(path) || path.length < 2) return false;
+      if (vehicle.pathIndex < 0 || vehicle.pathIndex >= path.length - 1) return false;
+      const last = path[path.length - 1];
+      if (!sameTile(last, stop.entryTile)) return false;
+      for (let i = vehicle.pathIndex; i < path.length; i++) {
+        const tile = path[i];
+        if (!isTile(tile) || tile.x < 0 || tile.y < 0 || tile.x >= mapSize || tile.y >= mapSize) {
+          return false;
+        }
+        if (!roads[tile.y * mapSize + tile.x]) return false;
+      }
+      return true;
+    },
+  };
+}
+
+// Handlers available by default. Other modes plug in their own MovementHandler.
+export const DEFAULT_MOVEMENT_HANDLERS: Partial<Record<TransportKind, MovementHandler>> = {
+  truck: createTruckMovementHandler(),
+};

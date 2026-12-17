@@ -1,0 +1,405 @@
+import './audio.css';
+import type { Simulation } from '../sim/simulation';
+import { AmbienceCues } from './ambienceCues';
+import { AudioEngine } from './audioEngine';
+import { Director } from './director';
+import type { MusicContextLike } from './musicLayers';
+import { MusicEngine } from './music';
+import { MIX_PRESET_NAMES, MIX_PRESETS, type MixPresetName } from './mixPresets';
+import { TRACKS, TRACK_IDS, resolveTrackId, type MusicTrackId } from './musicTracks';
+import { createNoiseBuffer } from './synth';
+
+// The one entry call: installAudio(sim) after the simulation is made.
+// It adds the Sound controls, listens for input, watches toasts, and runs a small
+// frame loop that feeds the director, the ambience beds and the mix desk.
+
+let installed = false;
+
+const TOOL_KEYS = new Set([
+  'Digit1',
+  'Digit2',
+  'Digit3',
+  'Digit4',
+  'Digit5',
+  'Digit6',
+  'Digit7',
+  'KeyB',
+  'KeyM',
+  'Escape',
+]);
+
+export function installAudio(sim: Simulation): void {
+  if (installed) return;
+  installed = true;
+
+  const engine = new AudioEngine();
+  const music = new MusicEngine();
+  const director = new Director(sim, engine, music);
+  let ambience: AmbienceCues | null = null;
+  let hidden = document.hidden;
+
+  // The engine owns the selected track id; the MusicEngine plays it. The
+  // optional call keeps lightweight test doubles without setTrack working.
+  const applyMusicTrack = (track: MusicTrackId): void => {
+    const target = music as unknown as { setTrack?: (next: MusicTrackId) => void };
+    target.setTrack?.(track);
+  };
+
+  // The music attaches and the ambience beds are built when the AudioContext
+  // first exists. Music starts muted/hidden to match the saved settings.
+  engine.onContextCreated = (ctx) => {
+    const musicBus = engine.getMusicDestination();
+    if (musicBus) {
+      applyMusicTrack(engine.getMusicTrack());
+      music.setMuted(engine.isMuted());
+      music.setHidden(hidden);
+      music.attach(ctx, musicBus);
+    }
+    const ambienceBus = engine.getAmbienceDestination();
+    if (ambienceBus) {
+      ambience = new AmbienceCues({
+        ctx: ctx as unknown as MusicContextLike,
+        destination: ambienceBus,
+        noise: createNoiseBuffer(ctx),
+        muted: engine.isMuted(),
+        hidden,
+      });
+    }
+  };
+  // Music and ambience start on the first enable and are never stopped for
+  // mute or a hidden tab: their gates fade closed and the loop keeps its bar
+  // position. Mute and visibility handlers below close and open the gates.
+  engine.onEnable = () => {
+    music.start();
+    ambience?.start();
+  };
+
+  // --- Sound button and sliders in the top bar ---------------------------
+  const topBar = document.getElementById('top-bar');
+  if (topBar) {
+    const groups = topBar.querySelectorAll<HTMLElement>('.group');
+    const group = groups[groups.length - 1] ?? topBar;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'sound-controls';
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.id = 'btn-sound';
+    toggle.title = 'Mute or unmute all sound';
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.id = 'btn-sound-menu';
+    menuBtn.title = 'Music and effects volume';
+    menuBtn.setAttribute('aria-label', 'Music and effects volume');
+    menuBtn.setAttribute('aria-expanded', 'false');
+    menuBtn.textContent = '▾';
+
+    wrap.append(toggle, menuBtn);
+    group.append(wrap);
+
+    const panel = document.createElement('div');
+    panel.id = 'sound-panel';
+    panel.className = 'hidden';
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Sound settings');
+
+    const makeRow = (labelText: string, id: string): { input: HTMLInputElement; out: HTMLSpanElement } => {
+      const row = document.createElement('div');
+      row.className = 'sound-row';
+      const head = document.createElement('div');
+      head.className = 'sound-row-head';
+      const label = document.createElement('label');
+      label.htmlFor = id;
+      label.textContent = labelText;
+      const out = document.createElement('span');
+      out.className = 'sound-value';
+      head.append(label, out);
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.id = id;
+      input.min = '0';
+      input.max = '100';
+      input.step = '1';
+      row.append(head, input);
+      panel.append(row);
+      return { input, out };
+    };
+
+    const musicRow = makeRow('Music', 'sound-music');
+    const sfxRow = makeRow('Effects', 'sound-sfx');
+    const ambienceRow = makeRow('Ambience', 'sound-ambience');
+
+    // Music track picker. The chosen track is saved with the sound settings in
+    // this browser and restored on reload; changing it switches the live loop.
+    const trackRow = document.createElement('div');
+    trackRow.className = 'sound-row';
+    const trackHead = document.createElement('div');
+    trackHead.className = 'sound-row-head';
+    const trackLabel = document.createElement('label');
+    trackLabel.htmlFor = 'sound-track';
+    trackLabel.textContent = 'Music track';
+    const trackSelect = document.createElement('select');
+    trackSelect.id = 'sound-track';
+    trackSelect.style.width = '100%';
+    for (const id of TRACK_IDS) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = TRACKS[id].label;
+      trackSelect.append(opt);
+    }
+    trackHead.append(trackLabel);
+    trackRow.append(trackHead, trackSelect);
+    const trackBlurb = document.createElement('p');
+    trackBlurb.className = 'sound-note sound-track-blurb';
+    trackRow.append(trackBlurb);
+    panel.append(trackRow);
+
+    // Mix preset picker. The chosen preset is saved with the sound settings in
+    // this browser and restored on reload.
+    const presetRow = document.createElement('div');
+    presetRow.className = 'sound-row';
+    const presetHead = document.createElement('div');
+    presetHead.className = 'sound-row-head';
+    const presetLabel = document.createElement('label');
+    presetLabel.htmlFor = 'sound-preset';
+    presetLabel.textContent = 'Mix preset';
+    const presetSelect = document.createElement('select');
+    presetSelect.id = 'sound-preset';
+    presetSelect.style.width = '100%';
+    for (const name of MIX_PRESET_NAMES) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = MIX_PRESETS[name].label;
+      presetSelect.append(opt);
+    }
+    presetHead.append(presetLabel);
+    presetRow.append(presetHead, presetSelect);
+    panel.append(presetRow);
+
+    const note = document.createElement('p');
+    note.className = 'sound-note';
+    note.textContent = 'Sound settings are saved in this browser.';
+    panel.append(note);
+    wrap.append(panel);
+
+    const sync = (): void => {
+      const s = engine.getSettings();
+      const musicPct = Math.round(s.music * 100);
+      const sfxPct = Math.round(s.sfx * 100);
+      const ambiencePct = Math.round(engine.getAmbienceVolume() * 100);
+      toggle.textContent = s.muted ? 'Sound: Off' : 'Sound: On';
+      toggle.classList.toggle('sound-off', s.muted);
+      musicRow.input.value = String(musicPct);
+      sfxRow.input.value = String(sfxPct);
+      ambienceRow.input.value = String(ambiencePct);
+      musicRow.out.textContent = `${musicPct}%`;
+      sfxRow.out.textContent = `${sfxPct}%`;
+      ambienceRow.out.textContent = `${ambiencePct}%`;
+      const trackId = engine.getMusicTrack();
+      trackSelect.value = trackId;
+      trackBlurb.textContent = TRACKS[resolveTrackId(trackId)].description;
+      presetSelect.value = engine.getPreset();
+    };
+    engine.onSettingsChange = sync;
+    sync();
+
+    toggle.addEventListener('click', () => {
+      const muted = !engine.isMuted();
+      engine.setMuted(muted);
+      // Close or open the music and ambience gates; the loop never stops.
+      music.setMuted(muted);
+      ambience?.setMuted(muted);
+      if (!muted) engine.play('uiClick');
+    });
+
+    presetSelect.addEventListener('change', () => {
+      engine.setPreset(presetSelect.value as MixPresetName);
+      engine.play('uiClick');
+    });
+
+    trackSelect.addEventListener('change', () => {
+      engine.setMusicTrack(trackSelect.value as MusicTrackId);
+      applyMusicTrack(engine.getMusicTrack());
+      engine.play('uiClick');
+    });
+
+    musicRow.input.addEventListener('input', () => {
+      engine.setMusicVolume(Number(musicRow.input.value) / 100);
+    });
+    sfxRow.input.addEventListener('input', () => {
+      engine.setSfxVolume(Number(sfxRow.input.value) / 100);
+    });
+    ambienceRow.input.addEventListener('input', () => {
+      engine.setAmbienceVolume(Number(ambienceRow.input.value) / 100);
+    });
+
+    const setPanelOpen = (open: boolean): void => {
+      panel.classList.toggle('hidden', !open);
+      menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+
+    menuBtn.addEventListener('click', () => {
+      setPanelOpen(panel.classList.contains('hidden'));
+    });
+
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (panel.classList.contains('hidden')) return;
+        const target = event.target as Node | null;
+        if (target && (panel.contains(target) || wrap.contains(target))) return;
+        setPanelOpen(false);
+      },
+      true,
+    );
+
+    // Escape closes the popover and stops there, so it does not also change the tool.
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.code !== 'Escape' || panel.classList.contains('hidden')) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        setPanelOpen(false);
+      },
+      true,
+    );
+  }
+
+  // --- Tool, speed and road-mode changes click; pause and repeats stay quiet.
+  // Handlers on the buttons run before the document listener, so the DOM is current.
+  let lastActiveTool = '';
+  let lastActiveSpeed = -1;
+  let lastRoadMode = '';
+  let knownState = sim.state;
+
+  const getActiveTool = (): string =>
+    document.querySelector<HTMLButtonElement>('#toolbar button.active')?.dataset.tool ?? '';
+  const getActiveSpeed = (): number => {
+    const el = document.querySelector<HTMLButtonElement>('#speed-controls button.active');
+    return el ? Number(el.dataset.speed) : -1;
+  };
+  const getRoadMode = (): string =>
+    document.getElementById('road-mode-build')?.classList.contains('active') ? 'build' : 'remove';
+
+  const syncCaches = (): void => {
+    lastActiveTool = getActiveTool();
+    lastActiveSpeed = getActiveSpeed();
+    lastRoadMode = getRoadMode();
+  };
+
+  document.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    const btn = target?.closest('button');
+    if (!btn) return;
+    if (btn.closest('.sound-controls')) return;
+    if (btn.closest('.order-actions')) return;
+    const id = btn.id;
+    // Save and clear-orders have their own cues from toasts and sim diffs.
+    if (id === 'btn-save' || id === 'btn-orders-clear') return;
+    if (id === 'btn-load') {
+      // The main game's handler has already run. A successful load replaces the
+      // state object, so this catches every load, even a fast second click that
+      // the toast text de-duplication hides from the toast watcher.
+      if (sim.state !== knownState) {
+        knownState = sim.state;
+        director.handleLoaded();
+      }
+      return;
+    }
+
+    const tool = getActiveTool();
+    const speed = getActiveSpeed();
+    const mode = getRoadMode();
+    let changed = tool !== lastActiveTool || mode !== lastRoadMode;
+    // Pause (speed 0) is silent; resuming or changing speed clicks.
+    if (speed !== lastActiveSpeed && speed > 0) changed = true;
+    lastActiveTool = tool;
+    lastActiveSpeed = speed;
+    lastRoadMode = mode;
+    if (changed) engine.play('uiClick');
+  });
+
+  // Run after the main game finishes its startup (next microtask): read the
+  // starting tool, speed and road mode, then register the keyboard shortcuts
+  // after the main game's key handler so the DOM already shows the new tool.
+  queueMicrotask(() => {
+    syncCaches();
+    window.addEventListener('keydown', (event) => {
+      const tool = getActiveTool();
+      const mode = getRoadMode();
+      const speed = getActiveSpeed();
+      if (TOOL_KEYS.has(event.code) && (tool !== lastActiveTool || mode !== lastRoadMode)) {
+        engine.play('uiClick');
+      }
+      lastActiveTool = tool;
+      lastActiveSpeed = speed;
+      lastRoadMode = mode;
+    });
+  });
+
+  // --- Errors and save/load toasts ----------------------------------------
+  const toastEl = document.getElementById('toast');
+  if (toastEl) {
+    new MutationObserver((records) => {
+      // Every new toast replaces the text node. Hiding a toast only changes its class.
+      const fresh = records.some((r) => r.type === 'childList');
+      if (!fresh || !toastEl.classList.contains('visible')) return;
+      const text = toastEl.textContent ?? '';
+      if (toastEl.classList.contains('error')) {
+        director.handleError();
+      } else if (text === 'Game saved in this browser.') {
+        director.handleSaved();
+      } else if (text === 'Game loaded.') {
+        director.handleLoaded();
+      }
+    }).observe(toastEl, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
+
+  // --- First user gesture unlocks audio; hidden tab goes quiet -------------
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      engine.unlock();
+    },
+    true,
+  );
+  window.addEventListener(
+    'keydown',
+    () => {
+      engine.unlock();
+    },
+    true,
+  );
+  document.addEventListener('visibilitychange', () => {
+    hidden = document.hidden;
+    engine.setHidden(hidden);
+    // The gates close and open; the loop keeps its bar position.
+    music.setHidden(hidden);
+    ambience?.setHidden(hidden);
+  });
+
+  // --- Small frame loop feeding the director ------------------------------
+  const speedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#speed-controls button'));
+  const readPaused = (): boolean =>
+    speedButtons.some((b) => b.classList.contains('active') && b.dataset.speed === '0');
+
+  function frame(): void {
+    syncCaches();
+    engine.tick();
+    director.update(readPaused());
+    // Drive the ambience beds from live sim state every frame (read-only).
+    ambience?.update(sim.state);
+    knownState = sim.state;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}

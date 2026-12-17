@@ -1,0 +1,23 @@
+{
+  "name": "tycoon3d",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/gen-registries.ts && vite",
+    "build": "bun scripts/gen-registries.ts && tsc --noEmit && vite build",
+    "typecheck": "bun scripts/gen-registries.ts && tsc --noEmit",
+    "preview": "vite preview",
+    "board": "bun scripts/board.ts",
+    "commit-card": "bun scripts/commit-card.ts",
+    "check": "bun scripts/check.ts"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

@@ -1,0 +1,62 @@
+# Tycoon 3D
+
+A browser 3D transport tycoon game in the style of OpenTTD. Build roads, rail, docks and airports, connect industries and towns, and grow a fleet of trucks, trains, planes and boats.
+
+Built with Three.js, TypeScript and Vite. The simulation is plain TypeScript; the renderer, UI and audio read simulation state and events.
+
+## Quick start
+
+Requirements: [Bun](https://bun.sh) 1.4 or newer.
+
+```bash
+bun install
+bun run dev
+```
+
+Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `bun run dev` | Generate module registries and start the Vite dev server |
+| `bun run typecheck` | Generate registries and run `tsc --noEmit` |
+| `bun run build` | Typecheck and build the production site into `dist/` |
+| `bun test` | Run the test suite |
+| `bun run check` | Full gate: typecheck, build, board verify and tests |
+| `bun run board <command>` | Task board commands (`status`, `next`, `claim`, `submit`, ...) |
+| `bun run commit-card <ID> --agent <name>` | Commit one accepted card and push |
+| `live-board.cmd` or `bun run board serve` | Open the local live board page (port 5180) |
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/sim/` | Simulation rules, world, roads, fleet, cargo, economy, rivals (plain TypeScript, no Three.js) |
+| `src/render/` | Three.js scene, terrain, roads, vehicles, effects |
+| `src/ui/` | HUD panels and widgets |
+| `src/audio/` | Synth engine, music, ambience and mix |
+| `src/data/` | Data-driven game content and balance |
+| `src/contracts/`, `src/app/`, `src/generated/` | Layer contracts, app wiring and generated registries |
+| `docs/` | Design, architecture, roadmap, playtest notes, card backlog and agent rules |
+| `scripts/` | Board, check gate, registry generator, performance harness and card commit helper |
+| `tests/` | Unit and integration tests |
+
+## Multi-agent workflow
+
+Six agent chats and an optional Taskmaster work on the same project through a shared task board. Cards in `docs/backlog/` define each piece of work and its write paths. `.agents/board/state.json` holds live card status, claims, notes and history.
+
+- Rulebook: `docs/agent-protocol.md`
+- Roles and ownership: `docs/agents/ownership.md`, `docs/agents/roles/`
+- Git workflow and account handoff: `docs/GIT_WORKFLOW.md`
+- Board status: `bun run board status`
+- Live board page: `live-board.cmd` or `bun run board serve`
+
+Each card is a small checked change with one owner and exact write paths. Work is committed per accepted card to `main` with the card ID in the commit message. Every push runs `bun run check` in GitHub Actions.
+
+## Documentation
+
+- `docs/GAME_DESIGN.md` — game design and scope
+- `docs/ARCHITECTURE.md` — architecture and target state
+- `docs/ROADMAP.md` — stages, lanes and card plan
+- `docs/PLAYTEST.md` — playtest notes
