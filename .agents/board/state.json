@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:09:07.458Z",
+  "updatedAt": "2026-12-17T23:10:05.958Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -739,18 +739,23 @@
       "history": []
     },
     "FLT-012": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T22:55:46.229Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:55:46.229Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T23:10:05.958Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (971 pass, 0 fail, 135 files; typecheck/build/board verify pass); focused tests/sim/fleet/alerts.test.ts 14 pass, 0 fail, 343 expects. Covers broken path, full stop, no compatible cargo, idle/no-route, low condition, grouped alerts, mode alerts (range, airport size, draft, hill, wagon fit) and cargo-safe replan/skip/release recovery plus fleet alerts panel."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:10:05.958Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-013": {
       "status": "blocked",
@@ -1245,9 +1250,18 @@
       "acceptedBy": "worker-systems"
     },
     "QA-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:09:21.030Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:09:21.030Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "QA-004": {
       "status": "blocked",
@@ -1921,7 +1935,7 @@
       "history": []
     },
     "UI-009": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
