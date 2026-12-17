@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:48:23.832Z",
+  "updatedAt": "2026-12-17T22:49:49.341Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -85,7 +85,7 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-004": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -656,9 +656,18 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-17T22:48:33.423Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:48:33.423Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "FLT-009": {
       "status": "accepted",
@@ -2164,18 +2173,23 @@
       ]
     },
     "VIS-010": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-17T22:43:36.736Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:43:36.736Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-17T22:49:49.340Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "bun run check pass (892 pass, 0 fail, 125 files; typecheck, build, board verify pass); focused bun test tests/render/VIS-010.test.ts -> 4 pass, 0 fail, 325 expects. Adds follow target reader (legacy truck + fleet vehicle by id, terrain-interpolated), smooth follow, locked north-up top-down mode with save/restore orbit and no-orbit pan/zoom/click use, free orbit, auto release when vehicle is gone."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:49:49.340Z",
+      "acceptedBy": "worker-graphics"
     },
     "VIS-011": {
       "status": "blocked",
