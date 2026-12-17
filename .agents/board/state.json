@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:36:03.467Z",
+  "updatedAt": "2026-12-17T22:38:45.821Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -630,9 +630,18 @@
       "history": []
     },
     "FLT-007": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-17T22:36:17.784Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-17T22:36:17.784Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "FLT-008": {
       "status": "ready",
@@ -1388,11 +1397,8 @@
       "acceptedBy": "worker-systems"
     },
     "RD-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T22:32:14.424Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T20:54:23.914Z",
@@ -1409,8 +1415,16 @@
           "at": "2026-12-17T22:32:14.424Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T22:38:45.821Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Added tests/sim/roads/queues.test.ts (9 tests, 313 expects): two trucks on one bay, four trucks on a four-bay terminal, full 2-bay terminal with waiting line, leave queue, deterministic canonical queue JSON and saveGame/loadGame round-trip, deadlock cycle detection with edges/cycles and recovery, no-false-positive cases, sanitize/parse helpers, and FLT-015 rail station, dock and airport queue rules. Fixed article in queues.ts transport/stop-kind error (an airport). Focused: 9 pass, 0 fail. bun run check: PASS typecheck, build, board verify, 854 tests / 119 files, 0 fail."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:38:45.821Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-010": {
       "status": "accepted",
@@ -1456,7 +1470,7 @@
       "history": []
     },
     "RD-013": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },

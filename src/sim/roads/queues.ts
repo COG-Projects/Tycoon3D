@@ -219,9 +219,10 @@ export function requestBay(
   }
   const expectedKind = STOP_KIND_FOR_TRANSPORT[transport];
   if (stop.kind !== expectedKind) {
+    const article = expectedKind === 'airport' ? 'an' : 'a';
     return {
       ok: false,
-      error: `Transport ${transport} needs a ${expectedKind}, not ${stop.kind}.`,
+      error: `Transport ${transport} needs ${article} ${expectedKind}, not ${stop.kind}.`,
     };
   }
   if (!isPositiveInt(vehicleId)) {
