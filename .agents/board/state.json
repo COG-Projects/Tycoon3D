@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:32:55.859Z",
+  "updatedAt": "2026-12-17T23:35:00.818Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1221,18 +1221,23 @@
       "acceptedBy": "worker-systems"
     },
     "FND-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:29:04.213Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:29:04.213Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:35:00.818Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check PASS (1048 pass, 0 fail, 146 files; typecheck/build/board verify); focused tests/integration/FND-013.test.ts 5 pass 131 expects. Added src/app/wiring/sim.ts (wireSim shares FND-004 actions + FND-010 UI/render seams and event bus with audio, fleet view from Simulation.fleet), src/ui/appWiring.ts (wireHudEvents updates HUD on UI events, delivery toast), main.ts now uses actions seam for all actions/ticks, wiring.fleet in toasts, wireHudEvents; save/load unchanged via src/save.ts SAVE_VERSION>=8. No direct sim mutations remain in main.ts."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:35:00.818Z",
+      "acceptedBy": "worker-systems"
     },
     "FND-014": {
       "status": "accepted",
@@ -2002,8 +2007,11 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-005": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-17T23:34:31.029Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:03:55.184Z",
@@ -2026,6 +2034,11 @@
           "event": "released",
           "agent": "worker-graphics",
           "note": "Handover: claim made by mistake; released for Agent 5."
+        },
+        {
+          "at": "2026-12-17T23:34:31.029Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -4268,7 +4281,7 @@
       ]
     },
     "FLT-024": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4581,7 +4594,7 @@
       ]
     },
     "UI-019": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4629,7 +4642,7 @@
       ]
     },
     "VIS-025": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {

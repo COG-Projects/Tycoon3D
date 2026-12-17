@@ -1,5 +1,6 @@
 import './style.css';
 import { wireAudio } from './app/wiring/audio';
+import { wireSim } from './app/wiring/sim';
 import { COSTS } from './data/costs';
 import { getIndustryType } from './data/industries';
 import { getOrientation, nextOrientation, type Orientation } from './data/orientation';
@@ -11,6 +12,7 @@ import { hasSave, loadGame, saveGame } from './save';
 import { Simulation } from './sim/simulation';
 import { findLandNearCenter } from './sim/terrain';
 import type { ActionResult, GameState, TileCoord } from './sim/types';
+import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
 import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
@@ -33,6 +35,8 @@ const canvas = canvasEl;
 
 const sim = Simulation.newGame();
 wireAudio(sim);
+const wiring = wireSim(sim);
+const actions = wiring.actions;
 const renderer = new Renderer(canvas);
 let menu: MenuController;
 const labelContainer = document.getElementById('label-layer');
@@ -115,7 +119,7 @@ interface RoadPreview {
 
 function roadPreview(): RoadPreview | null {
   if (tool !== 'road' || !roadAnchor || !hoverTile) return null;
-  const plan = sim.checkRoadLine(roadAnchor, hoverTile, roadMode);
+  const plan = actions.checkRoadLine(roadAnchor, hoverTile, roadMode);
   if (plan.ok) {
     const n = plan.tiles.length;
     const message =
@@ -145,7 +149,7 @@ function updateCursorInfo(preview: RoadPreview | null = null): void {
     text = preview.message;
   } else if (tool === 'depot' || tool === 'station') {
     const isDepot = tool === 'depot';
-    const check = isDepot ? sim.checkDepot(x, y) : sim.checkStation(x, y);
+    const check = isDepot ? actions.checkDepot(x, y) : actions.checkStation(x, y);
     const o = getOrientation(orientation);
     if (!check.ok) {
       text = `${check.error ?? 'Cannot build here.'} Press R to rotate (facing ${o.label}).`;
@@ -170,7 +174,7 @@ function updateCursorInfo(preview: RoadPreview | null = null): void {
       ? `Click to add order: ${sim.stationName(st)}. ${sim.describeTile(st.tile.x, st.tile.y)}`
       : 'Click a truck stop or its road entry tile to add an order.';
   } else if (tool === 'buytruck') {
-    const chk = sim.checkBuyTruck(x, y);
+    const chk = actions.checkBuyTruck(x, y);
     text = chk.ok ? 'Click to buy a truck here.' : chk.error ?? 'Cannot buy a truck here.';
   } else {
     text = sim.describeTile(x, y);
@@ -194,19 +198,19 @@ function updateHoverVisual(): void {
   switch (tool) {
     case 'road':
       if (roadAnchor) kind = preview?.valid ? 'good' : 'bad';
-      else kind = (roadMode === 'build' ? sim.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
+      else kind = (roadMode === 'build' ? actions.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
       break;
     case 'bulldoze':
       kind = sim.hasRoad(x, y) || !!sim.depotAt(x, y) || !!sim.stationAt(x, y) ? 'good' : 'bad';
       break;
     case 'depot':
-      kind = sim.checkDepot(x, y).ok ? 'good' : 'bad';
+      kind = actions.checkDepot(x, y).ok ? 'good' : 'bad';
       break;
     case 'station':
-      kind = sim.checkStation(x, y).ok ? 'good' : 'bad';
+      kind = actions.checkStation(x, y).ok ? 'good' : 'bad';
       break;
     case 'buytruck':
-      kind = sim.checkBuyTruck(x, y).ok ? 'good' : 'bad';
+      kind = actions.checkBuyTruck(x, y).ok ? 'good' : 'bad';
       break;
     case 'orders':
       kind = sim.stationForOrderClick(x, y) ? 'good' : 'bad';
@@ -248,7 +252,7 @@ function setTool(next: Tool): void {
 
 function commitRoadLine(from: TileCoord, to: TileCoord): void {
   const before = sim.state.money;
-  const res = roadMode === 'build' ? sim.buildRoadLine(from, to) : sim.removeRoadLine(from, to);
+  const res = roadMode === 'build' ? actions.buildRoadLine(from, to) : actions.removeRoadLine(from, to);
   if (!res.ok) {
     if (res.error) hud.toast(res.error, 'error');
   } else if (roadMode === 'build') {
@@ -263,26 +267,30 @@ function commitRoadLine(from: TileCoord, to: TileCoord): void {
 
 function applyBuildTool(tile: TileCoord): void {
   let res: ActionResult | null = null;
-  if (tool === 'depot') res = sim.buildDepot(tile.x, tile.y, orientation);
-  else if (tool === 'station') res = sim.buildStation(tile.x, tile.y, orientation);
-  else if (tool === 'bulldoze') res = sim.bulldoze(tile.x, tile.y);
+  if (tool === 'depot') res = actions.buildDepot(tile.x, tile.y, orientation);
+  else if (tool === 'station') res = actions.buildStation(tile.x, tile.y, orientation);
+  else if (tool === 'bulldoze') res = actions.bulldoze(tile.x, tile.y);
   if (res && !res.ok && res.error) hud.toast(res.error, 'error');
   updateHoverVisual();
 }
 
 function doBuyTruck(tile: TileCoord): void {
-  const res = sim.buyTruck(tile.x, tile.y);
+  const res = actions.buyTruck(tile.x, tile.y);
   if (!res.ok) {
     hud.toast(res.error ?? 'Cannot buy a truck here.', 'error');
     return;
   }
-  hud.toast('Truck bought. Use "Add order" (7) to add stops to its orders.', 'info');
+  const fleetCount = wiring.fleet.vehicles.length;
+  hud.toast(
+    `Truck bought. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}. Use "Add order" (7) to add stops to its orders.`,
+    'info',
+  );
   setTool('view');
   updateHoverVisual();
 }
 
 function addOrderAtTile(tile: TileCoord): void {
-  const res = sim.addOrderAt(tile.x, tile.y);
+  const res = actions.addOrderAt(tile.x, tile.y);
   if (!res.ok) {
     hud.toast(res.error ?? 'Cannot add this order.', 'error');
     return;
@@ -532,7 +540,8 @@ function handleLoad(): void {
   hud.setTool('view');
   hud.setRoadMode('build');
   hud.setRoadPanel(false);
-  hud.toast('Game loaded.', 'info');
+  const fleetCount = wiring.fleet.vehicles.length;
+  hud.toast(`Game loaded. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`, 'info');
   updateHoverVisual();
   menu.setInGame(true);
   menu.close();
@@ -548,7 +557,11 @@ const hud = new Hud({
       return;
     }
     hud.setLoadAvailable(true);
-    hud.toast('Game saved in this browser.', 'info');
+    const fleetCount = wiring.fleet.vehicles.length;
+    hud.toast(
+      `Game saved in this browser. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`,
+      'info',
+    );
   },
   onLoad: () => handleLoad(),
   onRoadMode: (mode) => {
@@ -564,23 +577,27 @@ const hud = new Hud({
     else hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
   },
   onOrderRemove: (index) => {
-    const res = sim.removeOrder(index);
+    const res = actions.removeOrder(index);
     if (!res.ok && res.error) hud.toast(res.error, 'error');
     updateHoverVisual();
   },
   onOrderMove: (index, dir) => {
-    const res = sim.moveOrder(index, dir);
+    const res = actions.moveOrder(index, dir);
     if (!res.ok && res.error) hud.toast(res.error, 'error');
   },
   onOrderLoad: (index) => {
-    sim.toggleOrderLoad(index);
+    actions.toggleOrderLoad(index);
   },
   onOrdersClear: () => {
-    sim.clearOrders();
+    actions.clearOrders();
     hud.toast('Orders cleared. Truck stopped.', 'info');
     updateHoverVisual();
   },
 });
+
+// The HUD also refreshes from simulation events, so actions outside the frame loop
+// (buttons, load, menu) show up at once. Paid deliveries show an info toast.
+wireHudEvents({ hud, sim, events: wiring.ui.events });
 
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
@@ -607,7 +624,10 @@ function resetViewForState(state: GameState, message: string): void {
   menu.setInGame(true);
   menu.close();
   updateHoverVisual();
-  if (message) hud.toast(message, 'info');
+  if (message) {
+    const fleetCount = wiring.fleet.vehicles.length;
+    hud.toast(`${message} Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`, 'info');
+  }
 }
 
 menu = new MenuController({
@@ -667,7 +687,7 @@ function frame(now: number): void {
     accumulator += dt * 1000 * speed;
     let steps = 0;
     while (accumulator >= STEP_MS && steps < 40) {
-      sim.tick();
+      actions.tick();
       accumulator -= STEP_MS;
       steps++;
     }
