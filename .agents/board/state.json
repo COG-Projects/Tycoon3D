@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T22:50:32.229Z",
+  "updatedAt": "2026-12-17T22:50:35.495Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -214,7 +214,7 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-005": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -366,12 +366,8 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-012": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T22:41:48.793Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:33:45.497Z",
@@ -383,8 +379,16 @@
           "event": "parked",
           "agent": "worker-industry",
           "note": "Code and focused tests complete: src/sim/cargo/demand.ts + tests/cargo/CRG-012.test.ts, 6 pass 0 fail, typecheck/build/board verify PASS. bun run check fails only in VIS-009 tests/render/VIS-009.test.ts (3 failures) under active claim VIS-009 worker-graphics."
+        },
+        {
+          "at": "2026-12-17T22:50:35.495Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 892 pass, 0 fail, 1242471 expects; VIS-009 blocker now fixed); focused bun test tests/cargo/CRG-012.test.ts 6 pass, 0 fail, 229 expects. Added src/sim/cargo/demand.ts with ConsumerAccount (CRG-016 stock/demand state + CRG-010 pay on delivery): compatible cargo only, daily demand from catalog consumer recipes split into whole units plus fractional carry (0.9/day takes 9 in 10 days), stock cap, accepted units paid via calculatePayment with whole dollars, rejected/incompatible/over-demand/over-stock counts, tick/day rollover and consumption; deterministic JSON-safe state with save/load resume tested."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T22:50:35.495Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-013": {
       "status": "blocked",
@@ -1667,7 +1671,7 @@
       "history": []
     },
     "TWN-001": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
