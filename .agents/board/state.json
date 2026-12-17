@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:22:15.642Z",
+  "updatedAt": "2026-12-17T23:22:22.268Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1790,7 +1790,7 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-007": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1824,26 +1824,31 @@
       "history": []
     },
     "TWN-001": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T23:16:42.230Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:16:42.230Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:22:22.268Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "Focused bun test tests/towns/TWN-001.test.ts: 4 pass, 0 fail, 207 expects. bun run check green: 1005 pass, 0 fail. Towns grow from food/goods/fuel/mail deliveries (8 growth points per building), place buildings deterministically on buildable connected tiles avoiding roads/water/slopes/industry margins/depots/stations, and round-trip through saveTownGrowth/loadTownGrowth plus saveGame/loadGame extra root field townGrowth."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:22:22.268Z",
+      "acceptedBy": "worker-industry"
     },
     "TWN-002": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
     "TWN-003": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -1853,7 +1858,7 @@
       "history": []
     },
     "TWN-005": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2359,7 +2364,7 @@
       "history": []
     },
     "VIS-007": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
