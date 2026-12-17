@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:38:14.983Z",
+  "updatedAt": "2026-12-17T23:40:36.123Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1953,18 +1953,23 @@
       "history": []
     },
     "TWN-005": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T23:36:46.162Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:36:46.162Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:40:36.123Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "Focused bun test tests/towns/TWN-005.test.ts: 5 pass, 0 fail, 202 expects. bun run check green: 1078 pass, 0 fail. Local town rating from 20-day service frequency, visit reliability and TWN-003 unmet demand; rating labels/view for UI; growth factor 0.75..1.25 and rated town delivery threshold; save-safe townRating field."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-17T23:40:36.123Z",
+      "acceptedBy": "worker-industry"
     },
     "TWN-006": {
       "status": "ready",
@@ -1972,7 +1977,7 @@
       "history": []
     },
     "TWN-007": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -4624,14 +4629,22 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-021": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:38:35.607Z"
+      },
       "history": [
         {
           "at": "2026-12-17T22:58:50.634Z",
           "event": "added",
           "agent": "worker-audio",
           "note": "Slow Boogie Boulevard and add one more boppy track"
+        },
+        {
+          "at": "2026-12-17T23:38:35.607Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
@@ -5298,5 +5311,11 @@
       "agent": "advisor",
       "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
     }
-  ]
+  ],
+  "live": {
+    "worker-audio": {
+      "note": "AUD-021: Boogie 108 to 96 BPM; add Sunday Drive track",
+      "since": "2026-12-17T23:38:35.693Z"
+    }
+  }
 }
