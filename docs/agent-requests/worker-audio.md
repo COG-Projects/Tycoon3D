@@ -17,3 +17,11 @@ Requests from Agent 3 Sound (`worker-audio`) for the user to review after the ex
 - Why it matters: players cannot see bridges or tunnels on the map, including their portals, spans and direction arrows, and the mesh layer never updates as bridges/tunnels/roads change.
 - Suggested scope and write paths: an integration card owning `src/render/renderer.ts`: create one `BridgeTunnelMeshLayer`, add its `group` to `worldGroup`, call `sync(sim.state)` during renderer sync, and dispose it on teardown; also drop the road-mesh draw calls from bridge/tunnel deck tiles if needed. Tests in `tests/render/VIS-012.test.ts` cover the layer itself.
 - Blocking a current card: no
+
+## 2026-12-18 16:35 UTC — Wire VIS-021 rail infrastructure and train models into the live renderer
+- Type: follow-up
+- Found while: VIS-021 (accepted)
+- Evidence: `src/render/rail.ts` (`RailInfrastructureLayer`, `createRailInfrastructure`) and `src/render/models/train.ts` (`TrainLayer`, `createTrainModel`) are not imported outside their test (code search for `RailInfrastructureLayer` and `TrainLayer` finds 0 matches in `src/`). `src/render/renderer.ts` has no rail or train drawing, and `src/render/fleetVehicles.ts` still draws every non-truck fleet vehicle with `createFallbackVehicleModel`, including trains.
+- Why it matters: in live play, rail tiles, bridges, tunnels, crossings, stations and depots are invisible, and trains use the generic fallback box instead of the parametric loco/wagon models, cargo fill, path-following wagons, wheel spin and sway.
+- Suggested scope and write paths: an integration card owning `src/render/renderer.ts` (plus `src/render/fleetVehicles.ts` if trains should be skipped there): add one `RailInfrastructureLayer` and one `TrainLayer` to `worldGroup`, call `railLayer.sync(sim.state)` and `trainLayer.sync(sim.state, camera.position)` during sync, call `trainLayer.advance(dt)` each frame, and dispose both on teardown. Skip `transport === 'train'` vehicles in `FleetVehicleRenderer.sync` so each train has one model.
+- Blocking a current card: no
