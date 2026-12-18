@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T18:22:18.818Z",
+  "updatedAt": "2026-12-18T20:09:39.234Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6782,6 +6782,78 @@
           "note": "Wire accepted render layers, fleet models and performance tools into the live renderer"
         }
       ]
+    },
+    "UI-030": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:07:02.232Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Add a keyboard tile cursor for keyboard-only map placement"
+        }
+      ]
+    },
+    "UI-031": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:07:02.296Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Fix accessibility contrast and selected-state ARIA gaps"
+        }
+      ]
+    },
+    "UI-032": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:07:02.355Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Sync fleet panel and follow selection to the live vehicle marker"
+        }
+      ]
+    },
+    "UI-033": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:07:02.414Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Add CSS class fallbacks for :has() on Firefox 114-120"
+        }
+      ]
+    },
+    "CRG-023": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:07:02.473Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Fix large islands industry placement failure and slow full scan"
+        }
+      ]
+    },
+    "FLT-026": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:07:02.534Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Use full default movement handlers in fleet recovery"
+        }
+      ]
     }
   },
   "notes": [
@@ -7356,5 +7428,18 @@
     "since": "2026-12-18T07:42:18.822Z",
     "by": "advisor",
     "note": "Final push: any worker may claim any ready card"
+  },
+  "live": {
+    "worker-1": {
+      "note": "Writing board-activity helper and tests",
+      "since": "2026-12-18T19:58:04.028Z"
+    }
+  },
+  "activity": {
+    "worker-2": {
+      "at": "2026-12-18T20:07:33.619Z",
+      "kind": "live",
+      "doing": "Writing tests for page activity data"
+    }
   }
 }
