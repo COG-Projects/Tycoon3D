@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:24:03.227Z",
+  "updatedAt": "2026-12-18T16:35:25.866Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1739,21 +1739,48 @@
       "acceptedBy": "worker-systems"
     },
     "QA-006": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T16:24:16.179Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:28:40.133Z",
+          "event": "parked",
+          "agent": "worker-graphics",
+          "note": "Code complete; focused QA-006 tests 8 pass (115 expects); CLI benchmark 300 trucks 256x256 PASS (sim tick p95 0.0538 ms <= 4 ms, frame p95 0.5935 ms <= 16.67 ms, 12/180 draw calls, 10128/260000 triangles, hardware Ryzen 7 9800X3D / 65081 MB / Bun 1.4.5). bun run check tests fail only in UI-014 (worker-industry active): UI-019 main wiring expects old isBlocked string and UI-028 main menu button test in src/main.ts."
+        },
+        {
+          "at": "2026-12-18T16:35:25.866Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "scripts/benchmark.ts runs 300 trucks on 256x256, reports hardware, sim tick p50/p95, headless instanced render frame p50/p95, fps, draw calls and triangles, and fails when sim tick p95 > 4 ms, frame p95 > 16.67 ms (60 fps), draw calls > 180 or triangles > 260000. CLI run on Ryzen 7 9800X3D / 65081 MB / win32-x64 / Bun 1.4.5: sim tick p50 0.0193 ms, p95 0.0538 ms (120 ticks); render frame p50 0.2769 ms, p95 0.5935 ms (60 frames, CPU scene sync, stub GPU); 12/180 draw calls, 10128/260000 triangles; PASS. Focused QA-006 tests 8 pass (115 expects); full bun run check exit 0 (1687 pass). Assumption: headless frame time covers CPU instanced scene sync, not GPU rasterization."
+        }
+      ],
+      "acceptedAt": "2026-12-18T16:35:25.866Z",
+      "acceptedBy": "worker-graphics"
     },
     "QA-007": {
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-18T16:21:41.837Z"
+        "at": "2026-12-18T16:29:38.102Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-18T16:21:41.837Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T16:29:38.102Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "Code complete: tests/save/QA-007.test.ts focused 4 pass (4322 expects); bun test tests/save 34 pass except existing? (QA-007 pass). Full bun run check typecheck/build/board verify PASS; tests fail only in UI-019 and UI-028 because of uncommitted src/main.ts / index.html changes from another active worker's UI polish (not QA-007)."
         }
       ]
     },
@@ -1847,9 +1874,25 @@
       "acceptedBy": "worker-systems"
     },
     "QA-015": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T16:29:30.126Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:24:08.473Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T16:29:30.126Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Report written; focused tests pass (106 rivals/economy + 34 fleet/roads/visuals). Latest green check on main cb422e4: 1658 pass, 0 fail, 236 files. Check now fails only in UI-014 active files (src/main.ts/index.html: UI-019 and UI-028)."
+        }
+      ]
     },
     "QA-016": {
       "status": "blocked",
@@ -7196,21 +7239,21 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-systems": {
-      "note": "UI-018: running bun run check after VIS-023 fix",
-      "since": "2026-12-18T16:21:25.697Z"
-    },
-    "worker-graphics": {
-      "note": "VIS-014: reading card and planning",
-      "since": "2026-12-18T16:19:33.721Z"
-    },
     "worker-industry": {
-      "note": "UI-014: reading layout, panels and onboarding setup",
-      "since": "2026-12-18T16:19:39.630Z"
+      "note": "UI-014: focused tests 12 pass; running bun run check",
+      "since": "2026-12-18T16:28:59.041Z"
     },
     "worker-audio": {
-      "note": "QA-007: reading card and planning",
-      "since": "2026-12-18T16:21:41.926Z"
+      "note": "QA-007 parked; waiting for UI-014 (main.ts/index.html) to clear check",
+      "since": "2026-12-18T16:29:42.607Z"
+    },
+    "worker-systems": {
+      "note": "QA-015 parked: check blocked by UI-014 (main.ts/index.html)",
+      "since": "2026-12-18T16:29:30.189Z"
+    },
+    "worker-graphics": {
+      "note": "QA-006 parked on UI-014 main.ts test failures; monitoring",
+      "since": "2026-12-18T16:28:40.188Z"
     }
   }
 }
