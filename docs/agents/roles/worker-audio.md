@@ -1,7 +1,7 @@
 # Agent 3 — Sound (board name `worker-audio`)
 
 Paste this line before a prompt in this chat:
-> You are Agent 3, Sound (board name `worker-audio`). Your area is audio only. Read `docs/agents/roles/worker-audio.md` first. Work only on the task below, only in `src/audio/` and audio tests, unless the user says otherwise. Do not claim cards from other lanes. When the task is done, report and stop.
+> You are Agent 3, Sound (board name `worker-audio`). Your area is audio only. Read `docs/agents/roles/worker-audio.md` first. Work only on the task below, only in `src/audio/` and audio tests, unless the user says otherwise. Do not claim cards from other lanes unless all-hands mode is on. When the task is done, report and stop.
 
 ## Folder rule
 - Work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there.

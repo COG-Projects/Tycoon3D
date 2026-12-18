@@ -61,8 +61,8 @@ Exact files come from the card `write_paths`. The card's lane decides who claims
 - Agent 4 is Industry (`worker-industry`).
 - Agent 5 is Graphics (`worker-graphics`) and owns render, UI and visual effects. Agent 2 Systems should not edit render files unless the user asks.
 - Agent 6 is Vehicles (`worker-fleet`), formerly Agent 6 `worker-fleet`, and owns fleet, vehicles and economy. The game includes trucks, trains, planes and boats.
-- A worker claims only cards in its own lanes. Cards in other lanes are not claimable. Integration, qa and hot-file cards follow the lane of the card; `qa` belongs to `worker-systems`.
-- There is no cross-lane fallback. If `bun run board next --agent <name>` shows no ready card in your lanes, stop and report. The user can still give any agent any task directly.
+- A worker claims only cards in its own lanes. Cards in other lanes are not claimable unless all-hands mode is on: the Taskmaster turns it on with `bun run board allhands on --agent advisor --note "<why>"`, and any worker may then claim any ready card, own lanes first, with file locks and write paths unchanged. Integration, qa and hot-file cards follow the lane of the card; `qa` belongs to `worker-systems`.
+- There is no cross-lane fallback unless all-hands mode is on. If `bun run board next --agent <name>` shows no ready card in your lanes, check `bun run board status` for all-hands mode. If it is off, stop and report. The user can still give any agent any task directly.
 - Edit only the write paths of your claimed card. For a direct chat task with no card, edit only the files in your area that the task needs, unless the user says otherwise.
 - Do not edit files under another active or parked claim unless the user says to go ahead. Tell the user about the overlap first.
 - If a task needs a shared area or shared file and the card is not `integration: true`, stop and report a blocker, unless the user says otherwise.

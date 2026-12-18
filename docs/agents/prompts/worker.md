@@ -26,7 +26,7 @@ The user can ask for anything at any time. The user's prompt overrides role, lan
 ## Baseline rules
 
 1. Work only on the task in the prompt, only in your area and lanes, unless the user says otherwise.
-2. Do not claim cards from other lanes. There is no cross-lane fallback.
+2. Do not claim cards from other lanes unless all-hands mode is on (see `docs/agent-protocol.md`). There is no cross-lane fallback otherwise.
 3. If the prompt names a card ID in your lanes: claim it, edit only its `write_paths`, run `bun run check` and focused tests, then submit with evidence.
 4. If the prompt gives a small task with no card: do it directly in your area, edit only the files the task needs, run `bun run check` and focused tests, and report the files and checks. Do not edit `docs/backlog/`, `.agents/board/` or the main docs. For a special task from the user (no card), set your live line with `bun run board now --agent <name> --note "<short what you are doing>"` when you start (80 characters or fewer, one line, plain words), update it if the work changes, and clear it with `bun run board now --agent <name> --clear` when you report. A claim clears the line for you.
 5. Shared areas `src/contracts/**` and `src/app/**` and shared files (`src/main.ts`, `src/save.ts`, `src/data/settings.ts`, `index.html`, `src/style.css`) are only for cards with `integration: true`, unless the user says otherwise. `src/generated/**` is read-only for all tasks.

@@ -43,7 +43,8 @@ Each card file has front matter with `id`, `lane`, `stage`, `title`, `status`, `
 
 ## 5. Lanes and claims
 
-- A worker claims only cards in its own lanes. There is no cross-lane fallback.
+- A worker claims only cards in its own lanes. There is no cross-lane fallback, except in all-hands mode below.
+- All-hands mode: the Taskmaster turns it on with `bun run board allhands on --agent advisor --note "<why>"` for a final push. While it is on, any worker may claim any ready card in any lane. Own lanes come first. File locks, write paths, integration rules and checks do not change. Turn it off with `bun run board allhands off --agent advisor`.
 - Integration, qa and hot-file cards follow the lane of the card. `qa` belongs to `worker-systems` (Agent 2 Systems).
 - `advisor` is not a worker name. The Taskmaster never claims worker cards.
 - Only one claim can hold a file at a time. A parked claim stays owned and still blocks overlapping write paths.
@@ -71,6 +72,8 @@ Run from the project root with Bun:
 - `bun run board release <id> --agent <name>`: release your claim. The claim owner or the Taskmaster (`advisor`) can release.
 - `bun run board accept <id> --agent advisor --note "<evidence>"`: accept a submitted card. The Taskmaster checks the evidence and `bun run check`.
 - `bun run board reopen <id> --agent advisor --note "<gap>"`: reopen accepted work with a real gap.
+- `bun run board allhands on|off --agent advisor [--note "<why>"]`: turn all-hands mode on or off. When on, any worker may claim any ready card; file locks, write paths and checks still apply.
+- `bun run board allhands [status]`: show whether all-hands mode is on.
 - `bun run board add --lane <lane> --title "<title>" --agent advisor ...`: add an extra card with the next free ID in the lane.
 - `bun run board verify`: check the 160 planned cards, gate dependencies, card files and integration warnings.
 - `bun scripts/board-page.ts [--port <n>] [--no-open]`, `live-board.cmd` or `bun run board serve`: start the read-only live board page (local only). It finds the first free port from 5180, opens the browser and reuses an already running page. The page updates by itself every 5 seconds, reads state and cards only, and shows the agents, the recently finished tasks, a ticker and cards in four human status groups: In progress, Ready to start, Completed and Not started. It has an EN/DE switch. Stop it with Ctrl+C when done.

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ALL_HANDS_NOTE_MAX,
   CLAIM_LEASE_MS,
   LIVE_NOTE_MAX,
   WORKER_LANES,
@@ -97,6 +98,7 @@ interface StateView {
   tasks: Record<string, { status: string; claim: { agent: string; at: string } | null; history: Array<{ event: string; agent: string; note?: string }>; acceptedBy?: string }>;
   notes: Array<{ agent: string; note: string }>;
   live?: Record<string, { note: string; since: string }>;
+  allHands?: { active: boolean; since: string; by: string; note?: string };
 }
 
 function readState(dir: string): StateView {
@@ -194,6 +196,76 @@ describe('board v2 flow', () => {
 
     // A hot-file audio card belongs to worker-audio only.
     expect(() => quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-fleet']))).toThrow(/not in worker-fleet's lanes/);
+  });
+
+  test('all-hands mode lets any worker claim, lists own lanes first, keeps file locks and turns off cleanly', () => {
+    const dir = miniBoard({
+      'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
+      'FND-092': cardText('FND-092', 'foundation', 'src/sim/a.ts'),
+      'AUD-090': cardText('AUD-090', 'audio', 'src/audio/a.ts'),
+    });
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    let status = JSON.parse(captureConsole(() => run(dir, ['status', '--json']))) as {
+      allHands: { active: boolean; by: string; note?: string } | null;
+      readyByAgent: Record<string, string[]>;
+    };
+    expect(status.allHands).toBeNull();
+    expect(status.readyByAgent['worker-fleet']).toEqual([]);
+
+    // Only the Taskmaster can change all-hands mode, and the note stays short and one line.
+    expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'worker-audio', '--note', 'nope']))).toThrow(/Only the Taskmaster/);
+    expect(() => quiet(() => run(dir, ['allhands', 'on']))).toThrow(/Missing --agent/);
+    expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'x'.repeat(ALL_HANDS_NOTE_MAX + 1)]))).toThrow(/characters or fewer/);
+    expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'line one\nline two']))).toThrow(/one line/);
+    expect(readState(dir).allHands).toBeUndefined();
+
+    expect(quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'Final push']))).toBe(0);
+    let state = readState(dir);
+    expect(state.allHands?.active).toBe(true);
+    expect(state.allHands?.by).toBe('advisor');
+    expect(state.allHands?.note).toBe('Final push');
+    expect(captureConsole(() => run(dir, ['allhands']))).toContain('All-hands mode: ON');
+    status = JSON.parse(captureConsole(() => run(dir, ['status', '--json']))) as typeof status;
+    expect(status.allHands?.active).toBe(true);
+    expect(status.readyByAgent['worker-fleet']).toEqual(['FND-090', 'FND-092', 'AUD-090']);
+
+    // `next` puts the worker's own lanes first, then cards from other lanes marked HELP.
+    const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-audio', '--limit', '100']));
+    expect(audioOut).toContain('all-hands mode');
+    expect(audioOut).toContain('AUD-090');
+    expect(audioOut).toContain('FND-090');
+    expect(audioOut.indexOf('AUD-090')).toBeLessThan(audioOut.indexOf('FND-090'));
+    const fleetOut = capture(() => run(dir, ['next', '--agent', 'worker-fleet', '--limit', '100']));
+    expect(fleetOut).toContain('FND-090');
+    expect(fleetOut).toContain('HELP other lane');
+
+    // A helper can claim and submit another lane's card.
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-fleet']))).toBe(0);
+    state = readState(dir);
+    expect(state.tasks['FND-090'].claim?.agent).toBe('worker-fleet');
+    // File locks still apply to helpers.
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-audio']))).toThrow(/overlap/);
+    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-fleet', '--note', 'focused test pass; check pass']))).toBe(0);
+    expect(readState(dir).tasks['FND-090'].acceptedBy).toBe('worker-fleet');
+    const ctx = makeCtx(dir);
+    const cards = loadCards(ctx);
+    expect(validate(cards, loadState(ctx, cards)).errors.filter((error) => error.includes('allHands'))).toEqual([]);
+
+    // Off restores strict lanes and clears the state field.
+    expect(quiet(() => run(dir, ['allhands', 'off', '--agent', 'advisor']))).toBe(0);
+    state = readState(dir);
+    expect(state.allHands).toBeUndefined();
+    expect(captureConsole(() => run(dir, ['allhands']))).toContain('All-hands mode: OFF');
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-audio']))).toThrow(/not in worker-audio's lanes/);
+    expect(quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-systems']))).toBe(0);
+
+    // Verify rejects malformed all-hands state.
+    const bad = loadState(ctx, cards);
+    bad.allHands = { active: true, since: 'not a date', by: 'worker-audio', note: 'x'.repeat(ALL_HANDS_NOTE_MAX + 1) };
+    const { errors } = validate(cards, bad);
+    expect(errors.some((error) => error.includes('allHands.by must be advisor'))).toBe(true);
+    expect(errors.some((error) => error.includes('allHands.since has an invalid time'))).toBe(true);
+    expect(errors.some((error) => error.includes('allHands.note is longer'))).toBe(true);
   });
 
   test('`next --agent` shows only ready cards for that worker and hides overlapping claims', () => {
