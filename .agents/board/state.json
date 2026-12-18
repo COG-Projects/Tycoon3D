@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:16:54.597Z",
+  "updatedAt": "2026-12-18T00:20:17.292Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -226,18 +226,23 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:16:13.712Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:16:13.712Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:20:03.903Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "Focused bun test tests/cargo/CRG-003.test.ts: 4 pass, 0 fail, 434 expects. bun run check stops at typecheck in RD-018-owned src/sim/rail/depots.ts (duplicate function implementations) and src/sim/rail/stations.ts (unused locals), not in CRG-003 write paths; CRG-003 files typecheck clean. CRG-011 focused test 13 pass, 0 fail."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:20:03.903Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-004": {
       "status": "accepted",
@@ -290,7 +295,7 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -462,7 +467,7 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-013": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2787,7 +2792,7 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -4428,14 +4433,22 @@
       ]
     },
     "RD-018": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T00:17:12.793Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.561Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add rail stations platforms depots and bays"
+        },
+        {
+          "at": "2026-12-18T00:17:12.793Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -5152,6 +5165,78 @@
           "event": "added",
           "agent": "advisor",
           "note": "Wire overlays and camera modes into live play"
+        }
+      ]
+    },
+    "UI-023": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:20:17.005Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Add town info panel"
+        }
+      ]
+    },
+    "UI-024": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:20:17.063Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Add industry info panel"
+        }
+      ]
+    },
+    "UI-025": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:20:17.121Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Add vehicle info panel"
+        }
+      ]
+    },
+    "UI-026": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:20:17.177Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Wire click selection to town industry and vehicle info panels"
+        }
+      ]
+    },
+    "UI-027": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:20:17.235Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Compact bottom-left help and cursor info"
+        }
+      ]
+    },
+    "UI-028": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:20:17.292Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Refresh main menu presentation"
         }
       ]
     }
