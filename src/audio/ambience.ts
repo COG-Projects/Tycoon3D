@@ -15,8 +15,27 @@ import {
   type AmbienceWorld,
   readAmbience,
 } from './ambienceCues';
+import { zoomFadeFactor, ZOOM_FADE_SECONDS } from './positional';
+import type { MusicGainLike, MusicParamLike } from './musicLayers';
 
-export type AmbienceCameraPose = { readonly x: number; readonly y?: number; readonly z: number };
+export type AmbienceCameraPose = {
+  readonly x: number;
+  readonly y?: number;
+  readonly z: number;
+  // Camera zoom distance (6..150); drives the world zoom fade when present.
+  readonly distance?: number;
+};
+
+function callParam(param: MusicParamLike | undefined, key: string, ...args: unknown[]): void {
+  if (!param) return;
+  const fn = (param as unknown as Record<string, unknown>)[key];
+  if (typeof fn !== 'function') return;
+  try {
+    (fn as (...values: unknown[]) => unknown).apply(param, args);
+  } catch {
+    // A partial test double keeps its last value.
+  }
+}
 
 export interface AmbienceBedsOptions {
   readonly ctx: AmbienceCuesOptions['ctx'];
@@ -66,6 +85,14 @@ export function readCameraAmbience(
 export class AmbienceBeds {
   private readonly ctx: AmbienceCuesOptions['ctx'];
   private readonly cues: AmbienceCues;
+  // Output stage for the camera zoom fade (AUD-031). It sits between the
+  // AmbienceCues gate and the destination so mute, hidden-tab, pause and
+  // saved volumes stay with the existing gates and are never changed here.
+  private readonly zoomGain: MusicGainLike;
+  private zoomFrom = 1;
+  private zoomTo = 1;
+  private zoomStart = 0;
+  private zoomEnd = 0;
   private cameraProvider: (() => AmbienceCameraPose | null) | null;
   private paused = false;
   private resumeOnUnpause = false;
@@ -77,14 +104,55 @@ export class AmbienceBeds {
     this.ctx = options.ctx;
     this.cameraProvider = options.camera ?? null;
     this.paused = options.paused === true;
+    const zoomGain = options.ctx.createGain();
+    if (zoomGain.gain) zoomGain.gain.value = 1;
+    zoomGain.connect(options.destination);
+    this.zoomGain = zoomGain;
+    this.zoomFrom = 1;
+    this.zoomTo = 1;
+    this.zoomStart = 0;
+    this.zoomEnd = 0;
     this.cues = new AmbienceCues({
       ctx: options.ctx,
-      destination: options.destination,
+      destination: zoomGain,
       noise: options.noise,
       muted: options.muted,
       hidden: options.hidden,
       onEvent: options.onEvent,
     });
+  }
+
+  private zoomValueAt(now: number): number {
+    if (now <= this.zoomStart) return this.zoomFrom;
+    if (now >= this.zoomEnd) return this.zoomTo;
+    const span = this.zoomEnd - this.zoomStart;
+    if (!Number.isFinite(span) || span <= 0) return this.zoomTo;
+    const k = (now - this.zoomStart) / span;
+    return this.zoomFrom + (this.zoomTo - this.zoomFrom) * k;
+  }
+
+  // Smoothly fade world ambience toward 0 as the camera zooms out. Zoom never
+  // changes music, UI sounds, mute, hidden-tab, pause or saved volumes.
+  private setZoomTarget(target: number, now: number): void {
+    const to = Math.max(0, Math.min(1, Number.isFinite(target) ? target : 1));
+    if (Math.abs(to - this.zoomTo) < 1e-4) return;
+    const time = Number.isFinite(now) ? now : 0;
+    const from = this.zoomValueAt(time);
+    this.zoomFrom = from;
+    this.zoomTo = to;
+    this.zoomStart = time;
+    this.zoomEnd = time + ZOOM_FADE_SECONDS;
+    const param = this.zoomGain.gain;
+    if (!param) return;
+    callParam(param, 'cancelScheduledValues', time);
+    callParam(param, 'setValueAtTime', from, time);
+    callParam(param, 'linearRampToValueAtTime', to, time + ZOOM_FADE_SECONDS);
+    callParam(param, 'setValueAtTime', to, time + ZOOM_FADE_SECONDS + 0.001);
+  }
+
+  // Current zoom fade level (0 silent at full zoom out .. 1 full near).
+  getZoomFactor(now: number = this.ctx.currentTime ?? 0): number {
+    return this.zoomValueAt(now);
   }
 
   // Camera provider can be registered after construction (wiring order).
@@ -109,6 +177,11 @@ export class AmbienceBeds {
     const resolvedPose = pose === undefined ? this.getCameraPose() : pose;
     this.lastWorld = world;
     this.lastPose = resolvedPose;
+    const zoomTarget =
+      resolvedPose && typeof resolvedPose.distance === 'number'
+        ? zoomFadeFactor(resolvedPose.distance)
+        : 1;
+    this.setZoomTarget(zoomTarget, now);
     const focusedWorld = ambienceWorldWithCameraFocus(world, resolvedPose);
     const state = readAmbience(focusedWorld);
     this.lastState = state;

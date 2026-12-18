@@ -45,7 +45,20 @@ export const POSITIONAL_BOUNDS = Object.freeze({
   panSmoothingDistance: 2,
 });
 
+// Zoom distance bounds for the live camera rig (AUD-031). The world sound
+// fades from full level at the near distance to silence at full zoom out.
+export const POSITIONAL_ZOOM_BOUNDS = Object.freeze({
+  minDistance: 6,
+  maxDistance: 150,
+  fadeStartDistance: 40,
+  fadeEndDistance: 150,
+});
+
+// Smooth fade duration when the zoom level changes, in seconds.
+export const ZOOM_FADE_SECONDS = 0.35;
+
 // Listener pose: ear position plus the horizontal right and forward axes.
+// distance is the camera zoom distance (6..150) when read from a live rig.
 export interface ListenerPose {
   readonly x: number;
   readonly y: number;
@@ -54,6 +67,7 @@ export interface ListenerPose {
   readonly rightZ: number;
   readonly forwardX: number;
   readonly forwardZ: number;
+  readonly distance?: number;
 }
 
 export interface PositionedSource {
@@ -92,10 +106,43 @@ export function kindForTransport(transport: unknown): PositionalVehicleKind {
   return 'road';
 }
 
+// Smooth zoom fade factor for a camera distance: 1 near, 0 at full zoom out.
+// Distances outside 6..150 are clamped to the rig bounds.
+export function zoomFadeFactor(distance: unknown): number {
+  if (typeof distance !== 'number' || !Number.isFinite(distance)) return 1;
+  const d = clamp(
+    distance,
+    POSITIONAL_ZOOM_BOUNDS.minDistance,
+    POSITIONAL_ZOOM_BOUNDS.maxDistance,
+  );
+  const start = POSITIONAL_ZOOM_BOUNDS.fadeStartDistance;
+  const end = POSITIONAL_ZOOM_BOUNDS.fadeEndDistance;
+  if (d <= start) return 1;
+  if (d >= end) return 0;
+  const t = clamp((d - start) / Math.max(0.0001, end - start), 0, 1);
+  const smooth = t * t * (3 - 2 * t);
+  return clamp(1 - smooth, 0, 1);
+}
+
 // Build a listener from a world position and a camera yaw. Yaw 0 looks north
-// (-Z) with east (+X) on the right, matching CameraRig.
-export function listenerFromPose(x: number, y: number, z: number, yaw = 0): ListenerPose {
+// (-Z) with east (+X) on the right, matching CameraRig. An optional zoom
+// distance is clamped to the rig's 6..150 range.
+export function listenerFromPose(
+  x: number,
+  y: number,
+  z: number,
+  yaw = 0,
+  distance?: number,
+): ListenerPose {
   const a = finite(yaw, 0);
+  const zoom =
+    typeof distance === 'number' && Number.isFinite(distance)
+      ? clamp(
+          distance,
+          POSITIONAL_ZOOM_BOUNDS.minDistance,
+          POSITIONAL_ZOOM_BOUNDS.maxDistance,
+        )
+      : undefined;
   return Object.freeze({
     x: finite(x, 0),
     y: finite(y, 0),
@@ -104,6 +151,7 @@ export function listenerFromPose(x: number, y: number, z: number, yaw = 0): List
     rightZ: -Math.sin(a),
     forwardX: -Math.sin(a),
     forwardZ: -Math.cos(a),
+    ...(zoom !== undefined ? { distance: zoom } : {}),
   });
 }
 
@@ -136,6 +184,7 @@ export function listenerFromRig(rig: RigLike | null | undefined, follow?: Follow
   const topDown = follow?.view === 'topDown';
   const yaw = topDown ? TOP_DOWN_LISTENER_YAW : finite(rig.yaw, 0);
   const pos = rig.camera?.position;
+  const distance = finite(rig.distance, 30);
   let x = finite(pos?.x, Number.NaN);
   let y = finite(pos?.y, Number.NaN);
   let z = finite(pos?.z, Number.NaN);
@@ -147,14 +196,13 @@ export function listenerFromRig(rig: RigLike | null | undefined, follow?: Follow
     const ty = finite(target.y, 0);
     const tz = target.z as number;
     const pitch = finite(rig.pitch, 0.9);
-    const distance = finite(rig.distance, 30);
     const cp = Math.cos(pitch);
     x = tx + Math.sin(yaw) * cp * distance;
     y = ty + Math.sin(pitch) * distance;
     z = tz + Math.cos(yaw) * cp * distance;
   }
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
-  return listenerFromPose(x, y, z, yaw);
+  return listenerFromPose(x, y, z, yaw, distance);
 }
 
 // A camera provider that reads the live rig (and follow state) at call time.

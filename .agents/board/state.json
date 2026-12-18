@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T04:02:29.745Z",
+  "updatedAt": "2026-12-18T05:41:07.246Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5778,11 +5778,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T03:36:18.701Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:06.917Z",
@@ -5794,6 +5791,12 @@
           "at": "2026-12-18T03:36:18.701Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T05:06:21.750Z",
+          "event": "released",
+          "agent": "board",
+          "note": "Auto-released: claim lease expired after 90 minutes without activity"
         }
       ]
     },
@@ -6193,7 +6196,7 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-031": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -6201,8 +6204,21 @@
           "event": "added",
           "agent": "unknown",
           "note": "Wire live camera and fade world sound when zoomed out"
+        },
+        {
+          "at": "2026-12-18T05:06:21.820Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T05:41:07.246Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Implemented live camera listener wiring in main.ts (cameraListenerSource with renderer.rig + live follow view getters, registered before wireAudio(sim)); default engine host in app/wiring/audio.ts uses installed engine ctx/ambience destination with onContextCreated capture, gates sync, and legacy world ambience suppressed while keeping music/transport; positional zoom distance 6..150 + smooth fade curve; AmbienceBeds zoomGain output stage with 0.35s linear fade/silence at max zoom; PositionalMix zoom attenuation with existing smoothing. Focused tests AUD-031 (5 pass, 117 expects), audio AUD-004/AUD-007/AUD-016/audioWiring pass; full bun run check PASS (1507 tests, 0 fail, 216 files; typecheck/build/board verify pass)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T05:41:07.246Z",
+      "acceptedBy": "worker-audio"
     }
   },
   "notes": [
@@ -6771,11 +6787,5 @@
       "agent": "advisor",
       "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
     }
-  ],
-  "live": {
-    "worker-systems": {
-      "note": "Waiting for deps; monitoring board (0 ready in worker-systems lanes)",
-      "since": "2026-12-18T03:45:53.737Z"
-    }
-  }
+  ]
 }

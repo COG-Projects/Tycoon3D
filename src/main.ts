@@ -1,5 +1,5 @@
 import './style.css';
-import { wireAudio } from './app/wiring/audio';
+import { cameraListenerSource, registerPositionalCamera, wireAudio } from './app/wiring/audio';
 import { wireSim } from './app/wiring/sim';
 import { COSTS } from './data/costs';
 import { getIndustryType } from './data/industries';
@@ -37,12 +37,22 @@ const canvasEl = document.getElementById('scene');
 if (!(canvasEl instanceof HTMLCanvasElement)) throw new Error('Canvas #scene not found.');
 const canvas = canvasEl;
 
+const renderer = new Renderer(canvas);
+let menu: MenuController;
+let liveView: LiveViewController | null = null;
+const cameraListener = cameraListenerSource(renderer.rig, {
+  get view() {
+    return liveView?.view ?? 'orbit';
+  },
+  get following() {
+    return liveView?.following ?? false;
+  },
+});
+registerPositionalCamera(cameraListener);
 const sim = Simulation.newGame();
 wireAudio(sim);
 const wiring = wireSim(sim);
 const actions = wiring.actions;
-const renderer = new Renderer(canvas);
-let menu: MenuController;
 const labelContainer = document.getElementById('label-layer');
 let labelOverlay: LabelOverlay | null = null;
 let labelViewKey = '';
@@ -97,7 +107,6 @@ const keybinds = new KeybindManager();
 let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
-let liveView: LiveViewController | null = null;
 let fleetWiring: FleetWiringController | null = null;
 
 function selectedBuy() {

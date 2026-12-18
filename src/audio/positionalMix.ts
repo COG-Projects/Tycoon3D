@@ -13,6 +13,7 @@
 import {
   readVehicleSources,
   spatialFor,
+  zoomFadeFactor,
   type ListenerPose,
   type PositionedSource,
   type PositionalVehicleKind,
@@ -166,6 +167,14 @@ export class PositionalMix {
     return this.channels.size;
   }
 
+  // World zoom fade for the current listener: 1 near, 0 at full zoom out.
+  getZoomFactor(): number {
+    if (!this.listener) return 0;
+    return typeof this.listener.distance === 'number'
+      ? zoomFadeFactor(this.listener.distance)
+      : 1;
+  }
+
   // Current applied mix for a source, or null when it has no channel.
   getMix(id: string): SpatialMixResult | null {
     return this.channels.get(id)?.mix ?? null;
@@ -191,10 +200,17 @@ export class PositionalMix {
     }
 
     const listener = this.listener;
+    const zoom = this.getZoomFactor();
     const plan: Array<{ source: PositionedSource; mix: SpatialMixResult }> = [];
     for (const source of sources) {
       if (!source || typeof source.id !== 'string') continue;
-      const mix = spatialFor(listener, source, source.kind);
+      const spatial = spatialFor(listener, source, source.kind);
+      const gain = spatial.gain * zoom;
+      const mix = Object.freeze({
+        ...spatial,
+        gain,
+        audible: spatial.audible && zoom > 0 && gain > 0,
+      });
       if (mix.audible) plan.push({ source, mix });
     }
     // Keep the loudest (nearest) sources when the fleet is larger than the voice cap.

@@ -47,11 +47,11 @@ describe('audio wiring (AUD-002)', () => {
     expect(calls[0]).toBe(sim);
   });
 
-  test('main.ts calls wireAudio(sim) once after newGame and has no direct audio hook', () => {
+  test('main.ts calls wireAudio once after newGame and has no direct audio hook', () => {
     const main = stripComments(read('../../src/main.ts'));
-    expect(main).toMatch(/import\s*\{\s*wireAudio\s*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(main).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
     expect(main.match(/\bwireAudio\s*\(/g)?.length).toBe(1);
-    expect(main).toMatch(/const sim = Simulation\.newGame\(\);\s*wireAudio\(sim\);/);
+    expect(main).toContain('const sim = Simulation.newGame();\nwireAudio(sim);');
     expect(main).not.toMatch(/installAudio/);
     expect(main).not.toMatch(/from\s*'\.\/audio\//);
 
