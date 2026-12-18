@@ -1,0 +1,101 @@
+.build-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  color: #e8edf2;
+  font-size: 13px;
+}
+
+.build-tool-modes,
+.terraform-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.build-tool-btn,
+.terraform-action-btn {
+  border: 1px solid #3a4856;
+  border-radius: 4px;
+  background: #222c36;
+  color: #e8edf2;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.build-tool-btn:hover,
+.terraform-action-btn:hover {
+  background: #2c3946;
+}
+
+.build-tool-btn.active,
+.terraform-action-btn.active {
+  border-color: #6fb7ff;
+  background: #1e4a72;
+  color: #ffffff;
+}
+
+.terraform-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #33414e;
+  border-radius: 4px;
+  background: #1b232b;
+}
+
+.terraform-options.hidden {
+  display: none;
+}
+
+.terraform-target-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.terraform-target {
+  width: 64px;
+  padding: 2px 4px;
+  border: 1px solid #3a4856;
+  border-radius: 3px;
+  background: #141a20;
+  color: #e8edf2;
+}
+
+.terraform-target:disabled {
+  opacity: 0.5;
+}
+
+.build-tool-status {
+  padding: 5px 8px;
+  border: 1px solid #33414e;
+  border-radius: 4px;
+  background: #1b232b;
+  line-height: 1.35;
+}
+
+.build-tool-status.valid {
+  border-color: #3d8b5a;
+  background: #183324;
+  color: #c9f2d8;
+}
+
+.build-tool-status.invalid,
+.build-tool-status.error {
+  border-color: #a94a4a;
+  background: #3a1d1d;
+  color: #ffd0d0;
+}
+
+.build-tool-detail {
+  color: #aab8c4;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.build-tool-detail.hidden {
+  display: none;
+}

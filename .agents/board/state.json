@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:45:47.726Z",
+  "updatedAt": "2026-12-18T15:45:50.999Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2620,12 +2620,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-002": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T15:39:44.704Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:37:08.532Z",
@@ -2637,8 +2633,16 @@
           "event": "parked",
           "agent": "worker-graphics",
           "note": "Code complete; focused tests 10 pass; typecheck/build/check blocked only by active VIS-006 untracked src/render/models/industry/states.ts(452) TS2322"
+        },
+        {
+          "at": "2026-12-18T15:45:50.999Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Build tools panel exposes road, ramp, bridge, tunnel and terraform modes; ghost cost/validity and clear reasons show before commit; commitRoad/commitTerraform call RD-012/WLD-008 actions; focused tests 10 pass (160 expects); full bun run check exit 0 (1531 pass)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:45:50.999Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-003": {
       "status": "accepted",
