@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:11:08.140Z",
+  "updatedAt": "2026-12-18T16:11:12.919Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5293,12 +5293,8 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T16:06:38.092Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:28.050Z",
@@ -5316,8 +5312,16 @@
           "event": "parked",
           "agent": "worker-graphics",
           "note": "Code complete; focused tests 7 pass (902 expects); check blocked by VIS-021 (src/render/models/train.ts TS2740 Pick<GameState> passed where GameState required, owner worker-audio)."
+        },
+        {
+          "at": "2026-12-18T16:11:12.919Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Dock/boatyard models render all four dock kinds from sim dock state with distinct quay, crane, warehouse, control tower and slipway features; 16 parametric ships build for all classes/eras with company livery, cargo fill and animated wake; ships glide along water paths, turn toward travel direction and LOD keeps <=24 high-detail among 50 ships; focused tests 7 pass (902 expects); full bun run check exit 0 (1622 pass)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:11:12.919Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-017": {
       "status": "accepted",
