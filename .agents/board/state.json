@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:54:09.768Z",
+  "updatedAt": "2026-12-18T00:57:22.755Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2148,18 +2148,23 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-005": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:50:26.902Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:50:26.902Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:57:22.755Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 1342 pass, 0 fail, 1468908 expects); focused bun test tests/rivals/RIV-005.test.ts 5 pass, 0 fail, 134 expects. Added src/sim/rivals/leaderboard.ts: rankLeaderboard for value (ECO-003 companyValueBreakdown), profit, cargoDelivered and contractsCompleted, competition ranking with shared ranks and tie flags (equal values share rank, ordered by company id), leadersOf, allLeaderboards, comparePlayer with strengths, ties and gaps (best company, difference, per-metric rank). Added src/ui/panels/rivals.ts: RivalsPanel with metric tabs (value/profit/cargo/contracts), leaderboard rows, player comparison rows, summary, select-company and metric-change callbacks, skipped rebuild for same data, mount/unmount. Tests cover ranking per metric, ties, strengths/ties/gaps, explicit player id and isPlayer fallback, validation errors, formatting and fake-DOM panel render/click/metric switch."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:57:22.755Z",
+      "acceptedBy": "worker-industry"
     },
     "RIV-006": {
       "status": "accepted",
@@ -5627,14 +5632,22 @@
       ]
     },
     "AUD-027": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T00:54:19.605Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:46:49.328Z",
           "event": "added",
           "agent": "advisor",
           "note": "Wire transport voices into the live Director and event path"
+        },
+        {
+          "at": "2026-12-18T00:54:19.605Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
