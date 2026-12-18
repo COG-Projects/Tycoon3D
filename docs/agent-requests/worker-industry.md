@@ -17,3 +17,11 @@ Requests from Agent 4 Industry (`worker-industry`) for the user to review after 
 - Why it matters: in the running game the player cannot see which fleet vehicle is selected; the selection marker only appears when another caller calls `renderer.setSelectedVehicle`.
 - Suggested scope and write paths: `src/main.ts` (pass the fleet list or follow selection to `renderer.setSelectedVehicle(id)` when it changes, and clear it on load/new game), optionally `src/render/liveView.ts` to expose the followed/selected vehicle ID. Add a small test in `tests/ui/*` or `tests/render/*` that checks the wiring string/behavior.
 - Blocking a current card: no
+
+## 2026-12-18 17:05 UTC — Mount the UI-011 tutorial panel in the live HUD
+- Type: gap / follow-up
+- Found while: UI-011 (Add tutorial and onboarding)
+- Evidence: `src/ui/panels/tutorial.ts` exports `TutorialPanel` / `createTutorialPanel` with `mount(root)`, `update(state)`, `skip()`, `reset()` and `restart()`, and `src/ui/panels/tutorial.css` styles it, but `src/main.ts` and `src/ui/panels/hudShell.ts` never create the panel, mount it on a DOM root, load the CSS or call `update(sim)` in the frame loop.
+- Why it matters: in the running game the tutorial steps, skip button and dismissal record do not appear until a wiring card mounts the panel. New players get no onboarding hint yet.
+- Suggested scope and write paths: `index.html` (a `#tutorial-root` container), `src/main.ts` (import the CSS, create the panel with `localStorage`, mount it, call `update(sim.state)` with the HUD update and `reset()` on load/new game, notify through `hud.toast`), and a wiring test in `tests/ui/*` or `tests/render/*`. Keep the panel non-modal and add a way to turn it back on for players who skipped it.
+- Blocking a current card: no
