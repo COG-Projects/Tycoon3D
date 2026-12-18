@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:58:51.823Z",
+  "updatedAt": "2026-12-18T17:03:25.910Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1959,9 +1959,23 @@
       "acceptedBy": "worker-systems"
     },
     "QA-016": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T16:59:00.311Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T17:03:25.910Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Wrote docs/gates/final.md and docs/release-notes.md. Automated release checks PASS: bun scripts/release-check.ts exit 0 (typecheck, build, board verify, 1720 pass / 0 fail / 243 files, all evidence rules). Benchmark 300 trucks 256 PASS (sim p95 0.0604ms, CPU render p95 0.6126ms, 12/180 draw calls). FLT-015 300 mixed-mode budget covered by FLT-023. CAVEAT: final sign-off is WITHHELD in the report: 5 P1 open live-wiring bugs from QA-011 (logged in agent requests), 4 P2, 5 P3, 0 P0; human playtests Stages 1-4, passenger-van decision and reviewer audit are not recorded. Release candidate NOT signed off."
+        }
+      ],
+      "acceptedAt": "2026-12-18T17:03:25.910Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-001": {
       "status": "accepted",
@@ -7309,20 +7323,16 @@
   },
   "live": {
     "worker-graphics": {
-      "note": "Waiting for QA-011 to finish; then QA-016 final gate",
-      "since": "2026-12-18T16:55:39.555Z"
-    },
-    "worker-audio": {
-      "note": "Waiting for QA-008/QA-009/QA-015 to clear; monitoring board",
-      "since": "2026-12-18T16:41:02.726Z"
+      "note": "Waiting for QA-016 final gate sign-off",
+      "since": "2026-12-18T16:59:34.742Z"
     },
     "worker-industry": {
-      "note": "Waiting for QA-011 (worker-systems); monitoring board",
-      "since": "2026-12-18T16:54:33.476Z"
+      "note": "Waiting for QA-016 final sign-off; monitoring board",
+      "since": "2026-12-18T16:59:55.651Z"
     },
     "worker-systems": {
-      "note": "QA-011: running bun run check",
-      "since": "2026-12-18T16:56:41.903Z"
+      "note": "QA-016: writing final gate report and release notes",
+      "since": "2026-12-18T17:02:13.916Z"
     }
   }
 }
