@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:16:16.496Z",
+  "updatedAt": "2026-12-18T00:16:29.796Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -510,9 +510,18 @@
       "acceptedBy": "worker-fleet"
     },
     "ECO-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:16:29.796Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:16:29.796Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "ECO-004": {
       "status": "accepted",
@@ -4524,11 +4533,8 @@
       "acceptedBy": "worker-fleet"
     },
     "RD-019": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:59:48.123Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.930Z",
@@ -4540,11 +4546,19 @@
           "at": "2026-12-17T23:59:48.123Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:16:26.572Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check pass (1222 pass, 0 fail, 170 files); focused tests/sim/water/docks.test.ts 5 pass 549 expects. Depth map, water A* draft/cache, dock placement/access/bay queue implemented."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:16:26.572Z",
+      "acceptedBy": "worker-systems"
     },
     "VEH-017": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
