@@ -1,0 +1,150 @@
+/* UI-011 tutorial and onboarding panel. A small side card, never a modal. */
+
+.tutorial-root {
+  pointer-events: none;
+}
+
+.tutorial-panel {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  width: 268px;
+  max-width: calc(100vw - 40px);
+  padding: 10px 12px;
+  border: 1px solid #2d3b48;
+  border-radius: 9px;
+  background: rgba(18, 24, 31, 0.92);
+  color: #e8edf2;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: auto;
+  z-index: 7;
+}
+
+.tutorial-panel.hidden {
+  display: none;
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.tutorial-heading {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9fb3c8;
+}
+
+.tutorial-progress {
+  margin: 0;
+  font-size: 11px;
+  color: #8aa0b6;
+}
+
+.tutorial-steps {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tutorial-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: #9fb3c8;
+}
+
+.tutorial-step-mark {
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+  color: #6b8299;
+}
+
+.tutorial-step.complete {
+  color: #7fdc9a;
+}
+
+.tutorial-step.complete .tutorial-step-mark {
+  color: #7fdc9a;
+}
+
+.tutorial-step.current {
+  background: rgba(147, 197, 253, 0.13);
+  color: #e8edf2;
+  font-weight: 600;
+}
+
+.tutorial-step.current .tutorial-step-mark {
+  color: var(--accent, #93c5fd);
+}
+
+.tutorial-current {
+  padding-top: 6px;
+  border-top: 1px solid #26333f;
+}
+
+.tutorial-title {
+  margin: 0 0 3px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.tutorial-text {
+  margin: 0 0 4px;
+  color: #cbd5e1;
+}
+
+.tutorial-hint {
+  margin: 0;
+  color: #9fb3c8;
+  font-size: 11.5px;
+}
+
+.tutorial-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.tutorial-skip {
+  border: 1px solid #3a4856;
+  border-radius: 6px;
+  background: #222c36;
+  color: #cbd5e1;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.tutorial-skip:hover:not(:disabled) {
+  background: #2c3946;
+  color: #ffffff;
+}
+
+.tutorial-skip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (max-width: 760px) {
+  .tutorial-panel {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+  }
+}

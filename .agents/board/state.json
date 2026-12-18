@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:57:41.461Z",
+  "updatedAt": "2026-12-18T15:58:38.128Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1819,7 +1819,7 @@
       "acceptedBy": "worker-systems"
     },
     "QA-014": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2825,18 +2825,23 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-011": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T15:49:56.278Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:49:56.278Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T15:58:38.128Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass: typecheck, build, board verify, 1582 pass 0 fail. Focused tests/ui/UI-011.test.ts: 8 pass. Six steps (roads, stops, depot, truck, orders, unlock) auto-check from live state, skip + finish dismissal in localStorage, panel hides when done or disabled; no Three.js. Live mount in main.ts/hudShell is out of write paths (request logged)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:58:38.128Z",
+      "acceptedBy": "worker-industry"
     },
     "UI-012": {
       "status": "accepted",
@@ -3204,9 +3209,18 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T15:57:50.223Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:57:50.223Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "VIS-004": {
       "status": "accepted",
