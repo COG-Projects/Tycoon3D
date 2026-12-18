@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:40:15.708Z",
+  "updatedAt": "2026-12-18T00:40:28.605Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -653,7 +653,7 @@
       ]
     },
     "ECO-008": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -666,8 +666,21 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Code + focused tests complete (ECO-008.test.ts 3 pass, 55 expects; cycles.ts typecheck clean). Full check blocked by another active worker's src/sim/world/industryPlacement.ts typecheck errors. Will reclaim to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T00:40:28.551Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:40:28.605Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1280 tests, 181 files, 0 fail); focused ECO-008.test.ts pass"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:40:28.605Z",
+      "acceptedBy": "worker-fleet"
     },
     "ECO-009": {
       "status": "accepted",
@@ -689,7 +702,7 @@
       "acceptedBy": "worker-fleet"
     },
     "ECO-010": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
