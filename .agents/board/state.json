@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T23:03:25.914Z",
+  "updatedAt": "2026-12-18T23:12:42.345Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7209,6 +7209,31 @@
       ],
       "acceptedAt": "2026-12-18T23:03:25.914Z",
       "acceptedBy": "taskmaster-7"
+    },
+    "FND-029": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T23:08:09.940Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Tighten the lead detail panel after audit: full notes, no-card line, shared sheet helpers, bad note dates"
+        },
+        {
+          "at": "2026-12-18T23:08:10.008Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-18T23:12:42.345Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: typecheck, build, board verify, 1763 pass, 0 fail, 2265599 expect() calls, 247 files (~133 s). Focused: bun test tests/scripts/board-page-activity.test.ts tests/scripts/board-page-presence-view.test.ts tests/scripts/board-page-redesign.test.ts -> 27 pass, 0 fail, 676 expect(). Lead and agent recentNotes now share recentNotesFor, which drops notes with an invalid at or blank text (bad-date and non-string note cases added to the lead notes test). renderLeadSheet and renderAgentSheet share addSheetSection, sheetCurrentCardLine, addSheetLastAction and addSheetNotes; no duplicate addSection remains. Note rows use full note.note with pre-wrap so full/multi-line notes show. Preview on port 5195: lead-2 panel showed Current card: No card · direct task, a two-line note rendered on 2 lines, and the subagent panel still opened; lead-4 idle panel showed No activity yet / No notes yet. handoff/ROADMAP updated to 265 cards (160 planned, 105 added), 256 accepted, 7 ready, 0 claimed, 2 blocked."
+        }
+      ],
+      "acceptedAt": "2026-12-18T23:12:42.345Z",
+      "acceptedBy": "taskmaster-5"
     }
   },
   "notes": [
@@ -7781,6 +7806,11 @@
       "at": "2026-12-18T23:02:41.360Z",
       "agent": "lead-2",
       "note": "Checked the clickable lead row and the lead detail panel"
+    },
+    {
+      "at": "2026-12-18T23:09:25.187Z",
+      "agent": "lead-2",
+      "note": "Checked the lead detail panel after audit.\nFull notes wrap and the no-card line shows."
     }
   ],
   "allHands": {
@@ -7813,32 +7843,24 @@
       "doing": "Finishing live status docs cleanup"
     },
     "taskmaster-1": {
-      "at": "2026-12-18T21:18:08.742Z",
-      "kind": "submitted",
-      "doing": "Finished FND-018",
-      "cardId": "FND-018",
-      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+      "at": "2026-12-18T23:09:37.736Z",
+      "kind": "live",
+      "doing": "Opening the game in your web browser"
     },
     "taskmaster-3": {
-      "at": "2026-12-18T21:04:39.998Z",
+      "at": "2026-12-18T23:09:37.736Z",
       "kind": "live",
-      "doing": "Reviewing the full live board activity diff",
-      "cardId": "FND-018",
-      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+      "doing": "Opening the game in your web browser"
     },
     "taskmaster-2": {
-      "at": "2026-12-18T22:08:10.589Z",
-      "kind": "note",
-      "doing": "Scope fix: added src/sim/core/state.ts to write paths so the…",
-      "cardId": "FLT-025",
-      "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
+      "at": "2026-12-18T23:09:37.736Z",
+      "kind": "live",
+      "doing": "Opening the game in your web browser"
     },
     "taskmaster-4": {
-      "at": "2026-12-18T21:04:51.228Z",
+      "at": "2026-12-18T23:09:37.736Z",
       "kind": "live",
-      "doing": "Checking FND-018 write paths and commit plan",
-      "cardId": "FND-018",
-      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+      "doing": "Opening the game in your web browser"
     },
     "worker-5": {
       "at": "2026-12-18T21:23:33.653Z",
@@ -7865,16 +7887,21 @@
       "doing": "Checking how lead notes and last action are stored for the lead panel"
     },
     "taskmaster-5": {
-      "at": "2026-12-18T23:03:25.842Z",
+      "at": "2026-12-18T23:12:42.345Z",
       "kind": "submitted",
-      "doing": "Finished FND-027",
-      "cardId": "FND-027",
-      "cardTitle": "Make chat lead rows clickable with a lead detail panel for last action and notes"
+      "doing": "Finished FND-029",
+      "cardId": "FND-029",
+      "cardTitle": "Tighten the lead detail panel after audit: full notes, no-card line, shared sheet helpers, bad note dates"
     },
     "lead-2": {
-      "at": "2026-12-18T23:02:41.432Z",
+      "at": "2026-12-18T23:09:25.266Z",
       "kind": "live",
-      "doing": "Checking the clickable lead row in the live page preview"
+      "doing": "Checking the lead detail panel in the live page preview"
+    },
+    "lead-1": {
+      "at": "2026-12-18T23:09:37.786Z",
+      "kind": "live",
+      "doing": "Opening the game in Firefox for Den"
     }
   }
 }

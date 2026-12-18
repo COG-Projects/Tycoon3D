@@ -80,12 +80,24 @@ describe('live board page: agent activity view', () => {
     expect(sheetFn).toContain("t('leadBadge')");
     expect(sheetFn).toContain("t('doingNow')");
     expect(sheetFn).toContain("t('idle')");
-    expect(sheetFn).toContain("t('currentCard')");
-    expect(sheetFn).toContain("t('lastAction')");
-    expect(sheetFn).toContain("t('lastNotes')");
-    expect(sheetFn).toContain("t('noNotes')");
-    expect(sheetFn).toContain('lead.recentNotes');
-    expect(sheetFn).toContain("addEventListener('click', function () { openSheet(cardId); })");
+    expect(sheetFn).toContain('sheetCurrentCardLine(lead.currentCard, lead.status === \'working\')');
+    expect(sheetFn).toContain('addSheetLastAction(lead.lastSeenAt, lead.lastActionKind, lead.lastActionText)');
+    expect(sheetFn).toContain('addSheetNotes(Array.isArray(lead.recentNotes) ? lead.recentNotes : [])');
+    expect(html).toContain('function addSheetSection(heading, buildBody)');
+    expect(html).toContain('function sheetCurrentCardLine(card, showWhenNone)');
+    expect(html).toContain('function addSheetLastAction(at, kind, text)');
+    expect(html).toContain('function addSheetNotes(recentNotes)');
+    expect(html).not.toContain('function addSection(heading, buildBody)');
+    const helpersFn = html.slice(html.indexOf('function addSheetSection(heading, buildBody)'), html.indexOf('function renderSheet()'));
+    expect(helpersFn).toContain("t('currentCard')");
+    expect(helpersFn).toContain("t('noCard')");
+    expect(helpersFn).toContain("addEventListener('click', function () { openSheet(card.id); })");
+    expect(helpersFn).toContain("t('lastAction')");
+    expect(helpersFn).toContain("t('lastNotes')");
+    expect(helpersFn).toContain("t('noNotes')");
+    expect(helpersFn).toContain("el('span', 'sheet-note-text', note.note)");
+    expect(helpersFn).not.toContain('shortNote(note.note)');
+    expect(html).toContain('white-space: pre-wrap');
   });
 
   test('inline script still parses and stays text-only', () => {

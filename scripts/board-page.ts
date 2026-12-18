@@ -726,6 +726,13 @@ export function buildBoardPageData(root: string): BoardPageData {
       }
     }
   }
+  // Newest notes for a detail panel, newest first; notes without a valid time or text are skipped.
+  const recentNotesFor = (agentId: string): Array<{ at: string; note: string }> =>
+    allNotes
+      .filter((note) => note.agent === agentId && Number.isFinite(Date.parse(note.at)) && note.note.trim() !== '')
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+      .slice(0, 5)
+      .map((note) => ({ at: note.at, note: note.note }));
   const stalled: BoardPageStall[] = [];
   const totalCards = pageCards.length;
   const totalAccepted = pageCards.filter((card) => card.status === 'accepted').length;
@@ -857,11 +864,7 @@ export function buildBoardPageData(root: string): BoardPageData {
       lastActionText,
       working,
       paused,
-      recentNotes: allNotes
-        .filter((note) => note.agent === def.id)
-        .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
-        .slice(0, 5)
-        .map((note) => ({ at: note.at, note: note.note })),
+      recentNotes: recentNotesFor(def.id),
       readyCount,
       doneCount: doneCards.length,
       categoryTotal: totalCards,
@@ -911,11 +914,7 @@ export function buildBoardPageData(root: string): BoardPageData {
       liveNote: leadLive ? leadLive.note : null,
       liveSince: leadLive ? leadLive.since : null,
       currentCard: leadLive ? leadCurrentCard : null,
-      recentNotes: allNotes
-        .filter((note) => note.agent === leadDef.id)
-        .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
-        .slice(0, 5)
-        .map((note) => ({ at: note.at, note: note.note })),
+      recentNotes: recentNotesFor(leadDef.id),
     };
     return {
       chat: group.chat,

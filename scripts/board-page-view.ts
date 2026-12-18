@@ -662,7 +662,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 .sheet-card-meta { display: block; margin-top: 1px; font-size: 10.5px; color: var(--faint); }
 .sheet-note-row { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.35; padding: 2px 0; color: var(--muted); }
 .sheet-note-row b { flex: 0 0 auto; color: var(--faint); font-weight: 600; font-variant-numeric: tabular-nums; }
-.sheet-note-row span { min-width: 0; overflow-wrap: anywhere; }
+.sheet-note-row span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 1200px) {
   .swarm-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .chat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2089,6 +2089,60 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     return top;
   }
 
+  function addSheetSection(heading, buildBody) {
+    var section = el('section', 'sheet-section');
+    section.appendChild(el('h3', '', heading));
+    buildBody(section);
+    sheetEl.appendChild(section);
+  }
+
+  function sheetCurrentCardLine(card, showWhenNone) {
+    if (!card && !showWhenNone) return;
+    var cardLine = el('p', 'sheet-current-card');
+    cardLine.appendChild(el('b', '', t('currentCard') + ' '));
+    if (card) {
+      var cardTitle = card.id + (card.title ? ' · ' + card.title : '');
+      var cardBtn = el('button', 'card-link', cardTitle);
+      cardBtn.type = 'button';
+      cardBtn.title = cardTitle;
+      cardBtn.addEventListener('click', function () { openSheet(card.id); });
+      cardLine.appendChild(cardBtn);
+    } else {
+      cardLine.appendChild(document.createTextNode(t('noCard')));
+    }
+    sheetEl.appendChild(cardLine);
+  }
+
+  function addSheetLastAction(at, kind, text) {
+    addSheetSection(t('lastAction'), function (section) {
+      if (!at) {
+        section.appendChild(el('p', 'sheet-muted', t('noActivity')));
+        return;
+      }
+      var seen = fmtAgo(at) + ' · ' + fmtWhen(at);
+      var line = text ? t('lastSeenDid')(seen, shortNote(text)) : t('lastSeen')(seen);
+      if (kind) line += ' (' + kind + ')';
+      var actionEl = el('p', 'sheet-muted', line);
+      actionEl.title = text || line;
+      section.appendChild(actionEl);
+    });
+  }
+
+  function addSheetNotes(recentNotes) {
+    addSheetSection(t('lastNotes'), function (section) {
+      if (!recentNotes.length) {
+        section.appendChild(el('p', 'sheet-muted', t('noNotes')));
+        return;
+      }
+      recentNotes.forEach(function (note) {
+        var row = el('div', 'sheet-note-row');
+        row.appendChild(el('b', '', fmtWhen(note.at)));
+        row.appendChild(el('span', 'sheet-note-text', note.note));
+        section.appendChild(row);
+      });
+    });
+  }
+
   function renderSheet() {
     if (!data) return;
     if (openAgentId) { renderAgentSheet(openAgentId); return; }
@@ -2165,55 +2219,9 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       nowLine.textContent = t('idle');
     }
     sheetEl.appendChild(nowLine);
-
-    if (lead.currentCard) {
-      var cardLine = el('p', 'sheet-current-card');
-      cardLine.appendChild(el('b', '', t('currentCard') + ' '));
-      var cardBtn = el('button', 'card-link', lead.currentCard.id + (lead.currentCard.title ? ' · ' + lead.currentCard.title : ''));
-      cardBtn.type = 'button';
-      cardBtn.title = lead.currentCard.id + (lead.currentCard.title ? ' · ' + lead.currentCard.title : '');
-      var cardId = lead.currentCard.id;
-      cardBtn.addEventListener('click', function () { openSheet(cardId); });
-      cardLine.appendChild(cardBtn);
-      sheetEl.appendChild(cardLine);
-    }
-
-    function addSection(heading, buildBody) {
-      var section = el('section', 'sheet-section');
-      section.appendChild(el('h3', '', heading));
-      buildBody(section);
-      sheetEl.appendChild(section);
-    }
-
-    addSection(t('lastAction'), function (section) {
-      if (!lead.lastSeenAt) {
-        section.appendChild(el('p', 'sheet-muted', t('noActivity')));
-        return;
-      }
-      var seen = fmtAgo(lead.lastSeenAt) + ' · ' + fmtWhen(lead.lastSeenAt);
-      var line = lead.lastActionText
-        ? t('lastSeenDid')(seen, shortNote(lead.lastActionText))
-        : t('lastSeen')(seen);
-      if (lead.lastActionKind) line += ' (' + lead.lastActionKind + ')';
-      var actionEl = el('p', 'sheet-muted', line);
-      actionEl.title = lead.lastActionText || line;
-      section.appendChild(actionEl);
-    });
-
-    var recentNotes = Array.isArray(lead.recentNotes) ? lead.recentNotes : [];
-    addSection(t('lastNotes'), function (section) {
-      if (!recentNotes.length) {
-        section.appendChild(el('p', 'sheet-muted', t('noNotes')));
-        return;
-      }
-      recentNotes.forEach(function (note) {
-        var row = el('div', 'sheet-note-row');
-        row.appendChild(el('b', '', fmtWhen(note.at)));
-        row.appendChild(el('span', '', shortNote(note.note)));
-        row.title = note.note;
-        section.appendChild(row);
-      });
-    });
+    sheetCurrentCardLine(lead.currentCard, lead.status === 'working');
+    addSheetLastAction(lead.lastSeenAt, lead.lastActionKind, lead.lastActionText);
+    addSheetNotes(Array.isArray(lead.recentNotes) ? lead.recentNotes : []);
   }
 
   function renderAgentSheet(agentId) {
@@ -2250,27 +2258,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     }
     sheetEl.appendChild(nowLine);
 
-    if (agent.status === 'working' || agent.status === 'paused') {
-      var cardLine = el('p', 'sheet-current-card');
-      cardLine.appendChild(el('b', '', t('currentCard') + ' '));
-      if (currentCard) {
-        var cardBtn = el('button', 'card-link', currentCard.id + (currentCard.title ? ' · ' + currentCard.title : ''));
-        cardBtn.type = 'button';
-        cardBtn.title = currentCard.id + (currentCard.title ? ' · ' + currentCard.title : '');
-        cardBtn.addEventListener('click', function () { openSheet(currentCard.id); });
-        cardLine.appendChild(cardBtn);
-      } else {
-        cardLine.appendChild(document.createTextNode(t('noCard')));
-      }
-      sheetEl.appendChild(cardLine);
-    }
+    if (agent.status === 'working' || agent.status === 'paused') sheetCurrentCardLine(currentCard, true);
 
-    function addSection(heading, buildBody) {
-      var section = el('section', 'sheet-section');
-      section.appendChild(el('h3', '', heading));
-      buildBody(section);
-      sheetEl.appendChild(section);
-    }
     function cardButton(card, metaText) {
       var btn = el('button', 'sheet-card');
       btn.type = 'button';
@@ -2280,23 +2269,10 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       return btn;
     }
 
-    addSection(t('lastAction'), function (section) {
-      if (!agent.lastSeenAt) {
-        section.appendChild(el('p', 'sheet-muted', t('noActivity')));
-        return;
-      }
-      var seen = fmtAgo(agent.lastSeenAt) + ' · ' + fmtWhen(agent.lastSeenAt);
-      var line = agent.lastActionText
-        ? t('lastSeenDid')(seen, shortNote(agent.lastActionText))
-        : t('lastSeen')(seen);
-      if (agent.lastActionKind) line += ' (' + agent.lastActionKind + ')';
-      var actionEl = el('p', 'sheet-muted', line);
-      actionEl.title = agent.lastActionText || line;
-      section.appendChild(actionEl);
-    });
+    addSheetLastAction(agent.lastSeenAt, agent.lastActionKind, agent.lastActionText);
 
     if (working.length) {
-      addSection(t('workingCards') + ' (' + working.length + ')', function (section) {
+      addSheetSection(t('workingCards') + ' (' + working.length + ')', function (section) {
         var list = el('div', 'sheet-cards');
         working.forEach(function (item) {
           var card = findCardById(item.id);
@@ -2307,7 +2283,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       });
     }
     if (paused.length) {
-      addSection(t('pausedCards') + ' (' + paused.length + ')', function (section) {
+      addSheetSection(t('pausedCards') + ' (' + paused.length + ')', function (section) {
         var list = el('div', 'sheet-cards');
         paused.forEach(function (item) {
           var metaText = item.id + (item.note ? ' · ' + t('pausedReason')(shortNote(item.note)) : ' · ' + t('pausedWait'));
@@ -2318,31 +2294,18 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     }
     var pd = progressData();
     if (pd.total.total > 0) {
-      addSection(t('projectProgress'), function (section) {
+      addSheetSection(t('projectProgress'), function (section) {
         section.appendChild(el('p', 'sheet-muted', t('projectTitle')(pd.total.accepted, pd.total.total, pd.total.percent)));
         section.appendChild(progressBar(pd.total.accepted, pd.total.total, t('totalLabel')));
       });
     }
-    var recentNotes = Array.isArray(agent.recentNotes) ? agent.recentNotes : [];
-    addSection(t('lastNotes'), function (section) {
-      if (!recentNotes.length) {
-        section.appendChild(el('p', 'sheet-muted', t('noNotes')));
-        return;
-      }
-      recentNotes.forEach(function (note) {
-        var row = el('div', 'sheet-note-row');
-        row.appendChild(el('b', '', fmtWhen(note.at)));
-        row.appendChild(el('span', '', shortNote(note.note)));
-        row.title = note.note;
-        section.appendChild(row);
-      });
-    });
+    addSheetNotes(Array.isArray(agent.recentNotes) ? agent.recentNotes : []);
     var cards = data && Array.isArray(data.cards) ? data.cards : [];
     var doneCards = cards
       .filter(function (card) { return card.status === 'accepted' && card.acceptedBy === agent.id; })
       .sort(function (a, b) { return (Date.parse(b.acceptedAt) || 0) - (Date.parse(a.acceptedAt) || 0); })
       .slice(0, 5);
-    addSection(t('doneRecently'), function (section) {
+    addSheetSection(t('doneRecently'), function (section) {
       if (!doneCards.length) {
         section.appendChild(el('p', 'sheet-muted', t('noDone')));
         return;

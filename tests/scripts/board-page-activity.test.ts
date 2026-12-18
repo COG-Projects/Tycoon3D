@@ -399,6 +399,8 @@ describe('live page agent activity and current card', () => {
       { at: new Date(t0 + 6000).toISOString(), agent: 'lead-2', note: 'Fourth lead note' },
       { at: new Date(t0 + 7000).toISOString(), agent: 'lead-2', note: 'Fifth lead note' },
       { at: new Date(t0 + 8000).toISOString(), agent: 'lead-2', note: 'Sixth lead note' },
+      { at: 'not-a-date', agent: 'lead-2', note: 'Bad date note' },
+      { at: new Date(t0 + 9500).toISOString(), agent: 'lead-2', note: 42 },
       { at: new Date(t0 + 9000).toISOString(), agent: 'lead-3', note: 'Other lead note' },
     ];
     writeFileSync(statePath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
