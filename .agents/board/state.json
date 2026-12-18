@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:41:43.628Z",
+  "updatedAt": "2026-12-18T01:42:17.333Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5813,14 +5813,22 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-028": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T01:41:46.222Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:20:17.292Z",
           "event": "added",
           "agent": "advisor",
           "note": "Refresh main menu presentation"
+        },
+        {
+          "at": "2026-12-18T01:41:46.222Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -5923,6 +5931,42 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Code and live browser check complete: tests/audio/AUD-028.test.ts passes (all 225 audio tests pass; fixed full-suite isolation from AUD-016 mock.module). Live browser check on http://127.0.0.1:5173/: AudioContext running after unlock, engine.play recorded roadBuild (road + depotBuild), roadRemove, bulldoze, buyTruck and coin for deliveryPaid via live event bus, each with new oscillator/source starts; 3 ambience buffer beds started at enable, ambience levels town/industry/water all 1 near their tiles (night 1), ambience bus present, no console errors. Blocked from parking by board rule (AUD-027 already parked); bun run check currently fails at typecheck in src/ui/panels/industryInfo.ts lines 229-230 (Unterminated string literal, UI-024 worker-graphics in progress). Submit when check is green."
+        }
+      ]
+    },
+    "AUD-029": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T01:42:17.223Z",
+          "event": "added",
+          "agent": "unknown",
+          "note": "Rework ambience beds to remove hiss and make industry clear"
+        }
+      ]
+    },
+    "AUD-030": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T01:42:17.277Z",
+          "event": "added",
+          "agent": "unknown",
+          "note": "Add ocean waves and rare ambient one-shots"
+        }
+      ]
+    },
+    "AUD-031": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T01:42:17.333Z",
+          "event": "added",
+          "agent": "unknown",
+          "note": "Wire live camera and fade world sound when zoomed out"
         }
       ]
     }
