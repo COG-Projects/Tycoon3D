@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:02:12.206Z",
+  "updatedAt": "2026-12-18T00:02:22.059Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4470,11 +4470,8 @@
       ]
     },
     "AUD-015": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:49:28.486Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:53.396Z",
@@ -4486,8 +4483,16 @@
           "at": "2026-12-17T23:49:28.486Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T00:02:22.059Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "AUD-015 done. src/audio/transportVoices.ts: pure, audio-free transport voice model with no imports and no input mutation. Transport families train/ship/aircraft (rail/boat/plane synonyms), engineLoopForVehicle keyed by transport and class: train-clack (steam/diesel/electric), ship-low-engine (cargo/tug/fast), aircraft-prop (prop/turboprop) and aircraft-jet with distinct baseHz, harmonics, rateHz, noise and gain; cueForTransportCue for depart/arrive/stuck: train horn/bell/clank, ship horn/bell/clank, aircraft chime/warning and jet-whoosh vs prop-buzz depart; cueRequestsFromSimEvent maps vehicleDeparted/Arrived/Stuck/Blocked/deliveryPaid/vehicleStatusChanged with transport/vehicleId/class and identity key, ignores road and unrelated events; TransportVoiceBank enforces event dedupe (512-key window), per-vehicle cooldowns, global cue gap, maxCueVoices cap, maxEngineLoops cap (moving vehicles first), mute/hidden/pause gates; 100+ mixed vehicles stay within loop cap. tests/audio/AUD-015.test.ts: 7 pass, 407 expects (profiles, cues, sim event mapping, dedupe/cooldowns/caps, 150-vehicle snapshot, gates, purity). Audio suite: 189 pass, 0 fail, 15 files. Full bun run check PASS on the shared green run: typecheck, build, board verify, 1170 pass, 0 fail, 1457929 expects, 161 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:02:22.059Z",
+      "acceptedBy": "worker-audio"
     },
     "FLT-023": {
       "status": "blocked",
