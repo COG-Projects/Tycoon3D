@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:41:05.801Z",
+  "updatedAt": "2026-12-18T00:45:24.141Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -500,9 +500,18 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-014": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:41:23.334Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:41:23.334Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "ECO-001": {
       "status": "accepted",
@@ -1016,9 +1025,18 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-013": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:41:31.619Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:41:31.619Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "FLT-014": {
       "status": "blocked",
@@ -2729,16 +2747,19 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-008": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:40:48.872Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:40:48.872Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:41:31.564Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Blocked on VEH-018 aircraft roster: 78-type balance pass needs 16 aircraft in src/data/vehicles/aircraft.ts; VEH-018 waits on RD-020 (worker-systems parked). No aircraft data exists yet, so all-modes balance cannot be verified. Releasing until VEH-018 lands."
         }
       ]
     },
@@ -4799,12 +4820,8 @@
       ]
     },
     "RD-020": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T00:25:23.047Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:50.514Z",
@@ -4822,11 +4839,19 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "RD-020 code and focused tests done (4 pass, 191 expects). bun run check stops at typecheck only in other active card: src/sim/world/industryPlacement.ts (getIndustry/links)."
+        },
+        {
+          "at": "2026-12-18T00:45:24.141Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "RD-020 airports and flights: src/sim/air/airports.ts, src/sim/air/flight.ts, tests/sim/air/flight.test.ts. Focused test 4 pass, 191 expects. bun run check PASS: 1280 pass, 0 fail, 181 files; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:45:24.141Z",
+      "acceptedBy": "worker-systems"
     },
     "VEH-018": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
