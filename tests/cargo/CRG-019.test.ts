@@ -561,10 +561,10 @@ describe('CRG-019 generator placement', () => {
 
 describe('CRG-019 save compatibility', () => {
   test('existing v7 saves and new-game states with new cargo and industry ids validate', () => {
-    expect(SAVE_VERSION).toBe(12);
+    expect(SAVE_VERSION).toBe(13);
     const sim = Simulation.newGame(BEHAVIOUR_SEED);
     const fresh = sim.state;
-    expect(fresh.version).toBe(12);
+    expect(fresh.version).toBe(13);
     expect(fresh.industries.length).toBe(24);
     expect(fresh.industries.some((ind) => ind.typeId === 'sorting_hub')).toBe(true);
     expect(fresh.industries.some((ind) => ind.typeId === 'refinery')).toBe(true);

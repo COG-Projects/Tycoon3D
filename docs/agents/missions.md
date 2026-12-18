@@ -55,9 +55,9 @@ The user can ask for anything at any time. The user's prompt overrides role, lan
 
 ## Current board
 
-Last update: 2026-12-17 17:11 UTC. Board state moves fast; always use `bun run board status` or the live page for current claims and ready cards.
+Last update: 2026-12-18 01:52 UTC. Board state moves fast; always use `bun run board status` or the live page for current claims and ready cards.
 
-Snapshot: 216 cards (160 planned, 56 added), 49 accepted, 12 ready, 0 claimed, 155 blocked. `bun run board verify` passes with 0 warnings.
+Snapshot: 242 cards (160 planned, 82 added), 199 accepted, 20 ready, 2 claimed, 21 blocked. `bun run board verify` passes with 0 warnings.
 
 Active claim: none. Parked claim: none. `FND-004` is accepted, so `FND-011` and `AUD-003` are ready.
 

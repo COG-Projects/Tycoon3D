@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:51:06.703Z",
+  "updatedAt": "2026-12-18T01:53:19.551Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5152,7 +5152,7 @@
       ]
     },
     "FLT-022": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -5367,11 +5367,8 @@
       "acceptedBy": "worker-systems"
     },
     "RD-023": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T01:41:03.481Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:48:55.033Z",
@@ -5383,8 +5380,16 @@
           "at": "2026-12-18T01:41:03.481Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T01:53:19.551Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Save v13 adds optional airports state (airports and hangars) and migrates available v5 to v12 saves. Files: src/sim/save/v13.ts (migrateV12ToV13, validateV13GameState), src/sim/save/migrate.ts (v11->v12 pinned, v12->v13 added), src/sim/core/state.ts (SAVE_VERSION=13), src/sim/types.ts (airports?: AirportsState), src/save.ts (validateV13GameState), tests/save/RD-023.test.ts (5 tests, 79 expects: new game, airport+hangar+aircraft round-trip, v12 migration and old-key load, v5 migration, invalid airport data rejected). Updated version pins in tests/cargo/CRG-019.test.ts, tests/save/FND-007.test.ts, tests/world/seed.test.ts and other pin files. Focused save tests: 80 pass 0 fail. bun run check: 1419 pass, 0 fail; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:53:19.551Z",
+      "acceptedBy": "worker-systems"
     },
     "VIS-024": {
       "status": "accepted",
@@ -5957,14 +5962,22 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-029": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T01:51:34.877Z"
+      },
       "history": [
         {
           "at": "2026-12-18T01:42:17.223Z",
           "event": "added",
           "agent": "unknown",
           "note": "Rework ambience beds to remove hiss and make industry clear"
+        },
+        {
+          "at": "2026-12-18T01:51:34.877Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
