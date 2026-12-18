@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:09:57.046Z",
+  "updatedAt": "2026-12-18T16:10:09.372Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1819,18 +1819,23 @@
       "acceptedBy": "worker-systems"
     },
     "QA-014": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T16:05:53.331Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:05:53.331Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T16:10:09.371Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Wrote docs/gates/stage-2.md: automated PASS (check 1595/0, 228 files; balance PASS; QA-003 150 trucks 5y p95 0.66ms; FLT-013 132 vehicles 10y p95 0.45ms; FLT-023 128+256 mixed 10y hub transfers PASS; 256 map 150 trucks tick p95 0.40ms; RIV-006/007 10 pass; transfer/rail 27 pass; feature tests 374 pass). Human 2h playtest, passenger-van decision and VIS-021 marked PENDING; gate NOT YET PASSED."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:10:09.371Z",
+      "acceptedBy": "worker-systems"
     },
     "QA-015": {
       "status": "blocked",
