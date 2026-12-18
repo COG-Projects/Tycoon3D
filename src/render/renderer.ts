@@ -9,6 +9,7 @@ import { CameraRig } from './cameraRig';
 import { FOG_FAR, FOG_NEAR, SKY_COLOR, WATER_LEVEL } from './constants';
 import { tileCenterX, tileCenterZ, tileTopY, worldToTileX, worldToTileY } from './coords';
 import { buildFlatMask } from './flatMask';
+import { FleetVehicleRenderer } from './fleetVehicles';
 import { createForestMesh } from './forest';
 import { createHighlandMesh } from './highlands';
 import { createIndustryMesh } from './industryModels';
@@ -111,6 +112,8 @@ export class Renderer {
   readonly networkOverlays = new NetworkOverlayLayer({ visible: false });
   private overlayMode: OverlayMode = 'none';
   private readonly structureGroup = new THREE.Group();
+  // VIS-025 live fleet vehicle renderer: one mesh per fleet vehicle, plus selection marker.
+  private readonly fleetVehicles: FleetVehicleRenderer;
   private readonly effects = new WorldEffects(this.worldGroup);
   private pickTargets: THREE.Object3D[] = [];
   private terrainMesh: THREE.Mesh | null = null;
@@ -168,6 +171,7 @@ export class Renderer {
     this.scene.add(this.overlayGroup);
     this.scene.add(this.networkOverlays.group);
     this.worldGroup.add(this.structureGroup);
+    this.fleetVehicles = new FleetVehicleRenderer(this.worldGroup);
 
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 800);
     this.rig = new CameraRig(camera);
@@ -218,6 +222,7 @@ export class Renderer {
       this.truckCargoTypeId = undefined;
     }
     this.clearStructures();
+    this.fleetVehicles.reset();
 
     this.rebuildTerrain(sim);
     this.roadVersion = -1;
@@ -477,6 +482,19 @@ export class Renderer {
     return this.overlayMode;
   }
 
+  // VIS-025 mark one fleet vehicle as selected. Pass null to clear the marker.
+  setSelectedVehicle(vehicleId: number | null): void {
+    this.fleetVehicles.setSelectedVehicle(vehicleId);
+  }
+
+  getSelectedVehicleId(): number | null {
+    return this.fleetVehicles.selectedId;
+  }
+
+  getFleetVehicleRenderer(): FleetVehicleRenderer {
+    return this.fleetVehicles;
+  }
+
   // Rebuild overlay meshes only when the visible overlay data or terrain changed.
   refreshOverlays(sim: Simulation, flow?: FlowOverlayInput): NetworkOverlayData | null {
     if (this.overlayMode === 'none') return null;
@@ -560,6 +578,7 @@ export class Renderer {
       if (alert) alert.visible = !!t.alert;
     }
 
+    this.fleetVehicles.sync(sim, livery);
     this.effects.update(sim, this.rig.camera, timeSeconds);
   }
 

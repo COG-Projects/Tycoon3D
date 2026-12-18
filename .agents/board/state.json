@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:47:08.336Z",
+  "updatedAt": "2026-12-18T15:49:00.774Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -3364,14 +3364,23 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-011": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
     "VIS-012": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T15:47:33.153Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:47:33.153Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        }
+      ]
     },
     "VIS-013": {
       "status": "ready",
@@ -5904,11 +5913,8 @@
       ]
     },
     "VIS-025": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T15:46:36.538Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:06.990Z",
@@ -5926,8 +5932,16 @@
           "event": "note",
           "agent": "worker-industry",
           "note": "Implemented fleetVehicles renderer, renderer sync wiring, selection marker API; running checks"
+        },
+        {
+          "at": "2026-12-18T15:49:00.774Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass: typecheck, build, board verify, 1542 pass 0 fail. Focused: VIS-025 + VEH-013/014 + VIS-019/024 20 pass. Renders all fleet vehicles (type models, livery, cargo color, alert), selection marker API on Renderer; main.ts selection wiring out of write paths (request logged)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:49:00.774Z",
+      "acceptedBy": "worker-industry"
     },
     "VIS-026": {
       "status": "accepted",
@@ -6030,7 +6044,7 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-026": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -6921,8 +6935,8 @@
       "since": "2026-12-18T15:46:36.461Z"
     },
     "worker-audio": {
-      "note": "VIS-007: running bun run check",
-      "since": "2026-12-18T15:45:08.535Z"
+      "note": "VIS-012: reading card and planning",
+      "since": "2026-12-18T15:47:33.209Z"
     }
   }
 }
