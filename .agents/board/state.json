@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:35:25.866Z",
+  "updatedAt": "2026-12-18T16:37:49.608Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1764,12 +1764,8 @@
       "acceptedBy": "worker-graphics"
     },
     "QA-007": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T16:29:38.102Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:21:41.837Z",
@@ -1781,8 +1777,16 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Code complete: tests/save/QA-007.test.ts focused 4 pass (4322 expects); bun test tests/save 34 pass except existing? (QA-007 pass). Full bun run check typecheck/build/board verify PASS; tests fail only in UI-019 and UI-028 because of uncommitted src/main.ts / index.html changes from another active worker's UI polish (not QA-007)."
+        },
+        {
+          "at": "2026-12-18T16:37:49.608Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "tests/save/QA-007.test.ts: deterministic seeded fuzz for truncated, chunk-deleted, garbage-string, wrong-version, missing-field and corrupt-value saves; valid v5/v6/v7 saves migrate across the full chain, validate, save/load round-trip under current and legacy keys; all invalid saves return 'Saved game is not valid.' without throwing or overwriting storage. Focused 4 pass (4322 expects); bun test tests/save 35 pass 0 fail; full bun run check PASS: typecheck, build, board verify, tests 1687 pass 0 fail across 240 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:37:49.608Z",
+      "acceptedBy": "worker-audio"
     },
     "QA-008": {
       "status": "blocked",
@@ -7240,20 +7244,20 @@
   },
   "live": {
     "worker-industry": {
-      "note": "UI-014: focused tests 12 pass; running bun run check",
-      "since": "2026-12-18T16:28:59.041Z"
+      "note": "UI-014: live checked at 1280x720/1920x1080; running final check",
+      "since": "2026-12-18T16:37:12.524Z"
     },
     "worker-audio": {
-      "note": "QA-007 parked; waiting for UI-014 (main.ts/index.html) to clear check",
-      "since": "2026-12-18T16:29:42.607Z"
+      "note": "QA-007: retrying bun run check after UI fixes",
+      "since": "2026-12-18T16:35:27.517Z"
     },
     "worker-systems": {
       "note": "QA-015 parked: check blocked by UI-014 (main.ts/index.html)",
       "since": "2026-12-18T16:29:30.189Z"
     },
     "worker-graphics": {
-      "note": "QA-006 parked on UI-014 main.ts test failures; monitoring",
-      "since": "2026-12-18T16:28:40.188Z"
+      "note": "Monitoring board; waiting for UI-014 and parked QA cards",
+      "since": "2026-12-18T16:35:34.047Z"
     }
   }
 }
