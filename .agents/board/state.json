@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:14:05.250Z",
+  "updatedAt": "2026-12-18T00:15:37.424Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1935,18 +1935,23 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-008": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:12:30.446Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:12:30.446Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:15:37.424Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, tests 1222 pass, 0 fail, 170 files); bun test tests/rivals/RIV-008.test.ts -> 6 pass, 0 fail, 405 expects."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:15:37.424Z",
+      "acceptedBy": "worker-industry"
     },
     "RIV-009": {
       "status": "accepted",
@@ -5607,11 +5612,5 @@
       "agent": "advisor",
       "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
     }
-  ],
-  "live": {
-    "worker-audio": {
-      "note": "AUD-007: camera-driven ambience beds",
-      "since": "2026-12-18T00:09:25.364Z"
-    }
-  }
+  ]
 }
