@@ -4,8 +4,8 @@ Short record for the next worker or the user. It says where the board stands, wh
 
 ## State snapshot
 
-- `main`: `dd8716c` (`feat(QA-016): Final audit and release candidate sign-off`), pushed to `origin`.
-- Board (`bun run board status`): **ready 0 | claimed 0 | accepted 242 | blocked 0** — every card on the board is accepted.
+- `main`: pushed to `origin`. The 8-chat / 32-agent swarm workflow is on `main`.
+- Board (`bun run board status`): 245 cards — **ready 3 | claimed 0 | accepted 242 | blocked 0**. Ready cards: `FLT-025`, `VIS-027`, `UI-029` (all stage 4 integration cards). New cards can be added by any taskmaster in Chat 1 or Chat 2.
 - Save version: **v14**, with v5 to v13 migrations loading.
 - Latest full check on this code: `bun run check` **PASS** — typecheck, build, board verify, **1720 pass, 0 fail, 2264237 expect() calls, 243 files** (~114 s).
 - `bun scripts/release-check.ts`: **PASS**, exit 0 (all evidence rules plus `bun run check`).
@@ -18,7 +18,7 @@ Short record for the next worker or the user. It says where the board stands, wh
 1. **5 open P1 bugs** (live wiring, found in QA-011). The tests pass because they call modules directly, not through the live tick or live renderer.
 2. **Human playtests not recorded** (Stages 1–4 in `docs/PLAYTEST.md`).
 3. **Passenger-van decision not recorded** (explicit user decision; recommendation in `docs/gates/stage-2.md`: defer past Stage 4).
-4. **Reviewer audit not recorded** (`advisor` may audit accepted cards later).
+4. **Reviewer audit not recorded** (a taskmaster in Chat 1 or Chat 2 may audit accepted cards later).
 
 ## Priority list for the next worker
 
@@ -57,15 +57,15 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 
 - Run the Stage 1–4 playtests (`docs/PLAYTEST.md` §5–§8) and write the results into `docs/PLAYTEST.md` and the gate reports (`docs/gates/stage-1.md` .. `final.md`).
 - Record the passenger-van decision (`docs/GAME_DESIGN.md`). Recommendation: defer past Stage 4.
-- Get a reviewer audit (`advisor`).
+- Get a reviewer audit (a taskmaster in Chat 1 or Chat 2).
 - Then run `bun scripts/release-check.ts` and `bun run check` on the final `main`, update `docs/gates/final.md` and `docs/release-notes.md`, and sign off.
 
 ## How to pick up
 
 1. Work in `C:/Users/Crimson/Desktop/Freebuff Projects/tycoon3d`. Read `AGENTS.md` first.
 2. Start: `git pull --ff-only`, `bun install` only if `bun.lock` changed, `bun run board status`, `bun run board next --agent <name> --limit 10`.
-3. New integration work needs new cards on the board (ask the Taskmaster / `advisor`), because all 242 old cards are accepted and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files.
-4. Gate command: `bun run check` takes ~110–140 s and passes at 1720 tests / 243 files on `dd8716c`. Redirect it to a log file and check the exit code.
+3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because the 242 old cards are accepted and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
+4. Gate command: `bun run check` takes ~110–140 s and passes at 1720 tests / 243 files. Redirect it to a log file and check the exit code.
 5. Do not stop the shared dev server at `http://127.0.0.1:5173/`. Do not hand-edit `docs/backlog/`, `.agents/board/state.json` or `src/generated/`.
 6. Card flow: `bun run board claim <ID> --agent <name>` → set `bun run board now --agent <name> --note "..."` → edit only the card `write_paths` → run checks → `bun run board submit <ID> --agent <name> --note "..."` → `bun run commit-card <ID> --agent <name>`. Clear your live line with `bun run board now --agent <name> --clear`.
 7. Card requests go in `docs/agent-requests/<board-name>.md`; commit and push only that file.
@@ -76,7 +76,7 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 - Long terminal heredocs are cut off around 4,500–5,000 characters. Write long docs in several smaller chunks and check the line count.
 - Some tests read `src/main.ts` as text and check exact wiring lines (for example UI-019, UI-028 and the fleet wiring test). Re-run `tests/ui` after you edit `main.ts`.
 - UI-018 (`src/ui/panels/aircraftDealer.ts`, `src/ui/tools/airportBuild.ts`) uses the same fake-DOM pattern as `tests/ui/UI-018.test.ts`; the hangar refit bug (P1-04) was found with `Simulation.newGame(11)` and `HangarManager`-style actions in a headless probe.
-- Files left uncommitted by another worker at handoff time (do not commit them as yours): `.agents/board/state.json` (board live-line change after the last commit), `src/audio/musicFeel.ts`, `tests/audio/AUD-018.test.ts`. `sleep well.txt` is the user's mission note.
+- Files left uncommitted by another chat at handoff time (do not commit them as yours): `src/audio/musicFeel.ts`, `tests/audio/AUD-018.test.ts`.
 
 ## Where the evidence lives
 
@@ -87,7 +87,7 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 - Scripts: `scripts/benchmark.ts`, `scripts/perf.ts`, `scripts/balance.ts`, `scripts/release-check.ts`.
 - Cards and acceptance checks: `docs/backlog/<ID>.md`; board summary: `docs/agents/missions.md`.
 
-## Session record (worker-systems, final push)
+## Session record (final push)
 
 Cards accepted and pushed in this session:
 

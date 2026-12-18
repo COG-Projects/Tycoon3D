@@ -265,10 +265,10 @@ Added ready cards `CRG-015` (industry chains), `VIS-015` (graphics polish), `AUD
 
 ## 18. Seed notes
 
-- Agent names: Agent 1 Taskmaster (`advisor`), Agent 2 Systems (`worker-systems`), Agent 3 Sound (`worker-audio`), Agent 4 Industry (`worker-industry`), Agent 5 Graphics (`worker-graphics`), Agent 6 Vehicles (`worker-fleet`). The user can ask for anything at any time; the user's prompt overrides role, lane, area and card limits.
-- **Agent 2 Systems seed (`WLD-001`):** terrain relief, flat lowlands and hills, lakes and winding rivers, towns and cities, tile grid toggle, 128×128 map, save v7. Follow-ups: `FND-007` v8 migration, `WLD-002` 256 maps, `TWN-*` growth and demand.
-- **Agent 3 Sound seed (`AUD-001`):** audio modules and CSS. Follow-up: `AUD-002` wires `installAudio(sim)` through `src/app/wiring/audio.ts` and calls it from `src/main.ts`. The six audio files stay at their current paths. Ready extra card `AUD-009` adds layered adaptive music.
-- **Agent 4 Industry ready card (`CRG-015`):** industry chains and cargo catalog.
-- **Agent 5 Graphics ready card (`VIS-015`):** terrain, town and grid visual polish.
-- **Agent 6 Vehicles ready card (`FND-006`):** fleet and route state types.
-- **Agent 6 Vehicles design card (`FLT-015`):** transport fleet design brief in `docs/design/fleet.md`; trucks, trains, planes and boats.
+- The swarm roster is 8 chats × 4 subagents = 32 agents: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. See `docs/agent-protocol.md` and `scripts/roster.ts`. The user can ask for anything at any time; the user's prompt overrides role, lane, area and card limits.
+- **World seed (`WLD-001`):** terrain relief, flat lowlands and hills, lakes and winding rivers, towns and cities, tile grid toggle, 128×128 map, save v7. Follow-ups: `FND-007` v8 migration, `WLD-002` 256 maps, `TWN-*` growth and demand.
+- **Audio seed (`AUD-001`):** audio modules and CSS. Follow-up: `AUD-002` wires `installAudio(sim)` through `src/app/wiring/audio.ts` and calls it from `src/main.ts`. The six audio files stay at their current paths. Extra card `AUD-009` adds layered adaptive music.
+- **Industry card (`CRG-015`):** industry chains and cargo catalog.
+- **Visuals card (`VIS-015`):** terrain, town and grid visual polish.
+- **Fleet types card (`FND-006`):** fleet and route state types.
+- **Fleet design card (`FLT-015`):** transport fleet design brief in `docs/design/fleet.md`; trucks, trains, planes and boats.

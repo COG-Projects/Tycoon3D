@@ -4,10 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  AGENT_IDS,
   ALL_HANDS_NOTE_MAX,
+  CHAT_GROUPS,
   CLAIM_LEASE_MS,
+  LEGACY_AGENT_IDS,
   LIVE_NOTE_MAX,
-  WORKER_LANES,
+  ROSTER_AGENTS,
   loadCards,
   loadState,
   makeCtx,
@@ -15,7 +18,6 @@ import {
   run,
   validate,
   withCapturedOutput,
-  workerAllowedFor,
 } from '../../scripts/board';
 import {
   BOARD_PAGE_HTML,
@@ -141,64 +143,71 @@ describe('board v2 flow', () => {
   test('worker claims, submits with evidence, self-accepts, frees itself and can claim again', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
 
     let state = readState(dir);
     expect(state.version).toBe(2);
     expect(state.tasks['FND-090'].status).toBe('claimed');
-    expect(state.tasks['FND-090'].claim?.agent).toBe('worker-systems');
+    expect(state.tasks['FND-090'].claim?.agent).toBe('worker-1');
 
     // One worker, one claimed task: already holding FND-090 blocks another claim.
-    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-systems']))).toThrow(/already holds FND-090/);
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-1']))).toThrow(/already holds FND-090/);
 
     // Submit without evidence is refused.
-    expect(() => quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-systems']))).toThrow(/evidence/);
+    expect(() => quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-1']))).toThrow(/evidence/);
 
     // Submit accepts immediately, frees the worker and unblocks the dependent.
-    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-systems', '--note', 'bun run check pass; 120 tests']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-1', '--note', 'bun run check pass; 120 tests']))).toBe(0);
     state = readState(dir);
     expect(state.tasks['FND-090'].status).toBe('accepted');
     expect(state.tasks['FND-090'].claim).toBeNull();
-    expect(state.tasks['FND-090'].acceptedBy).toBe('worker-systems');
+    expect(state.tasks['FND-090'].acceptedBy).toBe('worker-1');
     expect(state.tasks['FND-091'].status).toBe('ready');
 
     // The same worker takes the newly unblocked card at once, with no Foreman.
-    expect(quiet(() => run(dir, ['claim', 'FND-091', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-091', '--agent', 'worker-1']))).toBe(0);
     expect(readState(dir).tasks['FND-091'].status).toBe('claimed');
   });
 
-  test('real backlog: FND-006 claim + submit unblocks FLT-001 for worker-fleet', () => {
+  test('real backlog: FND-006 claim + submit unblocks FLT-001 for worker-5', () => {
     const dir = tempBoard();
     expect(quiet(() => run(dir, ['status']))).toBe(0);
     expect(readState(dir).tasks['FND-006'].status).toBe('ready');
     expect(readState(dir).tasks['FLT-001'].status).toBe('blocked');
-    expect(quiet(() => run(dir, ['claim', 'FND-006', '--agent', 'worker-systems']))).toBe(0);
-    expect(quiet(() => run(dir, ['submit', 'FND-006', '--agent', 'worker-systems', '--note', 'fleet types test 4 pass; check pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-006', '--agent', 'worker-1']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'FND-006', '--agent', 'worker-1', '--note', 'fleet types test 4 pass; check pass']))).toBe(0);
     expect(readState(dir).tasks['FLT-001'].status).toBe('ready');
-    expect(quiet(() => run(dir, ['claim', 'FLT-001', '--agent', 'worker-fleet']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FLT-001', '--agent', 'worker-5']))).toBe(0);
     expect(readState(dir).tasks['FLT-001'].status).toBe('claimed');
   });
 
-  test('strict lanes: workers claim only their own lanes; integration and qa cards follow lane ownership', () => {
+  test('general swarm: any roster agent claims any ready card; legacy names cannot claim new cards', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    // FND-090 is a foundation card. worker-audio and worker-fleet must not claim it.
-    expect(() => quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-audio']))).toThrow(/not in worker-audio's lanes/);
-    expect(() => quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-fleet']))).toThrow(/not in worker-fleet's lanes/);
-    // worker-systems owns foundation and qa.
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
-    expect(() => quiet(() => run(dir, ['claim', 'QA-090', '--agent', 'worker-graphics']))).toThrow(/not in worker-graphics's lanes/);
+    // General workers take cards from different topic lanes without lane checks.
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-2']))).toBe(0);
+    expect(readState(dir).tasks['FND-090'].claim?.agent).toBe('worker-2');
+    expect(quiet(() => run(dir, ['claim', 'QA-090', '--agent', 'worker-5']))).toBe(0);
+    expect(readState(dir).tasks['QA-090'].claim?.agent).toBe('worker-5');
+    // Taskmasters can claim normal ready cards too when there is no special task.
+    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'taskmaster-1']))).toBe(0);
+    expect(readState(dir).tasks['UI-090'].claim?.agent).toBe('taskmaster-1');
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-4']))).toBe(0);
+    expect(readState(dir).tasks['AUD-090'].claim?.agent).toBe('worker-4');
+    // The second taskmaster chat and fifth worker chat are full roster members too.
+    expect(quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'taskmaster-5']))).toBe(0);
+    expect(readState(dir).tasks['FND-092'].claim?.agent).toBe('taskmaster-5');
+    expect(quiet(() => run(dir, ['claim', 'FND-093', '--agent', 'worker-20']))).toBe(0);
+    expect(readState(dir).tasks['FND-093'].claim?.agent).toBe('worker-20');
 
-    // A ready integration card in the ui lane belongs to worker-graphics only.
-    expect(() => quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-fleet']))).toThrow(/not in worker-fleet's lanes/);
-    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-graphics']))).toBe(0);
-    expect(readState(dir).tasks['UI-090'].status).toBe('claimed');
-
-    // A hot-file audio card belongs to worker-audio only.
-    expect(() => quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-fleet']))).toThrow(/not in worker-fleet's lanes/);
+    // Legacy names are history-only for claims.
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-audio']))).toThrow(/legacy history-only/);
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'advisor']))).toThrow(/legacy history-only/);
+    expect(() => quiet(() => run(dir, ['next', '--agent', 'worker-audio']))).toThrow(/legacy history-only/);
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-99']))).toThrow(/Unknown agent/);
   });
 
-  test('all-hands mode lets any worker claim, lists own lanes first, keeps file locks and turns off cleanly', () => {
+  test('all-hands flag is legacy-compatible and claims stay open to every roster agent', () => {
     const dir = miniBoard({
       'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
       'FND-092': cardText('FND-092', 'foundation', 'src/sim/a.ts'),
@@ -210,10 +219,11 @@ describe('board v2 flow', () => {
       readyByAgent: Record<string, string[]>;
     };
     expect(status.allHands).toBeNull();
-    expect(status.readyByAgent['worker-fleet']).toEqual([]);
+    expect(status.readyByAgent['worker-5']).toEqual(['FND-090', 'FND-092', 'AUD-090']);
+    expect(Object.keys(status.readyByAgent)).toHaveLength(32);
 
-    // Only the Taskmaster can change all-hands mode, and the note stays short and one line.
-    expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'worker-audio', '--note', 'nope']))).toThrow(/Only the Taskmaster/);
+    // Only the Taskmaster legacy name can change the legacy all-hands flag, and notes stay short.
+    expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'worker-2', '--note', 'nope']))).toThrow(/Only the Taskmaster/);
     expect(() => quiet(() => run(dir, ['allhands', 'on']))).toThrow(/Missing --agent/);
     expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'x'.repeat(ALL_HANDS_NOTE_MAX + 1)]))).toThrow(/characters or fewer/);
     expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'line one\nline two']))).toThrow(/one line/);
@@ -227,69 +237,124 @@ describe('board v2 flow', () => {
     expect(captureConsole(() => run(dir, ['allhands']))).toContain('All-hands mode: ON');
     status = JSON.parse(captureConsole(() => run(dir, ['status', '--json']))) as typeof status;
     expect(status.allHands?.active).toBe(true);
-    expect(status.readyByAgent['worker-fleet']).toEqual(['FND-090', 'FND-092', 'AUD-090']);
+    expect(status.readyByAgent['worker-5']).toEqual(['FND-090', 'FND-092', 'AUD-090']);
 
-    // `next` puts the worker's own lanes first, then cards from other lanes marked HELP.
-    const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-audio', '--limit', '100']));
-    expect(audioOut).toContain('all-hands mode');
-    expect(audioOut).toContain('AUD-090');
-    expect(audioOut).toContain('FND-090');
-    expect(audioOut.indexOf('AUD-090')).toBeLessThan(audioOut.indexOf('FND-090'));
-    const fleetOut = capture(() => run(dir, ['next', '--agent', 'worker-fleet', '--limit', '100']));
-    expect(fleetOut).toContain('FND-090');
-    expect(fleetOut).toContain('HELP other lane');
+    // `next` lists every claimable ready card for any roster agent, with no lane-ownership text.
+    const workerOut = capture(() => run(dir, ['next', '--agent', 'worker-2', '--limit', '100']));
+    expect(workerOut).toContain('any roster agent may claim any ready card');
+    expect(workerOut).toContain('AUD-090');
+    expect(workerOut).toContain('FND-090');
+    expect(workerOut).not.toContain('HELP other lane');
+    expect(workerOut).not.toContain('all-hands mode');
+    const taskmasterOut = capture(() => run(dir, ['next', '--agent', 'taskmaster-1', '--limit', '100']));
+    expect(taskmasterOut).toContain('FND-090');
 
-    // A helper can claim and submit another lane's card.
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-fleet']))).toBe(0);
+    // A worker can claim and submit any lane's card, and file locks still apply.
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-5']))).toBe(0);
     state = readState(dir);
-    expect(state.tasks['FND-090'].claim?.agent).toBe('worker-fleet');
-    // File locks still apply to helpers.
-    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-audio']))).toThrow(/overlap/);
-    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-fleet', '--note', 'focused test pass; check pass']))).toBe(0);
-    expect(readState(dir).tasks['FND-090'].acceptedBy).toBe('worker-fleet');
+    expect(state.tasks['FND-090'].claim?.agent).toBe('worker-5');
+    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-2']))).toThrow(/overlap/);
+    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-5', '--note', 'focused test pass; check pass']))).toBe(0);
+    expect(readState(dir).tasks['FND-090'].acceptedBy).toBe('worker-5');
     const ctx = makeCtx(dir);
     const cards = loadCards(ctx);
     expect(validate(cards, loadState(ctx, cards)).errors.filter((error) => error.includes('allHands'))).toEqual([]);
 
-    // Off restores strict lanes and clears the state field.
+    // Off clears the legacy flag; claims remain open to every roster agent.
     expect(quiet(() => run(dir, ['allhands', 'off', '--agent', 'advisor']))).toBe(0);
     state = readState(dir);
     expect(state.allHands).toBeUndefined();
-    expect(captureConsole(() => run(dir, ['allhands']))).toContain('All-hands mode: OFF');
-    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-audio']))).toThrow(/not in worker-audio's lanes/);
-    expect(quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-systems']))).toBe(0);
+    expect(captureConsole(() => run(dir, ['allhands']))).toContain('All-hands mode: not set');
+    expect(quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-2']))).toBe(0);
 
     // Verify rejects malformed all-hands state.
     const bad = loadState(ctx, cards);
-    bad.allHands = { active: true, since: 'not a date', by: 'worker-audio', note: 'x'.repeat(ALL_HANDS_NOTE_MAX + 1) };
+    bad.allHands = { active: true, since: 'not a date', by: 'worker-2', note: 'x'.repeat(ALL_HANDS_NOTE_MAX + 1) };
     const { errors } = validate(cards, bad);
     expect(errors.some((error) => error.includes('allHands.by must be advisor'))).toBe(true);
     expect(errors.some((error) => error.includes('allHands.since has an invalid time'))).toBe(true);
     expect(errors.some((error) => error.includes('allHands.note is longer'))).toBe(true);
   });
 
-  test('`next --agent` shows only ready cards for that worker and hides overlapping claims', () => {
+  test('`next --agent` lists all claimable ready cards for any roster agent and hides overlapping claims', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
 
-    // worker-audio sees only its own audio cards, not foundation or ui cards.
-    const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-audio', '--limit', '100']));
-    expect(audioOut).toContain('AUD-009');
-    expect(audioOut).toContain('AUD-090');
-    expect(audioOut).not.toContain('FND-090');
-    expect(audioOut).not.toContain('FND-092');
-    expect(audioOut).not.toContain('UI-090');
+    // worker-2 sees ready cards from every lane, but not the claimed FND-090.
+    const workerOut = capture(() => run(dir, ['next', '--agent', 'worker-2', '--limit', '100']));
+    expect(workerOut).toContain('AUD-009');
+    expect(workerOut).toContain('AUD-090');
+    expect(workerOut).toContain('FND-092');
+    expect(workerOut).toContain('UI-090');
+    expect(workerOut).not.toContain('FND-090');
 
-    // worker-graphics sees the UI integration cards and not foundation cards.
-    const graphicsOut = capture(() => run(dir, ['next', '--agent', 'worker-graphics', '--limit', '100']));
+    // worker-4 sees UI cards and foundation cards not blocked by a claim.
+    const graphicsOut = capture(() => run(dir, ['next', '--agent', 'worker-4', '--limit', '100']));
     expect(graphicsOut).toContain('UI-090');
+    expect(graphicsOut).toContain('FND-092');
     expect(graphicsOut).not.toContain('FND-090');
+  });
+
+  test('unlock-first order: next and status rank ready cards by how many blocked cards they unlock', () => {
+    const card = (id: string, lane: string, writePath: string, deps: string[] = []): string => [
+      '---', `id: ${id}`, `title: Test card ${id}`, 'stage: 1', `lane: ${lane}`, 'size: S', 'planned: false',
+      `deps: [${deps.join(', ')}]`, 'write_paths:', `  - ${writePath}`, 'acceptance:', '  - test only', '---', '',
+    ].join('\n');
+    const dir = miniBoard({
+      'FND-090': card('FND-090', 'foundation', 'src/sim/u1.ts'),
+      'FND-091': card('FND-091', 'foundation', 'src/sim/u2.ts'),
+      'AUD-090': card('AUD-090', 'audio', 'src/audio/ua.ts'),
+      // FND-091 unlocks two cards. AUD-090 also unlocks two cards and loses the tie on lane order.
+      'FND-092': card('FND-092', 'foundation', 'src/sim/u3.ts', ['FND-091']),
+      'FND-093': card('FND-093', 'foundation', 'src/sim/u4.ts', ['FND-091']),
+      'AUD-091': card('AUD-091', 'audio', 'src/audio/ub.ts', ['AUD-090']),
+      'AUD-092': card('AUD-092', 'audio', 'src/audio/uc.ts', ['AUD-090']),
+      // One more blocked card waits for FND-090.
+      'FND-095': card('FND-095', 'foundation', 'src/sim/u5.ts', ['FND-090']),
+      // A card with two unmet dependencies is not unlocked by accepting only one of them.
+      'FND-096': card('FND-096', 'foundation', 'src/sim/u6.ts', ['FND-090', 'FND-091']),
+    });
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+
+    const nextJson = JSON.parse(capture(() => run(dir, ['next', '--json', '--limit', '8']))) as Array<{ id: string; unlocks: number }>;
+    expect(nextJson.map((item) => [item.id, item.unlocks])).toEqual([
+      ['FND-091', 2],
+      ['AUD-090', 2],
+      ['FND-090', 1],
+    ]);
+
+    const nextText = capture(() => run(dir, ['next', '--limit', '8']));
+    expect(nextText).toContain('unlocks: 2 card(s) when accepted');
+    expect(nextText.indexOf('FND-091')).toBeLessThan(nextText.indexOf('AUD-090'));
+    expect(nextText.indexOf('AUD-090')).toBeLessThan(nextText.indexOf('FND-090'));
+
+    const statusJson = JSON.parse(captureConsole(() => run(dir, ['status', '--json']))) as {
+      ready: string[];
+      readyByAgent: Record<string, string[]>;
+      unlocks: Record<string, number>;
+    };
+    expect(statusJson.ready).toEqual(['FND-091', 'AUD-090', 'FND-090']);
+    expect(statusJson.readyByAgent['worker-1']).toEqual(['FND-091', 'AUD-090', 'FND-090']);
+    expect(statusJson.unlocks).toEqual({ 'FND-091': 2, 'AUD-090': 2, 'FND-090': 1 });
+
+    const statusText = captureConsole(() => run(dir, ['status']));
+    expect(statusText).toContain('unlock-first order');
+    expect(statusText).toContain('FND-091 (unlocks 2), AUD-090 (unlocks 2), FND-090 (unlocks 1)');
+
+    // After FND-091 is accepted, its dependents FND-092 and FND-093 are ready with 0 unlocks.
+    // FND-090 now unlocks FND-095 and FND-096 (two cards), so it moves ahead of AUD-090 on the lane tie-break.
+    expect(quiet(() => run(dir, ['claim', 'FND-091', '--agent', 'worker-1']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'FND-091', '--agent', 'worker-1', '--note', 'focused test pass']))).toBe(0);
+    const after = JSON.parse(capture(() => run(dir, ['next', '--json', '--limit', '8']))) as Array<{ id: string; unlocks: number }>;
+    expect(after.map((item) => item.id)).toEqual(['FND-090', 'AUD-090', 'FND-092', 'FND-093']);
+    expect(after.filter((item) => item.id === 'FND-090' || item.id === 'AUD-090').every((item) => item.unlocks === 2)).toBe(true);
+    expect(after.filter((item) => item.id === 'FND-092' || item.id === 'FND-093').every((item) => item.unlocks === 0)).toBe(true);
   });
 
   test('stale claim is auto-released after the lease; a note refreshes the lease', () => {
     const dir = tempBoard(testCards());
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
 
     const ctx = makeCtx(dir);
     const cards = loadCards(ctx);
@@ -301,7 +366,7 @@ describe('board v2 flow', () => {
 
     // A note refreshes the lease time.
     const before = state.tasks['FND-090'].claim?.at!;
-    expect(quiet(() => run(dir, ['note', 'FND-090', '--agent', 'worker-systems', '--note', 'checkpoint']))).toBe(0);
+    expect(quiet(() => run(dir, ['note', 'FND-090', '--agent', 'worker-1', '--note', 'checkpoint']))).toBe(0);
     const after = readState(dir);
     expect(after.tasks['FND-090'].claim!.at >= before).toBe(true);
     expect(after.tasks['FND-090'].status).toBe('claimed');
@@ -323,9 +388,9 @@ describe('board v2 flow', () => {
 
   test('accept needs evidence and works for any agent', () => {
     const dir = tempBoard(testCards());
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
-    expect(() => quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'worker-systems']))).toThrow(/evidence/);
-    expect(quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'worker-systems', '--note', 'typecheck pass; focused tests 2 pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
+    expect(() => quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'worker-1']))).toThrow(/evidence/);
+    expect(quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'worker-1', '--note', 'typecheck pass; focused tests 2 pass']))).toBe(0);
     const state = readState(dir);
     expect(state.tasks['FND-090'].status).toBe('accepted');
     expect(state.tasks['FND-090'].claim).toBeNull();
@@ -335,10 +400,10 @@ describe('board v2 flow', () => {
   test('reopen sends the task and its accepted dependents back to ready', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
-    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-systems', '--note', 'pass']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'FND-091', '--agent', 'worker-systems']))).toBe(0);
-    expect(quiet(() => run(dir, ['submit', 'FND-091', '--agent', 'worker-systems', '--note', 'pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-1', '--note', 'pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-091', '--agent', 'worker-1']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'FND-091', '--agent', 'worker-1', '--note', 'pass']))).toBe(0);
     expect(readState(dir).tasks['FND-091'].status).toBe('accepted');
 
     expect(() => quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'advisor']))).toThrow(/reason/);
@@ -373,8 +438,8 @@ describe('board v2 flow', () => {
     expect(cardText).toContain('planned: false');
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
 
-    // The new card shows up for worker-audio.
-    const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-audio', '--limit', '100']));
+    // The new card shows up for worker-2.
+    const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-2', '--limit', '100']));
     expect(audioOut).toContain('AUD-900');
   });
 
@@ -386,7 +451,7 @@ describe('board v2 flow', () => {
       updatedAt: '2026-12-17T04:00:00.000Z',
       tasks: {
         'AUD-001': { status: 'accepted', claim: null, acceptedAt: '2026-12-17T02:00:00.000Z', acceptedBy: 'seed', history: [] },
-        'AUD-009': { status: 'review', claim: { agent: 'worker-audio', at: '2026-12-17T04:00:00.000Z' }, history: [] },
+        'AUD-009': { status: 'review', claim: { agent: 'worker-2', at: '2026-12-17T04:00:00.000Z' }, history: [] },
         'FND-008': { status: 'blocked', claim: null, history: [] },
       },
       notes: [],
@@ -400,16 +465,17 @@ describe('board v2 flow', () => {
     expect(state.tasks['FND-008'].status).toBe('ready');
   });
 
-  test('claim rejects overlapping active write paths and cards outside the worker lanes', () => {
+  test('claim rejects overlapping active write paths for any roster agent', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-graphics']))).toBe(0);
-    // Same worker already holds UI-090. Another worker cannot claim a ui card at all.
-    expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-graphics']))).toThrow(/already holds UI-090/);
-    expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-systems']))).toThrow(/not in worker-systems's lanes/);
+    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-4']))).toBe(0);
+    // Same agent already holds UI-090.
+    expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-4']))).toThrow(/already holds UI-090/);
+    // Another agent is blocked only by the write-path overlap, not by a lane rule.
+    expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-1']))).toThrow(/overlap/);
     // A parked claim still locks its write paths.
-    expect(quiet(() => run(dir, ['park', 'UI-090', '--agent', 'worker-graphics', '--note', 'complete; waiting on check']))).toBe(0);
-    expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-graphics']))).toThrow(/overlap/);
+    expect(quiet(() => run(dir, ['park', 'UI-090', '--agent', 'worker-4', '--note', 'complete; waiting on check']))).toBe(0);
+    expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-4']))).toThrow(/overlap/);
   });
 
   test('integration cards for hot files or non-integration overlaps do not warn; unrelated integration cards warn', () => {
@@ -431,7 +497,7 @@ describe('board v2 flow', () => {
     expect(warnings).toEqual(['AUD-091: integration task does not list a shared file or area']);
   });
 
-  test('strict lanes: a worker with no ready lane card sees no cards and cannot claim another lane', () => {
+  test('swarm: every worker sees the full ready queue and status JSON lists all 32 roster agents', () => {
     const dir = miniBoard({
       'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
       'FND-092': cardText('FND-092', 'foundation', 'src/sim/b.ts'),
@@ -439,39 +505,23 @@ describe('board v2 flow', () => {
     });
     expect(quiet(() => run(dir, ['status']))).toBe(0);
 
-    // worker-fleet has no card in vehicles/fleet/economy: next shows nothing and offers no other lane.
-    const out = capture(() => run(dir, ['next', '--agent', 'worker-fleet', '--limit', '100']));
-    expect(out).toContain("No ready card in worker-fleet's lanes");
-    expect(out).not.toContain('FND-090');
-    expect(out).not.toContain('AUD-090');
-    expect(() => quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-fleet']))).toThrow(/not in worker-fleet's lanes/);
+    const out = capture(() => run(dir, ['next', '--agent', 'worker-5', '--limit', '100']));
+    expect(out).toContain('FND-090');
+    expect(out).toContain('FND-092');
+    expect(out).toContain('AUD-090');
+    expect(out).not.toContain('lanes');
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-5']))).toBe(0);
 
-    // worker-audio sees only its own ready card and cannot take a foundation card.
-    const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-audio', '--limit', '100']));
-    expect(audioOut).toContain('AUD-090');
-    expect(audioOut).not.toContain('FND-092');
-    expect(audioOut).not.toContain('fallback');
-    expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-audio']))).toThrow(/not in worker-audio's lanes/);
-
-    // Status JSON lists own-lane ready cards only and has no fallback list.
     const statusText = captureConsole(() => run(dir, ['status', '--json']));
     expect(statusText).not.toContain('fallbackByAgent');
     const status = JSON.parse(statusText) as { readyByAgent: Record<string, string[]> };
-    expect(status.readyByAgent['worker-fleet']).toEqual([]);
-    expect(status.readyByAgent['worker-audio']).toEqual(['AUD-090']);
+    expect(Object.keys(status.readyByAgent)).toEqual(AGENT_IDS);
+    expect(Object.keys(status.readyByAgent)).toHaveLength(32);
+    expect(status.readyByAgent['worker-2']).toEqual(status.readyByAgent['taskmaster-1']);
+    expect(new Set(status.readyByAgent['worker-5'])).toEqual(new Set(['FND-092', 'AUD-090']));
   });
 
-  test('qa lane belongs to worker-systems; a legacy cross-lane claim can still be submitted by its owner', () => {
-    const dir = miniBoard({
-      'QA-090': cardText('QA-090', 'qa', 'tests/qa/testQa.test.ts'),
-      'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
-    });
-    expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(capture(() => run(dir, ['next', '--agent', 'worker-systems', '--limit', '100']))).toContain('QA-090');
-    expect(quiet(() => run(dir, ['claim', 'QA-090', '--agent', 'worker-systems']))).toBe(0);
-    expect(readState(dir).tasks['QA-090'].claim?.agent).toBe('worker-systems');
-
-    // A card claimed under the old cross-lane rule can still be submitted by its claim owner.
+  test('legacy history names stay valid for notes, existing claims and submitting that claim', () => {
     const legacy = miniBoard({ 'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts') });
     expect(quiet(() => run(legacy, ['status']))).toBe(0);
     const raw = readState(legacy) as unknown as {
@@ -480,41 +530,133 @@ describe('board v2 flow', () => {
     raw.tasks['FND-090'].status = 'claimed';
     raw.tasks['FND-090'].claim = { agent: 'worker-industry', at: new Date().toISOString() };
     writeFileSync(path.join(legacy, '.agents', 'board', 'state.json'), `${JSON.stringify(raw, null, 2)}\n`);
+    const legacyErrors = validate(loadCards(makeCtx(legacy)), loadState(makeCtx(legacy))).errors;
+    expect(legacyErrors.filter((error) => error.includes('unknown agent') || error.includes('State: agent'))).toEqual([]);
+    expect(quiet(() => run(legacy, ['note', 'FND-090', '--agent', 'worker-industry', '--note', 'legacy checkpoint']))).toBe(0);
+    expect(quiet(() => run(legacy, ['now', '--agent', 'advisor', '--note', 'Legacy audit line']))).toBe(0);
     expect(quiet(() => run(legacy, ['submit', 'FND-090', '--agent', 'worker-industry', '--note', 'legacy claim; check pass']))).toBe(0);
     expect(readState(legacy).tasks['FND-090'].status).toBe('accepted');
+  });
+
+  test('roster and swarm commands list the 32-agent structure and live state', () => {
+    const dir = miniBoard({
+      'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
+      'AUD-090': cardText('AUD-090', 'audio', 'src/audio/a.ts'),
+    });
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    expect(AGENT_IDS).toHaveLength(32);
+    expect(ROSTER_AGENTS).toHaveLength(32);
+    expect(CHAT_GROUPS).toHaveLength(8);
+    expect(CHAT_GROUPS.map((group) => group.agents.length)).toEqual([4, 4, 4, 4, 4, 4, 4, 4]);
+    expect(CHAT_GROUPS.map((group) => group.label)).toEqual([
+      'Taskmaster 1',
+      'Taskmaster 2',
+      'Worker Swarm 1',
+      'Worker Swarm 2',
+      'Worker Swarm 3',
+      'Worker Swarm 4',
+      'Worker Swarm 5',
+      'Worker Swarm 6',
+    ]);
+    expect(CHAT_GROUPS[0].agents.map((agent) => agent.id)).toEqual(['taskmaster-1', 'taskmaster-2', 'taskmaster-3', 'taskmaster-4']);
+    expect(CHAT_GROUPS[1].agents.map((agent) => agent.id)).toEqual(['taskmaster-5', 'taskmaster-6', 'taskmaster-7', 'taskmaster-8']);
+    expect(CHAT_GROUPS[2].agents.map((agent) => agent.id)).toEqual(['worker-1', 'worker-2', 'worker-3', 'worker-4']);
+    expect(CHAT_GROUPS[6].agents.map((agent) => agent.id)).toEqual(['worker-17', 'worker-18', 'worker-19', 'worker-20']);
+    expect(CHAT_GROUPS[7].agents.map((agent) => agent.id)).toEqual(['worker-21', 'worker-22', 'worker-23', 'worker-24']);
+
+    const rosterText = captureConsole(() => run(dir, ['roster']));
+    expect(rosterText).toContain('32 agents in 8 chats');
+    expect(rosterText).toContain('Chat 1: Taskmaster 1');
+    expect(rosterText).toContain('Chat 2: Taskmaster 2');
+    expect(rosterText).toContain('Chat 3: Worker Swarm 1');
+    expect(rosterText).toContain('Chat 8: Worker Swarm 6');
+    expect(rosterText).toContain('taskmaster-1');
+    expect(rosterText).toContain('taskmaster-5');
+    expect(rosterText).toContain('worker-20');
+    expect(rosterText).toContain('worker-24');
+    expect(rosterText).toContain(LEGACY_AGENT_IDS.join(', '));
+    const rosterJson = JSON.parse(captureConsole(() => run(dir, ['roster', '--json']))) as { total: number; chats: Array<{ chat: number; label: string; agents: Array<{ id: string }> }>; legacy: string[] };
+    expect(rosterJson.total).toBe(32);
+    expect(rosterJson.chats).toHaveLength(8);
+    expect(rosterJson.chats.map((group) => group.label)).toEqual(['Taskmaster 1', 'Taskmaster 2', 'Worker Swarm 1', 'Worker Swarm 2', 'Worker Swarm 3', 'Worker Swarm 4', 'Worker Swarm 5', 'Worker Swarm 6']);
+    expect(rosterJson.chats[1].agents.map((agent) => agent.id)).toEqual(['taskmaster-5', 'taskmaster-6', 'taskmaster-7', 'taskmaster-8']);
+    expect(rosterJson.chats[2].agents).toHaveLength(4);
+    expect(rosterJson.chats[6].agents.map((agent) => agent.id)).toEqual(['worker-17', 'worker-18', 'worker-19', 'worker-20']);
+    expect(rosterJson.chats[7].agents.map((agent) => agent.id)).toEqual(['worker-21', 'worker-22', 'worker-23', 'worker-24']);
+    expect(rosterJson.legacy).toEqual(LEGACY_AGENT_IDS);
+
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-2']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'taskmaster-1', '--note', 'Reviewing ready queue']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'taskmaster-5', '--note', 'Checking integration queue']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-7', '--note', 'Planning cleanup chunks']))).toBe(0);
+    const swarmText = captureConsole(() => run(dir, ['swarm']));
+    expect(swarmText).toContain('Swarm: 32 agents in 8 chats');
+    expect(swarmText).toContain('Chat 1: Taskmaster 1');
+    expect(swarmText).toContain('Chat 2: Taskmaster 2');
+    expect(swarmText).toContain('Chat 3: Worker Swarm 1');
+    expect(swarmText).toContain('Chat 8: Worker Swarm 6');
+    expect(swarmText).toContain('AUD-090 Test card AUD-090');
+    expect(swarmText).toContain('Reviewing ready queue');
+    expect(swarmText).toContain('Checking integration queue');
+    expect(swarmText).toContain('Planning cleanup chunks');
+    const swarm = JSON.parse(captureConsole(() => run(dir, ['swarm', '--json']))) as {
+      counts: { total: number; working: number; idle: number; parked: number; stalled: number };
+      chats: Array<{ chat: number; agents: Array<{ id: string; status: string; card: string | null; live: string | null; stalled: boolean }> }>;
+    };
+    expect(swarm.counts.total).toBe(32);
+    expect(swarm.counts.working).toBe(4);
+    expect(swarm.counts.idle).toBe(28);
+    expect(swarm.chats[2].agents.find((agent) => agent.id === 'worker-2')!.card).toBe('AUD-090');
+    expect(swarm.chats[0].agents.find((agent) => agent.id === 'taskmaster-1')!.live).toBe('Reviewing ready queue');
+    expect(swarm.chats[1].agents.find((agent) => agent.id === 'taskmaster-5')!.live).toBe('Checking integration queue');
+    expect(swarm.chats[6].agents.find((agent) => agent.id === 'worker-20')!.status).toBe('idle');
+    expect(swarm.chats[7].agents.find((agent) => agent.id === 'worker-24')!.status).toBe('idle');
+
+    // A working agent with no new step for 45 minutes shows as stalled.
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-7']))).toBe(0);
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const old = new Date(Date.now() - 50 * 60 * 1000).toISOString();
+    const raw2 = JSON.parse(readFileSync(statePath, 'utf8')) as {
+      tasks: Record<string, { claim: { at: string } | null; history: Array<{ at: string }> }>;
+    };
+    raw2.tasks['FND-090'].claim!.at = old;
+    for (const entry of raw2.tasks['FND-090'].history) entry.at = old;
+    writeFileSync(statePath, `${JSON.stringify(raw2, null, 2)}\n`);
+    const stalled = JSON.parse(captureConsole(() => run(dir, ['swarm', '--json']))) as { counts: { stalled: number } };
+    expect(stalled.counts.stalled).toBe(1);
   });
 
   test('parked claim frees the worker for one more card and keeps its write paths locked', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
 
     // Park needs a reason.
-    expect(() => quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-systems']))).toThrow(/reason/);
-    expect(quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-systems', '--note', 'check fails only in another active claim']))).toBe(0);
+    expect(() => quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-1']))).toThrow(/reason/);
+    expect(quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-1', '--note', 'check fails only in another active claim']))).toBe(0);
     let state = readState(dir) as unknown as { tasks: Record<string, { status: string; claim: { agent: string; parked?: boolean } | null }> };
     expect(state.tasks['FND-090'].status).toBe('claimed');
     expect(state.tasks['FND-090'].claim?.parked).toBe(true);
 
-    // The parked claim does not count as the active claim: worker-systems can take one more card.
-    expect(quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-systems']))).toBe(0);
+    // The parked claim does not count as the active claim: worker-1 can take one more card.
+    expect(quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-1']))).toBe(0);
     expect(readState(dir).tasks['FND-092'].status).toBe('claimed');
     // A third claim (one active + one parked already held) is refused.
-    expect(() => quiet(() => run(dir, ['claim', 'FND-093', '--agent', 'worker-systems']))).toThrow(/already holds FND-092/);
+    expect(() => quiet(() => run(dir, ['claim', 'FND-093', '--agent', 'worker-1']))).toThrow(/already holds FND-092/);
     // The parked claim still blocks overlapping write paths for other workers.
     const overlapDir = miniBoard({
       'FND-090': cardText('FND-090', 'foundation', 'src/sim/x.ts'),
       'UI-090': cardText('UI-090', 'ui', 'src/sim/x.ts'),
     });
-    expect(quiet(() => run(overlapDir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
-    expect(quiet(() => run(overlapDir, ['park', 'FND-090', '--agent', 'worker-systems', '--note', 'held by other check']))).toBe(0);
-    expect(() => quiet(() => run(overlapDir, ['claim', 'UI-090', '--agent', 'worker-graphics']))).toThrow(/overlap/i);
+    expect(quiet(() => run(overlapDir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
+    expect(quiet(() => run(overlapDir, ['park', 'FND-090', '--agent', 'worker-1', '--note', 'held by other check']))).toBe(0);
+    expect(() => quiet(() => run(overlapDir, ['claim', 'UI-090', '--agent', 'worker-4']))).toThrow(/overlap/i);
 
     // Board verify accepts one active plus one parked claim for the same agent.
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
 
     // The parked claim can be submitted when check is green.
-    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-systems', '--note', 'bun run check pass; focused tests']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-1', '--note', 'bun run check pass; focused tests']))).toBe(0);
     state = readState(dir) as unknown as { tasks: Record<string, { status: string; claim: { agent: string; parked?: boolean } | null }> };
     expect(state.tasks['FND-090'].status).toBe('accepted');
     expect(state.tasks['FND-090'].claim).toBeNull();
@@ -535,11 +677,11 @@ describe('board v2 flow', () => {
       'UI-091': cardText('UI-091', 'ui', 'tests/ui/UI-091.test.ts'),
     });
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-audio']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-graphics']))).toBe(0);
-    expect(quiet(() => run(dir, ['submit', 'UI-090', '--agent', 'worker-graphics', '--note', 'bun run check pass']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-graphics']))).toBe(0);
-    expect(quiet(() => run(dir, ['park', 'UI-091', '--agent', 'worker-graphics', '--note', 'check fails only in another active claim']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-2']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-4']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'UI-090', '--agent', 'worker-4', '--note', 'bun run check pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-4']))).toBe(0);
+    expect(quiet(() => run(dir, ['park', 'UI-091', '--agent', 'worker-4', '--note', 'check fails only in another active claim']))).toBe(0);
 
     const data = buildBoardPageData(dir);
     expect(data.counts).toEqual({ total: 5, planned: 0, added: 5, accepted: 1, claimed: 1, parked: 1, ready: 1, blocked: 1 });
@@ -552,17 +694,20 @@ describe('board v2 flow', () => {
     expect(blockedCard.blockingDeps).toEqual(['FND-090']);
     const claimedCard = data.cards.find((card) => card.id === 'AUD-090')!;
     expect(claimedCard.statusLabel).toBe('Claimed');
-    expect(claimedCard.claimAgent).toBe('worker-audio');
-    expect(claimedCard.claimAgentLabel).toBe('Agent 3 Sound');
+    expect(claimedCard.claimAgent).toBe('worker-2');
+    expect(claimedCard.claimAgentLabel).toBe('Worker 2');
     const parkedCard = data.cards.find((card) => card.id === 'UI-091')!;
     expect(parkedCard.statusLabel).toBe('Parked');
     expect(parkedCard.parked).toBe(true);
     const doneCard = data.cards.find((card) => card.id === 'UI-090')!;
     expect(doneCard.statusLabel).toBe('Done');
-    expect(doneCard.acceptedByLabel).toBe('Agent 5 Graphics');
-    expect(data.readyByAgent.find((item) => item.label === 'Agent 2 Systems')!.ids).toContain('FND-090');
-    expect(data.readyByAgent.find((item) => item.label === 'Agent 3 Sound')!.ids).not.toContain('AUD-090');
-    expect(data.readyByAgent.find((item) => item.label === 'Agent 5 Graphics')!.ids).not.toContain('UI-091');
+    expect(doneCard.acceptedByLabel).toBe('Worker 4');
+    // Every roster agent shares the same ready queue; lanes are topic labels only.
+    expect(data.readyByAgent).toHaveLength(32);
+    expect(data.readyByAgent.find((item) => item.label === 'Taskmaster 1')!.ids).toEqual(['FND-090']);
+    expect(data.readyByAgent.find((item) => item.label === 'Taskmaster 5')!.ids).toEqual(['FND-090']);
+    expect(data.readyByAgent.find((item) => item.label === 'Worker 16')!.ids).toEqual(['FND-090']);
+    expect(data.readyByAgent.find((item) => item.label === 'Worker 20')!.ids).toEqual(['FND-090']);
   });
 
   test('live board page snapshot never writes state when state is missing or corrupt, and releases an expired claim in memory', () => {
@@ -583,7 +728,7 @@ describe('board v2 flow', () => {
     expect(corruptData.counts.total).toBe(1);
 
     const dir = miniBoard({ 'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts') });
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
     const statePath = path.join(dir, '.agents', 'board', 'state.json');
     const raw = JSON.parse(readFileSync(statePath, 'utf8')) as {
       tasks: Record<string, { claim: { at: string } | null; history: Array<{ at: string }> }>;
@@ -829,12 +974,12 @@ describe('board v2 flow', () => {
     expect(script).toContain('Stop-Process -Id $sshProc.Id');
   });
 
-  test('live board page data matches board.ts cards, statuses, counts and worker lanes', () => {
+  test('live board page data matches board.ts cards, statuses, counts and the shared ready queue', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-audio']))).toBe(0);
-    expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'worker-audio', '--note', 'bun run check pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-2']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'worker-2', '--note', 'bun run check pass']))).toBe(0);
 
     const ctx = makeCtx(dir);
     const cards = loadCards(ctx);
@@ -853,11 +998,10 @@ describe('board v2 flow', () => {
       expect(pageCard.status).toBe(state.tasks[card.id].status);
     }
     const readyCards = cards.filter((card) => state.tasks[card.id]?.status === 'ready');
-    const expectedReadyByAgent = Object.keys(WORKER_LANES).map((agent) => ({
-      label: agentLabel(agent),
-      ids: readyCards.filter((card) => workerAllowedFor(agent, card)).map((card) => card.id),
-    }));
-    expect(page.readyByAgent).toEqual(expectedReadyByAgent);
+    expect(page.readyByAgent.map((item) => item.label)).toEqual(ROSTER_AGENTS.map((agent) => agent.label));
+    for (const item of page.readyByAgent) {
+      expect(new Set(item.ids)).toEqual(new Set(readyCards.map((card) => card.id)));
+    }
     const statuses = Object.values(state.tasks).map((task) => task.status);
     expect(page.counts.accepted).toBe(statuses.filter((status) => status === 'accepted').length);
     expect(page.counts.ready).toBe(statuses.filter((status) => status === 'ready').length);
@@ -874,51 +1018,52 @@ describe('board v2 flow', () => {
       'UI-091': cardText('UI-091', 'ui', 'tests/ui/UI-091.test.ts'),
     });
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-audio']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-graphics']))).toBe(0);
-    expect(quiet(() => run(dir, ['submit', 'UI-090', '--agent', 'worker-graphics', '--note', 'bun run check pass']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-graphics']))).toBe(0);
-    expect(quiet(() => run(dir, ['park', 'UI-091', '--agent', 'worker-graphics', '--note', 'check fails only in another active claim']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-2']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'UI-090', '--agent', 'worker-4']))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'UI-090', '--agent', 'worker-4', '--note', 'bun run check pass']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-4']))).toBe(0);
+    expect(quiet(() => run(dir, ['park', 'UI-091', '--agent', 'worker-4', '--note', 'check fails only in another active claim']))).toBe(0);
 
     const data = buildBoardPageData(dir);
-    expect(data.agents.map((agent) => agent.id)).toEqual([
-      'advisor', 'worker-systems', 'worker-audio', 'worker-industry', 'worker-graphics', 'worker-fleet',
-    ]);
-    expect(data.agents[0].name).toBe('Taskmaster');
+    expect(data.agents.map((agent) => agent.id)).toEqual(ROSTER_AGENTS.map((agent) => agent.id));
+    expect(data.agents).toHaveLength(32);
+    expect(data.agents[0].name).toBe('Taskmaster 1');
+    expect(data.agents[0].chat).toBe(1);
+    expect(data.agents[0].kind).toBe('taskmaster');
     expect(data.agents[0].status).toBe('idle');
     expect(data.agents[0].doing).toBeNull();
-    const audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    const audio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(audio.status).toBe('working');
     expect(audio.doing).toBe('Test card AUD-090');
     expect(audio.working.map((item) => item.id)).toEqual(['AUD-090']);
-    const graphics = data.agents.find((agent) => agent.id === 'worker-graphics')!;
+    const graphics = data.agents.find((agent) => agent.id === 'worker-4')!;
     expect(graphics.status).toBe('paused');
     expect(graphics.paused.map((item) => item.id)).toEqual(['UI-091']);
     expect(graphics.doneCount).toBe(1);
     expect(graphics.doneRecent).toBe(1);
-    // Category progress counts every card in the agent's lanes.
-    expect(graphics.categoryTotal).toBe(2);
+    // Project progress counts all cards and accepted cards for every agent; lanes are not owned.
+    expect(graphics.categoryTotal).toBe(4);
     expect(graphics.categoryDone).toBe(1);
-    expect(audio.categoryTotal).toBe(1);
-    expect(audio.categoryDone).toBe(0);
-    const systems = data.agents.find((agent) => agent.id === 'worker-systems')!;
+    expect(audio.categoryTotal).toBe(4);
+    expect(audio.categoryDone).toBe(1);
+    const systems = data.agents.find((agent) => agent.id === 'worker-1')!;
     expect(systems.status).toBe('idle');
     expect(systems.readyCount).toBe(1);
-    expect(systems.categoryTotal).toBe(1);
-    expect(systems.categoryDone).toBe(0);
-    const industry = data.agents.find((agent) => agent.id === 'worker-industry')!;
-    expect(industry.categoryTotal).toBe(0);
-    expect(industry.categoryDone).toBe(0);
-    expect(data.agents[0].categoryTotal).toBe(0);
-    expect(data.agents[0].categoryDone).toBe(0);
+    expect(systems.categoryTotal).toBe(4);
+    expect(systems.categoryDone).toBe(1);
+    const industry = data.agents.find((agent) => agent.id === 'worker-3')!;
+    expect(industry.categoryTotal).toBe(4);
+    expect(industry.categoryDone).toBe(1);
+    expect(data.agents[0].categoryTotal).toBe(4);
+    expect(data.agents[0].categoryDone).toBe(1);
     for (const agent of data.agents) {
       expect(['working', 'paused', 'idle', 'finished']).toContain(agent.status);
       expect(agent.color).toMatch(/^#[0-9a-f]{6}$/);
     }
     expect(data.taskmaster.now).toBeNull();
     expect(data.taskmaster.notes).toEqual([]);
-    expect(data.events.some((ev) => ev.kind === 'finished' && ev.cardId === 'UI-090' && ev.agent === 'worker-graphics')).toBe(true);
-    expect(data.events.some((ev) => ev.kind === 'claimed' && ev.cardId === 'AUD-090' && ev.agent === 'worker-audio')).toBe(true);
+    expect(data.events.some((ev) => ev.kind === 'finished' && ev.cardId === 'UI-090' && ev.agent === 'worker-4')).toBe(true);
+    expect(data.events.some((ev) => ev.kind === 'claimed' && ev.cardId === 'AUD-090' && ev.agent === 'worker-2')).toBe(true);
     expect(data.events.some((ev) => ev.kind === 'paused' && ev.cardId === 'UI-091')).toBe(true);
     expect(data.events.length).toBeLessThanOrEqual(8);
 
@@ -934,17 +1079,17 @@ describe('board v2 flow', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
 
-    const setOut = captureConsole(() => run(dir, ['now', '--agent', 'worker-audio', '--note', '  Making new music tracks and a track picker  ']));
-    expect(setOut).toContain('Live line set for worker-audio');
+    const setOut = captureConsole(() => run(dir, ['now', '--agent', 'worker-2', '--note', '  Making new music tracks and a track picker  ']));
+    expect(setOut).toContain('Live line set for worker-2');
     expect(setOut).toContain('Making new music tracks and a track picker');
     let state = readState(dir);
-    expect(state.live?.['worker-audio'].note).toBe('Making new music tracks and a track picker');
-    const since = state.live!['worker-audio'].since;
+    expect(state.live?.['worker-2'].note).toBe('Making new music tracks and a track picker');
+    const since = state.live!['worker-2'].since;
     expect(Number.isFinite(Date.parse(since))).toBe(true);
 
-    // The page shows the worker as working on the special task, not idle; the Taskmaster stays idle.
+    // The page shows the worker as working on the special task, not idle; Taskmaster 1 stays idle.
     let data = buildBoardPageData(dir);
-    const audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    const audio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(audio.status).toBe('working');
     expect(audio.special).toBe(true);
     expect(audio.doing).toBe('Making new music tracks and a track picker');
@@ -956,39 +1101,39 @@ describe('board v2 flow', () => {
     // List mode, status text and JSON include the live line.
     expect(captureConsole(() => run(dir, ['now']))).toContain('Making new music tracks and a track picker');
     const nowJson = JSON.parse(captureConsole(() => run(dir, ['now', '--json']))) as Array<{ agent: string; note: string; since: string }>;
-    expect(nowJson).toEqual([{ agent: 'worker-audio', note: 'Making new music tracks and a track picker', since }]);
+    expect(nowJson).toEqual([{ agent: 'worker-2', note: 'Making new music tracks and a track picker', since }]);
     expect(captureConsole(() => run(dir, ['status']))).toContain('Live now (special tasks):');
     const statusJson = JSON.parse(captureConsole(() => run(dir, ['status', '--json']))) as { live: Array<{ agent: string; note: string; since: string }> };
-    expect(statusJson.live).toEqual([{ agent: 'worker-audio', note: 'Making new music tracks and a track picker', since }]);
+    expect(statusJson.live).toEqual([{ agent: 'worker-2', note: 'Making new music tracks and a track picker', since }]);
 
     // Replace the note.
-    expect(quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'Testing the new music tracks']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Testing the new music tracks']))).toBe(0);
     data = buildBoardPageData(dir);
-    expect(data.agents.find((agent) => agent.id === 'worker-audio')!.doing).toBe('Testing the new music tracks');
+    expect(data.agents.find((agent) => agent.id === 'worker-2')!.doing).toBe('Testing the new music tracks');
 
-    // The Taskmaster posts a live line through the same command.
-    expect(quiet(() => run(dir, ['now', '--agent', 'advisor', '--note', 'Auditing accepted cards']))).toBe(0);
+    // A taskmaster posts a live line through the same command.
+    expect(quiet(() => run(dir, ['now', '--agent', 'taskmaster-1', '--note', 'Auditing accepted cards']))).toBe(0);
     data = buildBoardPageData(dir);
-    const advisor = data.agents[0];
-    expect(advisor.status).toBe('working');
-    expect(advisor.special).toBe(true);
-    expect(advisor.doing).toBe('Auditing accepted cards');
-    expect(advisor.since).toBe(data.taskmaster.since);
+    const taskmaster = data.agents[0];
+    expect(taskmaster.status).toBe('working');
+    expect(taskmaster.special).toBe(true);
+    expect(taskmaster.doing).toBe('Auditing accepted cards');
+    expect(taskmaster.since).toBe(data.taskmaster.since);
     expect(data.taskmaster.now).toBe('Auditing accepted cards');
     expect(data.agents.filter((agent) => agent.status === 'working').length).toBe(2);
 
     // Clear one line; the other stays.
-    expect(captureConsole(() => run(dir, ['now', '--agent', 'worker-audio', '--clear']))).toContain('Live line cleared for worker-audio');
+    expect(captureConsole(() => run(dir, ['now', '--agent', 'worker-2', '--clear']))).toContain('Live line cleared for worker-2');
     state = readState(dir);
-    expect(state.live?.['worker-audio']).toBeUndefined();
-    expect(state.live?.['advisor']?.note).toBe('Auditing accepted cards');
-    expect(quiet(() => run(dir, ['now', '--agent', 'advisor', '--clear']))).toBe(0);
+    expect(state.live?.['worker-2']).toBeUndefined();
+    expect(state.live?.['taskmaster-1']?.note).toBe('Auditing accepted cards');
+    expect(quiet(() => run(dir, ['now', '--agent', 'taskmaster-1', '--clear']))).toBe(0);
     state = readState(dir);
     expect(state.live).toBeUndefined();
     data = buildBoardPageData(dir);
     expect(data.taskmaster.now).toBeNull();
     expect(data.agents[0].status).toBe('idle');
-    expect(captureConsole(() => run(dir, ['now', '--agent', 'worker-audio', '--clear']))).toContain('No live line was set for worker-audio');
+    expect(captureConsole(() => run(dir, ['now', '--agent', 'worker-2', '--clear']))).toContain('No live line was set for worker-2');
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
   });
 
@@ -996,19 +1141,19 @@ describe('board v2 flow', () => {
     const dir = tempBoard(testCards());
     expect(quiet(() => run(dir, ['status']))).toBe(0);
     expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-nope', '--note', 'Hello']))).toThrow(/Unknown agent/);
-    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', '   ']))).toThrow(/empty/);
-    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-audio']))).toThrow(/Usage/);
-    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note']))).toThrow(/Missing note text/);
+    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', '   ']))).toThrow(/empty/);
+    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-2']))).toThrow(/Usage/);
+    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note']))).toThrow(/Missing note text/);
     expect(() => quiet(() => run(dir, ['now', '--note', 'Hello']))).toThrow(/Missing --agent/);
-    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'x'.repeat(LIVE_NOTE_MAX + 1)]))).toThrow(/80 characters or fewer/);
-    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'line one\nline two']))).toThrow(/one line/);
-    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'Hello', '--clear']))).toThrow(/not both/);
+    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'x'.repeat(LIVE_NOTE_MAX + 1)]))).toThrow(/80 characters or fewer/);
+    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'line one\nline two']))).toThrow(/one line/);
+    expect(() => quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Hello', '--clear']))).toThrow(/not both/);
     // Failed attempts wrote no live line.
     expect(readState(dir).live).toBeUndefined();
     // The limit itself is allowed.
     const exact = 'x'.repeat(LIVE_NOTE_MAX);
-    expect(quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', exact]))).toBe(0);
-    expect(readState(dir).live?.['worker-audio'].note).toBe(exact);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', exact]))).toBe(0);
+    expect(readState(dir).live?.['worker-2'].note).toBe(exact);
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
   });
 
@@ -1017,21 +1162,21 @@ describe('board v2 flow', () => {
     expect(quiet(() => run(dir, ['status']))).toBe(0);
 
     // Claiming a card clears the worker's live line; the row shows the card.
-    expect(quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'Making new music tracks']))).toBe(0);
-    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-audio']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Making new music tracks']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-2']))).toBe(0);
     let state = readState(dir);
     expect(state.live).toBeUndefined();
     let data = buildBoardPageData(dir);
-    let audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    let audio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(audio.status).toBe('working');
     expect(audio.special).toBe(false);
     expect(audio.doing).toBe('Test hot-file audio card');
     expect(audio.since).toBeNull();
 
     // A live line set during a claim wins over the card on the row; the claim itself is unchanged.
-    expect(quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'Making new music tracks']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Making new music tracks']))).toBe(0);
     data = buildBoardPageData(dir);
-    audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    audio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(audio.status).toBe('working');
     expect(audio.special).toBe(true);
     expect(audio.doing).toBe('Making new music tracks');
@@ -1049,7 +1194,7 @@ describe('board v2 flow', () => {
 
     // The read-only page ignores expired lines and does not write the state file.
     data = buildBoardPageData(dir);
-    audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    audio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(audio.status).toBe('working');
     expect(audio.special).toBe(false);
     expect(audio.doing).toBe('Test hot-file audio card');
@@ -1076,7 +1221,7 @@ describe('board v2 flow', () => {
     const state = loadState(ctx, cards);
     state.live = {
       'worker-nope': { note: 'Hello', since: new Date().toISOString() },
-      'worker-audio': { note: 'x'.repeat(LIVE_NOTE_MAX + 1), since: 'not a date' },
+      'worker-2': { note: 'x'.repeat(LIVE_NOTE_MAX + 1), since: 'not a date' },
       'advisor': { note: 'two\nlines', since: new Date().toISOString() },
     };
     const { errors } = validate(cards, state);
@@ -1086,7 +1231,7 @@ describe('board v2 flow', () => {
     expect(errors.some((error) => error.includes('must be one line'))).toBe(true);
     // A valid live line passes verify.
     const clean = loadState(ctx, cards);
-    clean.live = { 'worker-audio': { note: 'Making new music tracks', since: new Date().toISOString() } };
+    clean.live = { 'worker-2': { note: 'Making new music tracks', since: new Date().toISOString() } };
     expect(validate(cards, clean).errors).toEqual([]);
   });
 
@@ -1096,9 +1241,9 @@ describe('board v2 flow', () => {
     expect(BOARD_PAGE_HTML).toContain('<h1>Tycoon 3D</h1>');
     expect(BOARD_PAGE_HTML).not.toContain('>3D</div>');
     expect(BOARD_PAGE_HTML).not.toContain('Tycoon 3D — Live board');
-    // No progress bar.
-    expect(BOARD_PAGE_HTML).not.toContain('progress-bar');
-    expect(BOARD_PAGE_HTML).not.toContain('<progress');
+    // Accessible progress bars for total and per-category progress.
+    expect(BOARD_PAGE_HTML).toContain("setAttribute('role', 'progressbar')");
+    expect(BOARD_PAGE_HTML).toContain("setAttribute('aria-valuenow'");
     // Language switch and German strings.
     expect(BOARD_PAGE_HTML).toContain('id="lang-en"');
     expect(BOARD_PAGE_HTML).toContain('id="lang-de"');
@@ -1110,110 +1255,95 @@ describe('board v2 flow', () => {
     expect(BOARD_PAGE_HTML).not.toContain('innerHTML');
     expect(BOARD_PAGE_HTML).not.toContain('insertAdjacentHTML');
     expect(BOARD_PAGE_HTML).not.toContain('document.write');
-    // The panel is called "Agents", and both Now panels share the same width.
-    expect(BOARD_PAGE_HTML).toContain("agents: 'Agents'");
-    expect(BOARD_PAGE_HTML).toContain("agents: 'Agenten'");
+    // Wide layout, 8-chat swarm strip, progress bars and recent-finished toggles.
     expect(BOARD_PAGE_HTML).not.toContain('The team');
     expect(BOARD_PAGE_HTML).not.toContain('Das Team');
-    expect(BOARD_PAGE_HTML).toMatch(/\.now-grid \{[^}]*repeat\(2, minmax\(0, 1fr\)\)/);
-    expect(BOARD_PAGE_HTML).toContain('.now-grid:has(.finished-list.expanded) { align-items: start; }');
-    expect(BOARD_PAGE_HTML).toContain("addEventListener('pointerdown'");
-    // Each agent shows how far it is with its category of cards; card names wrap to two lines.
-    expect(BOARD_PAGE_HTML).toContain('agent.categoryTotal');
-    expect(BOARD_PAGE_HTML).toContain('agent.categoryDone');
-    expect(BOARD_PAGE_HTML).toContain('t(\'catOf\')');
-    expect(BOARD_PAGE_HTML).toContain("'of ' + total + ' done'");
-    expect(BOARD_PAGE_HTML).toContain("'von ' + total + ' erledigt'");
-    expect(BOARD_PAGE_HTML).toMatch(/\.finished-title \{[^}]*-webkit-line-clamp: 2/);
-    expect(BOARD_PAGE_HTML).toMatch(/\.agent-status \{[^}]*-webkit-line-clamp: 2/);
-    expect((BOARD_PAGE_HTML.match(/\.title = card\.title/g) ?? []).length).toBe(2);
-    // Live lines for special tasks: workers get "Special task:" and the started hint; the Taskmaster keeps "Now:".
-    expect(BOARD_PAGE_HTML).toContain("specialTask: 'Special task:'");
-    expect(BOARD_PAGE_HTML).toContain("specialTask: 'Sonderaufgabe:'");
-    expect(BOARD_PAGE_HTML).toContain("agentsNote: 'What each agent is doing now'");
-    expect(BOARD_PAGE_HTML).toContain("agentsNote: 'Was jeder Agent gerade macht'");
-    expect(BOARD_PAGE_HTML).toContain("t('startedAgo')(fmtAgo(started))");
-    expect(BOARD_PAGE_HTML).toContain("? t('doingNow')");
-    // Clickable agents open a detail sheet; card names show on the row and in a Ready now list.
+    expect(BOARD_PAGE_HTML).toContain('.shell { width: 100%; max-width: none;');
+    expect(BOARD_PAGE_HTML).toContain('.chat-grid { display: grid;');
+    expect(BOARD_PAGE_HTML).toContain('grid-template-columns: repeat(4, minmax(0, 1fr));');
+    expect(BOARD_PAGE_HTML).toContain('align-items: stretch;');
+    expect(BOARD_PAGE_HTML).toContain('.overview-grid .panel-scroll');
+    expect(BOARD_PAGE_HTML).toContain('class="swarm-strip"');
+    expect(BOARD_PAGE_HTML).toContain('data.chats');
+    expect(BOARD_PAGE_HTML).toContain('data.progress');
+    expect(BOARD_PAGE_HTML).toContain('byCategory');
+    expect(BOARD_PAGE_HTML).toContain("together: 'Together'");
+    expect(BOARD_PAGE_HTML).toContain("byCategory: 'By category'");
+    expect(BOARD_PAGE_HTML).toContain("together: 'Zusammen'");
+    expect(BOARD_PAGE_HTML).toContain("byCategory: 'Nach Kategorie'");
+    expect(BOARD_PAGE_HTML).toContain('function progressBar(done, total, label, color)');
+    expect(BOARD_PAGE_HTML).toContain('LANE_COLORS');
+    expect(BOARD_PAGE_HTML).toContain('function laneColor(lane)');
+    expect(BOARD_PAGE_HTML).toContain('--cat-color');
+    expect(BOARD_PAGE_HTML).toContain('--chat-color');
+    expect(BOARD_PAGE_HTML).toContain('color-mix(');
+    expect(BOARD_PAGE_HTML).toContain('function recentPanel(');
+    expect(BOARD_PAGE_HTML).toContain('function renderAgentSheet(agentId)');
+    expect(BOARD_PAGE_HTML).toContain('function openAgent(agentId)');
+    expect(BOARD_PAGE_HTML).toContain('agent.recentNotes');
     expect(BOARD_PAGE_HTML).toContain("doingNow: 'Doing now:'");
     expect(BOARD_PAGE_HTML).toContain("doingNow: 'Macht gerade:'");
-    expect(BOARD_PAGE_HTML).toContain('function openAgent(agentId)');
-    expect(BOARD_PAGE_HTML).toContain('function renderAgentSheet(agentId)');
-    expect(BOARD_PAGE_HTML).toContain('function readyPanel()');
-    expect(BOARD_PAGE_HTML).toContain('function filterBar(cards, kind)');
-    expect(BOARD_PAGE_HTML).toContain('function cardLinkEl(card)');
-    expect(BOARD_PAGE_HTML).toContain('agent.recentNotes');
-    expect(BOARD_PAGE_HTML).toContain("t('waitsFor')");
-    expect(BOARD_PAGE_HTML).toContain("readyNow: 'Ready now'");
-    expect(BOARD_PAGE_HTML).toContain("allAgents: 'All agents'");
-    // All-hands banner, stall alert, activity feed, parked reasons and card requests.
-    expect(BOARD_PAGE_HTML).toContain("allHandsTitle: 'All-hands mode is ON'");
+    expect(BOARD_PAGE_HTML).toContain("activityTitle: 'Recent activity'");
+    expect(BOARD_PAGE_HTML).not.toContain('All-hands mode is ON');
+    expect(BOARD_PAGE_HTML).not.toContain('allhands');
     expect(BOARD_PAGE_HTML).toContain("stalledTitle: 'Stall alert'");
-    expect(BOARD_PAGE_HTML).toContain("feedTitle: 'Recent activity'");
     expect(BOARD_PAGE_HTML).toContain("requestsTitle: 'Card requests for review'");
-    expect(BOARD_PAGE_HTML).toContain('function allHandsBanner()');
-    expect(BOARD_PAGE_HTML).toContain('function stallBanner()');
+    expect(BOARD_PAGE_HTML).toContain('function renderBanners()');
     expect(BOARD_PAGE_HTML).toContain('function activityFeedEl()');
     expect(BOARD_PAGE_HTML).toContain('function requestsPanel()');
-    expect(BOARD_PAGE_HTML).toContain('card.parkedNote');
-    expect(BOARD_PAGE_HTML).not.toContain('taskmaster.json');
+    expect(BOARD_PAGE_HTML).toContain('card.parkedNote');    expect(BOARD_PAGE_HTML).not.toContain('taskmaster.json');
     // The inline script parses.
     const script = BOARD_PAGE_HTML.match(/<script>([\s\S]*)<\/script>/);
     expect(script).not.toBeNull();
     expect(() => new Function(script![1])).not.toThrow();
   });
 
-  test('live page shows all-hands mode, shared queue, card requests, parked reasons and stall alerts', () => {
+  test('live page shows shared queue, card requests, parked reasons and stall alerts', () => {
     const dir = miniBoard({
       'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
       'AUD-090': cardText('AUD-090', 'audio', 'tests/audio/AUD-090.test.ts'),
     });
     expect(quiet(() => run(dir, ['status']))).toBe(0);
-    expect(quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'Final push']))).toBe(0);
     mkdirSync(path.join(dir, 'docs', 'agent-requests'), { recursive: true });
     writeFileSync(
-      path.join(dir, 'docs', 'agent-requests', 'worker-fleet.md'),
+      path.join(dir, 'docs', 'agent-requests', 'worker-5.md'),
       '# Card requests\n\n## 2026-12-18 03:55 UTC — Need live fleet tick\n- Type: gap\n',
       'utf8',
     );
 
-    // All-hands is on: every worker sees the full shared ready queue.
+    // Every roster agent sees the full shared ready queue; no all-hands banner is exposed.
     let data = buildBoardPageData(dir);
-    expect(data.allHands.active).toBe(true);
-    expect(data.allHands.by).toBe('advisor');
-    expect(data.allHands.note).toBe('Final push');
+    expect('allHands' in data).toBe(false);
     expect(data.readyByAgent.every((item) => item.ids.length === 2)).toBe(true);
-    expect(data.agents.find((agent) => agent.id === 'worker-industry')!.readyCount).toBe(2);
+    expect(data.agents.find((agent) => agent.id === 'worker-3')!.readyCount).toBe(2);
     expect(data.requests).toEqual([
       {
-        board: 'worker-fleet',
-        boardLabel: 'Agent 6 Vehicles',
+        board: 'worker-5',
+        boardLabel: 'Worker 5',
         at: '2026-12-18 03:55 UTC',
         title: 'Need live fleet tick',
         type: 'gap',
       },
     ]);
 
-    // All-hands off: the queue returns to lanes and the banner is inactive.
-    expect(quiet(() => run(dir, ['allhands', 'off', '--agent', 'advisor']))).toBe(0);
-    data = buildBoardPageData(dir);
-    expect(data.allHands.active).toBe(false);
-    expect(data.readyByAgent.find((item) => item.label === 'Agent 2 Systems')!.ids).toEqual(['FND-090']);
-    expect(data.readyByAgent.find((item) => item.label === 'Agent 3 Sound')!.ids).toEqual(['AUD-090']);
+    // The ready queue stays shared for every roster agent.
+    expect(data.readyByAgent.find((item) => item.label === 'Taskmaster 1')!.ids).toEqual(['FND-090', 'AUD-090']);
+    expect(data.readyByAgent.find((item) => item.label === 'Worker 1')!.ids).toEqual(['FND-090', 'AUD-090']);
+    expect(data.readyByAgent.find((item) => item.label === 'Worker 16')!.ids).toEqual(['FND-090', 'AUD-090']);
 
     // A parked claim carries its reason to the page.
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
     expect(
-      quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-systems', '--note', 'waits for hot file src/sim/a.ts'])),
+      quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-1', '--note', 'waits for hot file src/sim/a.ts'])),
     ).toBe(0);
     data = buildBoardPageData(dir);
     const parkedCard = data.cards.find((card) => card.id === 'FND-090')!;
     expect(parkedCard.parked).toBe(true);
     expect(parkedCard.parkedNote).toContain('waits for hot file src/sim/a.ts');
-    expect(data.agents.find((agent) => agent.id === 'worker-systems')!.paused[0].note).toContain('waits for hot file');
+    expect(data.agents.find((agent) => agent.id === 'worker-1')!.paused[0].note).toContain('waits for hot file');
 
     // A claim with no new activity for longer than the stall limit raises an alert.
-    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-audio']))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-2']))).toBe(0);
     const statePath = path.join(dir, '.agents', 'board', 'state.json');
     const raw = JSON.parse(readFileSync(statePath, 'utf8')) as {
       tasks: Record<string, { claim: { at: string } | null; history: Array<{ at?: string }> }>;
@@ -1224,26 +1354,26 @@ describe('board v2 flow', () => {
     const rawText = `${JSON.stringify(raw, null, 2)}\n`;
     writeFileSync(statePath, rawText);
     data = buildBoardPageData(dir);
-    const audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    const audio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(audio.status).toBe('working');
     expect(audio.startedAt).toBe(stale);
     expect(audio.stalled).toBe(true);
-    expect(data.stalled.map((item) => item.agent)).toEqual(['worker-audio']);
+    expect(data.stalled.map((item) => item.agent)).toEqual(['worker-2']);
     expect(data.stalled[0].doing).toBe('Test card AUD-090');
-    expect(data.agents.find((agent) => agent.id === 'worker-systems')!.stalled).toBe(false);
+    expect(data.agents.find((agent) => agent.id === 'worker-1')!.stalled).toBe(false);
     // The read-only page never writes state.
     expect(readFileSync(statePath, 'utf8')).toBe(rawText);
 
     // A live line shows what the agent is doing now, even while it holds a card.
-    expect(quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'Writing the audio test']))).toBe(0);
-    expect(quiet(() => run(dir, ['note', 'AUD-090', '--agent', 'worker-audio', '--note', 'First step done']))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Writing the audio test']))).toBe(0);
+    expect(quiet(() => run(dir, ['note', 'AUD-090', '--agent', 'worker-2', '--note', 'First step done']))).toBe(0);
     data = buildBoardPageData(dir);
-    const liveAudio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    const liveAudio = data.agents.find((agent) => agent.id === 'worker-2')!;
     expect(liveAudio.liveNote).toBe('Writing the audio test');
     expect(liveAudio.liveSince).toBeTruthy();
     expect(liveAudio.doing).toBe('Writing the audio test');
     expect(liveAudio.working.map((card) => card.id)).toEqual(['AUD-090']);
     expect(liveAudio.recentNotes[0].note).toBe('First step done');
-    expect(data.agents.find((agent) => agent.id === 'worker-systems')!.recentNotes.some((note) => note.note.includes('waits for hot file'))).toBe(true);
+    expect(data.agents.find((agent) => agent.id === 'worker-1')!.recentNotes.some((note) => note.note.includes('waits for hot file'))).toBe(true);
   });
 });

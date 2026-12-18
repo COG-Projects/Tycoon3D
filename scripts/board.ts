@@ -31,6 +31,20 @@ import {
   runBoardPageCli,
   startBoardPageServer,
 } from './board-page';
+import {
+  AGENT_IDS,
+  CHAT_GROUPS,
+  LEGACY_AGENT_IDS,
+  ROSTER_AGENTS,
+  agentRole,
+  isKnownAgent,
+  isLegacyAgent,
+  isRosterAgent,
+  type RosterAgent,
+} from './roster';
+
+export { AGENT_IDS, CHAT_GROUPS, LEGACY_AGENT_IDS, ROSTER_AGENTS, isKnownAgent, isLegacyAgent, isRosterAgent };
+export type { RosterAgent };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BACKLOG_REL = path.join('docs', 'backlog');
@@ -125,24 +139,13 @@ const HELD_LOCKS = new Set<string>();
 const STATUSES = ['blocked', 'ready', 'claimed', 'accepted'] as const;
 export type Status = (typeof STATUSES)[number];
 
-// Worker lanes. Each worker claims only cards in its own lanes. Integration,
-// qa and hot-file cards belong to the worker whose lane the card lists.
-// Agent 1 (Taskmaster, board name `advisor`) is not a worker lane: it can add, release, reopen and
-// accept with evidence, but never claims worker cards and never blocks work.
-export const WORKER_LANES: Record<string, string[]> = {
-  'worker-systems': ['foundation', 'world', 'roads', 'qa'],
-  'worker-audio': ['audio'],
-  'worker-industry': ['cargo', 'towns', 'rivals'],
-  'worker-graphics': ['visuals', 'ui'],
-  'worker-fleet': ['vehicles', 'fleet', 'economy'],
-};
-
-/** Known agent names: the Taskmaster (`advisor`) and the five workers. */
-export const AGENT_IDS: string[] = ['advisor', ...Object.keys(WORKER_LANES)];
-
-export function isKnownAgent(agent: string): boolean {
-  return agent === 'advisor' || agent in WORKER_LANES;
-}
+// Swarm model: 32 general agents in 8 chats (4 subagents each).
+// Chat 1 runs taskmaster-1..4 (Taskmaster 1). Chat 2 runs taskmaster-5..8 (Taskmaster 2).
+// Chats 3-8 run worker-1..24 (Worker Swarm 1..6).
+// Any roster agent may claim any ready card. Lanes are topic labels only.
+// Legacy names (advisor, worker-systems, ...) stay valid for history, accepted
+// cards, notes, live lines and existing claims, but they cannot claim new cards.
+export const STALL_MS = 45 * 60 * 1000;
 
 export interface TaskCard {
   id: string;
@@ -461,25 +464,25 @@ export function isIntegrationCard(card: TaskCard): boolean {
   return card.writePaths.some((writePath) => coversShared(writePath) !== null || coversIntegrationQueue(writePath) !== null);
 }
 
-export function workerAllowedFor(agent: string, card: TaskCard): boolean {
-  if (!(agent in WORKER_LANES)) return false;
-  return WORKER_LANES[agent].includes(card.lane);
+/** Any current roster agent (worker or taskmaster) may claim any ready card. */
+export function workerAllowedFor(agent: string, _card?: TaskCard): boolean {
+  return isRosterAgent(agent);
 }
 
-/** True when the Taskmaster has opened all lanes for a final push. */
+/** Legacy all-hands flag kept readable for old state and the live page. */
 export function allHandsActive(state: BoardState): boolean {
   return state.allHands?.active === true;
 }
 
-/**
- * A worker may claim a card in its own lanes. While all-hands mode is on, it
- * may also claim any other ready card. File locks, write paths, integration
- * rules and checks still apply in both cases.
- */
-export function workerCanClaim(agent: string, card: TaskCard, state: BoardState): boolean {
-  if (!(agent in WORKER_LANES)) return false;
-  return workerAllowedFor(agent, card) || allHandsActive(state);
+export function workerCanClaim(agent: string, _card?: TaskCard, _state?: BoardState): boolean {
+  return isRosterAgent(agent);
 }
+
+function isTaskmasterName(agent: string): boolean {
+  return agentRole(agent) === 'taskmaster' || agent === 'advisor';
+}
+
+const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEGACY_AGENT_IDS];
 
 function emptyState(ctx: Ctx): BoardState {
   return { version: 2, updatedAt: nowIso(ctx), tasks: {}, notes: [] };
@@ -731,7 +734,7 @@ function liveEntries(state: BoardState): LiveEntry[] {
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return [];
   const entries: LiveEntry[] = [];
-  for (const agent of AGENT_IDS) {
+  for (const agent of KNOWN_AGENT_ORDER) {
     const line = live[agent];
     if (!line || typeof line !== 'object') continue;
     if (typeof line.note !== 'string' || !line.note.trim()) continue;
@@ -757,7 +760,24 @@ function compareTasks(a: TaskCard, b: TaskCard): number {
   return a.id.localeCompare(b.id);
 }
 
-function cardSummary(card: TaskCard): Record<string, unknown> {
+// Count how many blocked cards become ready when a card is accepted.
+// A blocked card counts for the one dependency it still waits for.
+function unlockCounts(cards: TaskCard[], state: BoardState): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const card of cards) {
+    if (state.tasks[card.id]?.status !== 'blocked') continue;
+    const unmet = card.deps.filter((dep) => state.tasks[dep]?.status !== 'accepted');
+    if (unmet.length === 1) counts.set(unmet[0], (counts.get(unmet[0]) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function compareByUnlock(a: TaskCard, b: TaskCard, unlocks: Map<string, number>): number {
+  const diff = (unlocks.get(b.id) ?? 0) - (unlocks.get(a.id) ?? 0);
+  return diff !== 0 ? diff : compareTasks(a, b);
+}
+
+function cardSummary(card: TaskCard, unlocks = 0): Record<string, unknown> {
   return {
     id: card.id,
     title: card.title,
@@ -765,6 +785,7 @@ function cardSummary(card: TaskCard): Record<string, unknown> {
     lane: card.lane,
     size: card.size,
     deps: card.deps,
+    unlocks,
     write_paths: card.writePaths,
     acceptance: card.acceptance,
     integration: card.integration,
@@ -1174,26 +1195,23 @@ function statusLine(status: Status): string {
   return status;
 }
 
-function formatNext(ready: TaskCard[], shown: TaskCard[], agent = '', allHands = false): string {
+function formatNext(ready: TaskCard[], shown: TaskCard[], unlocks: Map<string, number>, agent = ''): string {
   if (shown.length === 0) {
-    if (agent && agent !== 'advisor') {
-      if (allHands) {
-        return 'No ready card is claimable right now. Wait for dependencies or active claims to clear; do not claim blocked cards.\n';
-      }
-      return `No ready card in ${agent}'s lanes. Stop and report; do not claim cards from other lanes.\n`;
+    if (ready.length === 0) {
+      return 'No ready card is claimable right now. Wait for dependencies or active claims to clear; do not claim blocked cards.\n';
     }
     return 'No ready tasks match. Run `bun run board status` or `bun run board verify`.\n';
   }
   const lines: string[] = [];
-  const header = agent && agent !== 'advisor' && allHands
-    ? `Ready tasks (${shown.length} of ${ready.length} claimable; all-hands mode: own lanes first, then other lanes):`
-    : `Ready tasks (${shown.length} of ${ready.length} claimable):`;
+  const header = agent
+    ? `Ready tasks (${shown.length} of ${ready.length} claimable for ${agent}; any roster agent may claim any ready card):`
+    : `Ready tasks (${shown.length} of ${ready.length} claimable; any roster agent may claim any ready card):`;
   lines.push(header);
   for (const card of shown) {
     lines.push('');
     lines.push(`${card.id}  ${card.title}`);
-    const help = allHands && agent && agent !== 'advisor' && !workerAllowedFor(agent, card) ? ' | HELP other lane' : '';
-    lines.push(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}${help}`);
+    lines.push(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
+    lines.push(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when accepted`);
     if (card.deps.length > 0) lines.push(`  deps: ${card.deps.join(', ')}`);
     lines.push(`  write paths: ${card.writePaths.join(', ')}`);
   }
@@ -1201,7 +1219,7 @@ function formatNext(ready: TaskCard[], shown: TaskCard[], agent = '', allHands =
   return `${lines.join('\n')}\n`;
 }
 
-function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { ready: TaskCard[]; shown: TaskCard[]; agent: string; allHands: boolean } {
+function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { ready: TaskCard[]; shown: TaskCard[]; unlocks: Map<string, number>; agent: string; allHands: boolean } {
   const lane = typeof flags.lane === 'string' ? flags.lane : null;
   const stage = flags.stage !== undefined ? Number(flags.stage) : null;
   const limit = flags.limit !== undefined ? Math.max(1, Number(flags.limit)) : 5;
@@ -1211,10 +1229,16 @@ function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { re
     throw new Error('--stage must be 0, 1, 2, 3, or 4.');
   }
   if (!Number.isFinite(limit)) throw new Error('--limit must be a number.');
-  if (agent && agent !== 'advisor' && !(agent in WORKER_LANES)) {
-    throw new Error(`Agent ${agent} is not a worker name. Worker names are: ${Object.keys(WORKER_LANES).join(', ')}.`);
+  if (agent) {
+    if (!isKnownAgent(agent)) {
+      throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+    }
+    if (!isRosterAgent(agent)) {
+      throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a roster name such as worker-1 or taskmaster-1.`);
+    }
   }
   const active = activeTaskCards(cards, state);
+  const unlocks = unlockCounts(cards, state);
   const base = cards
     .filter((card) => {
       if (state.tasks[card.id]?.status !== 'ready') return false;
@@ -1222,53 +1246,36 @@ function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { re
       if (stage !== null && card.stage !== stage) return false;
       return findClaimConflict(card, active) === null;
     })
-    .sort(compareTasks);
-  let ready = base;
-  const allHands = allHandsActive(state);
-  if (agent && agent !== 'advisor') {
-    if (allHands) {
-      ready = [
-        ...base.filter((card) => workerAllowedFor(agent, card)),
-        ...base.filter((card) => !workerAllowedFor(agent, card)),
-      ];
-    } else {
-      ready = base.filter((card) => workerAllowedFor(agent, card));
-    }
-  }
-  return { ready, shown: ready.slice(0, limit), agent, allHands };
+    .sort((a, b) => compareByUnlock(a, b, unlocks));
+  return { ready: base, shown: base.slice(0, limit), unlocks, agent, allHands: allHandsActive(state) };
 }
 
-function printCardList(shown: TaskCard[], agent = '', allHands = false): void {
+function printCardList(shown: TaskCard[], unlocks: Map<string, number>): void {
   for (const card of shown) {
     console.log('');
     console.log(`${card.id}  ${card.title}`);
-    const help = allHands && agent && agent !== 'advisor' && !workerAllowedFor(agent, card) ? ' | HELP other lane' : '';
-    console.log(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}${help}`);
+    console.log(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
+    console.log(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when accepted`);
     if (card.deps.length > 0) console.log(`  deps: ${card.deps.join(', ')}`);
     console.log(`  write paths: ${card.writePaths.join(', ')}`);
   }
 }
 
 export function cmdNext(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
-  const { ready, shown, agent, allHands } = nextSelection(cards, state, flags);
+  const { ready, shown, unlocks, agent } = nextSelection(cards, state, flags);
   if (flags.json) {
-    console.log(JSON.stringify(shown.map(cardSummary), null, 2));
+    console.log(JSON.stringify(shown.map((card) => cardSummary(card, unlocks.get(card.id) ?? 0)), null, 2));
     return;
   }
   if (shown.length === 0) {
-    if (agent && agent !== 'advisor') {
-      if (allHands) console.log('No ready card is claimable right now. Wait for dependencies or active claims to clear; do not claim blocked cards.');
-      else console.log(`No ready card in ${agent}'s lanes. Stop and report; do not claim cards from other lanes.`);
-    } else {
-      console.log('No ready tasks match. Run `bun run board status` or `bun run board verify`.');
-    }
+    console.log('No ready card is claimable right now. Wait for dependencies or active claims to clear; do not claim blocked cards.');
     return;
   }
-  const header = agent && agent !== 'advisor' && allHands
-    ? `Ready tasks (${shown.length} of ${ready.length} claimable; all-hands mode: own lanes first, then other lanes):`
-    : `Ready tasks (${shown.length} of ${ready.length} claimable):`;
+  const header = agent
+    ? `Ready tasks (${shown.length} of ${ready.length} claimable for ${agent}; any roster agent may claim any ready card):`
+    : `Ready tasks (${shown.length} of ${ready.length} claimable; any roster agent may claim any ready card):`;
   console.log(header);
-  printCardList(shown, agent, allHands);
+  printCardList(shown, unlocks);
   console.log('');
   console.log('Claim one with: bun run board claim <task-id> --agent <name>');
 }
@@ -1277,6 +1284,12 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board claim <task-id> --agent <name>');
   const agent = requireAgent(ctx, flags);
+  if (!isKnownAgent(agent)) {
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+  }
+  if (!isRosterAgent(agent)) {
+    throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a roster name such as worker-1 or taskmaster-1.`);
+  }
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1294,13 +1307,6 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   if (unmet.length > 0) throw new Error(`Task ${id} has unmet dependencies: ${unmet.join(', ')}`);
 
   const active = activeTaskCards(cards, state);
-  if (!workerCanClaim(agent, card, state)) {
-    if (!(agent in WORKER_LANES)) {
-      throw new Error(`Agent ${agent} is not a worker name. Worker names are: ${Object.keys(WORKER_LANES).join(', ')}. Use --agent advisor (Agent 1 Taskmaster) for card edits and audit actions.`);
-    }
-    const allowed = WORKER_LANES[agent].join(', ');
-    throw new Error(`Task ${id} is in lane ${card.lane}, not in ${agent}'s lanes (${allowed}). Workers claim only cards in their own lanes unless all-hands mode is on.`);
-  }
 
   const held = active.filter(
     (item) => state.tasks[item.id]?.claim?.agent === agent && state.tasks[item.id]?.claim?.parked !== true,
@@ -1319,9 +1325,7 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   writeState(ctx, state);
 
   console.log(`Claimed ${id} for ${agent}.`);
-  if (!workerAllowedFor(agent, card)) {
-    console.log(`All-hands helper: ${card.lane} lane card taken by ${agent}.`);
-  }
+  console.log(`Topic label: ${card.lane} (any roster agent may claim any ready card).`);
   console.log(`Title: ${card.title}`);
   console.log(`Write paths (edit only these): ${card.writePaths.join(', ')}`);
   console.log('Acceptance checks:');
@@ -1418,8 +1422,8 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
   if (task.status !== 'claimed' && task.status !== 'accepted' && task.status !== 'ready') {
     throw new Error(`Task ${id} is ${task.status}; task notes are only for claimed, ready or accepted tasks.`);
   }
-  if (agent !== 'advisor' && task.status === 'claimed' && task.claim?.agent !== agent) {
-    throw new Error(`Only the claim owner or Taskmaster (advisor) can add a note to claimed task ${id}.`);
+  if (!isTaskmasterName(agent) && task.status === 'claimed' && task.claim?.agent !== agent) {
+    throw new Error(`Only the claim owner or a taskmaster can add a note to claimed task ${id}.`);
   }
   task.history.push({ at, event: 'note', agent, note });
   // A note on a claimed task refreshes the claim lease.
@@ -1455,7 +1459,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags): void {
   }
   const agent = requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
-    throw new Error(`Unknown agent: ${agent}. Agents are: ${AGENT_IDS.join(', ')}.`);
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
   }
   if (wantClear) {
     const had = clearLiveLine(state, agent);
@@ -1493,10 +1497,10 @@ export function cmdAllHands(ctx: Ctx, state: BoardState, positional: string[], f
   if (action === 'status') {
     const ah = state.allHands;
     if (!ah || !ah.active) {
-      console.log('All-hands mode: OFF. Workers claim cards in their own lanes only.');
+      console.log('All-hands mode: not set (legacy flag). Every roster agent may claim any ready card.');
       return;
     }
-    console.log(`All-hands mode: ON since ${ah.since} by ${ah.by}${ah.note ? ` — ${ah.note}` : ''}. Any worker may claim any ready card.`);
+    console.log(`All-hands mode: ON since ${ah.since} by ${ah.by}${ah.note ? ` — ${ah.note}` : ''} (legacy flag). Every roster agent may claim any ready card.`);
     return;
   }
   if (action !== 'on' && action !== 'off') {
@@ -1513,7 +1517,7 @@ export function cmdAllHands(ctx: Ctx, state: BoardState, positional: string[], f
     }
     delete state.allHands;
     writeState(ctx, state);
-    console.log('All-hands mode is OFF. Workers claim cards in their own lanes only.');
+    console.log('All-hands legacy flag is OFF. Claims stay open to every roster agent.');
     return;
   }
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
@@ -1524,7 +1528,7 @@ export function cmdAllHands(ctx: Ctx, state: BoardState, positional: string[], f
   const at = nowIso(ctx);
   state.allHands = { active: true, since: at, by: agent, note };
   writeState(ctx, state);
-  console.log('All-hands mode is ON. Any worker may claim any ready card; file locks, write paths and checks still apply.');
+  console.log('All-hands legacy flag is ON. Claims are already open to every roster agent; file locks, write paths and checks still apply.');
   if (note) console.log(`Note: ${note}`);
 }
 
@@ -1573,8 +1577,8 @@ export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
   if (task.status !== 'claimed') throw new Error(`Task ${id} is ${task.status}; only claimed tasks can be released.`);
-  if (agent !== 'advisor' && task.claim?.agent !== agent) {
-    throw new Error(`Only the claim owner or Taskmaster (advisor) can release ${id}.`);
+  if (!isTaskmasterName(agent) && task.claim?.agent !== agent) {
+    throw new Error(`Only the claim owner or a taskmaster can release ${id}.`);
   }
   const note = typeof flags.note === 'string' ? flags.note : '';
   const at = nowIso(ctx);
@@ -1747,14 +1751,14 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   const active = activeClaims(cards, state);
   const activeCards = activeTaskCards(cards, state);
   const allHands = allHandsActive(state);
-  const readyCards = cards.filter((card) => state.tasks[card.id]?.status === 'ready').sort(compareTasks);
-  const readyByAgent: Record<string, string[]> = {};
+  const unlocks = unlockCounts(cards, state);
+  const readyCards = cards
+    .filter((card) => state.tasks[card.id]?.status === 'ready')
+    .sort((a, b) => compareByUnlock(a, b, unlocks));
   const claimable = readyCards.filter((card) => findClaimConflict(card, activeCards) === null);
-  for (const agent of Object.keys(WORKER_LANES)) {
-    const own = claimable.filter((card) => workerAllowedFor(agent, card));
-    const shared = allHands ? claimable.filter((card) => !workerAllowedFor(agent, card)) : [];
-    readyByAgent[agent] = [...own, ...shared].map((card) => card.id);
-  }
+  const claimableIds = claimable.map((card) => card.id);
+  const readyByAgent: Record<string, string[]> = {};
+  for (const agent of AGENT_IDS) readyByAgent[agent] = [...claimableIds];
   const ready = readyCards.map((card) => card.id);
   const checkins = state.notes.slice(-10);
 
@@ -1773,6 +1777,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
           allHands: state.allHands ?? null,
           readyByAgent,
           ready,
+          unlocks: Object.fromEntries(readyCards.map((card) => [card.id, unlocks.get(card.id) ?? 0])),
           checkins,
         },
         null,
@@ -1785,7 +1790,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   console.log(`Tycoon 3D board: ${cards.length} cards (${planned} planned, ${extra} added)`);
   console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | accepted ${counts.accepted} | blocked ${counts.blocked}`);
   if (allHands && state.allHands) {
-    console.log(`All-hands mode: ON since ${state.allHands.since} by ${state.allHands.by}${state.allHands.note ? ` — ${state.allHands.note}` : ''}. Any worker may claim any ready card.`);
+    console.log(`All-hands legacy flag: ON since ${state.allHands.since} by ${state.allHands.by}${state.allHands.note ? ` — ${state.allHands.note}` : ''}. Claims are always open to every roster agent.`);
   }
   console.log('');
   console.log('By stage:');
@@ -1827,12 +1832,8 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     for (const entry of live) console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}`);
   }
   console.log('');
-  console.log(allHands ? 'Ready per worker (all-hands on: own lanes first, then any ready card):' : 'Ready per worker (own lanes only):');
-  for (const agent of Object.keys(WORKER_LANES)) {
-    const ids = readyByAgent[agent];
-    const shownOwn = `${ids.slice(0, 8).join(', ')}${ids.length > 8 ? `, +${ids.length - 8} more` : ''}`;
-    console.log(`  ${agent.padEnd(16)} ${ids.length}  ${shownOwn}`);
-  }
+  const readyWithUnlocks = (ids: string[]): string => ids.map((id) => `${id} (unlocks ${unlocks.get(id) ?? 0})`).join(', ');
+  console.log(`Ready queue (${claimableIds.length} claimable by any roster agent; unlock-first order): ${claimableIds.length > 0 ? readyWithUnlocks(claimableIds) : 'none'}`);
   console.log('');
   console.log('Integration queue (shared/hot files):');
   const queued = readyCards.filter((card) => !card.integration && isIntegrationCard(card));
@@ -1848,7 +1849,128 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     for (const item of checkins) console.log(`  ${item.at}  ${item.agent}  — ${item.note}`);
   }
   console.log('');
-  console.log(`Ready (${ready.length}): ${ready.length > 0 ? ready.join(', ') : 'none'}`);
+  console.log(`Ready (${ready.length}): ${ready.length > 0 ? readyWithUnlocks(ready) : 'none'}`);
+}
+
+export function cmdRoster(flags: Flags): void {
+  const chats = CHAT_GROUPS.map((group) => ({
+    chat: group.chat,
+    label: group.label,
+    role: group.role,
+    agents: group.agents.map((agent) => ({
+      id: agent.id,
+      label: agent.label,
+      role: agent.role,
+      chat: agent.chat,
+      color: agent.color,
+    })),
+  }));
+  if (flags.json) {
+    console.log(JSON.stringify({ total: ROSTER_AGENTS.length, chats, legacy: LEGACY_AGENT_IDS }, null, 2));
+    return;
+  }
+  console.log(`Tycoon 3D swarm roster: ${ROSTER_AGENTS.length} agents in ${CHAT_GROUPS.length} chats (4 subagents per chat)`);
+  for (const group of CHAT_GROUPS) {
+    console.log('');
+    console.log(`Chat ${group.chat}: ${group.label}`);
+    for (const agent of group.agents) {
+      console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${agent.role.padEnd(10)} chat ${agent.chat}`);
+    }
+  }
+  console.log('');
+  console.log(`Legacy names (history only, no new claims): ${LEGACY_AGENT_IDS.join(', ')}`);
+}
+
+function validLiveLine(state: BoardState, agent: string, now: number): LiveEntry | null {
+  const line = state.live?.[agent];
+  if (!line || typeof line !== 'object') return null;
+  if (typeof line.note !== 'string' || !line.note.trim()) return null;
+  if (typeof line.since !== 'string' || !Number.isFinite(Date.parse(line.since))) return null;
+  if (now - Date.parse(line.since) > LIVE_LEASE_MS) return null;
+  return { agent, note: line.note, since: line.since };
+}
+
+function ageMinutes(iso: string, now: number): string {
+  const ms = now - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return 'now';
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const now = ctx.now();
+  const claimedByAgent = new Map<string, TaskCard[]>();
+  for (const card of activeTaskCards(cards, state)) {
+    const agent = state.tasks[card.id]?.claim?.agent ?? '';
+    const list = claimedByAgent.get(agent) ?? [];
+    list.push(card);
+    claimedByAgent.set(agent, list);
+  }
+
+  const chats = CHAT_GROUPS.map((group) => ({
+    chat: group.chat,
+    label: group.label,
+    agents: group.agents.map((agent) => {
+      const claimed = claimedByAgent.get(agent.id) ?? [];
+      const activeClaim = claimed.find((card) => state.tasks[card.id]?.claim?.parked !== true) ?? null;
+      const parkedClaim = claimed.find((card) => state.tasks[card.id]?.claim?.parked === true) ?? null;
+      const live = validLiveLine(state, agent.id, now);
+      const status: 'working' | 'parked' | 'idle' = activeClaim || live ? 'working' : parkedClaim ? 'parked' : 'idle';
+      let lastActivity = -Infinity;
+      if (activeClaim) lastActivity = lastActivityMs(state.tasks[activeClaim.id]);
+      if (live) lastActivity = Math.max(lastActivity, Date.parse(live.since));
+      if (!Number.isFinite(lastActivity) && activeClaim) lastActivity = Date.parse(state.tasks[activeClaim.id].claim?.at ?? '');
+      const stalled = status === 'working' && Number.isFinite(lastActivity) && now - lastActivity > STALL_MS;
+      const parts: string[] = [];
+      if (activeClaim) parts.push(`${activeClaim.id} ${activeClaim.title}`);
+      if (parkedClaim) parts.push(`parked ${parkedClaim.id} ${parkedClaim.title}`);
+      if (live) parts.push(activeClaim ? `now: ${live.note}` : live.note);
+      const since = live?.since ?? activeClaim?.claim?.at ?? parkedClaim?.claim?.at ?? null;
+      return {
+        id: agent.id,
+        label: agent.label,
+        role: agent.role,
+        chat: agent.chat,
+        color: agent.color,
+        status,
+        stalled,
+        card: activeClaim?.id ?? null,
+        cardTitle: activeClaim?.title ?? null,
+        parkedCard: parkedClaim?.id ?? null,
+        live: live?.note ?? null,
+        doing: parts.join(' | '),
+        since,
+        age: since ? ageMinutes(since, now) : null,
+      };
+    }),
+  }));
+
+  const allAgents = chats.flatMap((group) => group.agents);
+  const counts = {
+    working: allAgents.filter((agent) => agent.status === 'working').length,
+    parked: allAgents.filter((agent) => agent.status === 'parked').length,
+    idle: allAgents.filter((agent) => agent.status === 'idle').length,
+    stalled: allAgents.filter((agent) => agent.stalled).length,
+    total: allAgents.length,
+  };
+  if (flags.json) {
+    console.log(JSON.stringify({ now: new Date(now).toISOString(), counts, chats }, null, 2));
+    return;
+  }
+  console.log(`Swarm: ${counts.total} agents in ${chats.length} chats | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled}`);
+  for (const group of chats) {
+    console.log('');
+    console.log(`Chat ${group.chat}: ${group.label}`);
+    for (const agent of group.agents) {
+      const tag = agent.stalled ? 'STALLED' : agent.status;
+      const detail = agent.doing || '-';
+      const age = agent.age ? ` (${agent.age})` : '';
+      console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${tag.padEnd(8)} ${detail}${age}`);
+    }
+  }
 }
 
 export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): void {
@@ -1883,6 +2005,8 @@ export function printHelp(): void {
 
 Usage:
   bun run board serve [--port 5180]
+  bun run board roster [--json]
+  bun run board swarm [--json]
   bun run board status [--json]
   bun run board next [--agent <name>] [--lane <lane>] [--stage <0-4>] [--limit <n>] [--json]
   bun run board claim <task-id> --agent <name>
@@ -1900,19 +2024,26 @@ Usage:
   bun run board add --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration]
   bun run board verify [--json]
 
+Swarm roster: 32 general agents in 8 chats (4 subagents per chat).
+Chat 1 runs taskmaster-1..4 (Taskmaster 1). Chat 2 runs taskmaster-5..8 (Taskmaster 2).
+Chats 3-8 run worker-1..24 (Worker Swarm 1..6).
+Any roster agent may claim any ready card. Card lanes are topic labels only.
+Legacy names (advisor, worker-systems, worker-audio, worker-industry,
+worker-graphics, worker-fleet) stay valid for history, notes and existing
+claims, but they cannot claim new cards.
+
 Flow: blocked -> ready -> claimed -> accepted.
-Each worker claims cards in its own lanes, edits only their write paths,
-runs \`bun run check\`, then submits with evidence. Submit accepts the task and
-unblocks dependents at once. If your lanes have no ready card, stop and report.
-When the Taskmaster turns all-hands mode on (allhands on), any worker may also
-claim any other ready card; file locks, write paths and checks still apply.
-If your work is done but check fails only in another worker's active card, park
-your claim (\`park\`) and submit it when check is green. A claim with no note for
-90 minutes is released by the board. Any agent can post a short live line for work off the cards
-(a special task) with the 'now' command: 80 characters, one line. A live line lasts 90 minutes, a claim clears
-it, and the live page shows it in place of Idle or Finished.
-Agent 1 (Taskmaster, board name advisor) is optional: it audits,
-reopens weak work and adds cards, but no worker waits for it.
+Claim a card, edit only its write paths, run checks, then submit with evidence.
+Submit accepts the task and unblocks dependents at once. Keep one active claim
+plus at most one parked claim. File overlap locks still apply.
+If your work is done but check fails only in another active card, park your
+claim (\`park\`) and submit it when check is green. A claim with no note for
+90 minutes is released by the board. Any roster agent can post a short live
+line for work off the cards with the 'now' command: 80 characters, one line.
+Taskmasters handle integration, review, accept, commit and conflicts first; when
+that queue is empty they claim ready cards like workers.
+\`bun run board roster\` lists the 32 names. \`bun run board swarm\` shows what
+each chat and agent is doing now.
 State lives in .agents/board/state.json. Task cards in docs/backlog/ are read-only.
 \`serve\` starts a read-only live page at http://127.0.0.1:5180/ that refreshes every 5 seconds.
 For a single-file launcher, double-click live-board.cmd or run: bun scripts/board-page.ts`);
@@ -1975,9 +2106,17 @@ export function run(
     withLock(ctx, () => {
       const state = readStateFile(ctx, cards);
       switch (command) {
+        case 'roster':
+          cmdRoster(flags);
+          break;
+        case 'swarm':
+          cmdSwarm(ctx, cards, state, flags);
+          break;
         case 'next': {
           const result = nextSelection(cards, state, flags);
-          const text = flags.json ? JSON.stringify(result.shown.map(cardSummary), null, 2) : formatNext(result.ready, result.shown, result.agent, result.allHands);
+          const text = flags.json
+            ? JSON.stringify(result.shown.map((card) => cardSummary(card, result.unlocks.get(card.id) ?? 0)), null, 2)
+            : formatNext(result.ready, result.shown, result.unlocks, result.agent);
           captureOutput(text);
           break;
         }

@@ -3,10 +3,89 @@
 // Runs: typecheck, build, board verify, tests. Any failure exits non-zero.
 
 import { spawnSync } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CHECK_LOCK_PATH = path.join(ROOT, '.agents', 'board', 'check.lock');
+export const CHECK_LOCK_STALE_MS = 30 * 60 * 1000;
+export const CHECK_LOCK_WAIT_MS = 15 * 60 * 1000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function lockInfo(lockPath: string): { pid: number | null; text: string } {
+  try {
+    const raw = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid?: unknown; at?: unknown };
+    const pid = typeof raw.pid === 'number' && Number.isInteger(raw.pid) && raw.pid > 0 ? raw.pid : null;
+    const pidText = pid !== null ? `pid ${pid}` : 'unknown pid';
+    const at = typeof raw.at === 'string' ? ` since ${raw.at}` : '';
+    return { pid, text: `${pidText}${at}` };
+  } catch {
+    return { pid: null, text: 'unknown holder' };
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // EPERM means the process exists but belongs to another user.
+    return code === 'EPERM';
+  }
+}
+
+/** Serialize full `bun run check` runs across parallel agents. */
+export function acquireCheckLock(lockPath = CHECK_LOCK_PATH): number {
+  mkdirSync(path.dirname(lockPath), { recursive: true });
+  const start = Date.now();
+  let announced = false;
+  while (true) {
+    try {
+      const fd = openSync(lockPath, 'wx');
+      writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), cmd: 'bun run check' }));
+      return fd;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw error;
+      try {
+        const info = lockInfo(lockPath);
+        const deadHolder = info.pid !== null && !isProcessAlive(info.pid);
+        if (deadHolder || Date.now() - statSync(lockPath).mtimeMs > CHECK_LOCK_STALE_MS) {
+          unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Lock vanished between checks. Retry.
+      }
+      if (!announced) {
+        console.log(`Waiting for another check to finish (lock held by ${lockInfo(lockPath).text})...`);
+        announced = true;
+      }
+      if (Date.now() - start > CHECK_LOCK_WAIT_MS) {
+        throw new Error(`Another check is still running after 15 minutes (${lockPath}). Try again later.`);
+      }
+      sleepSync(250);
+    }
+  }
+}
+
+export function releaseCheckLock(lockPath: string, fd: number): void {
+  try {
+    closeSync(fd);
+  } catch {
+    // Ignore close errors.
+  }
+  try {
+    unlinkSync(lockPath);
+  } catch {
+    // Ignore a missing lock.
+  }
+}
 
 interface Step {
   name: string;
@@ -41,13 +120,17 @@ function runSteps(steps: Step[]): number {
 
 const isCli = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isCli) {
+  let lockFd: number | null = null;
   try {
+    lockFd = acquireCheckLock();
     const code = runSteps(STEPS);
     process.exit(code);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Check error: ${message}`);
     process.exit(1);
+  } finally {
+    if (lockFd !== null) releaseCheckLock(CHECK_LOCK_PATH, lockFd);
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T17:03:25.910Z",
+  "updatedAt": "2026-12-18T18:22:18.818Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6746,6 +6746,42 @@
       ],
       "acceptedAt": "2026-12-18T05:41:07.246Z",
       "acceptedBy": "worker-audio"
+    },
+    "FLT-025": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T17:20:44.282Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
+        }
+      ]
+    },
+    "UI-029": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T17:20:44.324Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
+        }
+      ]
+    },
+    "VIS-027": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T17:20:44.364Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Wire accepted render layers, fleet models and performance tools into the live renderer"
+        }
+      ]
     }
   },
   "notes": [
@@ -7320,19 +7356,5 @@
     "since": "2026-12-18T07:42:18.822Z",
     "by": "advisor",
     "note": "Final push: any worker may claim any ready card"
-  },
-  "live": {
-    "worker-graphics": {
-      "note": "Waiting for QA-016 final gate sign-off",
-      "since": "2026-12-18T16:59:34.742Z"
-    },
-    "worker-industry": {
-      "note": "Waiting for QA-016 final sign-off; monitoring board",
-      "since": "2026-12-18T16:59:55.651Z"
-    },
-    "worker-systems": {
-      "note": "QA-016: writing final gate report and release notes",
-      "since": "2026-12-18T17:02:13.916Z"
-    }
   }
 }

@@ -1,38 +1,42 @@
 # Agent roles and baseline prompts
 
-Each chat has one main task and one role file. Read your role file at the start of every turn, or paste its line before your task in the chat. All chats work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there. Push every finished card to GitHub.
+Eight chats act as leads. Each lead starts every new user task message by spawning exactly its chat's fixed block of 4 subagents before any other work; the user never has to say "swarm mode". All chats work only in the real project folder `tycoon3d` (GitHub `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy; never work there. Taskmasters in Chat 1 and Chat 2 push every finished card to GitHub.
 
 ## Who is who
 
-| Agent | Name | Old name | Board name (stable tool ID) | Main task | Role file |
-|---|---|---|---|---|---|
-| Agent 1 | Taskmaster | Agent 3 `advisor` | `advisor` | Board cards, audits and main docs (optional) | `advisor.md` |
-| Agent 2 | Systems | Agent 1 `worker-systems` | `worker-systems` | Game logic and systems: foundation, world, roads, qa | `worker-systems.md` |
-| Agent 3 | Sound | Agent 2 `worker-audio` | `worker-audio` | Audio only | `worker-audio.md` |
-| Agent 4 | Industry | Agent 4 `worker-industry` | `worker-industry` | Industry, cargo, towns and rivals | `worker-industry.md` |
-| Agent 5 | Graphics | Agent 5 `worker-graphics` | `worker-graphics` | Render, UI and visual effects | `worker-graphics.md` |
-| Agent 6 | Vehicles | Agent 6 `worker-fleet` | `worker-fleet` | Fleet, vehicles and economy (trucks, trains, planes, boats) | `worker-fleet.md` |
+| Chat | Subagents | Board names | Role file |
+|---|---|---|---|
+| Chat 1 | 4 taskmasters (Taskmaster 1) | `taskmaster-1` .. `taskmaster-4` | `taskmaster.md` |
+| Chat 2 | 4 taskmasters (Taskmaster 2) | `taskmaster-5` .. `taskmaster-8` | `taskmaster.md` |
+| Chat 3 | 4 workers | `worker-1` .. `worker-4` | `worker.md` |
+| Chat 4 | 4 workers | `worker-5` .. `worker-8` | `worker.md` |
+| Chat 5 | 4 workers | `worker-9` .. `worker-12` | `worker.md` |
+| Chat 6 | 4 workers | `worker-13` .. `worker-16` | `worker.md` |
+| Chat 7 | 4 workers (Worker Swarm 5) | `worker-17` .. `worker-20` | `worker.md` |
+| Chat 8 | 4 workers (Worker Swarm 6) | `worker-21` .. `worker-24` | `worker.md` |
 
-Board names stay the same as before. They are stable tool IDs for `bun run board ... --agent <name>`, old board history and card notes. Use the new Agent numbers and names in chat.
+- Every chat owns the fixed block of 4 names in the table. Never use another chat's names and never swap blocks. Subagents use only their fixed board names for claims, notes and live lines.
+- The chat leads are dispatchers: they spawn 4 subagents, check the shared ready queue, hand out ready cards or split the user's task, and talk to the user. They do not edit code. Their file is `lead.md`; their fixed names and optional first-message templates are in `docs/agents/prompts/chat-1.md` .. `chat-8.md`.
+- Chats 1 and 2 are the two taskmaster chats. They do the same taskmaster work and can run at the same time. The user may not use every chat every time.
+- Workers are general. Card lanes are topic labels only. Any worker or taskmaster may claim any ready card. Pick the ready card with the most unlocks first.
+- Taskmasters do special work first (review, full check, integration, commits). They keep the ready pool full: when ready cards are fewer than active agents, add or split cards. When none is pending, they claim the highest-unlock ready card like workers.
+- Legacy names (`advisor`, `worker-systems`, `worker-audio`, `worker-industry`, `worker-graphics`, `worker-fleet`) are history only. New claims use the roster names in `scripts/roster.ts`.
 
 ## User authority
 
-The user can ask for anything at any time. The user's prompt overrides role, lane, area and card limits.
+The user can ask for anything at any time. The user's prompt overrides role, chat, area and card limits.
 
-- If the user asks for work outside your area, outside a card, or beyond a card's write paths, do it. Say which agent normally owns it, then follow the user's instruction.
-- Card rules apply when the user works through cards. The user can still override them.
-- If the board blocks a claim (for example a card outside your lanes), tell the user. If the user still wants the work, do it directly in the chat without claiming the card, or ask the Taskmaster to move the card to your lane.
-- If the task touches files under another active claim, tell the user before you edit. If the user says go ahead, do it and report the overlap.
-- Always run `bun run check` and focused tests, report files and results, and clean up processes you started.
+- If the user asks for work outside a card, do it and follow the user's instruction.
+- If a card is locked or overlaps another active claim, tell the user. If the user says go ahead, do it and report the overlap.
+- Always run focused tests (workers) or `bun run check` (taskmasters), report files and results, and clean up processes you started.
 
-## Baseline rules for every worker prompt
+## Baseline rules for every subagent
 
-1. Work only on the task in the prompt, only in your area and lanes, unless the user says otherwise.
-2. Do not claim cards from other lanes. There is no cross-lane fallback. The user can still give you any task directly.
-3. If the prompt names a card ID in your lanes: claim it, do the card, run `bun run check` and focused tests, then submit with evidence. A card in your lanes may list a file in another area; edit only those listed files on that card.
-4. If the prompt gives a small task with no card: do it directly in your area, edit only the files it needs, run `bun run check` and focused tests, and report the files and checks. Shared files need a card with `integration: true` unless the user says otherwise. For a special task from the user (no card), set your live line with `bun run board now --agent <name> --note "<short what you are doing>"` when you start (80 characters or fewer, one line, plain words) and clear it with `bun run board now --agent <name> --clear` when you report. A claim clears the line for you.
-5. If the task is outside your area: say which agent normally owns it. If the user wants you to do it, do it.
+1. Spawn rule for leads: every new task message from the user starts the swarm, even without "swarm mode". Spawn exactly your fixed 4 subagents first, before reading, planning or editing, even for small tasks, questions and direct fixes. If work starts without them, stop and spawn them first. Never use another chat's names or swap blocks. After spawning, ready cards are the default: the lead checks the shared ready queue (`bun run board status` / `bun run board next --limit 8`), and each subagent claims a distinct ready card from the shared board with its fixed board name. Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID. Subagents keep taking the next highest-unlock ready card until no ready card is left. Split the user's task only when there are not enough ready cards, for the remaining slots. If a slot has no ready card and no user task part, that subagent does review, cleanup, search, test or docs work. Re-check after compaction and on every new user message.
+2. Work only on the task from your lead or the user. Set your live line with `bun run board now --agent <name> --note "<short step>"` at each step and clear it when you report. A claim clears the line, so set it again after you claim.
+3. Any roster agent may claim any ready card: `bun run board claim <id> --agent <name>`. Pick the highest-unlock ready card first. Edit only its `write_paths`, run focused tests, then submit with evidence. A card may list files in several topics; edit only those listed files.
+4. Direct work with no card: edit only the files the task needs. Do not edit `docs/backlog/`, `.agents/board/` or the main docs. Shared files need an `integration: true` card and taskmaster review, unless the user says otherwise.
+5. Workers never run Git, `git pull` or `commit-card`. Workers run focused tests only. Taskmasters run full `bun run check` and `commit-card` one at a time; locks make them wait, not collide.
 6. Do not edit files under another active or parked claim unless the user says to go ahead. Tell the user about the overlap first.
-7. When the task is done: report and stop. Do not claim more cards unless the prompt says so.
-8. Show browser tests live: while you test the game, the board page or other UI in a browser, show the page in the side panel with the preview tools (`load_tools {group: "preview"}`), so the user can watch (see `docs/agent-protocol.md` section 13). Close the preview tab when the test is done; do not leave it open. Clean up before you stop. Stop and close every browser, browser tab, preview server, dev server and headless browser test process you started. Do not leave a browser test or dev server running after your turn. Run `bun run dev` only when your task needs the live game. Never stop the single shared dev server or close tabs that another chat opened. The hot-reload dev server at `http://127.0.0.1:5173/` may stay up; a preview tab does not.
-9. Git: run `git pull --ff-only` before work. After you submit a card, run `bun run commit-card <ID> --agent <name>` to commit the card files and board state and push. Never force-push `main` or use `git add -A`. See `docs/GIT_WORKFLOW.md`.
+7. Show browser tests live in the side panel with the preview tools (`load_tools {group: "preview"}`). Close the preview tab when done and clean up every browser, preview and dev server you started. Never stop the shared dev server at `http://127.0.0.1:5173/` or close tabs another chat opened. See `docs/agent-protocol.md` section 13.
+8. When a card is done: report files, checks and gaps, then take the next highest-unlock ready card with `bun run board next`. Repeat until no ready card is left. Stop only when the ready queue is empty. Taskmasters keep the ready pool full when it runs low.

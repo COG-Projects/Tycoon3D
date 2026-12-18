@@ -44,7 +44,7 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 
 ## Multi-agent workflow
 
-Six agent chats and an optional Taskmaster work on the same project through a shared task board. Cards in `docs/backlog/` define each piece of work and its write paths. `.agents/board/state.json` holds live card status, claims, notes and history.
+Eight chat leads work on the same project through a shared task board: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. Each chat starts up to 4 subagents, for 32 roster agents in total (8 taskmasters and 24 workers). Cards in `docs/backlog/` define each piece of work and its write paths. `.agents/board/state.json` holds live card status, claims, notes and history.
 
 - Rulebook: `docs/agent-protocol.md`
 - Roles and ownership: `docs/agents/ownership.md`, `docs/agents/roles/`

@@ -5,7 +5,7 @@
 - **160 planned tasks** across **13 lanes**, plus added cards.
 - **5 stages**, with planned task counts **20 / 45 / 45 / 25 / 25**.
 - Every stage ends with a gate task (`QA-012` to `QA-016`). A gate task depends on every other planned task in its stage.
-- The Taskmaster (Agent 1, board name `advisor`) may add extra cards after the planned 160. Extra cards use the next free ID in a lane and omit `planned: true`. `bun run board verify` checks the 160 planned cards exactly and validates extras too. Run `bun run board status` for the live count. Added cards include the seed extras (`FND-016`, `CRG-015`, `VIS-015`, `AUD-009`, `FLT-015`), live-wiring cards, design follow-ups and the 19 fleet follow-ups for trains, boats and planes (`RD-016..020`, `VEH-015..018`, `VIS-021..023`, `UI-016..018`, `FLT-021..024`, `AUD-015`).
+- Taskmasters in Chat 1 and Chat 2 may add extra cards after the planned 160. Extra cards use the next free ID in a lane and omit `planned: true`. `bun run board verify` checks the 160 planned cards exactly and validates extras too. Run `bun run board status` for the live count. Added cards include the seed extras (`FND-016`, `CRG-015`, `VIS-015`, `AUD-009`, `FLT-015`), live-wiring cards, design follow-ups and the 19 fleet follow-ups for trains, boats and planes (`RD-016..020`, `VEH-015..018`, `VIS-021..023`, `UI-016..018`, `FLT-021..024`, `AUD-015`).
 
 ### Lane counts
 
@@ -45,7 +45,7 @@ Added cards are not counted in the planned totals.
 **Deliverables:**
 
 - Contracts and module registry skeleton (`FND-016`, added and accepted): shared contracts, generated lists, board note command, ownership and mission files.
-- Finish terrain and sound. `WLD-001` and `AUD-001` are accepted seed tasks. `WLD-001` now records Agent 2 Systems' terrain, river, lake, town, city and tile grid work. `WLD-006` adds slopes and buildable grade rules. `AUD-002` wires audio through `src/app/wiring/audio.ts` and calls it from `src/main.ts`; the six audio files stay at their current paths.
+- Finish terrain and sound. `WLD-001` and `AUD-001` are accepted seed tasks. `WLD-001` now records the terrain, river, lake, town, city and tile grid work. `WLD-006` adds slopes and buildable grade rules. `AUD-002` wires audio through `src/app/wiring/audio.ts` and calls it from `src/main.ts`; the six audio files stay at their current paths.
 - Test runner and first sim tests (`FND-001`), `bun run check` (`FND-002`, depends on `FND-001` and `FND-016`), sim split (`FND-003`), actions/events (`FND-004`), seeded RNG (`FND-005`).
 - Fleet and route state types (`FND-006`), 100-truck fleet state (`FLT-001`), vehicle/unlock registry and starter data (`FND-008`).
 - Save v8 with v5, v6 and v7 migrations (`FND-007`). Current code is already save v7 after the town seed, so the fleet save is v8.
@@ -178,25 +178,26 @@ Fleet tools, unlocks and contracts ship in the first network. Bridges, terraform
 
 ## 8. Current board
 
-The board is live; `bun run board status` is the source of truth. Snapshot 17:11 UTC: 216 cards (160 planned, 56 added), 49 accepted, 12 ready, 0 claimed, 155 blocked.
+The board is live; `bun run board status` is the source of truth. Snapshot 2026-12-18 19:20 UTC: 245 cards (160 planned, 85 added), 242 accepted, 3 ready, 0 claimed, 0 blocked, 0 parked. Ready cards: `FLT-025`, `VIS-027` and `UI-029` (all large stage 4 integration cards, unlock count 0).
 
-- Stage 0: `FND-007` (save v8 with v5/v6/v7 migrations), `FND-003` (sim split) and `FND-004` (actions and events API) are accepted. Ready: `FND-005`, `FND-009`, `FND-010`, `FND-011`, `FND-017`, `WLD-006` and `QA-001`. Stage 0 gate `QA-012` still waits on `FND-005`, `FND-009`, `FND-010`, `FND-011`, `FND-012`, `QA-001`, `UI-001` and `WLD-006`.
-- Ready: `FND-005`, `FND-009`, `FND-010`, `FND-011`, `FND-017`, `WLD-006`, `QA-001` (Agent 2 Systems, `worker-systems`), `AUD-003` (Agent 3 Sound, `worker-audio`), `CRG-001` (Agent 4 Industry, `worker-industry`), `VIS-024` (Agent 5 Graphics, `worker-graphics`), `FLT-002` and `ECO-001` (Agent 6 Vehicles, `worker-fleet`).
-- Claimed: none. No card is parked.
-- Workers claim only cards in their own lanes. If a worker has no ready card in its lanes, it stops and reports. A parked claim stays owned and still blocks overlapping write paths; submit it when check is green (see `docs/agent-protocol.md`).
-- The user can ask for anything at any time. The user's prompt overrides role, lane, area and card limits.
-- Agent 1 is the Taskmaster (board name `advisor`, optional, not a gate).
+- Eight chats work as leads with 32 fixed subagent names: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. See `AGENTS.md` and `docs/agent-protocol.md`.
+- Any roster agent (`worker-1`..`worker-24`, `taskmaster-1`..`taskmaster-8`) may claim any ready card. Card lanes are topic labels only.
+- Unlock-first order: pick the ready card that unlocks the most blocked cards first. `bun run board next` and `bun run board status` show the unlock count and use this order.
+- Agents keep taking the next highest-unlock ready card until the ready queue is empty. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
+- A parked claim stays owned and still blocks overlapping write paths; submit it when the check is green (see `docs/agent-protocol.md`).
+- The user can ask for anything at any time. The user's prompt overrides role, chat, area and card limits.
+- Taskmasters in Chat 1 and Chat 2 run full checks and commit and push accepted cards. They are not a gate; workers never wait for them.
 
 ## 9. Baseline notes
 
-- Agent 2 Systems' terrain, rivers, lakes, towns, cities, tile grid and save v7 work is accepted as `WLD-001`. `tests/world/seed.test.ts` covers it.
-- Agent 3 Sound's audio modules are accepted as `AUD-001`; wiring is accepted as `AUD-002`. `AUD-009`..`AUD-014` and `UI-015` are accepted: music mixer, ambience cues, mix presets, separate ambience volume and the sound panel are live.
+- The terrain, rivers, lakes, towns, cities, tile grid and save v7 work is accepted as `WLD-001`. `tests/world/seed.test.ts` covers it.
+- The audio modules are accepted as `AUD-001`; wiring is accepted as `AUD-002`. `AUD-009`..`AUD-014` and `UI-015` are accepted: music mixer, ambience cues, mix presets, separate ambience volume and the sound panel are live.
 - `FND-016` is accepted as the first added card. It added contracts, generated registries, the board note command and mission files.
 - Added cards cover live-play wiring, legacy parity tests, the fleet follow-ups for trains, planes and boats, their save persistence cards (`RD-021`..`RD-023`) and the typed livery field (`VEH-014`).
 - `FLT-015` is the accepted fleet design in `docs/design/fleet.md`; its 19 proposed cards are on the board with free IDs, its section 12 amendments are applied to the card files (accepted cards verified in code), and its other main-doc edits are applied here and in `docs/GAME_DESIGN.md`.
-- Workers write design notes in task-owned `docs/design/` files; the Taskmaster owns the main docs (see `docs/agents/ownership.md`) and integrates accepted design. The game scope includes trucks, trains, planes and boats; multiplayer and mods stay parked.
-- Five workers run at the same time: Agent 2 Systems, Agent 3 Sound, Agent 4 Industry, Agent 5 Graphics and Agent 6 Vehicles. Agent 1 is the Taskmaster (board name `advisor`, optional).
-- The user can ask for anything at any time. The user's prompt overrides role, lane, area and card limits.
+- Workers write design notes in task-owned `docs/design/` files; taskmasters own the main docs (see `docs/agents/ownership.md`) and integrate accepted design. The game scope includes trucks, trains, planes and boats; multiplayer and mods stay parked.
+- Eight chats run at the same time with up to 4 fixed subagents each: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. The user may not use every chat every time.
+- The user can ask for anything at any time. The user's prompt overrides role, chat, area and card limits.
 - Current map size is 128. Current save is v8 with v5/v6/v7 migrations (`FND-007`, accepted).
 - The approved plan said "save v6 + v5 migration"; because the town seed already bumped the save to v7, the fleet save is v8 and the migration chain covers v5, v6 and v7.
 - Parallel chats may land early cargo and industry work while the board is in use. Check `src/` and `bun run board status` for the current state.

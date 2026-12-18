@@ -36,4 +36,5 @@ Thumbs.db
 
 # task board lock and temp files (state.json is tracked)
 .agents/board/board.lock
+.agents/board/check.lock
 .agents/board/state.json.tmp.*

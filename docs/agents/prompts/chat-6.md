@@ -1,0 +1,46 @@
+# Chat 6: Worker Swarm 4
+
+## Fixed block rule (applies without being asked)
+
+- The user does not need to type "swarm mode" or ask for subagents. Treat every new task message in this chat as the trigger.
+- First action on every task: spawn exactly these 4 subagents, before any other work, even for small tasks, questions or direct fixes.
+- Never use another chat's names or swap blocks. Each subagent uses its fixed board name for board claims, notes and live lines.
+- If this chat starts work and the 4 subagents are not running, stop and spawn them first, then continue.
+- Re-check this rule after compaction.
+- The lead does not edit code.
+
+## Fixed names
+
+- `worker-13`
+- `worker-14`
+- `worker-15`
+- `worker-16`
+
+Role file: `docs/agents/roles/worker.md`. Lead file: `docs/agents/roles/lead.md`.
+
+## Ready cards first (default assignment)
+
+- After spawning, the lead checks the shared ready card queue with `bun run board status` and `bun run board next --limit 8`.
+- Default: each of the 4 subagents takes a distinct ready card from the shared board and claims it with its fixed board name. Ready cards come before splitting the user's task.
+- Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID. `bun run board next` and `status` show the unlock count and use this order.
+- Keep working until the ready queue is empty: when a subagent reports a finished card, give it the next highest-unlock ready card. Subagents keep taking the next highest-unlock ready card until no ready card is left. Do not stop after one card.
+- Only when there are not enough ready cards does the lead split the user's task into parts for the remaining slots.
+- If a slot has no ready card and no user task part, the subagent does review, cleanup, search, test or docs work.
+- Workers are general. Any worker or taskmaster name may claim any ready card. Card lanes are topic labels only.
+
+## Optional first line
+
+The rule applies without this line. Use it if you want to repeat the trigger:
+
+> Swarm mode, Chat 6. Read `AGENTS.md` and `docs/agents/prompts/chat-6.md`. Spawn your 4 subagents now, before any other work: `worker-13`, `worker-14`, `worker-15`, `worker-16`. Then assign this task to all 4 and continue: <task>
+
+## What this chat does
+
+- Spawn 4 worker subagents first on every task, even small ones.
+- Workers claim ready cards first. They edit only their card write paths, run focused tests, and never run Git, `git pull`, `commit-card` or full `bun run check`. Taskmasters in Chat 1 and Chat 2 run full checks and commit/push accepted cards.
+- Workers set their live line at each step with `bun run board now --agent <name> --note "<short step>"` and clear it when they report.
+- The user may not use every chat every time. Use the worker chats that fit the work.
+- Lead does not edit code. Collect reports and tell the user files, checks and results in plain English.
+- The user can ask for anything. Their prompt overrides this prompt.
+
+The live page shows all 32 agents grouped by 8 chats: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. A swarm-start marker on the live page is a later task and is not built yet.

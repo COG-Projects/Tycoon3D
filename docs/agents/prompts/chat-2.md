@@ -1,0 +1,47 @@
+# Chat 2: Taskmaster 2
+
+## Fixed block rule (applies without being asked)
+
+- The user does not need to type "swarm mode" or ask for subagents. Treat every new task message in this chat as the trigger.
+- First action on every task: spawn exactly these 4 subagents, before any other work, even for small tasks, questions or direct fixes.
+- Never use another chat's names or swap blocks. Each subagent uses its fixed board name for board claims, notes and live lines.
+- If this chat starts work and the 4 subagents are not running, stop and spawn them first, then continue.
+- Re-check this rule after compaction.
+- The lead does not edit code.
+
+## Fixed names
+
+- `taskmaster-5`
+- `taskmaster-6`
+- `taskmaster-7`
+- `taskmaster-8`
+
+Role file: `docs/agents/roles/taskmaster.md`. Lead file: `docs/agents/roles/lead.md`.
+
+## Ready cards first (default assignment)
+
+- After spawning, the lead checks the shared ready card queue with `bun run board status` and `bun run board next --limit 8`.
+- Default: each of the 4 subagents takes a distinct ready card from the shared board and claims it with its fixed board name. Ready cards come before splitting the user's task.
+- Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID. `bun run board next` and `status` show the unlock count and use this order.
+- Keep working until the ready queue is empty: when a subagent reports a finished card, give it the next highest-unlock ready card. Subagents keep taking the next highest-unlock ready card until no ready card is left. Do not stop after one card.
+- Only when there are not enough ready cards does the lead split the user's task into parts for the remaining slots.
+- If a slot has no ready card and no user task part, the subagent does review, cleanup, search, test or docs work.
+- Taskmasters do special work first: review and accept submitted cards, run full `bun run check`, integrate shared-file and hot-file cards, split work, clear conflicts, and commit and push accepted cards with `bun run commit-card`. They keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working. When no special work is pending, they claim the highest-unlock ready card like workers.
+
+## Optional first line
+
+The rule applies without this line. Use it if you want to repeat the trigger:
+
+> Swarm mode, Chat 2. Read `AGENTS.md` and `docs/agents/prompts/chat-2.md`. Spawn your 4 subagents now, before any other work: `taskmaster-5`, `taskmaster-6`, `taskmaster-7`, `taskmaster-8`. Then assign this task to all 4 and continue: <task>
+
+## What this chat does
+
+- Spawn 4 taskmaster subagents first on every task, even small ones.
+- Any roster name may claim any ready card. Card lanes are topic labels only.
+- This chat is Taskmaster 2. Chat 1 is Taskmaster 1, with `taskmaster-1`..`taskmaster-4`. Both taskmaster chats do the same taskmaster work and can run at the same time.
+- Run full checks and card commits one at a time. The locks make them wait, not collide.
+- The user may not use every chat every time. Use two taskmaster chats when there is enough work for both.
+- Collect reports and tell the user files, checks and results in plain English.
+- The user can ask for anything. Their prompt overrides this prompt.
+
+The live page shows all 32 agents grouped by 8 chats: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. A swarm-start marker on the live page is a later task and is not built yet.

@@ -368,7 +368,7 @@ Commits the card's write paths, .agents/board/state.json and docs/agents/mission
 when changed, then pushes to origin. See docs/GIT_WORKFLOW.md.
 
 Options:
-  --agent <name>   Board agent name (worker-systems, worker-audio, ...)
+  --agent <name>   Board agent name (worker-1..20, taskmaster-1..8, ...)
   --type <type>    Commit type: ${COMMIT_TYPES.join(', ')} (default: feat)
   --no-push        Commit locally without pushing
   --help           Show this help`);

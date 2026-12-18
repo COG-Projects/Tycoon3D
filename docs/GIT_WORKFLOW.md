@@ -6,7 +6,17 @@ The project uses a private GitHub repository and trunk-based development. `main`
 
 - The real project folder is `tycoon3d` (on this PC: `C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d`). The GitHub repository is `CrimsonOnGit/Tycoon3D`, and `main` tracks `origin/main`.
 - `tycoon3dHM` is a dummy copy for experiments only. Never work on the real project in `tycoon3dHM`, never commit from it and never push from it.
-- Pull from GitHub before a work session. When a card is finished, submit it on the board, commit with `bun run commit-card <ID> --agent <name>` and push. A finished card is not done until the push succeeds.
+- Eight chats share one working folder and one Git checkout. Workers never run Git, `git pull` or `commit-card`. Taskmasters in Chat 1 and Chat 2 own all Git actions.
+- When a card is finished, submit it on the board. A taskmaster runs `bun run commit-card <ID> --agent <name>` and pushes. A finished card is not done until the push succeeds.
+
+## Swarm commit rules
+
+- 32 agents work in the same folder: 24 workers (`worker-1`..`worker-24`) and 8 taskmasters (`taskmaster-1`..`taskmaster-8`). Workers edit code only and run focused tests.
+- Taskmasters in Chat 1 (`taskmaster-1`..`taskmaster-4`) and Chat 2 (`taskmaster-5`..`taskmaster-8`) run the full `bun run check` and commit accepted cards. If no special work is pending, a taskmaster claims a normal ready card like a worker.
+- `bun run check` takes a lock so only one full check runs at a time. A second check waits for the first.
+- `bun run commit-card` takes a Git lock, so commits, rebases and pushes run one at a time. Run commits one at a time.
+- Workers do not pull. Shared-folder files update in place, and only a taskmaster changes Git history.
+- Do not let two different checkouts or accounts change board state at the same time.
 
 ## Cards and commits
 
@@ -25,13 +35,13 @@ Cards fit Git well:
 ## Branches and commits
 
 - Work on `main`. Do not create long-lived branches for routine cards.
-- One accepted card = one commit. After `bun run board submit`, run the card commit helper:
+- One accepted card = one commit. After `bun run board submit`, a taskmaster runs the card commit helper:
 
   ```bash
-  bun run commit-card CRG-011 --agent worker-industry
+  bun run commit-card CRG-011 --agent taskmaster-1
   ```
 
-  The helper commits only the card's `write_paths`, `.agents/board/state.json` and `docs/agents/missions.md` (when changed), then pushes to `origin`.
+  The helper commits only the card's `write_paths`, `.agents/board/state.json` and `docs/agents/missions.md` (when changed), then pushes to `origin`. The agent name in the commit can be the taskmaster that accepts it or the agent that did the work.
 
 - Commit message format: `<type>(<CARD-ID>): <title>`, for example:
 
@@ -39,18 +49,18 @@ Cards fit Git well:
   feat(CRG-011): Add industry stock and production simulation
 
   Card: CRG-011
-  Agent: worker-industry
+  Agent: worker-5
   ```
 
   Types: `feat`, `fix`, `test`, `docs`, `chore`, `refactor`, `perf`, `build`, `ci`, `revert`. The default is `feat`; pass `--type fix` and similar to change it.
 
 - Never use `git add -A` or `git add .` while other agents may be working. Stage only your own files.
 - Never force-push or rewrite history on `main`.
-- Keep `main` green: run `bun run check` before submitting a card. If `main` is red, fix the cause first; do not stack new work on top.
+- Keep `main` green: a taskmaster runs `bun run check` before accepting and committing. If `main` is red, fix the cause first; do not stack new work on top.
 
 ## Non-card changes
 
-For a Taskmaster documentation pass or other work without a card, stage the exact files plus the board state and commit with a normal type:
+For a taskmaster documentation pass or other work without a card, stage the exact files plus the board state and commit with a normal type:
 
 ```bash
 git add docs/agents/missions.md docs/backlog .agents/board/state.json
@@ -61,17 +71,16 @@ git push
 
 ## Sync rules
 
-- Pull before a work session: `git pull --ff-only` (or `git pull --rebase --autostash` if the branches diverged).
-- Push after each card or checkpoint so other accounts and machines get the update.
+- Only taskmasters run Git. Before a taskmaster pass, run `git pull --ff-only` (or `git pull --rebase --autostash` if branches diverged).
+- Push after each card or checkpoint so GitHub and CI get the update.
 - Run `bun install` when `bun.lock` changed.
-- Only one writer at a time across clones and accounts. The board lock protects one folder only. Do not let two accounts or two copies change board state at the same time.
 - Never commit secrets, tokens, SSH keys or `.env` files. The Serveo SSH key stays in `%USERPROFILE%\.ssh\id_ed25519`.
 
 ## Switching accounts or machines
 
 Before you leave the current account:
 
-1. Stop the agent chats.
+1. Stop the agent chats and their subagents.
 2. Release open claims, or let them finish within the 90-minute lease.
 3. Refresh `docs/agents/missions.md` to match the live board.
 4. Run `bun run check`.
@@ -81,9 +90,9 @@ On the other side:
 
 1. `git pull --ff-only`, then `bun install` if `bun.lock` changed.
 2. Run `bun run check` and `bun run board verify`.
-3. Start the role chats with the paste-in lines from `docs/agents/roles/`.
+3. Open the 8 chats. Each chat spawns its fixed 4 subagents first on every task without needing a trigger. The optional first-message template is in `docs/agents/prompts/chat-1.md` .. `chat-8.md`; the user does not need to send it. Chats 1 and 2 are Taskmaster 1 and Taskmaster 2; Chats 3-8 are Worker Swarm 1-6.
 
-Returning chats keep their memory on their own account. Their first task reads the role file, the ownership and mission files and `bun run board status`, so they reload the current state from the repository.
+Returning chats keep their memory on their own account. Each chat starts from `AGENTS.md`, its chat prompt, `docs/agents/ownership.md`, `docs/agents/missions.md` and `bun run board status`, so it reloads the current state from the repository and the board.
 
 ## CI and repository setup
 
@@ -91,19 +100,19 @@ Returning chats keep their memory on their own account. Their first task reads t
 - Recommended repository settings:
   - Keep the repository private unless you plan to publish.
   - Add a ruleset for `main` that blocks force pushes and branch deletion.
-  - If agents push directly to `main`, do not require pull requests. CI runs on each push.
+  - If taskmasters push directly to `main`, do not require pull requests. CI runs on each push.
   - If you later move to pull requests, add the `check` job as a required status check.
   - Add each collaborator account under Settings → Collaborators and give write access to accounts that will commit cards.
 
 ## Card commit helper
 
 ```bash
-bun run commit-card <CARD-ID> --agent <board-name> [--type <type>] [--no-push]
+bun run commit-card <CARD-ID> --agent <name> [--type <type>] [--no-push]
 ```
 
 - Reads `docs/backlog/<CARD-ID>.md` and checks the card ID and write paths.
 - Commits the card's `write_paths`, `.agents/board/state.json` and `docs/agents/missions.md` when they changed. Other pending files stay uncommitted.
-- Uses a lock in `.git/` so two agents in the same folder cannot run Git at the same time.
+- Uses a lock in `.git/` so two taskmasters in the same folder cannot run Git at the same time.
 - Pushes to `origin` on the current branch. If the remote moved ahead, it rebases and retries once.
 - `--no-push` commits locally only.
 - If there is no `origin` remote yet, the commit stays local and the helper says so.
