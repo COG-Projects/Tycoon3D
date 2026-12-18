@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:23:51.717Z",
+  "updatedAt": "2026-12-18T00:24:00.565Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2711,18 +2711,23 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-012": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:21:00.901Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:21:00.901Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:24:00.565Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass; focused tests/vehicles/VEH-012.test.ts 5 pass, 56 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:24:00.565Z",
+      "acceptedBy": "worker-fleet"
     },
     "VIS-001": {
       "status": "accepted",
