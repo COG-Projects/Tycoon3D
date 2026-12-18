@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:40:46.179Z",
+  "updatedAt": "2026-12-18T01:41:43.628Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5367,14 +5367,22 @@
       "acceptedBy": "worker-systems"
     },
     "RD-023": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T01:41:03.481Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:48:55.033Z",
           "event": "added",
           "agent": "advisor",
           "note": "Persist airports and aircraft in GameState and save v13"
+        },
+        {
+          "at": "2026-12-18T01:41:03.481Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -5780,11 +5788,8 @@
       ]
     },
     "UI-027": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T01:31:28.486Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:20:17.235Z",
@@ -5796,8 +5801,16 @@
           "at": "2026-12-18T01:31:28.486Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T01:41:43.628Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Compact bottom-left help and cursor info. src/ui/panels/cursorInfo.ts: placeCursorInfo moves the cursor box clear of #left-column/#toolbar, Hide/Show button collapses help and blocks hints, CursorInfoPanel remains compatible with UI-001. index.html: compact help header, Hide button and shorter help text. src/style.css: help 250px compact padding/type, collapsed style, cursor info 11px compact, help hidden only under 560px height. Focused bun test tests/ui/UI-027.test.ts + tests/ui/UI-001.test.ts -> 18 pass, 0 fail, 213 expects. typecheck PASS, build PASS. Browser view not checked; geometry checked by unit tests at 1280x720. Full check has same out-of-scope AUD-028 audio failure."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:41:43.628Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-028": {
       "status": "ready",

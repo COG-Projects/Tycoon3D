@@ -426,8 +426,31 @@ button:disabled {
   position: absolute;
   left: 16px;
   bottom: 16px;
-  width: 310px;
-  pointer-events: none;
+  width: 250px;
+  max-width: calc(100vw - 32px);
+  padding: 7px 10px;
+  pointer-events: auto;
+}
+
+.help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.help-head h2 {
+  margin: 0;
+}
+
+.help-toggle {
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+#help.collapsed #help-body {
+  display: none;
 }
 
 /* On shorter windows the help panel would overlap the panels on the left: hide the help while the Road tool panel is open, and hide it on very short windows. */
@@ -437,7 +460,7 @@ button:disabled {
   }
 }
 
-@media (max-height: 880px) {
+@media (max-height: 560px) {
   #help {
     display: none;
   }
@@ -455,14 +478,14 @@ button:disabled {
   }
 }
 
-#help p {
-  margin: 0 0 5px;
-  font-size: 11px;
-  line-height: 1.38;
+#help-body p {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  line-height: 1.3;
   color: var(--muted);
 }
 
-#help p:last-child {
+#help-body p:last-child {
   margin-bottom: 0;
 }
 
@@ -496,11 +519,12 @@ button:disabled {
   pointer-events: none;
   background: rgba(12, 18, 26, 0.92);
   border: 1px solid var(--panel-border);
-  border-radius: 6px;
-  padding: 5px 9px;
-  font-size: 12px;
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+  line-height: 1.25;
   color: var(--text);
-  max-width: 280px;
+  max-width: 240px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   z-index: 5;
 }

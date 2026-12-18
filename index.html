@@ -111,23 +111,26 @@
       </div>
 
       <aside id="help" class="panel">
-        <h2>How to play</h2>
-        <p>
-          Industries cover several tiles in their own shapes. Put a truck stop on any free tile next
-          to any part of one. R rotates a building; the arrow marks its entry tile, which must be a
-          road connected to the truck.
-        </p>
-        <p>
-          Build or remove roads with the Road tool. Bulldoze roads, stops and depots at any time. Buy
-          a truck on a road or at a connected depot, then add stops to its orders. A processor stop
-          unloads its input and loads its output in one visit. A truck whose path breaks waits until
-          a route is back.
-        </p>
-        <p>
-          WASD or arrows: pan. Q / E: rotate camera. Z / X: tilt. Wheel: zoom. Middle-drag: pan.
-          Right-drag: rotate camera. I: isometric. Space: pause. R: rotate building. 1-7: tools.
-          B / M: road build / remove. Esc: cancel.
-        </p>
+        <div class="help-head">
+          <h2>How to play</h2>
+          <button type="button" id="btn-help-hide" class="help-toggle" aria-controls="help-body" aria-expanded="true" title="Hide help and hints">Hide</button>
+        </div>
+        <div id="help-body">
+          <p>
+            Put a truck stop on a free tile next to any part of an industry. R rotates a building;
+            its arrow marks the entry tile, which must join a road.
+          </p>
+          <p>
+            Road builds or removes roads. Bulldoze clears roads, stops and depots. Buy a truck on a
+            road or at a connected depot, then add its stops. A processor stop unloads input and
+            loads output in one visit.
+          </p>
+          <p>
+            WASD / arrows: pan. Q / E: rotate. Z / X: tilt. Wheel: zoom. Middle-drag: pan.
+            Right-drag: rotate. I: isometric. Space: pause. 1-7: tools. B / M: road build / remove.
+            Esc: cancel.
+          </p>
+        </div>
       </aside>
 
       <div id="cursor-info" class="hidden"></div>
