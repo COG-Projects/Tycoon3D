@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T03:36:06.625Z",
+  "updatedAt": "2026-12-18T04:01:51.771Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5773,14 +5773,22 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-022": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T03:36:18.701Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:30:06.917Z",
           "event": "added",
           "agent": "advisor",
           "note": "Wire the order editor into live fleet HUD"
+        },
+        {
+          "at": "2026-12-18T03:36:18.701Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -6149,11 +6157,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-030": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T03:17:39.072Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T01:42:17.277Z",
@@ -6171,8 +6176,16 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Claimed; AUD-031 blocked by active UI-021 overlap on src/main.ts. Implementing ocean waves and rare ambient one-shots."
+        },
+        {
+          "at": "2026-12-18T04:01:51.771Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS: typecheck 369ms, build 619ms, board verify 114ms, tests 1502 pass/0 fail across 215 files (118.3s). AUD-030 focused tests 5 pass (236 expects); all audio tests 245 pass. Water bed now slow 6.4s wave swell with low wave body filter + soft foam bandpass layer, openness scaling makes open sea louder than pond/shore; seeded rare one-shots (daytime birds near towns/forests/water, quiet seagulls near open water, factory whistle/steam puff near busy industry, far train/ship horns near matching routes, soft hill wind) with min gap 9s, per-kind cooldown, low volumes <=0.05, day/night rules, mute/hidden/pause gates, no looping noise/hiss and node cleanup."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T04:01:51.771Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-031": {
       "status": "ready",
@@ -6755,13 +6768,9 @@
     }
   ],
   "live": {
-    "worker-industry": {
-      "note": "My lanes done (cargo/towns/rivals 0 ready); monitoring board",
-      "since": "2026-12-18T02:17:20.499Z"
-    },
     "worker-systems": {
       "note": "Waiting for deps; monitoring board (0 ready in worker-systems lanes)",
-      "since": "2026-12-18T02:17:32.658Z"
+      "since": "2026-12-18T03:45:53.737Z"
     }
   }
 }

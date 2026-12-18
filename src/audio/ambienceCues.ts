@@ -1,4 +1,10 @@
 import { SETTINGS } from '../data/settings';
+import {
+  AmbientEventPlayer,
+  AmbientEventPlanner,
+  waterSampleAround,
+  type AmbientEventKind,
+} from './ambienceEvents';
 import type {
   MusicContextLike,
   MusicFilterLike,
@@ -100,6 +106,22 @@ export const INDUSTRY_PULSE_SECONDS_RANGE = { min: 0.8, max: 1.2 } as const;
 // How far ahead update() schedules pulse and swell envelopes, in seconds.
 export const AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS = 3.0;
 
+// Water bed (AUD-030): a slow 4..8 second swell with a soft foam layer.
+// Open water is louder than a small pond or shore through the openness scale.
+export const WATER_WAVE_SWELL_SECONDS = 6.4;
+export const WATER_WAVE_LEVELS = Object.freeze({ low: 0.045, high: 0.1 });
+export const WATER_WAVE_LOWPASS_HZ = 420;
+export const WATER_WAVE_LOWPASS_Q = 0.6;
+export const WATER_FOAM_BANDPASS_HZ = 980;
+export const WATER_FOAM_Q = 0.65;
+export const WATER_OPEN_SCALE = Object.freeze({ min: 0.35, max: 1 });
+
+// Loudness scale for the water wave bed from water openness (0 pond .. 1 open sea).
+export function waveScaleForOpenness(openness: number): number {
+  const o = Number.isFinite(openness) ? Math.max(0, Math.min(1, openness)) : 0;
+  return WATER_OPEN_SCALE.min + (WATER_OPEN_SCALE.max - WATER_OPEN_SCALE.min) * o;
+}
+
 export interface IndustryTone {
   readonly low: number;
   readonly high: number;
@@ -166,6 +188,21 @@ export interface AmbienceWorld {
     readonly tile: AmbienceTile;
   }>;
   readonly truck: { readonly tile: AmbienceTile } | null;
+  // Optional fields for rare ambient one-shots (AUD-030). GameState fits the
+  // core shape; forests, routes and vehicles are read when present.
+  readonly seed?: number;
+  readonly forests?: ReadonlyArray<{
+    readonly center?: AmbienceTile;
+    readonly tiles?: ReadonlyArray<AmbienceTile>;
+  }>;
+  readonly routes?: ReadonlyArray<{
+    readonly transport?: string;
+    readonly orders?: ReadonlyArray<{ readonly tile?: AmbienceTile }>;
+  }>;
+  readonly vehicles?: ReadonlyArray<{
+    readonly transport?: string;
+    readonly tile?: AmbienceTile;
+  }>;
 }
 
 export interface NearestTown {
@@ -192,6 +229,10 @@ export interface AmbienceState {
   nearestIndustry: NearestIndustry | null;
   // Nearest water tile distance inside WATER_SCAN_RADIUS, or null.
   waterDistance: number | null;
+  // Share of water tiles around the listening tile (0..1) and its open-water
+  // loudness scale (0 pond/shore .. 1 open sea), added for AUD-030.
+  waterAmount: number;
+  waterOpenness: number;
 }
 
 function clamp01(value: number): number {
@@ -316,8 +357,18 @@ export function readAmbience(world: AmbienceWorld): AmbienceState {
     waterDistance === null
       ? 0
       : clamp01(1 - waterDistance / (WATER_SCAN_RADIUS + 1));
+  const waterSample = waterSampleAround(world, focus);
 
-  return { focus, phase, levels, nearestTown, nearestIndustry, waterDistance };
+  return {
+    focus,
+    phase,
+    levels,
+    nearestTown,
+    nearestIndustry,
+    waterDistance,
+    waterAmount: waterSample.fraction,
+    waterOpenness: waterSample.openness,
+  };
 }
 
 // --- Mixer ------------------------------------------------------------------
@@ -349,7 +400,15 @@ export interface AmbienceGateEvent {
   reason: AmbienceGateReason;
 }
 
-export type AmbienceEvent = AmbienceFadeEvent | AmbienceGateEvent;
+export interface AmbienceOneShotEvent {
+  type: 'event';
+  kind: AmbientEventKind;
+  time: number;
+  level: number;
+  duration: number;
+}
+
+export type AmbienceEvent = AmbienceFadeEvent | AmbienceGateEvent | AmbienceOneShotEvent;
 
 export interface AmbienceCuesOptions {
   ctx: MusicContextLike;
@@ -411,6 +470,13 @@ export class AmbienceCues {
   private townLayer: MusicGainLike | null = null;
   private townNextSwellAt = 0;
   private townNextSwellHigh = true;
+  private waterBed: MusicGainLike | null = null;
+  private waterNextSwellAt = 0;
+  private waterNextSwellHigh = true;
+  private waterScale = waveScaleForOpenness(0);
+  private lastSeed = 1;
+  private readonly eventPlanner = new AmbientEventPlanner();
+  private readonly eventPlayer: AmbientEventPlayer;
   private industryBed: MusicGainLike | null = null;
   private industryOscs: MusicOscLike[] = [];
   private industryToneKey = toneKeyFor(DEFAULT_INDUSTRY_TONE);
@@ -433,6 +499,21 @@ export class AmbienceCues {
     gate.gain.value = 0;
     gate.connect(options.destination);
     this.gate = gate;
+    this.eventPlayer = new AmbientEventPlayer({
+      ctx: options.ctx,
+      destination: gate,
+      noise: this.noise,
+    });
+  }
+
+  // Earliest time the next ambient one-shot may play (Infinity while stopped).
+  getNextAmbientEventAt(): number {
+    return this.eventPlanner.getNextAt();
+  }
+
+  // Number of short ambient one-shot voices currently alive.
+  getActiveAmbientEventVoices(): number {
+    return this.eventPlayer.getActiveCount();
   }
 
   // Last state read from the simulation, or null before the first update.
@@ -480,6 +561,9 @@ export class AmbienceCues {
   // Read the world state and fade the cues toward its levels. Returns the read
   // state. Works while stopped too: the levels are kept for the next start.
   update(world: AmbienceWorld, now: number = this.ctx.currentTime): AmbienceState {
+    if (typeof world.seed === 'number' && Number.isFinite(world.seed)) {
+      this.lastSeed = Math.floor(world.seed) >>> 0;
+    }
     const state = readAmbience(world);
     this.lastState = state;
     this.setTargets(state.levels, now);
@@ -488,6 +572,19 @@ export class AmbienceCues {
       this.tuneIndustry(state.nearestIndustry?.typeId ?? null, time);
       this.scheduleTownSwell(time);
       this.scheduleIndustryPulse(time);
+      this.scheduleWaterWaves(time, state.waterOpenness);
+      const fired = this.eventPlanner.update(world, state, time, this.isAudible());
+      for (const event of fired) {
+        this.eventPlayer.play(event, time);
+        this.onEvent?.({
+          type: 'event',
+          kind: event.kind,
+          time: event.time,
+          level: event.level,
+          duration: event.duration,
+        });
+      }
+      this.eventPlayer.prune(time);
     }
     return state;
   }
@@ -504,10 +601,17 @@ export class AmbienceCues {
   setMuted(muted: boolean): void {
     if (this.muted === muted) return;
     this.muted = muted;
+    const now = this.ctx.currentTime;
+    if (muted) {
+      this.eventPlanner.suppress(now);
+      this.eventPlayer.stop(now);
+    } else {
+      this.eventPlanner.suppress(now);
+    }
     if (this.running) {
       this.rampGate(
         this.isAudible() ? 1 : 0,
-        this.ctx.currentTime,
+        now,
         AMBIENCE_GATE_FADE_SECONDS,
         muted ? 'mute' : 'unmute',
       );
@@ -517,10 +621,17 @@ export class AmbienceCues {
   setHidden(hidden: boolean): void {
     if (this.hidden === hidden) return;
     this.hidden = hidden;
+    const now = this.ctx.currentTime;
+    if (hidden) {
+      this.eventPlanner.suppress(now);
+      this.eventPlayer.stop(now);
+    } else {
+      this.eventPlanner.suppress(now);
+    }
     if (this.running) {
       this.rampGate(
         this.isAudible() ? 1 : 0,
-        this.ctx.currentTime,
+        now,
         AMBIENCE_GATE_FADE_SECONDS,
         hidden ? 'hidden' : 'visible',
       );
@@ -546,12 +657,14 @@ export class AmbienceCues {
 
     const sources: SourceHandle[] = [];
     this.townLayer = null;
+    this.waterBed = null;
     this.industryBed = null;
     this.industryOscs = [];
+    this.eventPlayer.stop(when);
     if (this.noise) {
       sources.push(this.noiseBed(gains.night, when, 'lowpass', NIGHT_LOWPASS_HZ, NIGHT_LOWPASS_Q, AMBIENCE_BED_LEVELS.night));
       sources.push(this.townBeds(gains.town, when));
-      sources.push(this.noiseBed(gains.water, when, 'bandpass', 520, 0.55, AMBIENCE_BED_LEVELS.water));
+      sources.push(this.waterBeds(gains.water, when));
     }
     this.industryOscs = this.industryBedVoices(gains.industry, when);
     sources.push(...this.industryOscs);
@@ -562,6 +675,7 @@ export class AmbienceCues {
     for (const cue of AMBIENCE_CUES) this.rampCue(cue, this.targets[cue], when, AMBIENCE_FADE_SECONDS);
     this.scheduleTownSwell(when);
     this.scheduleIndustryPulse(when);
+    this.eventPlanner.reset(when, this.lastSeed);
   }
 
   // Stop the beds: fade the gate and cues out fast, then stop every source.
@@ -577,9 +691,13 @@ export class AmbienceCues {
     for (const source of this.sources) source.stop(stopAt);
     this.townLayer?.gain.cancelScheduledValues(now);
     this.industryBed?.gain.cancelScheduledValues(now);
+    this.waterBed?.gain.cancelScheduledValues(now);
+    this.eventPlayer.stop(stopAt);
+    this.eventPlanner.stop();
     this.sources = [];
     this.stage = null;
     this.townLayer = null;
+    this.waterBed = null;
     this.industryBed = null;
     this.industryOscs = [];
   }
@@ -705,6 +823,44 @@ export class AmbienceCues {
     return source;
   }
 
+  // Water waves: one looping noise source feeds a low wave body filter and a
+  // soft foam band-pass layer, summed into one bed gain. The gain carries the
+  // slow 4..8 s swell and the openness loudness scale; no extra nodes are added.
+  private waterBeds(cueGain: MusicGainLike, when: number): MusicSourceLike {
+    const ctx = this.ctx;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+
+    const waveFilter = ctx.createBiquadFilter();
+    waveFilter.type = 'lowpass';
+    waveFilter.frequency.value = WATER_WAVE_LOWPASS_HZ;
+    waveFilter.Q.value = WATER_WAVE_LOWPASS_Q;
+
+    const foamFilter = ctx.createBiquadFilter();
+    foamFilter.type = 'bandpass';
+    foamFilter.frequency.value = WATER_FOAM_BANDPASS_HZ;
+    foamFilter.Q.value = WATER_FOAM_Q;
+
+    const bed = ctx.createGain();
+    const scale = waveScaleForOpenness(0);
+    const low = WATER_WAVE_LEVELS.low * scale;
+    bed.gain.value = low;
+    bed.gain.setValueAtTime(low, when);
+    source.connect(waveFilter);
+    waveFilter.connect(bed);
+    source.connect(foamFilter);
+    foamFilter.connect(bed);
+    bed.connect(cueGain);
+    source.start(when, 0);
+
+    this.waterBed = bed;
+    this.waterScale = scale;
+    this.waterNextSwellAt = when + WATER_WAVE_SWELL_SECONDS / 2;
+    this.waterNextSwellHigh = true;
+    return source;
+  }
+
   // Industry: two mid-range oscillators feed a soft low-pass and one bed gain.
   // The pulse rides on that bed gain, so no extra oscillator is needed.
   private industryBedVoices(cueGain: MusicGainLike, when: number): MusicOscLike[] {
@@ -776,6 +932,36 @@ export class AmbienceCues {
       );
       this.townNextSwellAt += TOWN_SWELL_SECONDS / 2;
       this.townNextSwellHigh = !this.townNextSwellHigh;
+    }
+  }
+
+  // Schedule slow water wave swells ahead of the clock. A large openness change
+  // (camera moving from pond/shore to open sea or back) restarts the swell at
+  // the new loudness scale; the cue fade itself stays smooth.
+  private scheduleWaterWaves(time: number, openness: number): void {
+    const param = this.waterBed?.gain;
+    if (!param) return;
+    const scale = waveScaleForOpenness(openness);
+    if (Math.abs(scale - this.waterScale) > 1e-4) {
+      param.cancelScheduledValues(time);
+      param.setValueAtTime(WATER_WAVE_LEVELS.low * scale, time);
+      this.waterScale = scale;
+      this.waterNextSwellAt = time + WATER_WAVE_SWELL_SECONDS / 2;
+      this.waterNextSwellHigh = true;
+    }
+    if (time > this.waterNextSwellAt + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
+      param.cancelScheduledValues(time);
+      param.setValueAtTime(WATER_WAVE_LEVELS.low * scale, time);
+      this.waterNextSwellAt = time + WATER_WAVE_SWELL_SECONDS / 2;
+      this.waterNextSwellHigh = true;
+    }
+    while (this.waterNextSwellAt <= time + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
+      param.linearRampToValueAtTime(
+        (this.waterNextSwellHigh ? WATER_WAVE_LEVELS.high : WATER_WAVE_LEVELS.low) * scale,
+        this.waterNextSwellAt,
+      );
+      this.waterNextSwellAt += WATER_WAVE_SWELL_SECONDS / 2;
+      this.waterNextSwellHigh = !this.waterNextSwellHigh;
     }
   }
 
