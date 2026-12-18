@@ -553,7 +553,7 @@ describe('AUD-011 ambience cue controller', () => {
       { kind: 'linear', value: 1, time: AMBIENCE_GATE_FADE_SECONDS },
       { kind: 'set', value: 1, time: AMBIENCE_GATE_FADE_SECONDS + 0.001 },
     ]);
-    // Four beds: three noise sources (night, town, water) and two hum oscillators.
+    // Four beds: three noise sources (night, town, water) and two mid oscillators.
     expect(ctx.sources).toHaveLength(3);
     expect(ctx.oscs).toHaveLength(2);
     const [nightGain, townGain, industryGain, waterGain] = stage;
@@ -576,7 +576,7 @@ describe('AUD-011 ambience cue controller', () => {
     }
     // A second start while running is ignored.
     controller.start(1);
-    expect(ctx.gains.length).toBe(9); // gate + 4 cue gains + 4 bed gains
+    expect(ctx.gains.length).toBe(10); // gate + 4 cue gains + 5 bed gains (town has two layers)
     expect(ctx.sources).toHaveLength(3);
 
     // Nothing sounds before the first update.
@@ -968,7 +968,7 @@ describe('AUD-011 ambience mute, hidden tab, stop and live sim', () => {
     expect(state.levels.water).toBeCloseTo(5 / 6, 9);
     expect(controller.getTargets().water).toBeCloseTo(5 / 6, 9);
     expect(events.length).toBe(eventsAfterStop);
-    expect(ctx.gains.length).toBe(9); // gate + 4 cue gains + 4 bed gains
+    expect(ctx.gains.length).toBe(10); // gate + 4 cue gains + 5 bed gains (town has two layers)
     expect(ctx.sources).toHaveLength(3);
 
     // Restart at 10 on a fresh stage: old gains and sources stay untouched,

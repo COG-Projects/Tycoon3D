@@ -16,11 +16,19 @@ import type {
 //   water around the listening tile (the truck, or the map center) into four
 //   mix levels between 0 and 1. It never writes to the state.
 // - AmbienceCues turns those levels into sound. Four looping synthesized beds
-//   (night air, town murmur, industry hum, water wash) sit behind one gain per
-//   cue and one shared output gate. A cue fades in when its level rises and
-//   fades out when it drops. When one cue gives way to another, both fade over
-//   the same time, so they crossfade. Mute and a hidden tab close the gate
-//   with a short smooth fade and open it again the same way.
+//   (soft night air, two-layer town murmur, mechanical industry pulse, water
+//   wash) sit behind one gain per cue and one shared output gate. A cue fades
+//   in when its level rises and fades out when it drops. When one cue gives way
+//   to another, both fade over the same time, so they crossfade. Mute and a
+//   hidden tab close the gate with a short smooth fade and open it again the
+//   same way.
+//
+// The beds avoid sharp high-frequency hiss. Night air is low-passed around
+// 800 Hz at low gain. Town murmur has a warm low-passed main layer plus a slow
+// swelling second layer. Industry uses two mid-range tones (250..500 Hz) and a
+// soft repeating pulse; both the tone pair and the pulse period vary by
+// industry type. Pulse and swell envelopes are scheduled ahead of the clock
+// from update(), so they stay smooth without extra oscillators.
 //
 // A real AudioContext fits the structural types below; tests use fakes. The
 // caller supplies a looping noise buffer (createNoiseBuffer(ctx) in synth.ts);
@@ -57,7 +65,80 @@ const RAMP_PIN_SECONDS = 0.001;
 const TOWN_WEIGHT: Record<string, number> = { village: 0.6, town: 0.8, city: 1 };
 
 // Fixed gain of each source bed. The cue gain carries the 0..1 mix on top.
-const BED_LEVELS: AmbienceMix = { night: 0.05, town: 0.09, industry: 0.06, water: 0.07 };
+// Night is quieter than before and industry base is slightly higher; the pulse
+// and town layer add slow movement on top of these comfortable base levels.
+export const AMBIENCE_BED_LEVELS: AmbienceMix = {
+  night: 0.022,
+  town: 0.065,
+  industry: 0.06,
+  water: 0.07,
+};
+
+// Soft low-passed night air: no narrow high band, no 3.4 kHz hiss.
+export const NIGHT_LOWPASS_HZ = 800;
+export const NIGHT_LOWPASS_Q = 0.5;
+
+// Town murmur: a low warm main layer and a slow second layer filtered slightly
+// higher. The second layer swells up and down over a long, gentle period.
+export const TOWN_LOWPASS_HZ = 300;
+export const TOWN_LOWPASS_Q = 0.4;
+export const TOWN_LAYER_LOWPASS_HZ = 520;
+export const TOWN_LAYER_LOWPASS_Q = 0.5;
+export const TOWN_LAYER_LEVELS = { low: 0.012, high: 0.034 } as const;
+export const TOWN_SWELL_SECONDS = 5.6;
+
+// Industry: two mid tones behind a soft low-pass, with a gentle repeating
+// pulse on the bed gain. All profile frequencies stay in 250..500 Hz and all
+// pulse periods stay in 0.8..1.2 seconds.
+export const INDUSTRY_FILTER_HZ = 1100;
+export const INDUSTRY_FILTER_Q = 0.7;
+export const INDUSTRY_PULSE_PEAK_LEVEL = 0.13;
+export const INDUSTRY_PULSE_ATTACK_SECONDS = 0.05;
+export const INDUSTRY_PULSE_DECAY_SECONDS = 0.2;
+export const INDUSTRY_PULSE_SECONDS_RANGE = { min: 0.8, max: 1.2 } as const;
+
+// How far ahead update() schedules pulse and swell envelopes, in seconds.
+export const AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS = 3.0;
+
+export interface IndustryTone {
+  readonly low: number;
+  readonly high: number;
+  readonly pulseSeconds: number;
+}
+
+const DEFAULT_INDUSTRY_TONE: IndustryTone = { low: 294, high: 440, pulseSeconds: 1.0 };
+
+// Each group has a distinct motor tone pair and pulse rhythm. The first id in
+// each group is the stage-1 type, the others are the live stage-2 catalog ids.
+const INDUSTRY_TONE_GROUPS: Record<string, IndustryTone> = {
+  soft: { low: 262, high: 392, pulseSeconds: 1.15 },
+  heavy: { low: 250, high: 330, pulseSeconds: 0.9 },
+  saw: { low: 294, high: 415, pulseSeconds: 0.8 },
+  plant: { low: 330, high: 466, pulseSeconds: 0.95 },
+  pump: { low: 277, high: 370, pulseSeconds: 1.1 },
+};
+
+const INDUSTRY_GROUP_BY_TYPE: Record<string, string> = {
+  farm: 'soft', grow_grain: 'soft', mill: 'plant', mill_grain: 'plant',
+  dairy: 'soft', milk_cows: 'soft', logging_camp: 'saw', cut_logs: 'saw',
+  sawmill: 'saw', saw_logs: 'saw', furniture_workshop: 'saw', make_furniture: 'saw',
+  quarry: 'heavy', cut_stone: 'heavy', mine: 'heavy', dig_iron_ore: 'heavy',
+  coal_mine: 'heavy', dig_coal: 'heavy', smelt_steel: 'heavy', steel_mill: 'heavy',
+  factory: 'plant', make_goods: 'plant', machine_works: 'plant', build_machinery: 'plant',
+  power_plant: 'plant', burn_coal: 'plant', burn_fuel: 'plant',
+  oil_well: 'pump', pump_oil: 'pump', refinery: 'pump', refine_oil: 'pump',
+  chemical_plant: 'pump', make_medicine: 'pump',
+};
+
+// Tone profile for an industry type, with a neutral mid tone as fallback.
+export function industryToneFor(typeId: string | null | undefined): IndustryTone {
+  const group = typeof typeId === 'string' ? INDUSTRY_GROUP_BY_TYPE[typeId] : undefined;
+  return group ? INDUSTRY_TONE_GROUPS[group] : DEFAULT_INDUSTRY_TONE;
+}
+
+function toneKeyFor(tone: IndustryTone): string {
+  return `${tone.low}:${tone.high}:${tone.pulseSeconds}`;
+}
 
 // --- Read-only world view ---------------------------------------------------
 
@@ -326,6 +407,15 @@ export class AmbienceCues {
   private sources: SourceHandle[] = [];
 
   private targets: AmbienceMix = zeroMix();
+  // Modulation state for the current run (AUD-029).
+  private townLayer: MusicGainLike | null = null;
+  private townNextSwellAt = 0;
+  private townNextSwellHigh = true;
+  private industryBed: MusicGainLike | null = null;
+  private industryOscs: MusicOscLike[] = [];
+  private industryToneKey = toneKeyFor(DEFAULT_INDUSTRY_TONE);
+  private industryPulseSeconds = DEFAULT_INDUSTRY_TONE.pulseSeconds;
+  private industryNextPulseAt = 0;
   private muted: boolean;
   private hidden: boolean;
   private running = false;
@@ -393,6 +483,12 @@ export class AmbienceCues {
     const state = readAmbience(world);
     this.lastState = state;
     this.setTargets(state.levels, now);
+    if (this.running && this.stage) {
+      const time = Math.max(now, this.startedAt);
+      this.tuneIndustry(state.nearestIndustry?.typeId ?? null, time);
+      this.scheduleTownSwell(time);
+      this.scheduleIndustryPulse(time);
+    }
     return state;
   }
 
@@ -449,17 +545,23 @@ export class AmbienceCues {
     }
 
     const sources: SourceHandle[] = [];
+    this.townLayer = null;
+    this.industryBed = null;
+    this.industryOscs = [];
     if (this.noise) {
-      sources.push(this.noiseBed(gains.night, when, 'bandpass', 3400, 3.2, BED_LEVELS.night));
-      sources.push(this.noiseBed(gains.town, when, 'lowpass', 320, 0.4, BED_LEVELS.town));
-      sources.push(this.noiseBed(gains.water, when, 'bandpass', 520, 0.55, BED_LEVELS.water));
+      sources.push(this.noiseBed(gains.night, when, 'lowpass', NIGHT_LOWPASS_HZ, NIGHT_LOWPASS_Q, AMBIENCE_BED_LEVELS.night));
+      sources.push(this.townBeds(gains.town, when));
+      sources.push(this.noiseBed(gains.water, when, 'bandpass', 520, 0.55, AMBIENCE_BED_LEVELS.water));
     }
-    sources.push(...this.industryBed(gains.industry, when));
+    this.industryOscs = this.industryBedVoices(gains.industry, when);
+    sources.push(...this.industryOscs);
     this.stage = gains;
     this.sources = sources;
 
     this.rampGate(this.isAudible() ? 1 : 0, when, AMBIENCE_GATE_FADE_SECONDS, 'start');
     for (const cue of AMBIENCE_CUES) this.rampCue(cue, this.targets[cue], when, AMBIENCE_FADE_SECONDS);
+    this.scheduleTownSwell(when);
+    this.scheduleIndustryPulse(when);
   }
 
   // Stop the beds: fade the gate and cues out fast, then stop every source.
@@ -473,8 +575,13 @@ export class AmbienceCues {
     }
     const stopAt = now + AMBIENCE_STOP_FADE_SECONDS;
     for (const source of this.sources) source.stop(stopAt);
+    this.townLayer?.gain.cancelScheduledValues(now);
+    this.industryBed?.gain.cancelScheduledValues(now);
     this.sources = [];
     this.stage = null;
+    this.townLayer = null;
+    this.industryBed = null;
+    this.industryOscs = [];
   }
 
   private rampCue(cue: AmbienceCueId, target: number, time: number, duration: number): void {
@@ -562,20 +669,60 @@ export class AmbienceCues {
     return source;
   }
 
-  private industryBed(cueGain: MusicGainLike, when: number): MusicOscLike[] {
+  // Town murmur: one looping noise source feeds two low-passed layers, a warm
+  // main layer and a quieter second layer whose gain swells slowly.
+  private townBeds(cueGain: MusicGainLike, when: number): MusicSourceLike {
+    const ctx = this.ctx;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+
+    const mainFilter = ctx.createBiquadFilter();
+    mainFilter.type = 'lowpass';
+    mainFilter.frequency.value = TOWN_LOWPASS_HZ;
+    mainFilter.Q.value = TOWN_LOWPASS_Q;
+    const mainBed = ctx.createGain();
+    mainBed.gain.value = AMBIENCE_BED_LEVELS.town;
+    source.connect(mainFilter);
+    mainFilter.connect(mainBed);
+    mainBed.connect(cueGain);
+
+    const layerFilter = ctx.createBiquadFilter();
+    layerFilter.type = 'lowpass';
+    layerFilter.frequency.value = TOWN_LAYER_LOWPASS_HZ;
+    layerFilter.Q.value = TOWN_LAYER_LOWPASS_Q;
+    const layerBed = ctx.createGain();
+    layerBed.gain.value = TOWN_LAYER_LEVELS.low;
+    layerBed.gain.setValueAtTime(TOWN_LAYER_LEVELS.low, when);
+    source.connect(layerFilter);
+    layerFilter.connect(layerBed);
+    layerBed.connect(cueGain);
+
+    source.start(when, 0);
+    this.townLayer = layerBed;
+    this.townNextSwellAt = when + TOWN_SWELL_SECONDS / 2;
+    this.townNextSwellHigh = true;
+    return source;
+  }
+
+  // Industry: two mid-range oscillators feed a soft low-pass and one bed gain.
+  // The pulse rides on that bed gain, so no extra oscillator is needed.
+  private industryBedVoices(cueGain: MusicGainLike, when: number): MusicOscLike[] {
     const ctx = this.ctx;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 230;
-    filter.Q.value = 0.5;
+    filter.frequency.value = INDUSTRY_FILTER_HZ;
+    filter.Q.value = INDUSTRY_FILTER_Q;
     const bed = ctx.createGain();
-    bed.gain.value = BED_LEVELS.industry;
+    bed.gain.value = AMBIENCE_BED_LEVELS.industry;
+    bed.gain.setValueAtTime(AMBIENCE_BED_LEVELS.industry, when);
     filter.connect(bed);
     bed.connect(cueGain);
 
+    const tone = DEFAULT_INDUSTRY_TONE;
     const voices: Array<[OscillatorType, number]> = [
-      ['triangle', 58],
-      ['sine', 87],
+      ['triangle', tone.low],
+      ['sine', tone.high],
     ];
     const out: MusicOscLike[] = [];
     for (const [type, frequency] of voices) {
@@ -586,6 +733,72 @@ export class AmbienceCues {
       osc.start(when);
       out.push(osc);
     }
+    this.industryBed = bed;
+    this.industryToneKey = toneKeyFor(tone);
+    this.industryPulseSeconds = tone.pulseSeconds;
+    this.industryNextPulseAt = when + tone.pulseSeconds;
     return out;
+  }
+
+  // Retune the industry voices when the nearest industry type changes. The
+  // pulse period changes with it and restarts cleanly from `time`.
+  private tuneIndustry(typeId: string | null, time: number): void {
+    const tone = industryToneFor(typeId);
+    const key = toneKeyFor(tone);
+    if (key === this.industryToneKey) return;
+    this.industryToneKey = key;
+    this.industryPulseSeconds = tone.pulseSeconds;
+    if (this.industryOscs[0]) this.industryOscs[0].frequency.value = tone.low;
+    if (this.industryOscs[1]) this.industryOscs[1].frequency.value = tone.high;
+    const param = this.industryBed?.gain;
+    if (param) {
+      param.cancelScheduledValues(time);
+      param.setValueAtTime(AMBIENCE_BED_LEVELS.industry, time);
+    }
+    this.industryNextPulseAt = time + tone.pulseSeconds;
+  }
+
+  // Schedule slow town layer swells ahead of the clock. A long time jump (a
+  // hidden tab or a stall) restarts the swell from its low point at `time`.
+  private scheduleTownSwell(time: number): void {
+    const param = this.townLayer?.gain;
+    if (!param) return;
+    if (time > this.townNextSwellAt + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
+      param.cancelScheduledValues(time);
+      param.setValueAtTime(TOWN_LAYER_LEVELS.low, time);
+      this.townNextSwellAt = time + TOWN_SWELL_SECONDS / 2;
+      this.townNextSwellHigh = true;
+    }
+    while (this.townNextSwellAt <= time + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
+      param.linearRampToValueAtTime(
+        this.townNextSwellHigh ? TOWN_LAYER_LEVELS.high : TOWN_LAYER_LEVELS.low,
+        this.townNextSwellAt,
+      );
+      this.townNextSwellAt += TOWN_SWELL_SECONDS / 2;
+      this.townNextSwellHigh = !this.townNextSwellHigh;
+    }
+  }
+
+  // Schedule soft industry pulses ahead of the clock on the bed gain: a short
+  // linear rise to the peak, then a smooth linear decay back to the base.
+  private scheduleIndustryPulse(time: number): void {
+    const param = this.industryBed?.gain;
+    if (!param) return;
+    const base = AMBIENCE_BED_LEVELS.industry;
+    if (time > this.industryNextPulseAt + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
+      param.cancelScheduledValues(time);
+      param.setValueAtTime(base, time);
+      this.industryNextPulseAt = time + this.industryPulseSeconds;
+    }
+    while (this.industryNextPulseAt <= time + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
+      const pulse = this.industryNextPulseAt;
+      param.setValueAtTime(base, pulse);
+      param.linearRampToValueAtTime(INDUSTRY_PULSE_PEAK_LEVEL, pulse + INDUSTRY_PULSE_ATTACK_SECONDS);
+      param.linearRampToValueAtTime(
+        base,
+        pulse + INDUSTRY_PULSE_ATTACK_SECONDS + INDUSTRY_PULSE_DECAY_SECONDS,
+      );
+      this.industryNextPulseAt += this.industryPulseSeconds;
+    }
   }
 }
