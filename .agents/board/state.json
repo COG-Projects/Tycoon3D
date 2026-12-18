@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:02:22.059Z",
+  "updatedAt": "2026-12-18T00:02:22.750Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2170,11 +2170,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-005": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-17T23:34:31.029Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:03:55.184Z",
@@ -2202,8 +2199,16 @@
           "at": "2026-12-17T23:34:31.029Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T00:02:22.750Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "bun run check pass (1170 pass, 0 fail, 161 files; typecheck, build, board verify pass); tests/ui/UI-005.test.ts 8 pass, 324 expect. Route and group manager panel: stops, vehicles, shared orders, P&L, create/edit/remove groups, assign routes and vehicles, share/stop shared orders."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:02:22.750Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-006": {
       "status": "accepted",
