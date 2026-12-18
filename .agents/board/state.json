@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:39:37.278Z",
+  "updatedAt": "2026-12-18T16:43:52.101Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1789,14 +1789,32 @@
       "acceptedBy": "worker-audio"
     },
     "QA-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T16:39:55.394Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:39:55.394Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "QA-009": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T16:40:12.508Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:40:12.508Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "QA-010": {
       "status": "blocked",
@@ -1878,12 +1896,8 @@
       "acceptedBy": "worker-systems"
     },
     "QA-015": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T16:29:30.126Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:24:08.473Z",
@@ -1895,8 +1909,16 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "Report written; focused tests pass (106 rivals/economy + 34 fleet/roads/visuals). Latest green check on main cb422e4: 1658 pass, 0 fail, 236 files. Check now fails only in UI-014 active files (src/main.ts/index.html: UI-019 and UI-028)."
+        },
+        {
+          "at": "2026-12-18T16:43:52.101Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Wrote docs/gates/stage-3.md: automated PASS (bun run check 1687 pass, 0 fail, 240 files; QA-004 20y AI soak 3 rivals profit equal rules; RIV-010 20y four-mode soak truck rival level with player; RIV-001..009 fairness/difficulty/catch-up/scenarios 5+sandbox; ECO-003/006-009; TWN-007; rivals+economy 106 pass 17 files; fleet/roads/visuals 34 pass; FLT-015 boats/planes/mixed fleets FLT-023 mixed soak PASS 128+256). Human 2-3h playtest (compete/lose/recover) PENDING; gate NOT YET PASSED."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:43:52.101Z",
+      "acceptedBy": "worker-systems"
     },
     "QA-016": {
       "status": "blocked",
@@ -7248,17 +7270,21 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-industry": {
-      "note": "UI-014: live checked at 1280x720/1920x1080; running final check",
-      "since": "2026-12-18T16:37:12.524Z"
-    },
     "worker-systems": {
-      "note": "QA-015 parked: check blocked by UI-014 (main.ts/index.html)",
-      "since": "2026-12-18T16:29:30.189Z"
+      "note": "QA-015: running bun run check after UI-014 commit",
+      "since": "2026-12-18T16:41:34.424Z"
+    },
+    "worker-industry": {
+      "note": "QA-008: reading card and browser tooling options",
+      "since": "2026-12-18T16:39:55.486Z"
     },
     "worker-graphics": {
-      "note": "Monitoring board; waiting for UI-014 and parked QA cards",
-      "since": "2026-12-18T16:35:34.047Z"
+      "note": "QA-009: reading accessibility audit card and UI markup",
+      "since": "2026-12-18T16:40:12.569Z"
+    },
+    "worker-audio": {
+      "note": "Waiting for QA-008/QA-009/QA-015 to clear; monitoring board",
+      "since": "2026-12-18T16:41:02.726Z"
     }
   }
 }
