@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:52:03.287Z",
+  "updatedAt": "2026-12-18T00:54:09.768Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -135,11 +135,8 @@
       "acceptedBy": "worker-industry"
     },
     "AUD-006": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T00:50:40.145Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:50:40.095Z",
@@ -151,8 +148,22 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Implementing unlockCues and Director wiring for unlock, contract, award and alert cues"
+        },
+        {
+          "at": "2026-12-18T00:52:07.054Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Code-complete; tests/audio/AUD-006.test.ts 9 pass. bun run check blocked only by RIV-005 src/sim/rivals/leaderboard.ts unused symbols (worker-industry). Waiting for green to submit."
+        },
+        {
+          "at": "2026-12-18T00:54:09.768Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS (typecheck, build, board verify, 1327 tests / 189 files); focused tests/audio/AUD-006.test.ts 9 pass. unlockCues.ts adds distinct unlock/contract/award recipes and alert stays its own cue; Director handles reward event types through the live event seam with per-identity claims, load reset, stale/replay guards and mute/hidden/pause gates."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:54:09.768Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-007": {
       "status": "accepted",
@@ -174,7 +185,7 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -5143,14 +5154,22 @@
       "acceptedBy": "worker-industry"
     },
     "RD-021": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T00:52:16.012Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:48:54.910Z",
           "event": "added",
           "agent": "advisor",
           "note": "Persist rail network and train consists in GameState and save v11"
+        },
+        {
+          "at": "2026-12-18T00:52:16.012Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -5565,12 +5584,8 @@
       ]
     },
     "AUD-025": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T00:50:40.037Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:46:42.223Z",
@@ -5588,11 +5603,19 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Code-complete; focused tests tests/audio/AUD-025.test.ts 5 pass. bun run check fails only in other card files: typecheck errors in src/sim/rail/bridges.ts (RD-017, worker-systems). Submitted when green."
+        },
+        {
+          "at": "2026-12-18T00:54:09.711Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS (typecheck, build, board verify, 1327 tests / 189 files); focused tests/audio/AUD-025.test.ts 5 pass. coverage.ts maps every core emitted event (13) and player action to a SoundName or explicit gap reason; tests parse events.ts/actions.ts/seams.ts and fail on unmapped events or actions; current gaps reported: sellVehicle, shared-order group edits, pause, rotateStructure, newGame."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:54:09.711Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-026": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
