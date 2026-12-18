@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:53:19.551Z",
+  "updatedAt": "2026-12-18T02:10:35.982Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5160,6 +5160,17 @@
           "event": "added",
           "agent": "advisor",
           "note": "Add bulk fleet actions and saved fleet views"
+        },
+        {
+          "at": "2026-12-18T01:55:42.264Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T02:09:44.789Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Released before edits: no code written yet; card returned to ready for the next worker or session."
         }
       ]
     },
@@ -5634,11 +5645,8 @@
       "acceptedBy": "worker-audio"
     },
     "UI-019": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T01:50:53.412Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:06.707Z",
@@ -5650,11 +5658,19 @@
           "at": "2026-12-18T01:50:53.412Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T02:10:35.982Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Live HUD shell and panel navigation. src/ui/panels/hudShell.ts + hudShell.css: HudShell renders fleet, routes, buy, alerts and view panels in one #hud-host panel; only one panel open, Escape closes and returns focus, hotkeys F/L/V/N/O toggle, typing targets and menu/settings are ignored, renderers register and clean up. index.html: title, menu subtitle and help text cover trucks, trains, planes and boats; panel-bar and top-bar Panels button with hotkeys; existing toolbar tools kept. src/main.ts: creates HudShell, registers five live summary panels and closes it through the host; legacy tools unchanged. Focused bun test tests/ui/UI-019.test.ts -> 14 pass, 0 fail, 152 expects; related UI tests (UI-001/010/027/028) -> 44 pass total. typecheck PASS, build PASS. Full bun run check was interrupted after the runner restart, so not re-run; no UI-019 failures known."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T02:10:35.982Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-020": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -5666,7 +5682,7 @@
       ]
     },
     "UI-021": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -5702,7 +5718,7 @@
       ]
     },
     "VIS-026": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {

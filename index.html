@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tycoon 3D — Trucks</title>
+    <title>Tycoon 3D — Trucks, trains, planes and boats</title>
   </head>
   <body>
     <canvas id="scene" aria-label="Game world"></canvas>
@@ -26,6 +26,7 @@
         </div>
         <div class="spacer"></div>
         <div class="group">
+          <button type="button" id="btn-panels" data-panel="view" title="Open the overview panel (O)">Panels</button>
           <button type="button" id="btn-menu" title="Quit to menu">Menu</button>
           <button type="button" id="btn-save" title="Save the game in this browser">Save</button>
           <button type="button" id="btn-load" title="Load the saved game">Load</button>
@@ -57,6 +58,17 @@
           <button type="button" data-tool="orders" title="Shortcut: 7 — click a truck stop to add it to the orders">
             <span class="key">7</span> Add order
           </button>
+        </nav>
+
+        <nav id="panel-bar" class="panel" aria-label="Game panels">
+          <h2>Panels</h2>
+          <div class="panel-bar-grid">
+            <button type="button" class="panel-button" data-panel="fleet" title="Fleet manager (F)"><span class="key">F</span> Fleet</button>
+            <button type="button" class="panel-button" data-panel="routes" title="Route manager (L)"><span class="key">L</span> Routes</button>
+            <button type="button" class="panel-button" data-panel="buy" title="Buy vehicles (V)"><span class="key">V</span> Buy</button>
+            <button type="button" class="panel-button" data-panel="alerts" title="Alerts (N)"><span class="key">N</span> Alerts</button>
+            <button type="button" class="panel-button" data-panel="view" title="Overview (O)"><span class="key">O</span> Overview</button>
+          </div>
         </nav>
 
         <section id="road-panel" class="panel hidden">
@@ -117,21 +129,29 @@
         </div>
         <div id="help-body">
           <p>
-            Put a truck stop on a free tile next to any part of an industry. R rotates a building;
-            its arrow marks the entry tile, which must join a road.
+            Connect industries and towns by road, rail, air and sea. Put a stop on a free tile next
+            to any part of an industry. R rotates a building; its arrow marks the entry tile, which
+            must join a road, track, runway or dock.
           </p>
           <p>
-            Road builds or removes roads. Bulldoze clears roads, stops and depots. Buy a truck on a
-            road or at a connected depot, then add its stops. A processor stop unloads input and
+            Road builds or removes roads. Bulldoze clears them. Buy trucks, trains, planes and boats
+            at their depots, then add stops to their orders. A processor stop unloads input and
             loads output in one visit.
           </p>
           <p>
-            WASD / arrows: pan. Q / E: rotate. Z / X: tilt. Wheel: zoom. Middle-drag: pan.
-            Right-drag: rotate. I: isometric. Space: pause. 1-7: tools. B / M: road build / remove.
-            Esc: cancel.
+            WASD / arrows: pan. Q / E: rotate. Z / X: tilt. Wheel: zoom. I: isometric. Space: pause.
+            1-7: tools. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Esc: cancel or close.
           </p>
         </div>
       </aside>
+
+      <section id="hud-host" class="panel hidden" role="region" aria-label="Panel host" tabindex="-1">
+        <div class="hud-host-head">
+          <h2 id="hud-host-title">Panel</h2>
+          <button type="button" id="hud-host-close" title="Close panel (Esc)">Close</button>
+        </div>
+        <div id="hud-host-body"></div>
+      </section>
 
       <div id="cursor-info" class="hidden"></div>
       <div id="toast" role="status"></div>
@@ -143,7 +163,7 @@
           <header class="menu-header">
             <span class="menu-eyebrow">Transport tycoon</span>
             <h1 id="menu-title">Tycoon 3D</h1>
-            <p class="menu-subtitle">Build roads, connect industries and grow your trucking company.</p>
+            <p class="menu-subtitle">Build roads, rails, airports and docks. Move cargo by truck, train, plane and boat.</p>
           </header>
           <p id="menu-status" class="menu-status" role="status">Choose New game to start your company.</p>
           <div class="menu-actions" role="group" aria-label="Main menu actions">

@@ -16,6 +16,7 @@ import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
 import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
+import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -91,6 +92,7 @@ let orbitDrag: { x: number; y: number } | null = null;
 const keys = new Set<string>();
 const keybinds = new KeybindManager();
 let settingsController: SettingsController | null = null;
+let hudShell: HudShell | null = null;
 let cameraSettings: CameraPreferences = { ...DEFAULT_GAME_SETTINGS.camera };
 
 function isSameTile(a: TileCoord | null, b: TileCoord | null): boolean {
@@ -653,6 +655,124 @@ menu = new MenuController({
     renderer.setBuildPreview([], true, sim);
   },
 });
+
+function shellParagraph(body: HTMLElement, className: string, text: string): HTMLElement {
+  const p = document.createElement('p');
+  p.className = className;
+  p.textContent = text;
+  body.append(p);
+  return p;
+}
+
+function shellList(body: HTMLElement, items: readonly string[]): void {
+  const list = document.createElement('ul');
+  list.className = 'hud-shell-list';
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.textContent = item;
+    list.append(li);
+  }
+  body.append(list);
+}
+
+// UI-019 default panel content for the shared HUD host. Live fleet, route, buy and alert
+// wiring replaces these summaries in UI-020, UI-021 and UI-022.
+function renderShellPanel(body: HTMLElement, panelId: HudPanelId): void {
+  const vehicles = wiring.fleet.vehicles;
+  const routes = sim.state.routes ?? [];
+  const vehicleCount = vehicles.length;
+  const routeCount = routes.length;
+  if (panelId === 'fleet') {
+    shellParagraph(
+      body,
+      'hud-shell-summary',
+      `Fleet: ${vehicleCount} vehicle${vehicleCount === 1 ? '' : 's'} across trucks, trains, planes and boats.`,
+    );
+    if (vehicles.length === 0) {
+      shellParagraph(body, 'hud-shell-hint', 'No vehicles yet. Use Buy vehicles (V) to add one.');
+      return;
+    }
+    shellList(
+      body,
+      vehicles.map((vehicle) => {
+        const v = vehicle as unknown as { name?: string; status?: string; alert?: string | null };
+        const alert = v.alert ? ` · ${v.alert}` : '';
+        return `${v.name ?? 'Vehicle'} · ${v.status ?? 'idle'}${alert}`;
+      }),
+    );
+    return;
+  }
+  if (panelId === 'routes') {
+    shellParagraph(
+      body,
+      'hud-shell-summary',
+      `Routes: ${routeCount} · vehicles: ${vehicleCount}.`,
+    );
+    if (routes.length === 0) {
+      shellParagraph(body, 'hud-shell-hint', 'No routes yet. Buy a vehicle, then add stops to its route.');
+      return;
+    }
+    shellList(
+      body,
+      routes.map((route) => {
+        const r = route as unknown as { name?: string; transport?: string };
+        return `${r.name ?? 'Route'}${r.transport ? ` · ${r.transport}` : ''}`;
+      }),
+    );
+    return;
+  }
+  if (panelId === 'buy') {
+    shellParagraph(
+      body,
+      'hud-shell-summary',
+      'Buy vehicles: trucks, trains, planes and boats.',
+    );
+    shellParagraph(
+      body,
+      'hud-shell-hint',
+      'Pick the buy tool (6), then click a road, track, hangar or dock to add a vehicle.',
+    );
+    return;
+  }
+  if (panelId === 'alerts') {
+    const withAlerts = vehicles.filter((vehicle) => !!vehicle.alert);
+    if (withAlerts.length === 0) {
+      shellParagraph(body, 'hud-shell-summary', 'No alerts right now.');
+      return;
+    }
+    shellList(
+      body,
+      withAlerts.map((vehicle) => {
+        const v = vehicle as unknown as { name?: string; alert?: string | null };
+        return `${v.name ?? 'Vehicle'}: ${v.alert}`;
+      }),
+    );
+    return;
+  }
+  shellParagraph(
+    body,
+    'hud-shell-summary',
+    `Tycoon 3D — trucks, trains, planes and boats. Day ${Math.floor(sim.state.day)} · ${formatMoney(sim.state.money)} · ${vehicleCount} vehicle${vehicleCount === 1 ? '' : 's'} · ${routeCount} route${routeCount === 1 ? '' : 's'}.`,
+  );
+  shellParagraph(
+    body,
+    'hud-shell-hint',
+    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview. Esc closes this panel.',
+  );
+}
+
+function registerShellPanels(shell: HudShell): void {
+  for (const panelId of HUD_PANEL_IDS) {
+    shell.registerPanel(panelId, (body) => {
+      renderShellPanel(body, panelId);
+    });
+  }
+}
+
+hudShell = new HudShell({
+  isBlocked: () => menu.isOpen || settingsController?.isOpen === true,
+});
+registerShellPanels(hudShell);
 
 renderer.rebuildWorld(sim);
 const startSpot = findLandNearCenter(sim.state.heights, sim.size);
