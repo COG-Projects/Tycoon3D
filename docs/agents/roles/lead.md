@@ -17,9 +17,11 @@ The user does not need to say "swarm mode". Every new task message from the user
 
 Chats 1 and 2 are Taskmaster 1 and Taskmaster 2 and do the same work. Chats 3-8 are Worker Swarm 1-6. The user may not use every chat every time. Use the fixed names in `docs/agents/prompts/chat-1.md` .. `chat-8.md`. Every chat owns one fixed block of 4 names: never use another chat's names and never swap blocks. Subagents use only their fixed board names for claims, notes and live lines.
 
+**Spawn naming.** In the spawn call, set each subagent's name to its fixed board name exactly, for example `taskmaster-5`. The user sees this name. Never use a work label ("docs", "board core"), a generic name ("Subagent 1"), a spaced or capitalised form ("Taskmaster 5"), or another chat's name. Open every subagent prompt with: `You are <name> (Chat <n>, <lead name>). Your board name is <name>. Use only this name in every board command. Read AGENTS.md and docs/agents/prompts/chat-<n>.md and docs/agents/roles/<taskmaster|worker>.md.` A chat name is not a board name: "Taskmaster 2" is not the board name `taskmaster-2`, which is a Chat 1 subagent. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
+
 ## How to lead
 
-1. Spawn 4 subagents first.
+1. Spawn 4 subagents first, using each fixed board name as the spawn name and in the start prompt (see Spawn naming).
 2. Right after spawning, register all 4 subagents' live lines at once with `bun run board now --chat <n> --note "<plain task>"` (chat 1 = taskmaster-1..4, chat 2 = taskmaster-5..8, chat 3 = worker-1..4, ... chat 8 = worker-21..24). Update or clear them when a subagent reports (`bun run board now --agent <name> --note "<plain task>" [--card <ID>]` or `bun run board now --chat <n> --clear`), so all 4 are visible on the live page at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen ...`.
 3. Check the shared ready card queue with `bun run board status` and `bun run board next --limit 8`.
 4. Ready cards are the default. Each subagent claims a distinct ready card from the shared board with its fixed board name. Ready cards take priority over splitting the user's task.

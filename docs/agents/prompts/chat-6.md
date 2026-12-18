@@ -10,12 +10,19 @@
 - The lead does not edit code.
 - Right after spawning, the lead registers all 4 subagents' live lines at once: `bun run board now --chat 6 --note "<plain task>"`. Update or clear them when a subagent reports (`bun run board now --agent <name> --note ...` or `bun run board now --chat 6 --clear`), so all 4 are visible at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen ...`.
 
-## Fixed names
+## Fixed names (spawn names)
+
+Use these exact names as the subagent name in the spawn call and as the board name in each subagent prompt. The user sees the spawn name. Never use a work label ("docs", "board core"), a generic name ("Subagent 1"), a spaced or capitalised form ("Worker 13") or another chat's name.
 
 - `worker-13`
 - `worker-14`
 - `worker-15`
 - `worker-16`
+
+Open each subagent prompt with this exact first line, using that subagent's own name in both places. Example for the first subagent:
+`You are worker-13 (Chat 6, Worker Swarm 4). Your board name is worker-13. Use only this name in every board command. Read AGENTS.md and docs/agents/prompts/chat-6.md and docs/agents/roles/worker.md.`
+
+A chat name is not a board name: "Worker Swarm 4" is the chat name, not a subagent. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
 
 Role file: `docs/agents/roles/worker.md`. Lead file: `docs/agents/roles/lead.md`.
 

@@ -16,6 +16,8 @@ Use only the lead-assigned fixed board name from your own chat's block. Never pi
 - Chat 7: `worker-17`..`worker-20`
 - Chat 8: `worker-21`..`worker-24`
 
+Use the exact board name given in your start prompt. If your start prompt has no board name, ask your lead before any board write and never guess or use another chat's name. The board rejects unknown agent names on write commands.
+
 Read `AGENTS.md`, `docs/agents/prompts/chat-<N>.md`, `docs/agents/roles/<worker|taskmaster>.md`, `docs/agents/ownership.md` and `docs/agents/missions.md`. Run `bun run board roster` and `bun run board status`.
 
 Your job: <assigned ready card ID, or a user-task part if no ready card was free>

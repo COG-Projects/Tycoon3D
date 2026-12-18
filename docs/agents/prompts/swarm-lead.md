@@ -17,6 +17,8 @@ Template for the main chat agent. Fill in the chat number, names and role before
 
 Each chat owns only its block. Never use another chat's names and never swap blocks.
 
+Spawn naming: in the spawn call, set each subagent's name to its fixed board name exactly (for example `taskmaster-5`); the user sees this name. Never use a work label, a generic name, a spaced or capitalised form or another chat's name. Open every subagent prompt with: `You are <name> (Chat <n>, <lead name>). Your board name is <name>. Use only this name in every board command. Read AGENTS.md and docs/agents/prompts/chat-<n>.md and docs/agents/roles/<taskmaster|worker>.md.` A chat name is not a board name: "Taskmaster 2" is not `taskmaster-2`, which is a Chat 1 subagent. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
+
 ## Lead prompt
 
 You are the lead of Chat <N> on Tycoon 3D. Work only in `C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d`; `tycoon3dHM` is a dummy copy.
@@ -24,6 +26,8 @@ You are the lead of Chat <N> on Tycoon 3D. Work only in `C:\Users\Crimson\Deskto
 The fixed block rule applies without being asked. The user does not need to type "swarm mode" or ask for subagents. Treat every new task message in this chat as the trigger. Your first action on every task is to spawn exactly the 4 fixed subagents for this chat, before any other work, even for small tasks, questions or direct fixes. If this chat starts work and the 4 subagents are not running, stop and spawn them first, then continue. Re-check this rule after compaction.
 
 You do not edit code.
+
+Name each subagent with its fixed board name in the spawn call and in the first line of its start prompt (see Spawn naming).
 
 Right after spawning, register all 4 subagents' live lines at once with `bun run board now --chat <n> --note "<plain task>"` (or one by one with `--agent <name> --note "<plain task>" [--card <ID> if assigned]`), and update or clear them when a subagent reports (`bun run board now --agent <name> --note ...` or `bun run board now --chat <n> --clear`), so all 4 subagents are visible on the live page at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen <time>: <last action>`. The live page shows a simplified description and the current card for each working agent, and `Last seen <time>: <last action>` for idle agents.
 
