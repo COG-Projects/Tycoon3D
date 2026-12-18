@@ -1,4 +1,5 @@
 import { mtof } from './synth';
+import { LEAD_EXPRESSION, drivePumpDepth, leadExpressionForNote } from './musicMaster';
 import {
   LAYER_IDS,
   TRACK_IDS,
@@ -267,6 +268,7 @@ function playBass(
   when: number,
   beatSeconds: number,
   style: BassStyle,
+  pumpDepth = 0,
 ): void {
   const dur = Math.max(0.06, note.beats * beatSeconds);
   const attack = style.attack;
@@ -288,8 +290,16 @@ function playBass(
 
   const env = ctx.createGain();
   const peak = style.level * note.velocity;
+  const depth = Math.max(0, Math.min(0.25, Number.isFinite(pumpDepth) ? pumpDepth : 0));
+  const pump = depth > 0 && hold > 0.06;
   env.gain.setValueAtTime(START_EPSILON, when);
   env.gain.linearRampToValueAtTime(peak, when + attack);
+  if (pump) {
+    // Soft drive pump: the swell dips after the attack and returns smoothly
+    // before the hold point, so all envelope ramps stay in time order.
+    env.gain.linearRampToValueAtTime(peak * (1 - depth), when + attack + hold * 0.25);
+    env.gain.linearRampToValueAtTime(peak, when + attack + hold * 0.85);
+  }
   env.gain.setValueAtTime(peak, when + attack + hold);
   env.gain.exponentialRampToValueAtTime(START_EPSILON, end);
   env.gain.setValueAtTime(0, end + 0.01);
@@ -384,10 +394,35 @@ function playLead(
   filter.connect(env);
   env.connect(destination);
 
+  // Long notes get a small pitch scoop and a gentle vibrato. Short notes stay plain.
+  const expression = leadExpressionForNote(note.beats);
   for (const voice of style.voices) {
     const osc = ctx.createOscillator();
     osc.type = voice.type;
-    osc.frequency.value = freq * voice.ratio;
+    const voiceFreq = freq * voice.ratio;
+    if (expression.scoop) {
+      osc.frequency.setValueAtTime(voiceFreq * LEAD_EXPRESSION.scoopRatio, when);
+      osc.frequency.exponentialRampToValueAtTime(
+        voiceFreq,
+        when + Math.min(LEAD_EXPRESSION.scoopSeconds, Math.max(0.02, dur * 0.5)),
+      );
+    } else {
+      osc.frequency.value = voiceFreq;
+    }
+    if (expression.vibrato) {
+      const delay = Math.min(LEAD_EXPRESSION.vibratoDelaySeconds, Math.max(0.03, dur * 0.35));
+      const halfPeriod = 0.5 / expression.rateHz;
+      const stopAt = Math.max(when + delay + halfPeriod, end - style.release * 0.2);
+      osc.detune.setValueAtTime(0, when);
+      osc.detune.setValueAtTime(0, when + delay);
+      let t = when + delay;
+      let sign = 1;
+      while (t < stopAt - 1e-9) {
+        t = Math.min(stopAt, t + halfPeriod);
+        osc.detune.linearRampToValueAtTime(sign * expression.depthCents, t);
+        sign = -sign;
+      }
+    }
     const g = ctx.createGain();
     g.gain.value = voice.gain;
     osc.connect(g);
@@ -953,7 +988,16 @@ export class LayeredMusic {
           velocity: shapeVelocity(feel, 'bass', note.velocity, seed, loopBar, note.beat),
           beats: shapeNoteLength(feel, 'bass', note.beats, seed, loopBar, note.beat),
         };
-        playBass(this.ctx, this.layers.bass, this.noise, shaped, hitTime(note.beat, 'bass'), beatSeconds, track.style.bass);
+        playBass(
+          this.ctx,
+          this.layers.bass,
+          this.noise,
+          shaped,
+          hitTime(note.beat, 'bass'),
+          beatSeconds,
+          track.style.bass,
+          drivePumpDepth(state),
+        );
       }
       layers.push('bass');
     }

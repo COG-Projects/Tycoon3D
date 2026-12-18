@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:04:30.664Z",
+  "updatedAt": "2026-12-18T00:09:17.107Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -805,16 +805,19 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-011": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:01:11.838Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:01:11.838Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:07:30.574Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (conditionalOrders.test.ts 8 pass, 296 expects; conditionalOrders.ts typecheck clean). Full check: typecheck/build/board verify pass; tests 1190 pass, 2 fail only in active AUD-023 (worker-audio) master bus tests. Will reclaim to submit when gate is green."
         }
       ]
     },
@@ -2126,9 +2129,18 @@
       "acceptedBy": "worker-industry"
     },
     "TWN-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:04:41.988Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:04:41.988Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "UI-001": {
       "status": "accepted",
@@ -4556,14 +4568,22 @@
       ]
     },
     "FLT-024": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:07:30.707Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:41:06.737Z",
           "event": "added",
           "agent": "advisor",
           "note": "Wire fleet route drafts and summaries into live Simulation and HUD"
+        },
+        {
+          "at": "2026-12-18T00:07:30.707Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
@@ -4894,11 +4914,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-023": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T00:03:07.597Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:58:50.759Z",
@@ -4910,8 +4927,16 @@
           "at": "2026-12-18T00:03:07.597Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T00:09:17.107Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "AUD-023 done. src/audio/musicMaster.ts: fixed, safe master bus settings and graph builder. Track master table for all 5 tracks with distinct reverbSend (0.15 boogie..0.38 night), stereoWidth (0.8..1.25) and warmth, all inside bounds; unknown ids fall back to capital. Chain input -> low-pass 5200 Hz Q0.5 + peaking 260 Hz Q0.7 warmth peak -> stereo width matrix (same=(1+w)/2, cross=(1-w)/2, row sum 1, clamped 0..1.4) -> soft limiter (threshold -10 dB, ratio 4, knee 14, attack 6 ms, release 220 ms) -> makeup 0.94 (never boosts). Optional factories are feature-detected for light contexts. Exported drivePumpDepth (0.18 in drive, 0 elsewhere) and leadExpressionForNote (long notes >= 0.75 beats: scoop 0.985 over 50 ms and 8-cent 5 Hz vibrato; short notes plain). src/audio/music.ts: engine attaches the master chain between pause and fade, sets per-track reverb send smoothly (setTargetAtTime 0.2 s) and updates master width/warmth on live track and radio changes; sound settings remain outside the chain. src/audio/musicLayers.ts: bass envelope gets a soft 18% pump on drive notes (in-order ramps, click-free); playLead adds frequency scoop and detuned vibrato only on long notes. New tests/audio/AUD-023.test.ts: 8 pass, 239 expects (per-track settings, width matrix, full graph stages and connections, setTrack, light context, bounds, drive pump vs calm, long vs short lead voices). tests/audio/musicTracks.test.ts was in write paths but needed no change. Audio suite: 197 pass, 0 fail, 16 files. Full bun run check PASS: typecheck, build, board verify, 1191 pass, 0 fail, 164 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:09:17.107Z",
+      "acceptedBy": "worker-audio"
     },
     "UI-019": {
       "status": "ready",

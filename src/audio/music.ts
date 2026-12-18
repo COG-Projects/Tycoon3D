@@ -8,6 +8,12 @@ import {
 } from './musicLayers';
 import { MusicMixer } from './musicMixer';
 import {
+  createMusicMaster,
+  masterSettingsForTrack,
+  type MasterContextLike,
+  type MusicMaster,
+} from './musicMaster';
+import {
   DEFAULT_TRACK_ID,
   getTrack,
   isTrackId,
@@ -40,6 +46,8 @@ export class MusicEngine {
   private pauseGain: GainNode | null = null;
   private layersSum: GainNode | null = null;
   private stingerGain: GainNode | null = null;
+  private master: MusicMaster | null = null;
+  private reverbSend: GainNode | null = null;
 
   private noise: AudioBuffer | null = null;
   private player: LayeredMusic | null = null;
@@ -69,20 +77,25 @@ export class MusicEngine {
     layersSum.gain.value = 1;
     const stingerGain = ctx.createGain();
     stingerGain.gain.value = 1;
+    // Warm master bus between the mix and the fade: gentle low-pass and low-mid
+    // warmth, per-track stereo width, a soft limiter and safe makeup gain. User
+    // sound settings stay outside this chain, so they are never changed.
+    const master = createMusicMaster(ctx as unknown as MasterContextLike, fade);
     layersSum.connect(pause);
     stingerGain.connect(pause);
-    pause.connect(fade);
+    pause.connect(master.input as unknown as AudioNode);
     fade.connect(musicBus);
 
     // Light room for the music. The sends are tapped after the layer gains and
     // ducking, and the wet signal returns into the pause/fade/volume chain, so
     // layer fades, pause, mute and the Music slider all act on the room too.
+    // The layer send amount follows the selected track.
     const convolver = ctx.createConvolver();
     convolver.buffer = makeReverbImpulse(ctx);
     const wet = ctx.createGain();
     wet.gain.value = 0.85;
     const layerSend = ctx.createGain();
-    layerSend.gain.value = 0.22;
+    layerSend.gain.value = masterSettingsForTrack(this.trackId).reverbSend;
     const stingerSend = ctx.createGain();
     stingerSend.gain.value = 0.3;
     layersSum.connect(layerSend);
@@ -114,6 +127,9 @@ export class MusicEngine {
     this.pauseGain = pause;
     this.layersSum = layersSum;
     this.stingerGain = stingerGain;
+    this.master = master;
+    this.reverbSend = layerSend;
+    master.setTrack(this.trackId);
     this.attached = true;
   }
 
@@ -167,8 +183,24 @@ export class MusicEngine {
   setTrack(trackId: MusicTrackId): void {
     if (!isTrackId(trackId) || trackId === this.trackId) return;
     this.trackId = trackId;
+    this.applyTrackMaster(trackId);
     if (this.mixer) this.mixer.setTrack(trackId);
     else this.player?.setTrack(trackId);
+  }
+
+  // Per-track master width, warmth and reverb send. Smooth on the send so a live
+  // track or radio change never clicks.
+  private applyTrackMaster(trackId: MusicTrackId): void {
+    const settings = masterSettingsForTrack(trackId);
+    this.master?.setTrack(settings.trackId);
+    const send = this.reverbSend;
+    const ctx = this.ctx;
+    if (send && ctx) {
+      const now = ctx.currentTime;
+      const param = send.gain;
+      param.cancelScheduledValues(now);
+      param.setTargetAtTime(settings.reverbSend, now, 0.2);
+    }
   }
 
   // Radio track mode: single keeps the chosen track, inOrder and shuffle rotate
@@ -252,9 +284,12 @@ export class MusicEngine {
     const now = ctx.currentTime;
     if (this.mixer) this.mixer.update(now);
     else this.player.update(now);
-    // Radio rotation can move the live track; keep the engine and stingers in step.
+    // Radio rotation can move the live track; keep the engine, master and stingers in step.
     const liveTrack = this.mixer?.getTrackId();
-    if (liveTrack && liveTrack !== this.trackId) this.trackId = liveTrack;
+    if (liveTrack && liveTrack !== this.trackId) {
+      this.trackId = liveTrack;
+      this.applyTrackMaster(liveTrack);
+    }
     // Stingers duck the loop through the layer sum only. MixDesk ducking (SFX
     // cues) never overlaps a stinger, so no sound is ducked twice.
     const wantDuck = now < this.duckUntil;
