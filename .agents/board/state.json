@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:51:51.973Z",
+  "updatedAt": "2026-12-18T15:55:01.031Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -3383,18 +3383,29 @@
       "history": []
     },
     "VIS-012": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T15:47:33.153Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:47:33.153Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T15:52:30.223Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Focused: 5 tests pass (360 expects), typecheck clean. Running bun run check."
+        },
+        {
+          "at": "2026-12-18T15:55:01.030Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Files: src/render/models/road/bridgeTunnelMeshes.ts, tests/render/VIS-012.test.ts. Focused bun test ./tests/render/VIS-012.test.ts: 5 pass, 0 fail, 360 expect() calls (spanDirection yaw for all 4 directions, bridge deck/side/rails/piers/2 gateway portals/one arrow per gap tile incl. reversed west bridge, tunnel arches with posts/lintel/cap/mouth + tube + portal arrows, null on empty/invalid/invalidated spans, dispose each geometry/material once, BridgeTunnelMeshLayer rebuilds only when span signature changes: bridge build, tunnel build, unrelated road edit keeps meshes, bulldoze bridge gap, portal road removal, removeTunnel, layer dispose). Full bun run check PASS: typecheck, build, board verify, 1565 pass, 0 fail (224 files). Assumption: renderer/main wiring is outside this card's non-integration write paths; BridgeTunnelMeshLayer is ready to mount."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:55:01.030Z",
+      "acceptedBy": "worker-audio"
     },
     "VIS-013": {
       "status": "ready",
@@ -5083,14 +5094,22 @@
       ]
     },
     "UI-016": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T15:52:00.284Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.805Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add rail build tools train depot and consist builder"
+        },
+        {
+          "at": "2026-12-18T15:52:00.284Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -6941,12 +6960,12 @@
   },
   "live": {
     "worker-systems": {
-      "note": "UI-022: reading card and planning",
-      "since": "2026-12-18T15:34:26.730Z"
+      "note": "UI-022: running bun run check",
+      "since": "2026-12-18T15:53:28.102Z"
     },
     "worker-audio": {
-      "note": "VIS-012: reading card and planning",
-      "since": "2026-12-18T15:47:33.209Z"
+      "note": "VIS-012: running bun run check",
+      "since": "2026-12-18T15:52:30.153Z"
     },
     "worker-industry": {
       "note": "UI-011: reading card and planning",
