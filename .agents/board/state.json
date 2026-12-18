@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:25:50.945Z",
+  "updatedAt": "2026-12-18T01:25:53.516Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2919,12 +2919,8 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-008": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T01:20:01.112Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:40:48.872Z",
@@ -2959,8 +2955,16 @@
           "event": "note",
           "agent": "worker-fleet",
           "note": "Code complete: src/data/vehicles/balance.ts + tests/vehicles/VEH-008.test.ts, focused 5 pass, 1493 expects, failures 0 (78 types, 27 within 5-15 min, 51 below, 0 above/never; era-1 mode winners truck/train/boat/plane). bun run check blocked only by active UI-024 worker-graphics src/ui/panels/industryInfo.ts lines 229-230 typecheck (Unterminated string literal); our files typecheck clean. Submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:25:53.516Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1387 tests, 200 files, 0 fail); focused VEH-008.test.ts 5 pass, 1493 expects; report: 78 types (24 trucks, 16 locos, 6 wagons, 16 planes, 16 boats), payback window 5-15 min: within 27, below 51, above 0, never 0; era-1 mode winners truck/train/boat/plane; all-era winners differ; failures 0"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:25:53.516Z",
+      "acceptedBy": "worker-fleet"
     },
     "VEH-009": {
       "status": "accepted",
