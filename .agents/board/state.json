@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:17:59.548Z",
+  "updatedAt": "2026-12-18T16:18:39.036Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1838,7 +1838,7 @@
       "acceptedBy": "worker-systems"
     },
     "QA-015": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -3478,12 +3478,8 @@
       "acceptedBy": "worker-audio"
     },
     "VIS-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T16:06:27.564Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:59:11.017Z",
@@ -3501,8 +3497,16 @@
           "event": "parked",
           "agent": "worker-industry",
           "note": "Code complete; focused VIS-013 tests 9 pass; check blocked by VIS-021 (worker-audio typecheck errors in src/render/models/train.ts)"
+        },
+        {
+          "at": "2026-12-18T16:18:39.036Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, 1658 pass 0 fail). Focused tests/render/VIS-013.test.ts 9 pass: bay view/queue states, bay count 1-4 + orientation mesh layout, entry arrows, service/disconnected/queue markers, layer rebuild/dispose. Visual-only module (like VIS-012); renderer wiring logged as request."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:18:39.036Z",
+      "acceptedBy": "worker-industry"
     },
     "VIS-014": {
       "status": "blocked",
@@ -7151,10 +7155,6 @@
       "note": "UI-013 code complete; waiting for VIS-011 typecheck fix",
       "since": "2026-12-18T16:14:36.447Z"
     },
-    "worker-audio": {
-      "note": "VIS-023: running bun run check",
-      "since": "2026-12-18T16:15:28.161Z"
-    },
     "worker-systems": {
       "note": "Waiting for VIS-011 typecheck fix; UI-018 parked",
       "since": "2026-12-18T16:14:50.635Z"
@@ -7166,6 +7166,10 @@
     "worker-graphics": {
       "note": "VIS-011 parked on VIS-023 typecheck; monitoring board",
       "since": "2026-12-18T16:14:55.530Z"
+    },
+    "worker-audio": {
+      "note": "Waiting for UI-013/VIS-011 claims to clear; monitoring board",
+      "since": "2026-12-18T16:18:36.362Z"
     }
   }
 }
