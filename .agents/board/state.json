@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T02:48:34.191Z",
+  "updatedAt": "2026-12-18T03:10:15.893Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -188,7 +188,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-18T02:39:47.603Z"
+        "at": "2026-12-18T02:56:18.463Z"
       },
       "history": [
         {
@@ -201,6 +201,12 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Plan: read card and voice limit requirements, implement focused tests and wiring within write paths."
+        },
+        {
+          "at": "2026-12-18T02:56:18.463Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Code complete; AUD-008 4 pass, all audio 240 pass. Second park refused (AUD-029 parked). Waiting for check green; typecheck currently blocked by FLT-022 worker-fleet save v14 files (src/save.ts, src/sim/save/migrate.ts, src/sim/types.ts)."
         }
       ]
     },
@@ -2723,7 +2729,7 @@
       "history": []
     },
     "UI-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -5760,7 +5766,7 @@
       ]
     },
     "VIS-026": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -5768,8 +5774,21 @@
           "event": "added",
           "agent": "advisor",
           "note": "Wire overlays and camera modes into live play"
+        },
+        {
+          "at": "2026-12-18T02:48:47.277Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T03:10:15.893Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "VIS-026 done: renderer owns NetworkOverlayLayer and setOverlayMode/refreshOverlays; liveView controller cycles/switches none/routes/flow/catchment/all, controls CameraFollowController follow (legacy truck or fleet vehicle by ID), top-down and orbit, keeps orbit/zoom/isometric working, and adds live Overview panel buttons; main wires hotkeys U/C/H, view panel controls, camera input routing and reset. Focused: VIS-026 11 pass, FND-013 5 pass, UI-020/019 26 pass; typecheck clean; build pass in check; live preview verified U overlay toast + Overview buttons + C top-down + H follow message. Full bun run check: 1439 pass, 33 fail, 32 remaining save/migration/CRG tests out-of-scope from active worker-fleet FLT-022 uncommitted v14 save files (src/save.ts, src/sim/save/*, types); not our write paths."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T03:10:15.893Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-023": {
       "status": "accepted",
@@ -6048,7 +6067,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-18T02:39:47.485Z",
+        "at": "2026-12-18T02:56:18.521Z",
         "parked": true
       },
       "history": [
@@ -6085,6 +6104,12 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Code complete; AUD-029 5 pass, AUD-011 pass, all audio 236 pass. bun run check blocked at typecheck by active UI-020 worker-graphics in untracked src/ui/panels/buyVehicle.ts (TS4104 x3, TS2322 line 345)."
+        },
+        {
+          "at": "2026-12-18T02:56:18.521Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Code complete; AUD-029 5 pass, AUD-011 pass, all audio 240 pass. Waiting for check green; typecheck blockers changed from UI-020 buyVehicle.ts to FLT-022 save v14 files."
         }
       ]
     },

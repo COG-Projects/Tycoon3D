@@ -8,6 +8,7 @@ import { SETTINGS } from './data/settings';
 import { tileCenterX, tileCenterZ } from './render/coords';
 import { createLabelOverlay, type LabelOverlay } from './render/layers/labels';
 import { Renderer, type HoverColor } from './render/renderer';
+import { LiveViewController } from './render/liveView';
 import { hasSave, loadGame, saveGame } from './save';
 import { Simulation } from './sim/simulation';
 import { findLandNearCenter } from './sim/terrain';
@@ -95,6 +96,7 @@ const keybinds = new KeybindManager();
 let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
+let liveView: LiveViewController | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -318,6 +320,16 @@ function doBuyTruck(tile: TileCoord): void {
     hudShell?.open('buy');
     return;
   }
+  // Plain road tiles keep the legacy single-truck check; depots use the fleet rules.
+  const legacyCheck =
+    buyVehicle.checkAtTile(sim.state, tile).onRoad === true
+      ? actions.checkBuyTruck(tile.x, tile.y, selection.typeId)
+      : null;
+  if (legacyCheck && !legacyCheck.ok) {
+    hud.toast(legacyCheck.error ?? 'Cannot buy a truck here.', 'error');
+    updateHoverVisual();
+    return;
+  }
   const res = buyVehicle.buyAtTile(sim.state, tile, {
     buyLegacyTruck: (x, y, typeId) => actions.buyTruck(x, y, typeId),
   });
@@ -414,14 +426,16 @@ canvas.addEventListener('pointermove', (event) => {
     const dx = event.clientX - panDrag.x;
     const dy = event.clientY - panDrag.y;
     panDrag = { x: event.clientX, y: event.clientY };
-    renderer.rig.panByPixels(dx, dy, window.innerHeight);
+    if (liveView) liveView.panByPixels(dx, dy, window.innerHeight);
+    else renderer.rig.panByPixels(dx, dy, window.innerHeight);
     return;
   }
   if (orbitDrag) {
     const dx = event.clientX - orbitDrag.x;
     const dy = event.clientY - orbitDrag.y;
     orbitDrag = { x: event.clientX, y: event.clientY };
-    renderer.rig.orbitBy(dx, dy);
+    if (liveView) liveView.orbitBy(dx, dy);
+    else renderer.rig.orbitBy(dx, dy);
     return;
   }
   lastPointer = { x: event.clientX, y: event.clientY };
@@ -484,7 +498,9 @@ canvas.addEventListener(
   'wheel',
   (event) => {
     event.preventDefault();
-    renderer.rig.zoomBy(event.deltaY * cameraSettings.zoomSpeed * (cameraSettings.invertZoom ? -1 : 1));
+    const zoomDelta = event.deltaY * cameraSettings.zoomSpeed * (cameraSettings.invertZoom ? -1 : 1);
+    if (liveView) liveView.zoomBy(zoomDelta);
+    else renderer.rig.zoomBy(zoomDelta);
   },
   { passive: false },
 );
@@ -524,8 +540,18 @@ window.addEventListener('keydown', (event) => {
     case 'Digit7':
       setTool('orders');
       break;
+    case 'KeyU':
+      liveView?.cycleOverlay();
+      break;
+    case 'KeyC':
+      liveView?.toggleTopDown();
+      break;
+    case 'KeyH':
+      liveView?.toggleFollowSelected();
+      break;
     case 'KeyI':
-      renderer.rig.toggleIsometric();
+      if (liveView) liveView.toggleIsometric();
+      else renderer.rig.toggleIsometric();
       break;
     case 'KeyR':
       if (tool === 'depot' || tool === 'station') {
@@ -650,9 +676,16 @@ buyVehicle = new BuyVehicleController({
   onSelect: (selection) => onBuyModelSelected(selection),
 });
 
+liveView = new LiveViewController({
+  sim,
+  renderer,
+  onNotify: (text, kind) => hud.toast(text, kind ?? 'info'),
+});
+
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
   buyVehicle?.clearSelection();
+  liveView?.handleWorldReset();
   hudShell?.close();
   resetInteraction();
   roadAnchor = null;
@@ -696,6 +729,7 @@ menu = new MenuController({
   },
   onQuitToMenu: () => {
     buyVehicle?.clearSelection();
+    liveView?.handleWorldReset();
     hudShell?.close();
     resetInteraction();
     hoverTile = null;
@@ -810,7 +844,7 @@ function renderShellPanel(body: HTMLElement, panelId: HudPanelId): void {
   shellParagraph(
     body,
     'hud-shell-hint',
-    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview. Esc closes this panel.',
+    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview. U cycles overlays, C toggles top-down, H follows the selected vehicle. Esc closes this panel.',
   );
 }
 
@@ -829,6 +863,10 @@ registerShellPanels(hudShell);
 hudShell.registerPanel('buy', (body) => {
   if (buyVehicle) buyVehicle.mountPicker(body, sim.state);
   else renderShellPanel(body, 'buy');
+});
+hudShell.registerPanel('view', (body) => {
+  renderShellPanel(body, 'view');
+  liveView?.mountPanel(body);
 });
 
 renderer.rebuildWorld(sim);
@@ -858,7 +896,8 @@ let accumulator = 0;
 function frame(now: number): void {
   const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
   lastTime = now;
-  renderer.rig.update(dt, keys);
+  if (liveView) liveView.update(dt, keys);
+  else renderer.rig.update(dt, keys);
 
   if (speed > 0 && !menu.isOpen) {
     accumulator += dt * 1000 * speed;

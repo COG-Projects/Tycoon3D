@@ -28,6 +28,13 @@ import {
 } from './terrain';
 import { createTruckMesh, getLiveryKey, getTruckMeshColors, readCompanyLivery } from './truck';
 import { createWaterEffectsMesh, disposeWaterEffectsMesh, updateWaterEffects } from './waterEffects';
+import {
+  NetworkOverlayLayer,
+  OVERLAY_MODES,
+  type FlowOverlayInput,
+  type NetworkOverlayData,
+  type OverlayMode,
+} from './layers/overlays';
 
 export type HoverColor = 'neutral' | 'good' | 'bad';
 export type PlacementKind = 'depot' | 'station';
@@ -100,6 +107,9 @@ export class Renderer {
 
   private readonly worldGroup = new THREE.Group();
   private readonly overlayGroup = new THREE.Group();
+  // VIS-026 network overlays: route, flow and catchment lines over the live world.
+  readonly networkOverlays = new NetworkOverlayLayer({ visible: false });
+  private overlayMode: OverlayMode = 'none';
   private readonly structureGroup = new THREE.Group();
   private readonly effects = new WorldEffects(this.worldGroup);
   private pickTargets: THREE.Object3D[] = [];
@@ -156,6 +166,7 @@ export class Renderer {
     this.scene.fog = new THREE.Fog(SKY_COLOR, FOG_NEAR, FOG_FAR);
     this.scene.add(this.worldGroup);
     this.scene.add(this.overlayGroup);
+    this.scene.add(this.networkOverlays.group);
     this.worldGroup.add(this.structureGroup);
 
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 800);
@@ -453,6 +464,25 @@ export class Renderer {
   }
 
   // Copy the simulation state into the scene. Cheap when nothing changed.
+  // Switch the network overlay mode: none, routes, flow, catchment or all.
+  setOverlayMode(mode: OverlayMode): OverlayMode {
+    const next = (OVERLAY_MODES as readonly string[]).includes(mode) ? mode : 'none';
+    this.overlayMode = next;
+    this.networkOverlays.setMode(next);
+    this.networkOverlays.setVisible(next !== 'none');
+    return this.overlayMode;
+  }
+
+  getOverlayMode(): OverlayMode {
+    return this.overlayMode;
+  }
+
+  // Rebuild overlay meshes only when the visible overlay data or terrain changed.
+  refreshOverlays(sim: Simulation, flow?: FlowOverlayInput): NetworkOverlayData | null {
+    if (this.overlayMode === 'none') return null;
+    return this.networkOverlays.update(sim, flow);
+  }
+
   sync(sim: Simulation, timeSeconds: number = performance.now() / 1000): void {
     const structuresChanged =
       sim.structureVersion !== this.structureVersion || sim.graphVersion !== this.structureGraphVersion;
