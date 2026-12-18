@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T02:10:35.982Z",
+  "updatedAt": "2026-12-18T02:26:51.935Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5152,8 +5152,11 @@
       ]
     },
     "FLT-022": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T02:15:39.392Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:53.336Z",
@@ -5171,6 +5174,11 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Released before edits: no code written yet; card returned to ready for the next worker or session."
+        },
+        {
+          "at": "2026-12-18T02:15:39.392Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
@@ -5670,14 +5678,28 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-020": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T02:16:37.324Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:30:06.773Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add live vehicle purchase with model choice"
+        },
+        {
+          "at": "2026-12-18T02:16:37.269Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T02:16:37.324Z",
+          "event": "note",
+          "agent": "worker-graphics",
+          "note": "Plan: add buyVehicle picker using DealershipCardsPanel, wire chosen model and consist into main.ts buy tool while keeping legacy single-truck flow."
         }
       ]
     },
@@ -5898,7 +5920,7 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-026": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -5906,8 +5928,33 @@
           "event": "added",
           "agent": "advisor",
           "note": "Fix missing bulldoze and removal sound cues"
+        },
+        {
+          "at": "2026-12-18T02:16:50.631Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T02:16:50.676Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Plan: inspect director bulldoze/removal paths and event hooks, add single de-duped removal cue for roads/depots/stations, tests."
+        },
+        {
+          "at": "2026-12-18T02:26:51.877Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Code complete; focused 6 pass, all 231 audio tests pass, bun run check PASS (1439 pass)."
+        },
+        {
+          "at": "2026-12-18T02:26:51.935Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS (typecheck, build, board verify, 1439 tests pass across 207 files). Focused tests/audio/AUD-026.test.ts 6 pass; all audio tests 231 pass across 22 files. Event path handles roadRemoved->roadRemove and depotBulldozed/stationBulldozed->bulldoze with shared CueLedger window claims against the frame diff; multi-tile road removal plays once; frame fallback covered; fleet event classes unchanged."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T02:26:51.935Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-027": {
       "status": "accepted",
@@ -5978,11 +6025,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-029": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T01:51:34.877Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T01:42:17.223Z",
@@ -5994,6 +6038,12 @@
           "at": "2026-12-18T01:51:34.877Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T02:14:33.336Z",
+          "event": "released",
+          "agent": "worker-audio",
+          "note": "Released per user: no time to finish. Uncommitted AUD-029 edits reverted; card stays ready."
         }
       ]
     },
@@ -6591,8 +6641,12 @@
   ],
   "live": {
     "worker-industry": {
-      "note": "Ask advisor: move VIS-006 to worker-industry lane (graphics assist)",
-      "since": "2026-12-18T01:35:07.170Z"
+      "note": "My lanes done (cargo/towns/rivals 0 ready); monitoring board",
+      "since": "2026-12-18T02:17:20.499Z"
+    },
+    "worker-systems": {
+      "note": "Waiting for deps; monitoring board (0 ready in worker-systems lanes)",
+      "since": "2026-12-18T02:17:32.658Z"
     }
   }
 }

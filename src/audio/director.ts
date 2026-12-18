@@ -16,7 +16,9 @@ import {
   eventContentKey,
   eventCueClass,
   eventIdentityKey,
+  playRemovalCue,
   playSellCue,
+  removalCueKindFor,
   resolveSimEventSource,
   simClockTick,
   type SimEventLike,
@@ -303,7 +305,12 @@ export class Director {
       this.roadCache = Uint8Array.from(roads, (r) => (r ? 1 : 0));
       this.roadCacheVersion = snap.roadVersion;
       if (added > 0) this.engine.play('roadBuild', { count: added });
-      if (removed > 0) this.engine.play('roadRemove');
+      if (removed > 0) {
+        const prefix = cueKeys.removalRoad();
+        if (this.ledger.claimWindow(prefix, snap.clock, 'frame', prev.clock)) {
+          playRemovalCue(this.engine, 'road');
+        }
+      }
     }
 
     // Buildings: compare depot and stop ids.
@@ -319,7 +326,12 @@ export class Director {
       this.structureCacheVersion = snap.structureVersion;
       if (depotAdded) this.engine.play('depotBuild');
       if (stationAdded) this.engine.play('stationBuild');
-      if (depotRemoved || stationRemoved) this.engine.play('bulldoze');
+      if (depotRemoved || stationRemoved) {
+        const prefix = cueKeys.removalBuilding();
+        if (this.ledger.claimWindow(prefix, snap.clock, 'frame', prev.clock)) {
+          playRemovalCue(this.engine, 'building');
+        }
+      }
     }
 
     // Truck bought. An event hook may already have claimed the purchase.
@@ -443,9 +455,11 @@ export class Director {
     if (!event || typeof event.type !== 'string') return;
     const transportOnly =
       event.type === 'vehicleStatusChanged' || event.type === 'vehicleBlocked';
+    const removalKind = removalCueKindFor(event.type);
     if (
       eventCueClass(event.type) === null &&
       rewardCueKind(event.type) === null &&
+      removalKind === null &&
       !transportOnly
     ) {
       return;
@@ -465,6 +479,10 @@ export class Director {
     }
 
     const payload = this.payloadRecord(event);
+    if (removalKind !== null) {
+      this.onRemovalCue(removalKind, stamp);
+      return;
+    }
     const rewardKind = rewardCueKind(event.type);
     if (rewardKind !== null) {
       this.onRewardCue(rewardKind, payload, stamp);
@@ -988,6 +1006,15 @@ export class Director {
         this.engine.play(mapping.name as SoundName, { pitch: mapping.pitch });
       }
     }
+  }
+
+  // Road, depot and station removal events (AUD-026). The window claim is
+  // shared with the frame diff, so one removal plays one cue whichever path
+  // sees it first; a multi-tile roadRemoved event still plays once.
+  private onRemovalCue(kind: 'road' | 'building', stamp: number): void {
+    const prefix = kind === 'road' ? cueKeys.removalRoad() : cueKeys.removalBuilding();
+    if (!this.ledger.claimWindow(prefix, stamp, 'event', this.prev.clock)) return;
+    playRemovalCue(this.engine, kind);
   }
 
   // Unlock, contract complete and award cues (AUD-006). One claim per

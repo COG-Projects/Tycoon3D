@@ -80,6 +80,28 @@ export function eventCueClass(type: string): EventCueClass | null {
   return CLASS_BY_TYPE.get(type) ?? null;
 }
 
+// Removal events (AUD-026) sit outside the six fleet cue classes so existing
+// fleet mappings stay unchanged. Road removal plays roadRemove; depot and
+// station removal play bulldoze. The frame diff uses the same split.
+export type RemovalCueKind = 'road' | 'building';
+
+export const REMOVAL_EVENT_TYPES: Readonly<Record<string, RemovalCueKind>> = {
+  roadRemoved: 'road',
+  depotBulldozed: 'building',
+  stationBulldozed: 'building',
+};
+
+export function removalCueKindFor(type: string): RemovalCueKind | null {
+  return REMOVAL_EVENT_TYPES[type] ?? null;
+}
+
+export function playRemovalCue(
+  engine: { play(name: SoundName, opts?: SoundPlayOptions): void },
+  kind: RemovalCueKind,
+): void {
+  engine.play(kind === 'road' ? 'roadRemove' : 'bulldoze');
+}
+
 // The synth set has no dedicated sell sound: a low coin marks the resale. The
 // cue lives here so cargo delivery keeps its own CargoCuePlayer path in Director.
 export function playSellCue(engine: {
@@ -114,6 +136,10 @@ export const cueKeys = {
     `route:set:${vehicleId}:${routeId}:${stamp}`,
   routeClear: (vehicleId: number, routeId: string, stamp: number): string =>
     `route:clear:${vehicleId}:${routeId}:${stamp}`,
+  // Window claims shared by the frame diff and live removal events. One
+  // multi-tile removal is one cue, whichever path sees it first.
+  removalRoad: (): string => 'removal:road',
+  removalBuilding: (): string => 'removal:building',
 } as const;
 
 // A structural view of a simulation event. FND-004 GameEvent fits directly.
