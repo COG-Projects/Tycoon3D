@@ -799,19 +799,34 @@ describe('board v2 flow', () => {
     expect(launcher).toContain('scripts\\board-page.ts');
   });
 
-  test('Windows share launcher uses CRLF line endings, starts the page and opens a public tunnel', () => {
+  test('Windows share launcher is one double-click that starts the page, opens a public tunnel and opens the page', () => {
     const launcher = readFileSync(path.join(ROOT, 'share-board.cmd'), 'utf8');
     expect(launcher).toContain('\r\n');
     expect(launcher.replace(/\r\n/g, '')).not.toContain('\n');
-    expect(launcher).toContain('%USERPROFILE%\\.bun\\bin\\bun.exe');
-    expect(launcher).toContain('scripts\\board-page.ts');
-    expect(launcher).toContain('curl.exe -sf -m 2');
-    expect(launcher).toContain('/api/board');
-    expect(launcher).toContain('serveo.net');
-    expect(launcher).toContain('%USERPROFILE%\\.ssh\\id_ed25519');
-    expect(launcher).toContain('-o IdentitiesOnly=yes');
-    expect(launcher).toContain('tycoon3d-live-2026');
-    expect(launcher).toContain('serveousercontent.com');
+    expect(launcher).toContain('powershell.exe -NoProfile -ExecutionPolicy Bypass');
+    expect(launcher).toContain('scripts\\share-board.ps1');
+    expect(launcher).not.toContain('git ');
+
+    const script = readFileSync(path.join(ROOT, 'scripts', 'share-board.ps1'), 'utf8');
+    expect(script).toContain('\r\n');
+    expect(script.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(script).toContain('.bun\\bin\\bun.exe');
+    expect(script).toContain('scripts\\board-page.ts');
+    expect(script).toContain('/api/board');
+    expect(script).toContain('serveo.net');
+    expect(script).toContain('.ssh\\id_ed25519');
+    expect(script).toContain('IdentitiesOnly=yes');
+    expect(script).toContain('tycoon3d-live-2026');
+    expect(script).toContain('serveousercontent.com');
+    // The public link opens in the browser after the tunnel answers.
+    expect(script).toContain('Open-Page $publicUrl');
+    expect(script).toContain('Start-Process $url');
+    // Closing the window stops the tunnel, so the script waits on ssh.
+    expect(script).toContain('Wait-Process -Id $sshProc.Id');
+    // A name that is already live from an earlier window is reused and opened.
+    expect(script).toContain('The live board link is already running');
+    // A failed name is cleaned up before the next one is tried.
+    expect(script).toContain('Stop-Process -Id $sshProc.Id');
   });
 
   test('live board page data matches board.ts cards, statuses, counts and worker lanes', () => {
