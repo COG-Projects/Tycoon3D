@@ -33,3 +33,11 @@ Requests from Agent 4 Industry (`worker-industry`) for the user to review after 
 - Why it matters: depots and multi-bay terminals render with the old single-bay meshes until the layer is wired into the world sync; bay count and service state are not visible in game.
 - Suggested scope and write paths: add the layer to `Renderer` sync/rebuild/dispose in `src/render/renderer.ts` and cover with a focused renderer test.
 - Blocking a current card: no
+
+## 2026-12-18 16:50 UTC — Add :has() fallback classes for Firefox 114-120
+- Type: gap
+- Found while: QA-008
+- Evidence: `src/style.css` (`#left-column:has(...) ~ #help`, `#left-column:has(...) #chains-panel`) and `src/ui/panels/polish.css` (`#ui:has(.tutorial-panel:not(.hidden)) #help`, `#left-column`, `#chains-panel`) rely on CSS `:has()`. Vite's build target floor is Firefox 114, which ignores `:has()` until Firefox 121, so those hiding/shrinking rules do not apply there.
+- Why it matters: P2 cosmetic only. On compact windows in Firefox 114-120 the Getting started tutorial can cover the bottom of the left column and the help panel can sit under the road tool panel; all controls stay reachable and saves/loads work.
+- Suggested scope and write paths: toggle root classes (for example `tutorial-visible` and `road-tool-open`) from `src/main.ts` when the tutorial or road panel changes, and add equivalent class selectors in `src/style.css` and `src/ui/panels/polish.css`.
+- Blocking a current card: no
