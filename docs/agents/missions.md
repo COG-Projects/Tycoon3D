@@ -67,7 +67,7 @@ Ready cards are open to all 32 roster names. Agents keep taking the next highest
 
 ## Notes
 
-- The live board page shows all 32 agents grouped by 8 chats (Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6), with a simplified description of what each one is doing and the card they are working on. Agents with no active work show Idle plus their last seen action (`Last seen <time>: <last action>`), or `No activity yet` if never seen. A swarm-start marker on the live page is a later task and does not exist yet.
+- The live board page shows all 32 subagents plus the 8 chat leads (40 board agents) grouped by 8 chats (Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6), with a simplified description of what each one is doing and the card they are working on. Each chat card has a lead row at the top (for example `Taskmaster 2 (lead)`, set with `bun run board now --lead 2 --note "<plain task>"`) above its 4 subagents; the chat count is out of 5 and the header count is out of 40. Agents with no active work show Idle plus their last seen action (`Last seen <time>: <last action>`), or `No activity yet` if never seen. A swarm-start marker on the live page is a later task and does not exist yet.
 - Role files live in `docs/agents/roles/` (`lead.md`, `worker.md`, `taskmaster.md`). Chat fixed names and optional first-message templates live in `docs/agents/prompts/chat-1.md` .. `chat-8.md`.
 - Old names in board history and card notes are historical.
 - Game scope: trucks, trains, planes and boats. Multiplayer and mods stay parked.

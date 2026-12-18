@@ -9,7 +9,7 @@ import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, wr
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isKnownAgent } from './roster';
+import { isKnownAgent, isLeadAgent } from './roster';
 
 export const COMMIT_TYPES = ['feat', 'fix', 'test', 'docs', 'chore', 'refactor', 'perf', 'build', 'ci', 'revert'] as const;
 export type CommitType = (typeof COMMIT_TYPES)[number];
@@ -48,6 +48,7 @@ export function validateAgent(value: string): string {
   const agent = value.trim();
   if (!AGENT_PATTERN.test(agent)) throw new Error(`Invalid agent name "${value}".`);
   if (!isKnownAgent(agent)) throw new Error(`Unknown agent name "${value}". Use a roster name such as worker-1 or taskmaster-1.`);
+  if (isLeadAgent(agent)) throw new Error(`${agent} is a chat lead name. Use a roster subagent name such as worker-1 or taskmaster-1.`);
   return agent;
 }
 

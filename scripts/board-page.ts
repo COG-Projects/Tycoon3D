@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CHAT_GROUPS,
+  LEAD_AGENTS,
   ROSTER_AGENTS,
   LEGACY_AGENT_LABELS,
   TASKMASTER_IDS,
@@ -215,16 +216,16 @@ export interface BoardPageData {
   requests: BoardPageRequest[];
 }
 
-// Chat leads: one per chat (lead-1..lead-8). The page shows them above the 4
-// subagents of their chat; they have live lines and activity but no card claims.
-const PAGE_LEADS = CHAT_GROUPS.map((group) => ({
-  id: `lead-${group.chat}`,
-  name: `${group.label} (lead)`,
-  chat: group.chat,
-  chatName: group.label,
-  color: group.agents[0]?.color ?? '#94a3b8',
+// Chat leads: one per chat (lead-1..lead-8) from the shared roster. The page
+// shows them above the 4 subagents of their chat; they have live lines and
+// activity but no card claims.
+const PAGE_LEADS = LEAD_AGENTS.map((lead) => ({
+  id: lead.id,
+  name: lead.label,
+  chat: lead.chat,
+  chatName: CHAT_GROUPS.find((group) => group.chat === lead.chat)?.label ?? lead.label,
+  color: lead.color,
 }));
-const PAGE_LEAD_IDS = new Set(PAGE_LEADS.map((lead) => lead.id));
 
 export const AGENT_LABELS: Record<string, string> = {
   ...Object.fromEntries(ROSTER_AGENTS.map((agent) => [agent.id, agent.label])),
@@ -333,7 +334,7 @@ function readLiveLines(state: PageState, nowMs: number): Map<string, { note: str
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return result;
   for (const [agentId, raw] of Object.entries(live)) {
-    if (!isKnownAgent(agentId) && !PAGE_LEAD_IDS.has(agentId)) continue;
+    if (!isKnownAgent(agentId)) continue;
     if (!raw || typeof raw !== 'object') continue;
     const note = typeof raw.note === 'string' ? raw.note.trim() : '';
     const since = typeof raw.since === 'string' ? raw.since : '';
@@ -353,7 +354,7 @@ function readPageActivity(state: PageState): Map<string, AgentActivity> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
   const kinds: Array<AgentActivity['kind']> = ['claimed', 'parked', 'submitted', 'note', 'live'];
   for (const [agentId, item] of Object.entries(raw)) {
-    if ((!isKnownAgent(agentId) && !PAGE_LEAD_IDS.has(agentId)) || !item || typeof item !== 'object') continue;
+    if (!isKnownAgent(agentId) || !item || typeof item !== 'object') continue;
     const at = typeof item.at === 'string' ? item.at : '';
     const atMs = Date.parse(at);
     if (!Number.isFinite(atMs)) continue;

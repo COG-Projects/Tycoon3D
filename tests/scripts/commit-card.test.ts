@@ -134,7 +134,9 @@ describe('commit-card helper parsing', () => {
     expect(validateAgent('worker-industry')).toBe('worker-industry');
     expect(() => validateAgent('taskmaster-9')).toThrow(/Unknown agent name/);
     expect(() => validateAgent('worker-25')).toThrow(/Unknown agent name/);
+    expect(() => validateAgent('lead-2')).toThrow(/chat lead name/);
     expect(() => parseCommitCardArgs(['CRG-011', '--agent', 'taskmaster-9'])).toThrow(/Unknown agent name/);
+    expect(() => parseCommitCardArgs(['CRG-011', '--agent', 'lead-2'])).toThrow(/chat lead name/);
   });
 
   test('turns glob write paths into git pathspecs', () => {

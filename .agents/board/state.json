@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T22:48:03.108Z",
+  "updatedAt": "2026-12-18T22:54:02.071Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7134,6 +7134,31 @@
       ],
       "acceptedAt": "2026-12-18T22:48:03.108Z",
       "acceptedBy": "taskmaster-7"
+    },
+    "FND-026": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:51:05.351Z",
+          "event": "added",
+          "agent": "taskmaster-8",
+          "note": "Reject chat lead names in commit-card, share lead defs on the page and fix the missions note"
+        },
+        {
+          "at": "2026-12-18T22:51:05.440Z",
+          "event": "claimed",
+          "agent": "taskmaster-8"
+        },
+        {
+          "at": "2026-12-18T22:54:02.071Z",
+          "event": "accepted",
+          "agent": "taskmaster-8",
+          "note": "bun run check PASS: typecheck, build, board verify, 1761 pass, 0 fail, 2265530 expect() calls, 247 files. Focused: bun test tests/scripts/commit-card.test.ts tests/scripts/board-page-activity.test.ts tests/scripts/board-page-presence-view.test.ts tests/scripts/board-page-redesign.test.ts -> 34 pass, 0 fail, 679 expects. commit-card validateAgent now rejects lead-1..lead-8 with a chat lead error; board-page.ts imports LEAD_AGENTS from roster.ts and drops the duplicate lead definition and dead lead-id guards; docs/agents/missions.md describes 32 subagents plus 8 chat leads (40 board agents) and the lead row; handoff/ROADMAP snapshots updated."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:54:02.071Z",
+      "acceptedBy": "taskmaster-8"
     }
   },
   "notes": [
@@ -7782,9 +7807,11 @@
       "cardTitle": "Document chat lead live lines: lead-1..lead-8, --lead command and the live page lead row"
     },
     "taskmaster-8": {
-      "at": "2026-12-18T22:39:13.924Z",
-      "kind": "live",
-      "doing": "Checking design risks for chat lead rows on the live board"
+      "at": "2026-12-18T22:54:02.071Z",
+      "kind": "submitted",
+      "doing": "Finished FND-026",
+      "cardId": "FND-026",
+      "cardTitle": "Reject chat lead names in commit-card, share lead defs on the page and fix the missions note"
     },
     "taskmaster-5": {
       "at": "2026-12-18T22:48:02.777Z",
