@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:50:35.325Z",
+  "updatedAt": "2026-12-18T00:52:03.287Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -135,9 +135,24 @@
       "acceptedBy": "worker-industry"
     },
     "AUD-006": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T00:50:40.145Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:50:40.095Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T00:50:40.145Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Implementing unlockCues and Director wiring for unlock, contract, award and alert cues"
+        }
+      ]
     },
     "AUD-007": {
       "status": "accepted",
@@ -2794,8 +2809,11 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-008": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:50:44.569Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:40:48.872Z",
@@ -2807,6 +2825,11 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Blocked on VEH-018 aircraft roster: 78-type balance pass needs 16 aircraft in src/data/vehicles/aircraft.ts; VEH-018 waits on RD-020 (worker-systems parked). No aircraft data exists yet, so all-modes balance cannot be verified. Releasing until VEH-018 lands."
+        },
+        {
+          "at": "2026-12-18T00:50:44.569Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
@@ -4620,11 +4643,8 @@
       "acceptedBy": "worker-systems"
     },
     "RD-017": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T00:48:45.328Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.495Z",
@@ -4647,8 +4667,16 @@
           "at": "2026-12-18T00:48:45.328Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:52:03.287Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "RD-017 rail bridges tunnels and crossings: src/sim/rail/bridges.ts (rail bridge and tunnel checks/builds/removes at 2x road cost with road span, grade and cover rules; boats pass under rail bridges over water), src/sim/rail/crossings.ts (rail across road at grade, one-block crossing lock with FIFO queue and road/rail alternation), tests/sim/rail/bridges.test.ts (6 tests, 143 expects). Focused test pass. bun run check PASS: 1318 pass, 0 fail, 188 files; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:52:03.287Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-018": {
       "status": "accepted",
@@ -5540,7 +5568,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-18T00:48:56.565Z"
+        "at": "2026-12-18T00:50:40.037Z",
+        "parked": true
       },
       "history": [
         {
@@ -5553,6 +5582,12 @@
           "at": "2026-12-18T00:48:56.565Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T00:50:40.037Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "Code-complete; focused tests tests/audio/AUD-025.test.ts 5 pass. bun run check fails only in other card files: typecheck errors in src/sim/rail/bridges.ts (RD-017, worker-systems). Submitted when green."
         }
       ]
     },
