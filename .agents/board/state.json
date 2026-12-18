@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:48:27.067Z",
+  "updatedAt": "2026-12-18T16:54:16.613Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1827,14 +1827,37 @@
       "acceptedBy": "worker-graphics"
     },
     "QA-010": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T16:48:58.156Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T16:54:16.613Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun scripts/release-check.ts full run PASS exit 0: evidence checklist/saves/browsers/accessibility/performance PASS + bun run check PASS (typecheck, build, board verify, 1720 pass 0 fail, 243 files). Focused tests/release/QA-010.test.ts 12 pass: checklist tokens/sign-off, evidence rules missing/empty/token failures, runner pass/fail/throw/custom command, evidence-only, CLI exit 0 and exit 1 on missing root. Checklist signed off with benchmark run (sim tick p95 0.0570ms, frame p95 0.6097ms, draw calls 12/180, triangles 10128/260000)."
+        }
+      ],
+      "acceptedAt": "2026-12-18T16:54:16.613Z",
+      "acceptedBy": "worker-industry"
     },
     "QA-011": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T16:50:13.132Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:50:13.132Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "QA-012": {
       "status": "accepted",
@@ -7280,21 +7303,21 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-systems": {
-      "note": "Waiting for QA-008/QA-009; monitoring board",
-      "since": "2026-12-18T16:44:03.522Z"
-    },
-    "worker-industry": {
-      "note": "QA-008: focused tests 9 pass; running bun run check",
-      "since": "2026-12-18T16:45:59.220Z"
-    },
     "worker-graphics": {
-      "note": "Waiting for QA-008; monitoring final blocked cards",
-      "since": "2026-12-18T16:48:26.495Z"
+      "note": "Waiting for QA-010 and QA-011; monitoring final blocked card",
+      "since": "2026-12-18T16:50:31.514Z"
     },
     "worker-audio": {
       "note": "Waiting for QA-008/QA-009/QA-015 to clear; monitoring board",
       "since": "2026-12-18T16:41:02.726Z"
+    },
+    "worker-industry": {
+      "note": "QA-010: focused 12 pass; running bun scripts/release-check.ts",
+      "since": "2026-12-18T16:51:44.894Z"
+    },
+    "worker-systems": {
+      "note": "QA-011: reading card and planning",
+      "since": "2026-12-18T16:50:13.197Z"
     }
   }
 }
