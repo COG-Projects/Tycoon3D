@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:02:22.750Z",
+  "updatedAt": "2026-12-18T00:04:08.017Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2070,12 +2070,8 @@
       ]
     },
     "TWN-007": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:00:50.493Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:54:14.936Z",
@@ -2087,8 +2083,16 @@
           "event": "parked",
           "agent": "worker-industry",
           "note": "Code + focused tests complete: bun test tests/towns/TWN-007.test.ts -> 6 pass, 0 fail, 191 expects. Own files typecheck clean; bun run typecheck blocked only by active UI-005 (worker-graphics) in its write path src/ui/panels/routePanel.ts(875,5): TS6133 'label' declared but never read."
+        },
+        {
+          "at": "2026-12-18T00:04:08.017Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, tests 1175 pass, 0 fail, 162 files); bun test tests/towns/TWN-007.test.ts -> 6 pass, 0 fail, 191 expects."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:04:08.017Z",
+      "acceptedBy": "worker-industry"
     },
     "TWN-008": {
       "status": "blocked",
@@ -2240,9 +2244,18 @@
       "history": []
     },
     "UI-009": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T00:02:28.068Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:02:28.068Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "UI-010": {
       "status": "accepted",
@@ -4850,14 +4863,22 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-023": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T00:03:07.597Z"
+      },
       "history": [
         {
           "at": "2026-12-17T22:58:50.759Z",
           "event": "added",
           "agent": "worker-audio",
           "note": "Add a warm music bus and richer voices"
+        },
+        {
+          "at": "2026-12-18T00:03:07.597Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
@@ -5503,8 +5524,8 @@
   ],
   "live": {
     "worker-audio": {
-      "note": "AUD-022 + AUD-015 done; waiting on UI/towns gate",
-      "since": "2026-12-17T23:52:45.728Z"
+      "note": "AUD-023: warm music bus and richer voices",
+      "since": "2026-12-18T00:03:07.661Z"
     }
   }
 }
