@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T21:18:08.742Z",
+  "updatedAt": "2026-12-18T21:23:33.653Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6897,6 +6897,31 @@
       ],
       "acceptedAt": "2026-12-18T21:18:08.742Z",
       "acceptedBy": "taskmaster-1"
+    },
+    "AUD-032": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T21:23:10.893Z",
+          "event": "added",
+          "agent": "worker-5",
+          "note": "Finish Sunday Drive feel profile and Boogie feel values"
+        },
+        {
+          "at": "2026-12-18T21:23:10.947Z",
+          "event": "claimed",
+          "agent": "worker-5"
+        },
+        {
+          "at": "2026-12-18T21:23:33.653Z",
+          "event": "accepted",
+          "agent": "worker-5",
+          "note": "Focused: bun test tests/audio -> 250 pass, 0 fail, 353760 expect() calls across 26 files; bun run typecheck PASS. Audio diff: FEEL_TRACK_IDS and TRACK_FEELS cover five profiles including sunday (SUNDAY_FEEL), Boogie feel matches AUD-021 loose values, and tests/audio/AUD-018.test.ts uses FEEL_TRACK_IDS.length for five distinct swing profiles. New card AUD-032 overlaps accepted AUD-018 write paths, so integration: true per ownership policy. Full gate next before commit."
+        }
+      ],
+      "acceptedAt": "2026-12-18T21:23:33.653Z",
+      "acceptedBy": "worker-5"
     }
   },
   "notes": [
@@ -7522,6 +7547,13 @@
       "doing": "Checking FND-018 write paths and commit plan",
       "cardId": "FND-018",
       "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+    },
+    "worker-5": {
+      "at": "2026-12-18T21:23:33.653Z",
+      "kind": "submitted",
+      "doing": "Finished AUD-032",
+      "cardId": "AUD-032",
+      "cardTitle": "Finish Sunday Drive feel profile and Boogie feel values"
     }
   },
   "live": {

@@ -83,7 +83,7 @@ describe('music feel profiles', () => {
     }
 
     // The profiles really differ: tempo and mood shape the performance.
-    expect(new Set(FEEL_TRACK_IDS.map((id) => TRACK_FEELS[id].swing)).size).toBe(4);
+    expect(new Set(FEEL_TRACK_IDS.map((id) => TRACK_FEELS[id].swing)).size).toBe(FEEL_TRACK_IDS.length);
     expect(TRACK_FEELS.harbor.swing).toBeGreaterThan(TRACK_FEELS.capital.swing);
     expect(TRACK_FEELS.capital.swing).toBeGreaterThan(TRACK_FEELS.night.swing);
     expect(TRACK_FEELS.night.laidBackSeconds).toBeGreaterThan(TRACK_FEELS.harbor.laidBackSeconds);

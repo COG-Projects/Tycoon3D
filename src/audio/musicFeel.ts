@@ -16,7 +16,7 @@ export type DrumKind = 'kick' | 'snare' | 'hat' | 'shaker' | 'brush' | 'thump';
 
 export const DRUM_KINDS: readonly DrumKind[] = ['kick', 'snare', 'hat', 'shaker', 'brush', 'thump'];
 
-export const FEEL_TRACK_IDS: readonly MusicTrackId[] = ['capital', 'harbor', 'night', 'boogie'];
+export const FEEL_TRACK_IDS: readonly MusicTrackId[] = ['capital', 'harbor', 'night', 'boogie', 'sunday'];
 export const FEEL_LAYERS: readonly LayerId[] = LAYER_IDS;
 
 export interface FillFeel {
@@ -196,18 +196,33 @@ const NIGHT_FEEL: TrackFeel = freezeFeel({
   fill: { everyBars: 8, maxHits: 2, level: 0.42, kinds: ['brush', 'thump'] },
 });
 
-// Boogie Boulevard: tight and punchy, the widest dynamics, full 16th-note fills.
+// Boogie Boulevard: loose, bouncy funk at 96 BPM. Widest dynamics and full
+// 16th-note fills, with a lazy swing and a relaxed pocket behind the beat.
 const BOOGIE_FEEL: TrackFeel = freezeFeel({
   trackId: 'boogie',
-  swing: 0.09,
-  laidBackSeconds: 0.005,
-  jitterSeconds: 0.006,
+  swing: 0.19,
+  laidBackSeconds: 0.009,
+  jitterSeconds: 0.008,
   dynamics: 0.2,
   accentGain: 0.16,
   legato: 0.84,
   detach: 0.18,
   ornament: { graceChance: 0.2, turnChance: 0.12, maxPerBar: 2 },
   fill: { everyBars: 4, maxHits: 4, level: 0.65, kinds: ['snare', 'kick', 'hat'] },
+});
+
+// Sunday Drive: bright, easy bounce. Medium swing, warm groove and brush fills.
+const SUNDAY_FEEL: TrackFeel = freezeFeel({
+  trackId: 'sunday',
+  swing: 0.13,
+  laidBackSeconds: 0.007,
+  jitterSeconds: 0.007,
+  dynamics: 0.15,
+  accentGain: 0.13,
+  legato: 0.9,
+  detach: 0.11,
+  ornament: { graceChance: 0.2, turnChance: 0.08, maxPerBar: 2 },
+  fill: { everyBars: 4, maxHits: 3, level: 0.56, kinds: ['brush', 'kick'] },
 });
 
 // Neutral feel for unknown tracks: no movement, no ornaments, no fills.
@@ -229,6 +244,7 @@ export const TRACK_FEELS: Record<MusicTrackId, TrackFeel> = {
   harbor: HARBOR_FEEL,
   night: NIGHT_FEEL,
   boogie: BOOGIE_FEEL,
+  sunday: SUNDAY_FEEL,
 };
 
 // Feel profile for a track id. Unknown values get the neutral default.
