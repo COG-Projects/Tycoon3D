@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:16:29.796Z",
+  "updatedAt": "2026-12-18T00:16:39.495Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4372,12 +4372,8 @@
       "acceptedBy": "worker-fleet"
     },
     "RD-016": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-17T23:59:48.061Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.434Z",
@@ -4395,8 +4391,16 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "RD-016 code and focused tests are done (9 pass, 394 expects). bun run check stops at typecheck only in other active cards: VEH-011 src/data/vehicles/stage3.ts (STAGE1/STAGE2_VEHICLE_TYPES), TWN-007 src/sim/towns/news.ts (lastDayShortage), UI-005 src/ui/panels/routePanel.ts (unused label)."
+        },
+        {
+          "at": "2026-12-18T00:16:39.495Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check pass (1222 pass, 0 fail, 170 files); focused tests/sim/rail/graph.test.ts 5 pass and path.test.ts 4 pass, 394 expects. Rail graph build/remove, blocks, pathfinding, cache, occupancy queue."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:16:39.495Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-017": {
       "status": "blocked",
@@ -4411,7 +4415,7 @@
       ]
     },
     "RD-018": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
