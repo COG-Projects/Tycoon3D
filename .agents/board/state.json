@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T21:48:17.598Z",
+  "updatedAt": "2026-12-18T21:58:35.591Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6780,6 +6780,12 @@
           "event": "note",
           "agent": "taskmaster-1",
           "note": "Scope update: extend the Tool union (src/ui/core/panels.ts) and toolbar/keyboard/hud.setTool wiring for rail, dock and airport tools; ghost preview comes from the tool getGhost, only with a hovered in-bounds land tile, cleared on tool switch or cancel; UI-032 and UI-033 stay out of scope."
+        },
+        {
+          "at": "2026-12-18T21:58:35.591Z",
+          "event": "note",
+          "agent": "taskmaster-2",
+          "note": "Scope fix: added src/ui/core/panels.ts to write paths (Tool union lives there); ghost preview uses the existing Renderer.setBuildPreview overlay so src/render/renderer.ts and VIS-027 stay out of scope."
         }
       ]
     },
@@ -7585,11 +7591,11 @@
       "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
     },
     "taskmaster-2": {
-      "at": "2026-12-18T21:42:13.427Z",
-      "kind": "submitted",
-      "doing": "Finished RD-024",
-      "cardId": "RD-024",
-      "cardTitle": "Drop redundant Object.freeze in detectQueueDeadlocks cycle list"
+      "at": "2026-12-18T21:58:35.591Z",
+      "kind": "note",
+      "doing": "Scope fix: added src/ui/core/panels.ts to write paths (Tool union…",
+      "cardId": "UI-029",
+      "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
     },
     "taskmaster-4": {
       "at": "2026-12-18T21:04:51.228Z",
