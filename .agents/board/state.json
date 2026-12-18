@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:26:22.309Z",
+  "updatedAt": "2026-12-18T01:27:04.334Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1748,11 +1748,8 @@
       "acceptedBy": "worker-systems"
     },
     "QA-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T01:16:54.292Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T01:08:32.288Z",
@@ -1770,8 +1767,16 @@
           "event": "note",
           "agent": "worker-systems",
           "note": "QA-013 report written at docs/gates/stage-1.md. Latest bun run check: 1374 pass, 1 fail; only AUD-028 (tests/audio/AUD-028.test.ts, worker-audio active claim) fails in the full parallel run and passes alone. Balance all chains PASS, QA-003 150-truck 5-year and FLT-013 132-vehicle 10-year soaks PASS, perf harness PASS, focused Stage 1 tests 25 pass. Human 30-minute playtest PENDING. Submit when AUD-028 is green."
+        },
+        {
+          "at": "2026-12-18T01:27:04.334Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Stage 1 gate report at docs/gates/stage-1.md: automated evidence (balance all 8 chains PASS, QA-003 150-truck 5-year soak PASS, FLT-013 132-vehicle 10-year soak PASS, perf harness PASS, focused Stage 1 tests 25 pass) plus human 30-minute playtest marked PENDING. Latest bun run check: 1387 pass, 0 fail; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:27:04.334Z",
+      "acceptedBy": "worker-systems"
     },
     "QA-014": {
       "status": "blocked",
@@ -5305,12 +5310,8 @@
       "acceptedBy": "worker-systems"
     },
     "RD-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T01:16:48.283Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:48:54.972Z",
@@ -5340,11 +5341,19 @@
           "event": "note",
           "agent": "worker-systems",
           "note": "RD-022 code and focused tests done (5 pass, 80 expects). Latest bun run check: 1374 pass, 1 fail; the only failure is tests/audio/AUD-028.test.ts (AUD-028, worker-audio active claim), which passes alone. All Stage 1 and RD-022 tests pass. Submit when AUD-028 is green."
+        },
+        {
+          "at": "2026-12-18T01:27:04.264Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Save v12 adds optional docks state. Files: src/sim/save/v12.ts, src/sim/save/migrate.ts, src/sim/core/state.ts, src/sim/types.ts, src/save.ts, tests/save/RD-022.test.ts (5 tests, 80 expects). Pin updates in test files: tests/save/RD-021.test.ts, FND-007.test.ts, tests/cargo/CRG-011/019/021/022, tests/sim/core/split.test.ts, tests/vehicles/VEH-014.test.ts, tests/world/seed.test.ts. Latest bun run check: 1387 pass, 0 fail; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:27:04.264Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-023": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {

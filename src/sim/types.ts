@@ -10,6 +10,7 @@ import type { RailStationsState } from './rail/stations';
 import type { RailDepotsState } from './rail/depots';
 import type { RailBridgeState, RailTunnelState } from './rail/bridges';
 import type { RailCrossingState } from './rail/crossings';
+import type { DocksState } from './water/docks';
 
 export interface TileCoord {
   x: number;
@@ -193,6 +194,8 @@ export interface GameState {
   railBridges?: RailBridgeState;
   railTunnels?: RailTunnelState;
   railCrossings?: RailCrossingState;
+  // v12 water docks. Optional: water depth and ship paths rebuild from heights.
+  docks?: DocksState;
 }
 
 export interface ActionResult {
