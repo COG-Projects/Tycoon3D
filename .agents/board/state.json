@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:55:55.952Z",
+  "updatedAt": "2026-12-18T15:57:41.461Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5102,11 +5102,8 @@
       ]
     },
     "UI-016": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T15:52:00.284Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.805Z",
@@ -5118,8 +5115,16 @@
           "at": "2026-12-18T15:52:00.284Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T15:57:41.461Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Rail build tool covers track lines, bridges, tunnels, stations and depots with ghost cost/footprint from sim quotes, action-host commits and error display; train depot panel builds consists, enforces wagon limits, shows live capacity/speed/hill/range/price, calls one buy action and shows errors; focused tests 9 pass (186 expects); full bun run check exit 0 (1582 pass). Assumption: rail has no route range limit, range row shows unlimited on rail network."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:57:41.461Z",
+      "acceptedBy": "worker-graphics"
     },
     "FLT-021": {
       "status": "accepted",
@@ -6090,14 +6095,22 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-026": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T15:56:08.217Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:20:17.177Z",
           "event": "added",
           "agent": "advisor",
           "note": "Wire click selection to town industry and vehicle info panels"
+        },
+        {
+          "at": "2026-12-18T15:56:08.217Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -6972,10 +6985,6 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-systems": {
-      "note": "UI-022: running bun run check",
-      "since": "2026-12-18T15:53:28.102Z"
-    },
     "worker-industry": {
       "note": "UI-011: tutorial panel implemented; running focused tests",
       "since": "2026-12-18T15:55:18.525Z"
@@ -6983,6 +6992,10 @@
     "worker-audio": {
       "note": "VIS-021: reading card and planning",
       "since": "2026-12-18T15:55:24.751Z"
+    },
+    "worker-systems": {
+      "note": "UI-026: reading card and planning",
+      "since": "2026-12-18T15:56:08.290Z"
     }
   }
 }
