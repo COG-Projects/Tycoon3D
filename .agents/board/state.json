@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:46:05.773Z",
+  "updatedAt": "2026-12-18T16:48:27.067Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1789,18 +1789,23 @@
       "acceptedBy": "worker-audio"
     },
     "QA-008": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T16:39:55.394Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:39:55.394Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T16:48:27.067Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, 1708 pass 0 fail). Focused tests/browser/QA-008.test.ts 9 pass: matrix doc checks, Chromium/Firefox/WebKit-profile load-play-save-load smoke (legacy, slot, autosave, export/import), quota/blocked storage errors, production build relative assets, feature/CSS audit. Live Chromium 156 session: menu/onboarding/new game, Saves save+export, Load game slot 1 restore, layouts 1280x720/1920x1080 no overlap. Matrix documents no native Firefox/WebKit binaries on this machine with documented equivalents; known issues P2/P3 only, no P0/P1."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:48:27.067Z",
+      "acceptedBy": "worker-industry"
     },
     "QA-009": {
       "status": "accepted",
@@ -1822,12 +1827,12 @@
       "acceptedBy": "worker-graphics"
     },
     "QA-010": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
     "QA-011": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -7284,8 +7289,8 @@
       "since": "2026-12-18T16:45:59.220Z"
     },
     "worker-graphics": {
-      "note": "QA-009: reading accessibility audit card and UI markup",
-      "since": "2026-12-18T16:40:12.569Z"
+      "note": "Waiting for QA-008; monitoring final blocked cards",
+      "since": "2026-12-18T16:48:26.495Z"
     },
     "worker-audio": {
       "note": "Waiting for QA-008/QA-009/QA-015 to clear; monitoring board",
