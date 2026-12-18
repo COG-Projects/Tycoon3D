@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:15:50.810Z",
+  "updatedAt": "2026-12-18T00:15:57.846Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4440,7 +4440,7 @@
       ]
     },
     "FLT-021": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -4459,8 +4459,21 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Code + focused tests complete (transfer.test 7 pass, 186 expects) but git gate blocked by another worker's untracked src/ui/panels/routePanel.ts TS6133; releasing active slot to work ECO-005 while FLT-006 stays parked. Will reclaim FLT-021 to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T00:15:57.789Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:15:57.846Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass; focused tests/sim/fleet/transfer.test.ts 7 pass, 186 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:15:57.846Z",
+      "acceptedBy": "worker-fleet"
     },
     "RD-019": {
       "status": "claimed",
