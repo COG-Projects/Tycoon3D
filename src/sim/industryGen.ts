@@ -65,8 +65,37 @@ export function generateIndustries(heights: number[], size: number, seed: number
   let nextId = 1;
 
   const inBounds = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < size && y < size;
-  let totalLand = 0;
-  for (let i = 0; i < heights.length; i++) if (heights[i] > 0) totalLand++;
+
+  // Map the land into 4-connected components once. Some generators leave small detached
+  // islands in the sea; a footprint must not split any land component into pieces.
+  const componentOf = new Int32Array(size * size).fill(-1);
+  const componentSizes: number[] = [];
+  const seen = new Int32Array(size * size);
+  const queue = new Int32Array(size * size);
+  for (let start = 0; start < size * size; start++) {
+    if (heights[start] <= 0 || componentOf[start] !== -1) continue;
+    const id = componentSizes.length;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    componentOf[start] = id;
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % size;
+      const cy = (cur - cx) / size;
+      for (const [dx, dy] of NEIGHBOURS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+        const ni = ny * size + nx;
+        if (heights[ni] <= 0 || componentOf[ni] !== -1) continue;
+        componentOf[ni] = id;
+        queue[tail++] = ni;
+      }
+    }
+    componentSizes.push(tail);
+  }
+  const blockedInComponent = new Int32Array(componentSizes.length);
 
   // Terrain targets for the placement hints, in fixed scan order.
   const hillTiles: TileCoord[] = [];
@@ -88,67 +117,108 @@ export function generateIndustries(heights: number[], size: number, seed: number
     }
   }
 
-  // Scratch arrays for the land connectivity check, reused across attempts.
-  const blocked = new Uint8Array(size * size);
-  const seen = new Int32Array(size * size);
-  const queue = new Int32Array(size * size);
   let stamp = 0;
 
-  // The terrain is one connected land mass. A large footprint on a narrow strip of land
-  // (between a river and the coast) must not cut a piece of land off from the rest.
+  // A footprint must not cut a land component into pieces. Every accepted industry already
+  // keeps each component connected, so only the components the footprint touches need a
+  // check. Candidate tiles are marked 2 in `occupied` during the check.
   const keepsLandConnected = (tiles: TileCoord[]): boolean => {
-    const count = size * size;
-    let blockedLand = 0;
-    for (const ind of result) {
-      for (const t of ind.tiles) {
-        blocked[t.y * size + t.x] = 1;
-        blockedLand++;
-      }
-    }
-    for (const t of tiles) {
-      blocked[t.y * size + t.x] = 1;
-      blockedLand++;
-    }
-    const expected = totalLand - blockedLand;
-    let connected = true;
-    if (expected > 0) {
-      stamp++;
-      let start = -1;
-      for (let i = 0; i < count; i++) {
-        if (heights[i] > 0 && !blocked[i]) {
-          start = i;
-          break;
-        }
-      }
-      if (start >= 0) {
-        let head = 0;
-        let tail = 0;
-        queue[tail++] = start;
-        seen[start] = stamp;
-        let reached = 1;
-        while (head < tail) {
-          const cur = queue[head++];
-          const cx = cur % size;
-          const cy = (cur - cx) / size;
-          for (const [dx, dy] of NEIGHBOURS) {
-            const nx = cx + dx;
-            const ny = cy + dy;
-            if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-            const ni = ny * size + nx;
-            if (seen[ni] === stamp || blocked[ni] || heights[ni] <= 0) continue;
-            seen[ni] = stamp;
-            reached++;
-            queue[tail++] = ni;
+    for (const t of tiles) occupied[t.y * size + t.x] = 2;
+
+    // Fast path: when the full ring around the footprint is open land, the footprint sits
+    // inside one component and the remaining land stays connected. Most sites pass here.
+    let ringOpen = true;
+    outer: for (const t of tiles) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = t.x + dx;
+          const ny = t.y + dy;
+          if (nx < 0 || ny < 0 || nx >= size || ny >= size) {
+            ringOpen = false;
+            break outer;
+          }
+          const ni = ny * size + nx;
+          const value = occupied[ni];
+          if (value === 2) continue;
+          if (value !== 0 || heights[ni] <= 0) {
+            ringOpen = false;
+            break outer;
           }
         }
-        connected = reached === expected;
       }
     }
-    for (const ind of result) {
-      for (const t of ind.tiles) blocked[t.y * size + t.x] = 0;
+    if (ringOpen) {
+      for (const t of tiles) occupied[t.y * size + t.x] = 0;
+      return true;
     }
-    for (const t of tiles) blocked[t.y * size + t.x] = 0;
-    return connected;
+
+    const touched: number[] = [];
+    let ok = true;
+    for (const t of tiles) {
+      const c = componentOf[t.y * size + t.x];
+      if (!touched.includes(c)) touched.push(c);
+    }
+    for (const c of touched) {
+      let newlyBlocked = 0;
+      for (const t of tiles) if (componentOf[t.y * size + t.x] === c) newlyBlocked++;
+      const remaining = componentSizes[c] - blockedInComponent[c] - newlyBlocked;
+      if (remaining <= 1) continue;
+      let start = -1;
+      for (const t of tiles) {
+        if (componentOf[t.y * size + t.x] !== c) continue;
+        for (const [dx, dy] of NEIGHBOURS) {
+          const nx = t.x + dx;
+          const ny = t.y + dy;
+          if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+          const ni = ny * size + nx;
+          if (componentOf[ni] === c && occupied[ni] === 0 && heights[ni] > 0) {
+            start = ni;
+            break;
+          }
+        }
+        if (start >= 0) break;
+      }
+      if (start < 0) {
+        for (let i = 0; i < size * size; i++) {
+          if (componentOf[i] === c && occupied[i] === 0) {
+            start = i;
+            break;
+          }
+        }
+      }
+      if (start < 0) {
+        ok = false;
+        break;
+      }
+      stamp++;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = start;
+      seen[start] = stamp;
+      let reached = 1;
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % size;
+        const cy = (cur - cx) / size;
+        for (const [dx, dy] of NEIGHBOURS) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+          const ni = ny * size + nx;
+          if (seen[ni] === stamp || occupied[ni] !== 0 || heights[ni] <= 0) continue;
+          seen[ni] = stamp;
+          reached++;
+          queue[tail++] = ni;
+        }
+      }
+      if (reached !== remaining) {
+        ok = false;
+        break;
+      }
+    }
+    for (const t of tiles) occupied[t.y * size + t.x] = 0;
+    return ok;
   };
 
   const fits = (tiles: TileCoord[], spacing: number): boolean => {
@@ -327,7 +397,11 @@ export function generateIndustries(heights: number[], size: number, seed: number
     if (!chosen) chosen = tryRandom(type, null) ?? tryFullScan(type);
     if (!chosen) throw new Error(`No valid site for industry: ${typeId}`);
 
-    for (const t of chosen.tiles) occupied[t.y * size + t.x] = 1;
+    for (const t of chosen.tiles) {
+      const i = t.y * size + t.x;
+      occupied[i] = 1;
+      blockedInComponent[componentOf[i]]++;
+    }
     placedCentroids.push(centroid(chosen.tiles));
     const stock =
       type.kind === 'producer'

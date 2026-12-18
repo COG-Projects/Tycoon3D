@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T23:12:42.345Z",
+  "updatedAt": "2026-12-18T23:40:29.232Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6748,8 +6748,11 @@
       "acceptedBy": "worker-audio"
     },
     "FLT-025": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-5",
+        "at": "2026-12-18T23:32:18.428Z"
+      },
       "history": [
         {
           "at": "2026-12-18T17:20:44.282Z",
@@ -6768,12 +6771,20 @@
           "event": "note",
           "agent": "taskmaster-2",
           "note": "Scope fix: added src/sim/core/state.ts to write paths so the runtime-only TransferWorld can live on the Simulation or SimContext; no save or types change."
+        },
+        {
+          "at": "2026-12-18T23:32:18.428Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
         }
       ]
     },
     "UI-029": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-1",
+        "at": "2026-12-18T23:34:16.861Z"
+      },
       "history": [
         {
           "at": "2026-12-18T17:20:44.324Z",
@@ -6792,12 +6803,20 @@
           "event": "note",
           "agent": "taskmaster-2",
           "note": "Scope fix: added src/ui/core/panels.ts to write paths (Tool union lives there); ghost preview uses the existing Renderer.setBuildPreview overlay so src/render/renderer.ts and VIS-027 stay out of scope."
+        },
+        {
+          "at": "2026-12-18T23:34:16.861Z",
+          "event": "claimed",
+          "agent": "taskmaster-1"
         }
       ]
     },
     "VIS-027": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-7",
+        "at": "2026-12-18T23:32:12.602Z"
+      },
       "history": [
         {
           "at": "2026-12-18T17:20:44.364Z",
@@ -6810,6 +6829,11 @@
           "event": "note",
           "agent": "taskmaster-1",
           "note": "Scope update: VIS-027 supersedes the non-truck fallback part checks in tests/render/VIS-025.test.ts (cab/cargo/alert); tests/render/VIS-025.test.ts added to write paths; other VIS-025 assertions stay."
+        },
+        {
+          "at": "2026-12-18T23:32:12.602Z",
+          "event": "claimed",
+          "agent": "taskmaster-7"
         }
       ]
     },
@@ -6862,7 +6886,7 @@
       ]
     },
     "CRG-023": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -6870,8 +6894,21 @@
           "event": "added",
           "agent": "taskmaster-1",
           "note": "Fix large islands industry placement failure and slow full scan"
+        },
+        {
+          "at": "2026-12-18T23:32:16.327Z",
+          "event": "claimed",
+          "agent": "taskmaster-6"
+        },
+        {
+          "at": "2026-12-18T23:40:29.232Z",
+          "event": "accepted",
+          "agent": "taskmaster-6",
+          "note": "bun run check PASS (typecheck, build, board verify, 1767 pass, 0 fail, 2265755 expects, 248 files); focused tests/cargo/CRG-023.test.ts 4 pass, 156 expects; related cargo/world tests 49 pass. Root cause: keepsLandConnected required one connected land mass, but islands seed 42 has 3 detached land components (28959 + 2 + 3 tiles), so every footprint was rejected and the full scan ran ~150s then threw. Fix maps land components once and only rejects footprints that split a component, with an open-ring fast path; islands 256 seed 42 now places all 24 industries in ~0.2-0.3s. Tests cover seed 42 timing/placement/connectivity/determinism and 8 seeds at 256 for islands, lakes and valleys."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T23:40:29.232Z",
+      "acceptedBy": "taskmaster-6"
     },
     "FLT-026": {
       "status": "ready",
@@ -7843,55 +7880,57 @@
       "doing": "Finishing live status docs cleanup"
     },
     "taskmaster-1": {
-      "at": "2026-12-18T23:09:37.736Z",
+      "at": "2026-12-18T23:34:16.913Z",
       "kind": "live",
-      "doing": "Opening the game in your web browser"
+      "doing": "Wiring rail, dock and airport tools into HUD",
+      "cardId": "UI-029",
+      "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
     },
     "taskmaster-3": {
-      "at": "2026-12-18T23:09:37.736Z",
+      "at": "2026-12-18T23:28:31.629Z",
       "kind": "live",
-      "doing": "Opening the game in your web browser"
+      "doing": "Splitting P0 between Taskmaster 1 and Taskmaster 2"
     },
     "taskmaster-2": {
-      "at": "2026-12-18T23:09:37.736Z",
+      "at": "2026-12-18T23:34:15.749Z",
       "kind": "live",
-      "doing": "Opening the game in your web browser"
+      "doing": "Waiting for UI-029, planning UI-030"
     },
     "taskmaster-4": {
-      "at": "2026-12-18T23:09:37.736Z",
+      "at": "2026-12-18T23:38:13.942Z",
       "kind": "live",
-      "doing": "Opening the game in your web browser"
+      "doing": "Waiting for UI-029 commit to review"
     },
     "worker-5": {
-      "at": "2026-12-18T21:23:33.653Z",
-      "kind": "submitted",
-      "doing": "Finished AUD-032",
-      "cardId": "AUD-032",
-      "cardTitle": "Finish Sunday Drive feel profile and Boogie feel values"
+      "at": "2026-12-18T23:30:22.026Z",
+      "kind": "live",
+      "doing": "Checking ready queue for a non-P0 card"
     },
     "taskmaster-6": {
-      "at": "2026-12-18T22:57:05.447Z",
-      "kind": "live",
-      "doing": "Checking click and detail sheet code for clickable lead rows"
+      "at": "2026-12-18T23:40:29.232Z",
+      "kind": "submitted",
+      "doing": "Finished CRG-023",
+      "cardId": "CRG-023",
+      "cardTitle": "Fix large islands industry placement failure and slow full scan"
     },
     "taskmaster-7": {
-      "at": "2026-12-18T23:03:25.914Z",
-      "kind": "submitted",
-      "doing": "Finished FND-028",
-      "cardId": "FND-028",
-      "cardTitle": "Document the clickable lead row and lead detail panel"
+      "at": "2026-12-18T23:32:12.664Z",
+      "kind": "live",
+      "doing": "Reading VIS-027 spec and files",
+      "cardId": "VIS-027",
+      "cardTitle": "Wire accepted render layers, fleet models and performance tools into the live renderer"
     },
     "taskmaster-8": {
-      "at": "2026-12-18T22:57:04.357Z",
+      "at": "2026-12-18T23:32:10.541Z",
       "kind": "live",
-      "doing": "Checking how lead notes and last action are stored for the lead panel"
+      "doing": "Read-only review of FLT-025, FLT-026, CRG-023, VIS-027"
     },
     "taskmaster-5": {
-      "at": "2026-12-18T23:12:42.345Z",
-      "kind": "submitted",
-      "doing": "Finished FND-029",
-      "cardId": "FND-029",
-      "cardTitle": "Tighten the lead detail panel after audit: full notes, no-card line, shared sheet helpers, bad note dates"
+      "at": "2026-12-18T23:32:18.497Z",
+      "kind": "live",
+      "doing": "Reading fleet tick code for FLT-025",
+      "cardId": "FLT-025",
+      "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
     },
     "lead-2": {
       "at": "2026-12-18T23:09:25.266Z",
@@ -7899,9 +7938,59 @@
       "doing": "Checking the lead detail panel in the live page preview"
     },
     "lead-1": {
-      "at": "2026-12-18T23:09:37.786Z",
+      "at": "2026-12-18T23:20:43.548Z",
       "kind": "live",
-      "doing": "Opening the game in Firefox for Den"
+      "doing": "Writing handoff prompts for all chats"
+    },
+    "worker-6": {
+      "at": "2026-12-18T23:30:19.032Z",
+      "kind": "live",
+      "doing": "Checking ready queue for a non-P0 card"
+    },
+    "worker-7": {
+      "at": "2026-12-18T23:30:22.736Z",
+      "kind": "live",
+      "doing": "Checking ready queue for a non-P0 card"
+    },
+    "worker-8": {
+      "at": "2026-12-18T23:30:24.598Z",
+      "kind": "live",
+      "doing": "Checking ready queue for a non-P0 card"
+    },
+    "lead-4": {
+      "at": "2026-12-18T23:30:35.912Z",
+      "kind": "live",
+      "doing": "Wrapping up music tracks direct task; watching P0 queue"
+    },
+    "lead-5": {
+      "at": "2026-12-18T23:31:31.294Z",
+      "kind": "live",
+      "doing": "Checking board for ready cards"
+    }
+  },
+  "live": {
+    "taskmaster-7": {
+      "note": "Reading VIS-027 spec and files",
+      "since": "2026-12-18T23:32:12.664Z",
+      "cardId": "VIS-027"
+    },
+    "taskmaster-5": {
+      "note": "Reading fleet tick code for FLT-025",
+      "since": "2026-12-18T23:32:18.497Z",
+      "cardId": "FLT-025"
+    },
+    "taskmaster-4": {
+      "note": "Waiting for UI-029 commit to review",
+      "since": "2026-12-18T23:38:13.942Z"
+    },
+    "taskmaster-2": {
+      "note": "Waiting for UI-029, planning UI-030",
+      "since": "2026-12-18T23:34:15.749Z"
+    },
+    "taskmaster-1": {
+      "note": "Wiring rail, dock and airport tools into HUD",
+      "since": "2026-12-18T23:34:16.913Z",
+      "cardId": "UI-029"
     }
   }
 }
