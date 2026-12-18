@@ -1117,12 +1117,94 @@ describe('board v2 flow', () => {
     expect(BOARD_PAGE_HTML).toContain("specialTask: 'Sonderaufgabe:'");
     expect(BOARD_PAGE_HTML).toContain("agentsNote: 'What each agent is doing now'");
     expect(BOARD_PAGE_HTML).toContain("agentsNote: 'Was jeder Agent gerade macht'");
-    expect(BOARD_PAGE_HTML).toContain("t('startedAgo')(fmtAgo(agent.since))");
-    expect(BOARD_PAGE_HTML).toContain("agent.special && agent.id !== 'advisor' ? t('specialTask')");
+    expect(BOARD_PAGE_HTML).toContain("t('startedAgo')(fmtAgo(started))");
+    expect(BOARD_PAGE_HTML).toContain("(agent.id === 'advisor' || agent.working.length > 0 ? t('nowLabel') : t('specialTask'))");
+    // All-hands banner, stall alert, activity feed, parked reasons and card requests.
+    expect(BOARD_PAGE_HTML).toContain("allHandsTitle: 'All-hands mode is ON'");
+    expect(BOARD_PAGE_HTML).toContain("stalledTitle: 'Stall alert'");
+    expect(BOARD_PAGE_HTML).toContain("feedTitle: 'Recent activity'");
+    expect(BOARD_PAGE_HTML).toContain("requestsTitle: 'Card requests for review'");
+    expect(BOARD_PAGE_HTML).toContain('function allHandsBanner()');
+    expect(BOARD_PAGE_HTML).toContain('function stallBanner()');
+    expect(BOARD_PAGE_HTML).toContain('function activityFeedEl()');
+    expect(BOARD_PAGE_HTML).toContain('function requestsPanel()');
+    expect(BOARD_PAGE_HTML).toContain('card.parkedNote');
     expect(BOARD_PAGE_HTML).not.toContain('taskmaster.json');
     // The inline script parses.
     const script = BOARD_PAGE_HTML.match(/<script>([\s\S]*)<\/script>/);
     expect(script).not.toBeNull();
     expect(() => new Function(script![1])).not.toThrow();
+  });
+
+  test('live page shows all-hands mode, shared queue, card requests, parked reasons and stall alerts', () => {
+    const dir = miniBoard({
+      'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),
+      'AUD-090': cardText('AUD-090', 'audio', 'tests/audio/AUD-090.test.ts'),
+    });
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    expect(quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', 'Final push']))).toBe(0);
+    mkdirSync(path.join(dir, 'docs', 'agent-requests'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'docs', 'agent-requests', 'worker-fleet.md'),
+      '# Card requests\n\n## 2026-12-18 03:55 UTC — Need live fleet tick\n- Type: gap\n',
+      'utf8',
+    );
+
+    // All-hands is on: every worker sees the full shared ready queue.
+    let data = buildBoardPageData(dir);
+    expect(data.allHands.active).toBe(true);
+    expect(data.allHands.by).toBe('advisor');
+    expect(data.allHands.note).toBe('Final push');
+    expect(data.readyByAgent.every((item) => item.ids.length === 2)).toBe(true);
+    expect(data.agents.find((agent) => agent.id === 'worker-industry')!.readyCount).toBe(2);
+    expect(data.requests).toEqual([
+      {
+        board: 'worker-fleet',
+        boardLabel: 'Agent 6 Vehicles',
+        at: '2026-12-18 03:55 UTC',
+        title: 'Need live fleet tick',
+        type: 'gap',
+      },
+    ]);
+
+    // All-hands off: the queue returns to lanes and the banner is inactive.
+    expect(quiet(() => run(dir, ['allhands', 'off', '--agent', 'advisor']))).toBe(0);
+    data = buildBoardPageData(dir);
+    expect(data.allHands.active).toBe(false);
+    expect(data.readyByAgent.find((item) => item.label === 'Agent 2 Systems')!.ids).toEqual(['FND-090']);
+    expect(data.readyByAgent.find((item) => item.label === 'Agent 3 Sound')!.ids).toEqual(['AUD-090']);
+
+    // A parked claim carries its reason to the page.
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-systems']))).toBe(0);
+    expect(
+      quiet(() => run(dir, ['park', 'FND-090', '--agent', 'worker-systems', '--note', 'waits for hot file src/sim/a.ts'])),
+    ).toBe(0);
+    data = buildBoardPageData(dir);
+    const parkedCard = data.cards.find((card) => card.id === 'FND-090')!;
+    expect(parkedCard.parked).toBe(true);
+    expect(parkedCard.parkedNote).toContain('waits for hot file src/sim/a.ts');
+    expect(data.agents.find((agent) => agent.id === 'worker-systems')!.paused[0].note).toContain('waits for hot file');
+
+    // A claim with no new activity for longer than the stall limit raises an alert.
+    expect(quiet(() => run(dir, ['claim', 'AUD-090', '--agent', 'worker-audio']))).toBe(0);
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as {
+      tasks: Record<string, { claim: { at: string } | null; history: Array<{ at?: string }> }>;
+    };
+    const stale = new Date(Date.now() - 50 * 60 * 1000).toISOString();
+    raw.tasks['AUD-090'].claim!.at = stale;
+    for (const entry of raw.tasks['AUD-090'].history) entry.at = stale;
+    const rawText = `${JSON.stringify(raw, null, 2)}\n`;
+    writeFileSync(statePath, rawText);
+    data = buildBoardPageData(dir);
+    const audio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    expect(audio.status).toBe('working');
+    expect(audio.startedAt).toBe(stale);
+    expect(audio.stalled).toBe(true);
+    expect(data.stalled.map((item) => item.agent)).toEqual(['worker-audio']);
+    expect(data.stalled[0].doing).toBe('Test card AUD-090');
+    expect(data.agents.find((agent) => agent.id === 'worker-systems')!.stalled).toBe(false);
+    // The read-only page never writes state.
+    expect(readFileSync(statePath, 'utf8')).toBe(rawText);
   });
 });

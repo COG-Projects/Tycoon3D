@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const CLAIM_LEASE_MS = 90 * 60 * 1000;
 const LIVE_LEASE_MS = CLAIM_LEASE_MS;
+// A working agent with no new step for this long shows a stall alert on the page.
+const STALL_MS = 45 * 60 * 1000;
 const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export interface BoardPageCard {
@@ -29,6 +31,7 @@ export interface BoardPageCard {
   claimAgentLabel: string | null;
   claimAt: string | null;
   parked: boolean;
+  parkedNote: string | null;
   acceptedAt: string | null;
   acceptedBy?: string | null;
   acceptedByLabel: string | null;
@@ -53,8 +56,12 @@ export interface BoardPageAgent {
   special: boolean;
   /** Start time of the live line; null when the agent is not on a special task. */
   since: string | null;
+  /** Start time of the current step: the live line, or the oldest active claim. */
+  startedAt: string | null;
+  /** True when the current step has no new activity for STALL_MS. */
+  stalled: boolean;
   working: Array<{ id: string; title: string }>;
-  paused: Array<{ id: string; title: string }>;
+  paused: Array<{ id: string; title: string; note: string | null }>;
   readyCount: number;
   doneCount: number;
   categoryTotal: number;
@@ -78,6 +85,29 @@ export interface BoardPageEvent {
   title: string;
 }
 
+export interface BoardPageAllHands {
+  active: boolean;
+  since: string | null;
+  by: string | null;
+  note: string | null;
+}
+
+export interface BoardPageStall {
+  agent: string;
+  agentLabel: string;
+  doing: string;
+  since: string;
+  ageMs: number;
+}
+
+export interface BoardPageRequest {
+  board: string;
+  boardLabel: string;
+  at: string;
+  title: string;
+  type: string;
+}
+
 export interface BoardPageData {
   generatedAt: string;
   boardUpdatedAt: string;
@@ -99,6 +129,9 @@ export interface BoardPageData {
   agents: BoardPageAgent[];
   taskmaster: BoardPageTaskmaster;
   events: BoardPageEvent[];
+  allHands: BoardPageAllHands;
+  stalled: BoardPageStall[];
+  requests: BoardPageRequest[];
 }
 
 export const AGENT_LABELS: Record<string, string> = {
@@ -211,6 +244,7 @@ interface PageState {
   tasks: Record<string, PageTask>;
   notes?: Array<{ at: string; agent: string; note: string }>;
   live?: Record<string, { note?: unknown; since?: unknown }>;
+  allHands?: { active?: unknown; since?: unknown; by?: unknown; note?: unknown };
 }
 
 function stripQuotes(value: string): string {
@@ -361,6 +395,49 @@ function latestNoteText(task: PageTask | undefined): string | null {
   return null;
 }
 
+function readAllHands(state: PageState): BoardPageAllHands {
+  const ah = state.allHands;
+  if (!ah || typeof ah !== 'object' || ah.active !== true) {
+    return { active: false, since: null, by: null, note: null };
+  }
+  const since = typeof ah.since === 'string' && Number.isFinite(Date.parse(ah.since)) ? ah.since : null;
+  const by = typeof ah.by === 'string' ? ah.by : null;
+  const note = typeof ah.note === 'string' && ah.note.trim() ? ah.note.trim() : null;
+  return { active: true, since, by, note };
+}
+
+// Card requests are written by workers to docs/agent-requests/<board>.md.
+// Each request starts with a heading like: ## 2026-12-18 03:55 UTC — Title
+function readAgentRequests(root: string): BoardPageRequest[] {
+  const dir = path.join(root, 'docs', 'agent-requests');
+  if (!existsSync(dir)) return [];
+  const requests: BoardPageRequest[] = [];
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.md')).sort()) {
+    const board = file.slice(0, -3);
+    const text = readFileSync(path.join(dir, file), 'utf8');
+    const lines = text.split(/\r?\n/);
+    let current: BoardPageRequest | null = null;
+    for (const line of lines) {
+      const heading = line.match(/^##\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC)\s+[\u2014-]\s+(.+?)\s*$/);
+      if (heading) {
+        current = {
+          board,
+          boardLabel: agentLabel(board),
+          at: heading[1],
+          title: heading[2].trim(),
+          type: 'request',
+        };
+        requests.push(current);
+        continue;
+      }
+      const typeLine = line.match(/^-\s+Type:\s*(.+?)\s*$/);
+      if (typeLine && current) current.type = typeLine[1].trim();
+    }
+  }
+  requests.sort((a, b) => b.at.localeCompare(a.at));
+  return requests;
+}
+
 export function buildBoardPageData(root: string): BoardPageData {
   const cards = loadPageCards(root).sort(comparePageCards);
   const rawState = readPageState(root);
@@ -433,16 +510,20 @@ export function buildBoardPageData(root: string): BoardPageData {
       claimAgentLabel: status === 'claimed' && claim ? agentLabel(claim.agent) : null,
       claimAt: status === 'claimed' && claim ? claim.at : null,
       parked: isParked,
+      parkedNote: isParked ? note : null,
       acceptedAt: task?.acceptedAt ?? null,
       acceptedBy: owner,
       acceptedByLabel: task?.acceptedBy ? agentLabel(task.acceptedBy) : null,
       latestNote: note,
     };
   });
+  const allHands = readAllHands(state);
   const readyIds = new Set(pageCards.filter((card) => card.status === 'ready').map((card) => card.id));
   const readyByAgent = PAGE_WORKERS.map((worker) => ({
     label: worker.label,
-    ids: cards.filter((card) => readyIds.has(card.id) && worker.lanes.includes(card.lane)).map((card) => card.id),
+    ids: allHands.active
+      ? cards.filter((card) => readyIds.has(card.id)).map((card) => card.id)
+      : cards.filter((card) => readyIds.has(card.id) && worker.lanes.includes(card.lane)).map((card) => card.id),
   }));
   const planned = cards.filter((card) => card.planned).length;
   const notes = (state.notes ?? []).slice(-12).reverse().map((note) => ({
@@ -479,14 +560,15 @@ export function buildBoardPageData(root: string): BoardPageData {
   events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   createdCards.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const recentCutoff = nowMs - RECENT_DONE_MS;
+  const stalled: BoardPageStall[] = [];
   const agents: BoardPageAgent[] = PAGE_AGENTS.map((def) => {
-    const working = pageCards
-      .filter((card) => card.status === 'claimed' && !card.parked && card.claimAgent === def.id)
-      .map((card) => ({ id: card.id, title: card.title }));
+    const workingCards = pageCards.filter((card) => card.status === 'claimed' && !card.parked && card.claimAgent === def.id);
+    const working = workingCards.map((card) => ({ id: card.id, title: card.title }));
     const paused = pageCards
       .filter((card) => card.status === 'claimed' && card.parked && card.claimAgent === def.id)
-      .map((card) => ({ id: card.id, title: card.title }));
-    const readyCount = pageCards.filter((card) => card.status === 'ready' && def.lanes.includes(card.lane)).length;
+      .map((card) => ({ id: card.id, title: card.title, note: card.parkedNote }));
+    const laneReady = pageCards.filter((card) => card.status === 'ready' && def.lanes.includes(card.lane)).length;
+    const readyCount = allHands.active ? readyIds.size : laneReady;
     const doneCards = pageCards.filter((card) => card.status === 'accepted' && card.acceptedBy === def.id);
     const doneRecent = doneCards.filter((card) => card.acceptedAt && Date.parse(card.acceptedAt) >= recentCutoff).length;
     // How far this agent is with its own category of cards (all cards in its lanes).
@@ -497,17 +579,24 @@ export function buildBoardPageData(root: string): BoardPageData {
     let doing: string | null = null;
     let special = false;
     let since: string | null = null;
+    let startedAt: string | null = null;
+    let lastActivityMs = 0;
     if (live) {
       // The agent's own live line is what it is doing now, card or no card.
       status = 'working';
       doing = live.note;
       special = true;
       since = live.since;
+      startedAt = live.since;
+      lastActivityMs = Date.parse(live.since);
     } else if (def.id === 'advisor') {
       status = 'idle';
     } else if (working.length) {
       status = 'working';
       doing = working[0].title;
+      startedAt = workingCards[0]?.claimAt ?? null;
+      const task = state.tasks[workingCards[0]?.id ?? ''];
+      lastActivityMs = task ? lastActivityMsForPage(task) : startedAt ? Date.parse(startedAt) : 0;
     } else if (paused.length) {
       status = 'paused';
       doing = paused[0].title;
@@ -515,6 +604,17 @@ export function buildBoardPageData(root: string): BoardPageData {
       status = 'idle';
     } else {
       status = 'finished';
+    }
+    const isStalled =
+      status === 'working' && startedAt !== null && Number.isFinite(lastActivityMs) && nowMs - lastActivityMs > STALL_MS;
+    if (isStalled && doing && startedAt) {
+      stalled.push({
+        agent: def.id,
+        agentLabel: agentLabel(def.id),
+        doing,
+        since: startedAt,
+        ageMs: Math.max(0, nowMs - lastActivityMs),
+      });
     }
     return {
       id: def.id,
@@ -525,6 +625,8 @@ export function buildBoardPageData(root: string): BoardPageData {
       doing,
       special,
       since,
+      startedAt,
+      stalled: isStalled,
       working,
       paused,
       readyCount,
@@ -561,6 +663,9 @@ export function buildBoardPageData(root: string): BoardPageData {
       createdCards: createdCards.slice(0, 5),
     },
     events: events.slice(0, 8),
+    allHands,
+    stalled,
+    requests: readAgentRequests(root),
   };
 }
 
@@ -791,6 +896,40 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
   color: #fecaca;
   font-size: 13px;
 }
+.banner {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+.banner b { font-weight: 700; }
+.banner-sub { color: var(--muted); font-size: 12px; }
+.banner.allhands { background: rgba(91, 157, 255, 0.12); border-color: rgba(91, 157, 255, 0.4); }
+.banner.stall { background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.42); color: #fde68a; }
+.now-extra { margin-top: 12px; }
+.feed, .requests { display: flex; flex-direction: column; gap: 2px; }
+.feed-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 5px 6px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.feed-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--agent-color, var(--gray)); margin-top: 5px; }
+.feed-text { min-width: 0; color: var(--muted); }
+.feed-text b { color: var(--agent-color, var(--text)); font-weight: 600; }
+.feed-text strong { color: var(--text); font-weight: 600; }
+.feed-meta { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.request-row { display: flex; align-items: baseline; gap: 10px; padding: 6px 6px; font-size: 12.5px; }
+.request-title { min-width: 0; flex: 1 1 auto; color: var(--text); }
+.request-meta { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.agent.stalled { border-color: rgba(251, 191, 36, 0.45); }
 .hero { margin: 0 0 14px; }
 .hero-line { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; }
 .hero-line strong { color: var(--blue-soft); font-weight: 700; }
@@ -1113,8 +1252,6 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
   var lang = 'en';
   var winHours = 2;
   var showAllFinished = false;
-  var tickerIndex = 0;
-  var tickerTimer = null;
   var openCardId = null;
   var prevStatus = {};
   var prevFinished = {};
@@ -1164,6 +1301,23 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
       },
       heroDone: function (d, t) { return d + ' of ' + t + ' tasks done.'; },
       heroTaskmaster: 'Taskmaster is on a special job.',
+      allHandsTitle: 'All-hands mode is ON',
+      allHandsText: 'Any worker can claim any ready card.',
+      allHandsNote: function (note) { return 'Note: ' + note; },
+      stalledTitle: 'Stall alert',
+      stalledLine: function (who, task, age) { return who + ' on "' + task + '" — last step ' + age; },
+      feedTitle: 'Recent activity',
+      feedNote: 'Claims, finishes and pauses',
+      feedEmpty: 'No activity yet.',
+      feedClaimed: 'started',
+      feedFinished: 'finished',
+      feedPaused: 'paused',
+      requestsTitle: 'Card requests for review',
+      requestsNote: function (n) { return n + ' waiting for the user'; },
+      onCard: 'Card:',
+      pausedReason: function (note) { return 'waiting: ' + note; },
+      pausedShort: function (note) { return 'Paused: ' + note; },
+      sheetNote: 'Note',
       tabs: { now: 'Now', progress: 'In progress', ready: 'Ready to start', done: 'Completed', blocked: 'Not started' },
       agents: 'Agents',
       agentsNote: 'What each agent is doing now',
@@ -1245,6 +1399,23 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
       },
       heroDone: function (d, t) { return d + ' von ' + t + ' Aufgaben erledigt.'; },
       heroTaskmaster: 'Der Taskmaster hat einen Sonderauftrag.',
+      allHandsTitle: 'All-Hands-Modus ist AN',
+      allHandsText: 'Jeder Worker kann jede bereite Aufgabe übernehmen.',
+      allHandsNote: function (note) { return 'Hinweis: ' + note; },
+      stalledTitle: 'Stockungs-Warnung',
+      stalledLine: function (who, task, age) { return who + ' bei „' + task + '“ — letzter Schritt ' + age; },
+      feedTitle: 'Letzte Aktivität',
+      feedNote: 'Übernahmen, Abschlüsse und Pausen',
+      feedEmpty: 'Noch keine Aktivität.',
+      feedClaimed: 'gestartet',
+      feedFinished: 'erledigt',
+      feedPaused: 'pausiert',
+      requestsTitle: 'Kartenwünsche zur Prüfung',
+      requestsNote: function (n) { return n + ' warten auf den Nutzer'; },
+      onCard: 'Karte:',
+      pausedReason: function (note) { return 'wartet: ' + note; },
+      pausedShort: function (note) { return 'Pausiert: ' + note; },
+      sheetNote: 'Notiz',
       tabs: { now: 'Jetzt', progress: 'In Arbeit', ready: 'Bereit', done: 'Erledigt', blocked: 'Nicht gestartet' },
       agents: 'Agenten',
       agentsNote: 'Was jeder Agent gerade macht',
@@ -1466,7 +1637,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     var counts = data.counts;
     var tabs = [
       { id: 'now', label: t('tabs').now, num: '' },
-      { id: 'progress', label: t('tabs').progress, num: String(counts.claimed) },
+      { id: 'progress', label: t('tabs').progress, num: String(counts.claimed + counts.parked) },
       { id: 'ready', label: t('tabs').ready, num: String(counts.ready) },
       { id: 'done', label: t('tabs').done, num: String(counts.accepted) },
       { id: 'blocked', label: t('tabs').blocked, num: String(counts.blocked) }
@@ -1485,7 +1656,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
   }
 
   function agentRowEl(agent) {
-    var row = el('div', 'agent' + (flashAgents[agent.id] ? ' flash' : ''));
+    var row = el('div', 'agent' + (flashAgents[agent.id] ? ' flash' : '') + (agent.stalled ? ' stalled' : ''));
     row.style.setProperty('--agent-color', agentColor(agent.id));
     var dot = el('span', 'agent-dot' + (agent.status === 'working' ? ' working' : ''));
     row.appendChild(dot);
@@ -1498,15 +1669,19 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
 
     var statusLine = el('div', 'agent-status ' + agent.status);
     if (agent.status === 'working') {
-      var workLabel = agent.special && agent.id !== 'advisor' ? t('specialTask') : (agent.id === 'advisor' ? t('nowLabel') : t('workingOn'));
+      var workLabel = agent.special
+        ? (agent.id === 'advisor' || agent.working.length > 0 ? t('nowLabel') : t('specialTask'))
+        : (agent.id === 'advisor' ? t('nowLabel') : t('workingOn'));
       statusLine.appendChild(el('span', '', workLabel + ' '));
       var doing = agent.doing || '';
       if (doing) statusLine.appendChild(el('strong', '', doing));
-      if (agent.special && agent.since) statusLine.appendChild(el('span', 'since', ' · ' + t('startedAgo')(fmtAgo(agent.since))));
+      var started = agent.startedAt || agent.since;
+      if (started) statusLine.appendChild(el('span', 'since', ' · ' + t('startedAgo')(fmtAgo(started))));
     } else if (agent.status === 'paused') {
       statusLine.appendChild(el('span', '', t('pausedOn') + ' '));
       statusLine.appendChild(el('strong', '', agent.doing || ''));
-      statusLine.appendChild(el('span', '', ' · ' + t('pausedWait')));
+      var pausedNote = agent.paused && agent.paused[0] ? agent.paused[0].note : null;
+      statusLine.appendChild(el('span', '', ' · ' + (pausedNote ? t('pausedReason')(shortNote(pausedNote)) : t('pausedWait'))));
     } else if (agent.status === 'idle') {
       statusLine.textContent = agent.readyCount > 0 ? t('idleReady')(agent.readyCount) : t('idle');
     } else {
@@ -1518,6 +1693,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     if (agent.id === 'advisor') {
       var noteText = agent.note ? shortNote(agent.note) : t('noNote');
       main.appendChild(el('div', 'agent-note', noteText));
+    } else if (agent.status === 'working' && agent.special && agent.working.length) {
+      main.appendChild(el('div', 'agent-note', t('onCard') + ' ' + agent.working[0].title));
     }
     row.appendChild(main);
 
@@ -1610,25 +1787,71 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     return panel;
   }
 
-  function tickerText() {
-    var events = (data && data.events) ? data.events : [];
-    if (!events.length) return t('tickerIdle');
-    var ev = events[tickerIndex % events.length];
-    var who = agentName(ev.agent);
-    var when = fmtAgo(ev.at);
-    if (ev.kind === 'finished') return t('tickerFinished')(who, ev.title || '', when);
-    if (ev.kind === 'paused') return t('tickerPaused')(who, ev.title || '', when);
-    return t('tickerClaimed')(who, ev.title || '', when);
+  function allHandsBanner() {
+    var ah = data.allHands;
+    var box = el('div', 'banner allhands');
+    box.appendChild(el('b', '', t('allHandsTitle') + ': '));
+    box.appendChild(document.createTextNode(t('allHandsText')));
+    if (ah.since) box.appendChild(el('span', 'banner-sub', ' · ' + t('startedAgo')(fmtAgo(ah.since))));
+    if (ah.note) box.appendChild(el('div', 'banner-sub', t('allHandsNote')(ah.note)));
+    return box;
   }
 
-  function renderTicker() {
-    var bar = el('div', 'ticker');
-    bar.appendChild(el('span', 'ticker-dot'));
-    var line = tickerText();
-    var text = el('span', 'ticker-text', line);
-    text.title = line;
-    bar.appendChild(text);
-    return bar;
+  function stallBanner() {
+    var box = el('div', 'banner stall');
+    box.appendChild(el('b', '', t('stalledTitle') + ': '));
+    data.stalled.forEach(function (item, index) {
+      if (index > 0) box.appendChild(document.createTextNode(' · '));
+      box.appendChild(document.createTextNode(t('stalledLine')(agentName(item.agent), item.doing || '', fmtAgo(item.since))));
+    });
+    return box;
+  }
+
+  function activityFeedEl() {
+    var panel = el('section', 'panel now-extra');
+    var head = el('div', 'panel-head');
+    head.appendChild(el('h2', 'panel-title', t('feedTitle')));
+    head.appendChild(el('span', 'panel-note', t('feedNote')));
+    panel.appendChild(head);
+    var events = (data && data.events) ? data.events : [];
+    if (!events.length) {
+      panel.appendChild(el('div', 'empty', t('feedEmpty')));
+      return panel;
+    }
+    var list = el('div', 'feed');
+    events.forEach(function (ev) {
+      var row = el('div', 'feed-row');
+      var dot = el('span', 'dot');
+      dot.style.setProperty('--agent-color', agentColor(ev.agent));
+      row.appendChild(dot);
+      var text = el('span', 'feed-text');
+      text.appendChild(el('b', '', agentName(ev.agent)));
+      var verb = ev.kind === 'finished' ? t('feedFinished') : ev.kind === 'paused' ? t('feedPaused') : t('feedClaimed');
+      text.appendChild(document.createTextNode(' ' + verb + ' '));
+      text.appendChild(el('strong', '', ev.title || ''));
+      row.appendChild(text);
+      row.appendChild(el('span', 'feed-meta', fmtWhen(ev.at) + ' · ' + fmtAgo(ev.at)));
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    return panel;
+  }
+
+  function requestsPanel() {
+    var panel = el('section', 'panel now-extra');
+    var head = el('div', 'panel-head');
+    head.appendChild(el('h2', 'panel-title', t('requestsTitle')));
+    head.appendChild(el('span', 'panel-note', t('requestsNote')(data.requests.length)));
+    panel.appendChild(head);
+    var list = el('div', 'requests');
+    data.requests.forEach(function (req) {
+      var row = el('div', 'request-row');
+      row.appendChild(el('span', 'request-title', req.title || ''));
+      row.appendChild(el('span', 'request-meta', (req.boardLabel || req.board) + ' · ' + (req.type || '')));
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    return panel;
   }
 
   function cardRowEl(card) {
@@ -1656,7 +1879,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     if (card.status === 'accepted') {
       state = t('doneAt')(fmtWhen(card.acceptedAt));
     } else if (card.status === 'claimed') {
-      if (card.parked) state = t('pausedState');
+      if (card.parked) state = card.parkedNote ? t('pausedShort')(shortNote(card.parkedNote)) : t('pausedState');
       else state = t('startedAgo')(fmtAgo(card.claimAt));
     } else if (card.status === 'ready') {
       state = t('readyState');
@@ -1682,6 +1905,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     var buckets = getBuckets();
 
     if (activeTab === 'now') {
+      if (data.allHands && data.allHands.active) boardEl.appendChild(allHandsBanner());
+      if (data.stalled && data.stalled.length) boardEl.appendChild(stallBanner());
       var grid = el('div', 'now-grid');
       var agentsPanel = el('section', 'panel');
       var agentsHead = el('div', 'panel-head');
@@ -1694,7 +1919,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
       grid.appendChild(agentsPanel);
       grid.appendChild(finishedListEl());
       boardEl.appendChild(grid);
-      boardEl.appendChild(renderTicker());
+      boardEl.appendChild(activityFeedEl());
+      if (data.requests && data.requests.length) boardEl.appendChild(requestsPanel());
       return;
     }
 
@@ -1788,6 +2014,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     if (card.status === 'accepted') when = t('doneAt')(fmtWhen(card.acceptedAt)) + ' · ' + fmtAgo(card.acceptedAt);
     else if (card.status === 'claimed') when = card.parked ? t('pausedState') : t('startedAgo')(fmtAgo(card.claimAt));
     if (when) addRow(t('sheetTime'), when);
+    if (card.latestNote) addRow(t('sheetNote'), card.latestNote);
     addRow(t('sheetId'), card.id);
     sheetEl.appendChild(meta);
   }
@@ -1911,7 +2138,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
         liveDot.className = 'live-dot live';
         liveText.textContent = t('live');
         updatedEl.textContent = fmtClock(next.generatedAt);
-        var key = JSON.stringify({ updated: next.boardUpdatedAt, counts: next.counts, cards: next.cards, agents: next.agents, taskmaster: next.taskmaster, events: next.events });
+        var key = JSON.stringify({ updated: next.boardUpdatedAt, counts: next.counts, cards: next.cards, agents: next.agents, taskmaster: next.taskmaster, events: next.events, allHands: next.allHands, stalled: next.stalled, requests: next.requests });
         if (key !== lastKey) {
           if (!pointerDown) {
             detectChanges(next);
@@ -1946,12 +2173,6 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
   renderFoot();
   load();
   setInterval(load, 5000);
-  tickerTimer = setInterval(function () {
-    if (activeTab !== 'now' || !data) return;
-    tickerIndex++;
-    var node = boardEl.querySelector('.ticker-text');
-    if (node) node.textContent = tickerText();
-  }, 5000);
 })();
 </script>
 </body>
