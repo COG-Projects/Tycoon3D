@@ -25,3 +25,11 @@ Requests from Agent 4 Industry (`worker-industry`) for the user to review after 
 - Why it matters: in the running game the tutorial steps, skip button and dismissal record do not appear until a wiring card mounts the panel. New players get no onboarding hint yet.
 - Suggested scope and write paths: `index.html` (a `#tutorial-root` container), `src/main.ts` (import the CSS, create the panel with `localStorage`, mount it, call `update(sim.state)` with the HUD update and `reset()` on load/new game, notify through `hud.toast`), and a wiring test in `tests/ui/*` or `tests/render/*`. Keep the panel non-modal and add a way to turn it back on for players who skipped it.
 - Blocking a current card: no
+
+## 2026-12-18 16:20 UTC — VIS-013 depot and terminal visuals need renderer wiring
+- Type: follow-up
+- Found while: VIS-013
+- Evidence: `src/render/models/structures/depotTerminal.ts` exports `DepotTerminalLayer` (bays 1-4, entry arrows, service state, disconnected and queue markers), built like VIS-012 `BridgeTunnelMeshLayer`; VIS-013 write paths did not include `src/render/renderer.ts`, so nothing calls the layer yet.
+- Why it matters: depots and multi-bay terminals render with the old single-bay meshes until the layer is wired into the world sync; bay count and service state are not visible in game.
+- Suggested scope and write paths: add the layer to `Renderer` sync/rebuild/dispose in `src/render/renderer.ts` and cover with a focused renderer test.
+- Blocking a current card: no
