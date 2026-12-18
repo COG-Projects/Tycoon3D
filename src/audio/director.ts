@@ -28,6 +28,25 @@ import {
   rewardCueKey,
   rewardCueKind,
 } from './cues/unlockCues';
+import {
+  TransportVoiceBank,
+  toTransportCuePlay,
+  transportCueSound,
+  transportFamily,
+  type EngineLoopVoice,
+  type ScheduledTransportCue,
+  type TransportCueHost,
+  type TransportCuePlay,
+  type TransportSimEvent,
+} from './transportVoices';
+import {
+  kindForTransport,
+  readVehicleSources,
+  spatialFor,
+  type ListenerPose,
+} from './positional';
+import { getRegisteredPositionalCamera } from './positionalMix';
+import type { SoundName } from './synth';
 
 interface OrderSnap {
   id: number;
@@ -76,6 +95,13 @@ export class Director {
   private knownOrderIds: number[] = [];
   private unsubscribeEvents: (() => void) | null = null;
 
+  // Transport voices (AUD-027): trains, ships and aircraft cues and engine loops.
+  private transportVoices = new TransportVoiceBank({ startTime: 0 });
+  private transportHost: TransportCueHost | null = null;
+  private transportPlayLog: TransportCuePlay[] = [];
+  private transportLoops: EngineLoopVoice[] = [];
+  private prevVehicleStatuses = new Map<number, string>();
+
   private roadCache = new Uint8Array(0);
   private roadCacheVersion = -1;
   private depotIds: number[] = [];
@@ -99,6 +125,31 @@ export class Director {
     this.music.setState(this.musicState);
     this.knownOrderIds = this.prev.orders.map((o) => o.id);
     this.attachEventSource(resolveSimEventSource(sim));
+    this.transportVoices.update(this.simSeconds());
+    for (const vehicle of this.vehicleList()) {
+      const id = this.num(vehicle.id);
+      if (id === null) continue;
+      this.prevVehicleStatuses.set(id, this.text(vehicle.status) ?? '');
+    }
+  }
+
+  // Attach or clear the live transport audio host (installAudio creates it
+  // with the AudioContext; tests may inject one too).
+  setTransportHost(host: TransportCueHost | null): void {
+    this.transportHost = host;
+  }
+
+  // Snapshot of the transport voice bank output for tests and diagnostics.
+  getTransportVoiceState(): {
+    loops: readonly EngineLoopVoice[];
+    plays: readonly TransportCuePlay[];
+    activeCues: number;
+  } {
+    return {
+      loops: [...this.transportLoops],
+      plays: [...this.transportPlayLog],
+      activeCues: this.transportVoices.getActiveCueCount(),
+    };
   }
 
   private capture(): Snapshot {
@@ -198,6 +249,16 @@ export class Director {
     this.music.setPaused(this.lastPaused);
     this.engine.setEngine(false, false);
     this.engine.play('load');
+    // Transport voices restart on the loaded clock with no seen events.
+    this.transportVoices = new TransportVoiceBank({ startTime: this.simSeconds() });
+    this.prevVehicleStatuses.clear();
+    this.transportLoops = [];
+    this.transportPlayLog = [];
+    for (const vehicle of this.vehicleList()) {
+      const id = this.num(vehicle.id);
+      if (id === null) continue;
+      this.prevVehicleStatuses.set(id, this.text(vehicle.status) ?? '');
+    }
   }
 
   update(paused: boolean): void {
@@ -364,6 +425,9 @@ export class Director {
     // Soft engine loop only while driving and not paused.
     this.engine.setEngine(snap.truck && snap.status === 'driving' && !paused, snap.cargoAmount > 0);
 
+    // Transport voices follow live vehicle state every frame (AUD-027).
+    this.updateTransportFrame(paused);
+
     this.knownOrderIds = snap.orders.map((o) => o.id);
     this.prev = snap;
   }
@@ -377,7 +441,15 @@ export class Director {
   // still consume their keys so they never play late.
   handleSimEvent(event: SimEventLike): void {
     if (!event || typeof event.type !== 'string') return;
-    if (eventCueClass(event.type) === null && rewardCueKind(event.type) === null) return;
+    const transportOnly =
+      event.type === 'vehicleStatusChanged' || event.type === 'vehicleBlocked';
+    if (
+      eventCueClass(event.type) === null &&
+      rewardCueKind(event.type) === null &&
+      !transportOnly
+    ) {
+      return;
+    }
     const tick =
       typeof event.tick === 'number' && Number.isFinite(event.tick) ? event.tick : undefined;
     if (this.ledger.isStaleTick(tick)) return;
@@ -397,6 +469,13 @@ export class Director {
     if (rewardKind !== null) {
       this.onRewardCue(rewardKind, payload, stamp);
       return;
+    }
+    const transportInfo = this.transportInfoFor(payload);
+    if (transportInfo) {
+      this.feedTransportEvent(event, payload, transportInfo);
+      // Trains, ships and aircraft play transport cues; the truck cues stay
+      // silent for them so one departure never plays two cues.
+      if (this.isTransportMotionEvent(event.type)) return;
     }
     switch (event.type) {
       // Buy
@@ -683,6 +762,230 @@ export class Director {
       if (!this.paybackCelebrated && this.paidBack()) {
         this.paybackCelebrated = true;
         this.music.playStinger('payback');
+      }
+    }
+  }
+
+  // --- Transport voices (AUD-027) ----------------------------------------
+
+  private simSeconds(): number {
+    const seconds = this.clock() / SETTINGS.ticksPerSecond;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  }
+
+  private vehicleList(): Array<Record<string, unknown>> {
+    const raw = (this.sim.state as unknown as { vehicles?: unknown })?.vehicles;
+    if (!Array.isArray(raw)) return [];
+    const out: Array<Record<string, unknown>> = [];
+    for (const entry of raw) {
+      if (entry && typeof entry === 'object') out.push(entry as Record<string, unknown>);
+    }
+    return out;
+  }
+
+  private syncTransportGates(): void {
+    const gate = this.engine as unknown as {
+      isMuted?: () => boolean;
+      isHidden?: () => boolean;
+    };
+    this.transportVoices.setMuted(typeof gate.isMuted === 'function' ? gate.isMuted() === true : false);
+    this.transportVoices.setHidden(typeof gate.isHidden === 'function' ? gate.isHidden() === true : false);
+    this.transportVoices.setPaused(this.lastPaused);
+  }
+
+  private transportInfoFor(
+    payload: Record<string, unknown>,
+  ): { transport: string; vehicleClass: string; vehicleId: number | string } | null {
+    const rawId = this.num(payload.vehicleId) ?? this.num(payload.id) ?? this.num(payload.truckId);
+    const vehicles = this.vehicleList();
+    const found =
+      rawId === null ? null : vehicles.find((vehicle) => this.num(vehicle.id) === rawId) ?? null;
+    const payloadTransport =
+      this.text(payload.transport) ??
+      this.text(payload.vehicleTransport) ??
+      this.text(payload.mode);
+    const transport =
+      payloadTransport ?? (found ? this.text(found.transport) : null);
+    if (!transport || transportFamily(transport) === null) return null;
+    const vehicleClass =
+      this.text(payload.vehicleClass) ??
+      this.text(payload.vehicleTypeId) ??
+      this.text(payload.typeId) ??
+      (found ? this.text(found.typeId) ?? '' : '');
+    const vehicleId = rawId ?? 'fleet';
+    return { transport, vehicleClass, vehicleId };
+  }
+
+  private isTransportMotionEvent(type: string): boolean {
+    return (
+      type === 'vehicleDeparted' ||
+      type === 'vehicleStarted' ||
+      type === 'truckDeparted' ||
+      type === 'routeRecovered' ||
+      type === 'vehicleRouteRecovered' ||
+      type === 'vehicleArrived' ||
+      type === 'truckArrived' ||
+      type === 'vehicleDwelling' ||
+      type === 'alertRaised' ||
+      type === 'alert' ||
+      type === 'vehicleAlert' ||
+      type === 'vehicleStuck' ||
+      type === 'stuckAlert' ||
+      type === 'vehicleBlocked' ||
+      type === 'vehicleStatusChanged' ||
+      type === 'vehicleBought' ||
+      type === 'vehiclePurchased' ||
+      type === 'truckBought'
+    );
+  }
+
+  private feedTransportEvent(
+    event: SimEventLike,
+    payload: Record<string, unknown>,
+    info: { transport: string; vehicleClass: string; vehicleId: number | string },
+  ): void {
+    this.syncTransportGates();
+    this.transportVoices.update(this.simSeconds());
+    const enriched: TransportSimEvent = {
+      type: event.type,
+      tick: typeof event.tick === 'number' && Number.isFinite(event.tick) ? event.tick : this.clock(),
+      sequence: typeof event.sequence === 'number' && Number.isFinite(event.sequence) ? event.sequence : undefined,
+      payload: {
+        ...payload,
+        vehicleId: info.vehicleId,
+        transport: info.transport,
+        vehicleClass: info.vehicleClass,
+      },
+    };
+    const scheduled = this.transportVoices.handleSimEvent(enriched);
+    this.emitTransportCues(scheduled);
+  }
+
+  private isMovingStatus(status: string): boolean {
+    return (
+      status === 'driving' ||
+      status === 'moving' ||
+      status === 'sailing' ||
+      status === 'flying' ||
+      status === 'departing'
+    );
+  }
+
+  private isArrivedStatus(status: string): boolean {
+    return (
+      status === 'dwelling' ||
+      status === 'arrived' ||
+      status === 'docked' ||
+      status === 'landed' ||
+      status === 'idle'
+    );
+  }
+
+  private updateTransportFrame(paused: boolean): void {
+    this.syncTransportGates();
+    this.transportVoices.update(this.simSeconds());
+    const vehicles = this.vehicleList();
+    const snapshots: Array<{
+      id: number | string;
+      transport: unknown;
+      vehicleClass: string;
+      moving: boolean;
+      speed: number;
+    }> = [];
+    const seen = new Set<number>();
+
+    const truck = this.sim.state?.truck;
+    if (truck) {
+      const id = this.num(truck.id) ?? 0;
+      const status = this.text(truck.status) ?? '';
+      seen.add(id);
+      snapshots.push({
+        id,
+        transport: 'truck',
+        vehicleClass: this.text(truck.typeId) ?? '',
+        moving: status === 'driving',
+        speed: status === 'driving' ? 1 : 0,
+      });
+    }
+
+    for (const vehicle of vehicles) {
+      const id = this.num(vehicle.id);
+      if (id === null) continue;
+      seen.add(id);
+      const status = this.text(vehicle.status) ?? '';
+      const moving = this.isMovingStatus(status);
+      const transport = this.text(vehicle.transport);
+      snapshots.push({
+        id,
+        transport: vehicle.transport,
+        vehicleClass: this.text(vehicle.typeId) ?? '',
+        moving,
+        speed: moving ? 1 : 0,
+      });
+      if (!transport || transportFamily(transport) === null) continue;
+      const prev = this.prevVehicleStatuses.get(id);
+      this.prevVehicleStatuses.set(id, status);
+      if (prev === undefined || prev === status) continue;
+      if (paused) continue;
+      const fromMoving = this.isMovingStatus(prev);
+      const toMoving = this.isMovingStatus(status);
+      let type: string | null = null;
+      if (toMoving && !fromMoving) type = 'vehicleDeparted';
+      else if (!toMoving && fromMoving && this.isArrivedStatus(status)) type = 'vehicleArrived';
+      else if (status === 'stuck' || status === 'blocked') type = 'vehicleStuck';
+      if (!type) continue;
+      const scheduled = this.transportVoices.handleSimEvent({
+        type,
+        tick: this.clock(),
+        payload: {
+          vehicleId: id,
+          transport: vehicle.transport,
+          vehicleClass: this.text(vehicle.typeId) ?? '',
+          status,
+        },
+      });
+      this.emitTransportCues(scheduled);
+    }
+
+    for (const id of [...this.prevVehicleStatuses.keys()]) {
+      if (!seen.has(id)) this.prevVehicleStatuses.delete(id);
+    }
+    this.transportLoops = this.transportVoices.engineLoopsForSnapshot(snapshots);
+  }
+
+  private emitTransportCues(scheduled: readonly ScheduledTransportCue[]): void {
+    if (scheduled.length === 0) return;
+    let listener: ListenerPose | null = null;
+    try {
+      const provider = getRegisteredPositionalCamera();
+      listener = provider ? provider() : null;
+    } catch {
+      listener = null;
+    }
+    const sources = listener ? readVehicleSources(this.sim.state) : [];
+    for (const cue of scheduled) {
+      let mix: { pan: number; gain: number } = { pan: 0, gain: 1 };
+      if (listener) {
+        const source =
+          sources.find((entry) => entry.id === `vehicle:${String(cue.vehicleId)}`) ??
+          sources.find((entry) => entry.id === `truck:${String(cue.vehicleId)}`);
+        if (source) {
+          const kind = kindForTransport(
+            cue.family === 'train' ? 'train' : cue.family === 'ship' ? 'boat' : 'plane',
+          );
+          const spatial = spatialFor(listener, source, kind);
+          mix = { pan: spatial.pan, gain: spatial.audible ? spatial.gain : 0 };
+        }
+      }
+      const play = toTransportCuePlay(cue, mix);
+      this.transportPlayLog.push(play);
+      if (this.transportPlayLog.length > 32) this.transportPlayLog.shift();
+      if (play.gain <= 0) continue;
+      if (this.transportHost) {
+        this.transportHost.playCue(play);
+      } else {
+        const mapping = transportCueSound(play.cueId);
+        this.engine.play(mapping.name as SoundName, { pitch: mapping.pitch });
       }
     }
   }

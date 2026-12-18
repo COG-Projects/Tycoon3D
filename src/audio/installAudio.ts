@@ -8,12 +8,73 @@ import { MusicEngine } from './music';
 import { MIX_PRESET_NAMES, MIX_PRESETS, type MixPresetName } from './mixPresets';
 import { TRACKS, TRACK_IDS, resolveTrackId, type MusicTrackId } from './musicTracks';
 import { createNoiseBuffer } from './synth';
+import type { TransportCueHost, TransportCuePlay } from './transportVoices';
 
 // The one entry call: installAudio(sim) after the simulation is made.
 // It adds the Sound controls, listens for input, watches toasts, and runs a small
 // frame loop that feeds the director, the ambience beds and the mix desk.
 
 let installed = false;
+let installedDirector: Director | null = null;
+let installedEngine: AudioEngine | null = null;
+
+// Live wiring made by the last installAudio call, for tests and diagnostics.
+export function getInstalledAudioDirector(): Director | null {
+  return installedDirector;
+}
+
+export function getInstalledAudioEngine(): AudioEngine | null {
+  return installedEngine;
+}
+
+// Small Web Audio host for transport cues. Oscillators run at the cue's own
+// frequencies, a gain node shapes the tail, and a stereo panner follows the
+// pan from the live camera. It outputs on the gated bus given by installAudio.
+class TransportAudioHost implements TransportCueHost {
+  constructor(
+    private readonly ctx: AudioContext,
+    private readonly destination: AudioNode,
+  ) {}
+
+  playCue(play: TransportCuePlay): void {
+    const ctx = this.ctx;
+    if (!ctx || play.gain <= 0) return;
+    const now = typeof ctx.currentTime === 'number' && Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
+    const duration = Math.max(0.08, Math.min(2.5, play.durationSeconds));
+    try {
+      const gain = ctx.createGain();
+      const level = Math.max(0.0002, Math.min(1, play.gain) * 0.12);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(level, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      let output: AudioNode = gain;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-1, Math.min(1, play.pan)), now);
+        panner.connect(this.destination);
+        output = gain;
+        gain.connect(panner);
+      } else {
+        gain.connect(this.destination);
+      }
+      void output;
+      for (const freq of play.freqs.slice(0, 3)) {
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(Math.max(20, freq), now);
+        osc.connect(gain);
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      }
+    } catch {
+      // A partial audio graph in tests stays silent without stopping the game.
+    }
+  }
+}
+
+export function createTransportAudioHost(ctx: AudioContext, destination: AudioNode): TransportCueHost {
+  return new TransportAudioHost(ctx, destination);
+}
 
 const TOOL_KEYS = new Set([
   'Digit1',
@@ -35,6 +96,8 @@ export function installAudio(sim: Simulation): void {
   const engine = new AudioEngine();
   const music = new MusicEngine();
   const director = new Director(sim, engine, music);
+  installedDirector = director;
+  installedEngine = engine;
   let ambience: AmbienceCues | null = null;
   let hidden = document.hidden;
 
@@ -70,6 +133,20 @@ export function installAudio(sim: Simulation): void {
         muted: engine.isMuted(),
         hidden,
       });
+    }
+    // Transport cue host on the same gated bus (AUD-027). Light test doubles
+    // without a real audio graph skip the host and keep engine.play fallback.
+    const transportBus = engine.getAmbienceDestination();
+    if (
+      transportBus &&
+      typeof (ctx as AudioContext).createOscillator === 'function' &&
+      typeof (ctx as AudioContext).createGain === 'function'
+    ) {
+      try {
+        director.setTransportHost(createTransportAudioHost(ctx as AudioContext, transportBus));
+      } catch {
+        // Keep the engine.play fallback when the host cannot be built.
+      }
     }
   };
   // Music and ambience start on the first enable and are never stopped for

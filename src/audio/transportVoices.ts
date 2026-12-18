@@ -464,6 +464,15 @@ export class TransportVoiceBank {
     return out;
   }
 
+  // Clear active cues, cooldowns and seen keys after a load.
+  reset(): void {
+    this.activeCues = [];
+    this.cooldownUntil.clear();
+    this.seenKeys.clear();
+    this.seenOrder.length = 0;
+    this.lastCueAt = -Infinity;
+  }
+
   // Pick engine loop voices for a live vehicle snapshot: trains, ships and
   // aircraft only, moving units first, capped at maxEngineLoops. Muted, hidden
   // and paused states return no voices. Input objects are only read.
@@ -541,4 +550,93 @@ export class TransportVoiceBank {
       if (oldest !== undefined) this.seenKeys.delete(oldest);
     }
   }
+}
+
+
+// --- Cue sound mapping and positional cue payload (AUD-027) -------------------
+// The live engine plays existing SoundNames; each transport cue maps to one of
+// them with its own pitch. The host also receives pan and distance-scaled gain
+// from the live camera listener.
+
+export const TRANSPORT_CUE_SOUNDS: Readonly<Record<TransportCueId, string>> = Object.freeze({
+  'train-horn': 'buyTruck',
+  'train-bell': 'stationBuild',
+  'train-clank': 'depotBuild',
+  'ship-horn': 'buyTruck',
+  'ship-bell': 'stationBuild',
+  'ship-clank': 'depotBuild',
+  'aircraft-prop-buzz': 'truckStart',
+  'aircraft-jet-whoosh': 'roadRemove',
+  'aircraft-chime': 'routeRecovered',
+  'aircraft-warning': 'alert',
+});
+
+export const TRANSPORT_CUE_PITCHES: Readonly<Record<TransportCueId, number>> = Object.freeze({
+  'train-horn': 0.82,
+  'train-bell': 1,
+  'train-clank': 0.9,
+  'ship-horn': 0.58,
+  'ship-bell': 0.84,
+  'ship-clank': 0.72,
+  'aircraft-prop-buzz': 1.22,
+  'aircraft-jet-whoosh': 0.78,
+  'aircraft-chime': 1.14,
+  'aircraft-warning': 1.1,
+});
+
+export interface TransportCueSound {
+  readonly name: string;
+  readonly pitch: number;
+}
+
+export function transportCueSound(id: TransportCueId): TransportCueSound {
+  return Object.freeze({
+    name: TRANSPORT_CUE_SOUNDS[id] ?? 'alert',
+    pitch: TRANSPORT_CUE_PITCHES[id] ?? 1,
+  });
+}
+
+export interface TransportCueMix {
+  readonly pan: number;
+  readonly gain: number;
+}
+
+export interface TransportCuePlay {
+  readonly cueId: TransportCueId;
+  readonly family: TransportFamily;
+  readonly kind: TransportCueKind;
+  readonly vehicleId: number | string;
+  readonly freqs: readonly number[];
+  readonly gain: number;
+  readonly pan: number;
+  readonly startTime: number;
+  readonly endTime: number;
+  readonly durationSeconds: number;
+  readonly key: string;
+}
+
+export function toTransportCuePlay(
+  scheduled: ScheduledTransportCue,
+  mix: TransportCueMix = { pan: 0, gain: 1 },
+): TransportCuePlay {
+  const pan = Math.max(-1, Math.min(1, Number.isFinite(mix.pan) ? mix.pan : 0));
+  const distanceGain = Math.max(0, Math.min(1, Number.isFinite(mix.gain) ? mix.gain : 1));
+  const durationSeconds = Math.max(0.05, scheduled.endTime - scheduled.startTime);
+  return Object.freeze({
+    cueId: scheduled.id,
+    family: scheduled.family,
+    kind: scheduled.kind,
+    vehicleId: scheduled.vehicleId,
+    freqs: scheduled.freqs,
+    gain: Math.max(0, Math.min(1, scheduled.gain * distanceGain)),
+    pan,
+    startTime: scheduled.startTime,
+    endTime: scheduled.endTime,
+    durationSeconds,
+    key: scheduled.key,
+  });
+}
+
+export interface TransportCueHost {
+  playCue(play: TransportCuePlay): void;
 }

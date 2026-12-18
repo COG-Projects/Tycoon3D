@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:50:29.605Z",
+  "updatedAt": "2026-12-18T01:51:06.703Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5629,14 +5629,22 @@
       "acceptedBy": "worker-audio"
     },
     "UI-019": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T01:50:53.412Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:30:06.707Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add live HUD shell and panel navigation"
+        },
+        {
+          "at": "2026-12-18T01:50:53.412Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -5881,12 +5889,8 @@
       ]
     },
     "AUD-027": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T01:17:54.593Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:46:49.328Z",
@@ -5910,15 +5914,20 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Code-complete; tests/audio/AUD-027.test.ts 6 pass and all 225 audio tests pass. Current blocker: bun run check fails at typecheck in src/ui/panels/industryInfo.ts lines 229-230 (Unterminated string literal) from UI-024 worker-graphics in progress; earlier RD-022 SAVE_VERSION failure is resolved. Submit when check is green."
+        },
+        {
+          "at": "2026-12-18T01:51:06.703Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Focused: bun test ./tests/audio/AUD-027.test.ts 6 pass; full audio suite 225 pass, 0 fail across 21 files. bun run typecheck PASS; bun run build PASS; board verify PASS. Full bun run check: 1382 pass, 28 fail, all failures are save-version pins in other lanes from active RD-023 worker-systems save v13 (CRG-011/019/021/022, FND-003/007, RD-021/022, VEH-014, world seed), no audio failure. Transport voices wired in Director/installAudio with positional pan/gain and transport host."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:51:06.703Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-028": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T01:17:54.540Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:46:49.381Z",
@@ -5936,8 +5945,16 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Code and live browser check complete: tests/audio/AUD-028.test.ts passes (all 225 audio tests pass; fixed full-suite isolation from AUD-016 mock.module). Live browser check on http://127.0.0.1:5173/: AudioContext running after unlock, engine.play recorded roadBuild (road + depotBuild), roadRemove, bulldoze, buyTruck and coin for deliveryPaid via live event bus, each with new oscillator/source starts; 3 ambience buffer beds started at enable, ambience levels town/industry/water all 1 near their tiles (night 1), ambience bus present, no console errors. Blocked from parking by board rule (AUD-027 already parked); bun run check currently fails at typecheck in src/ui/panels/industryInfo.ts lines 229-230 (Unterminated string literal, UI-024 worker-graphics in progress). Submit when check is green."
+        },
+        {
+          "at": "2026-12-18T01:51:06.648Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Focused: bun test ./tests/audio/AUD-028.test.ts 1 pass; full audio suite 225 pass, 0 fail across 21 files. bun run typecheck PASS; bun run build PASS; board verify PASS. Full bun run check: 1382 pass, 28 fail, all failures are save-version pins in other lanes (CRG-011/019/021/022, FND-003/007, RD-021/022, VEH-014, world seed) from active RD-023 worker-systems save v13, no audio failure. Browser check on http://127.0.0.1:5173/: AudioContext running; engine.play recorded roadBuild, roadRemove, bulldoze, buyTruck and coin for deliveryPaid, each with oscillator/source starts; 3 ambience buffer sources started, ambience levels town/industry/water=1 near tiles, ambience bus present, no console errors."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:51:06.648Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-029": {
       "status": "ready",
@@ -5964,7 +5981,7 @@
       ]
     },
     "AUD-031": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
