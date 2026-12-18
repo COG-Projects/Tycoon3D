@@ -1,6 +1,7 @@
 import { mtof } from './synth';
 import {
   LAYER_IDS,
+  TRACK_IDS,
   barSecondsForTrack,
   bassNotesForTrackBar,
   beatSecondsForTrack,
@@ -149,6 +150,56 @@ const LAYER_FADE_BEATS = 2;
 export const LAYER_FADE_SECONDS = LAYER_FADE_BEATS * (60 / 72);
 // Delay between picking a new track and its bar 0, so old voices fade away.
 export const TRACK_SWITCH_DELAY_SECONDS = 0.12;
+
+// --- Radio rotation and crossfade (AUD-022) ----------------------------------
+// Track mode: single keeps the chosen track forever. inOrder plays the tracks
+// in picker order, shuffle picks another track (never the same one twice in a
+// row). After RADIO_LOOPS_PER_TRACK full loops the next track starts on its
+// bar line with an equal-power crossfade.
+
+export type TrackMode = 'single' | 'inOrder' | 'shuffle';
+export const TRACK_MODES: readonly TrackMode[] = ['single', 'inOrder', 'shuffle'];
+export const DEFAULT_TRACK_MODE: TrackMode = 'single';
+export const TRACK_MODE_LABELS: Record<TrackMode, string> = {
+  single: 'Single track',
+  inOrder: 'In order',
+  shuffle: 'Shuffle',
+};
+export const RADIO_LOOPS_PER_TRACK = 2;
+// Equal-power crossfade length: inside the 1.5 to 2 second window.
+export const RADIO_CROSSFADE_SECONDS = 1.75;
+// Linear steps used to draw the equal-power curves on Web Audio ramps.
+export const CROSSFADE_STEPS = 16;
+
+export function isTrackMode(value: unknown): value is TrackMode {
+  return typeof value === 'string' && (TRACK_MODES as readonly string[]).includes(value);
+}
+
+// Pure next-track choice. `random` returns a number in [0, 1); tests pass a
+// fixed function instead of Math.random.
+export function nextTrackForMode(
+  current: MusicTrackId,
+  mode: TrackMode,
+  random: () => number = Math.random,
+): MusicTrackId {
+  if (mode === 'single' || TRACK_IDS.length < 2) return current;
+  const index = TRACK_IDS.indexOf(current);
+  if (mode === 'inOrder') {
+    return TRACK_IDS[(index + 1 + TRACK_IDS.length) % TRACK_IDS.length];
+  }
+  const others = TRACK_IDS.filter((id) => id !== current);
+  const raw = random();
+  const r = Number.isFinite(raw) ? Math.max(0, Math.min(1 - 1e-12, raw)) : 0;
+  return others[Math.floor(r * others.length)] ?? current;
+}
+
+// Equal-power crossfade gains for progress 0..1: out^2 + in^2 stays 1, so the
+// sum of both tracks keeps a steady loudness through the handoff.
+export function equalPowerCrossfade(progress: number): { out: number; in: number } {
+  const t = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+  const angle = (t * Math.PI) / 2;
+  return { out: Math.cos(angle), in: Math.sin(angle) };
+}
 // Fixed seed for the feel engine. It is mixed with the loop bar and the beat,
 // so the 16-bar loop performs with the same human movement on every pass.
 export const MUSIC_FEEL_SEED = 17;
@@ -684,6 +735,7 @@ export class LayeredMusic {
   private running = false;
   private barsScheduled = 0;
   private nextBarTime = 0;
+  private barLimit: number | null = null;
   private scheduled: MixLevels;
 
   constructor(options: LayeredMusicOptions) {
@@ -799,6 +851,12 @@ export class LayeredMusic {
     if (this.running) this.start(this.ctx.currentTime + TRACK_SWITCH_DELAY_SECONDS);
   }
 
+  // Radio handoff support: stop scheduling once `limit` bars have been
+  // scheduled. The last scheduled bar still sounds through the crossfade.
+  setBarLimit(limit: number | null): void {
+    this.barLimit = limit === null || !Number.isFinite(limit) ? null : Math.max(0, Math.floor(limit));
+  }
+
   // Start with bar 0 at `when`. Call update(now) often (for example every 40 ms).
   start(when: number): void {
     if (this.running) this.silenceLayers(this.ctx.currentTime);
@@ -826,6 +884,7 @@ export class LayeredMusic {
     // After a long stall (a sleeping tab), skip missed bars instead of bunching them.
     if (this.nextBarTime < now - 0.05) this.nextBarTime = now + 0.1;
     while (this.nextBarTime < now + LOOKAHEAD_SECONDS) {
+      if (this.barLimit !== null && this.barsScheduled >= this.barLimit) break;
       this.scheduleBar(this.barsScheduled, this.nextBarTime);
       this.barsScheduled++;
       this.nextBarTime += this.barSeconds;

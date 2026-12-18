@@ -123,3 +123,12 @@
   margin-top: 4px;
   margin-bottom: 0;
 }
+
+#sound-panel .sound-radio-blurb {
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+#sound-panel #sound-track-mode {
+  cursor: pointer;
+}

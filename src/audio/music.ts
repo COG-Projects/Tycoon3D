@@ -1,5 +1,11 @@
 import { createNoiseBuffer, makeReverbImpulse, mtof } from './synth';
-import { LayeredMusic, type MusicContextLike } from './musicLayers';
+import {
+  DEFAULT_TRACK_MODE,
+  LayeredMusic,
+  isTrackMode,
+  type MusicContextLike,
+  type TrackMode,
+} from './musicLayers';
 import { MusicMixer } from './musicMixer';
 import {
   DEFAULT_TRACK_ID,
@@ -43,6 +49,7 @@ export class MusicEngine {
 
   private state: MusicState = 'calm';
   private trackId: MusicTrackId = DEFAULT_TRACK_ID;
+  private trackMode: TrackMode = DEFAULT_TRACK_MODE;
   private paused = false;
   private muted = false;
   private hidden = false;
@@ -96,6 +103,7 @@ export class MusicEngine {
       noise: this.noise,
       state: this.state,
       track: this.trackId,
+      mode: this.trackMode,
       muted: this.muted,
       hidden: this.hidden,
     });
@@ -161,6 +169,19 @@ export class MusicEngine {
     this.trackId = trackId;
     if (this.mixer) this.mixer.setTrack(trackId);
     else this.player?.setTrack(trackId);
+  }
+
+  // Radio track mode: single keeps the chosen track, inOrder and shuffle rotate
+  // after the configured loops with an equal-power crossfade. Works before
+  // attach (saved setting) and live after attach.
+  getTrackMode(): TrackMode {
+    return this.trackMode;
+  }
+
+  setTrackMode(mode: TrackMode): void {
+    if (!isTrackMode(mode) || mode === this.trackMode) return;
+    this.trackMode = mode;
+    this.mixer?.setMode(mode);
   }
 
   // Mute and hidden-tab gates. They close the MusicMixer gate with a smooth
@@ -231,6 +252,9 @@ export class MusicEngine {
     const now = ctx.currentTime;
     if (this.mixer) this.mixer.update(now);
     else this.player.update(now);
+    // Radio rotation can move the live track; keep the engine and stingers in step.
+    const liveTrack = this.mixer?.getTrackId();
+    if (liveTrack && liveTrack !== this.trackId) this.trackId = liveTrack;
     // Stingers duck the loop through the layer sum only. MixDesk ducking (SFX
     // cues) never overlaps a stinger, so no sound is ducked twice.
     const wantDuck = now < this.duckUntil;

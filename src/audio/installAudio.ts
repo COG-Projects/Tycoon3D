@@ -3,7 +3,7 @@ import type { Simulation } from '../sim/simulation';
 import { AmbienceCues } from './ambienceCues';
 import { AudioEngine } from './audioEngine';
 import { Director } from './director';
-import type { MusicContextLike } from './musicLayers';
+import { TRACK_MODES, TRACK_MODE_LABELS, type MusicContextLike, type TrackMode } from './musicLayers';
 import { MusicEngine } from './music';
 import { MIX_PRESET_NAMES, MIX_PRESETS, type MixPresetName } from './mixPresets';
 import { TRACKS, TRACK_IDS, resolveTrackId, type MusicTrackId } from './musicTracks';
@@ -44,12 +44,18 @@ export function installAudio(sim: Simulation): void {
     const target = music as unknown as { setTrack?: (next: MusicTrackId) => void };
     target.setTrack?.(track);
   };
+  // Radio track mode follows the same optional pattern for lightweight doubles.
+  const applyMusicRadio = (mode: TrackMode): void => {
+    const target = music as unknown as { setTrackMode?: (next: TrackMode) => void };
+    target.setTrackMode?.(mode);
+  };
 
   // The music attaches and the ambience beds are built when the AudioContext
   // first exists. Music starts muted/hidden to match the saved settings.
   engine.onContextCreated = (ctx) => {
     const musicBus = engine.getMusicDestination();
     if (musicBus) {
+      applyMusicRadio(engine.getMusicTrackMode());
       applyMusicTrack(engine.getMusicTrack());
       music.setMuted(engine.isMuted());
       music.setHidden(hidden);
@@ -156,6 +162,32 @@ export function installAudio(sim: Simulation): void {
     trackRow.append(trackBlurb);
     panel.append(trackRow);
 
+    // Radio track mode: single track, in order or shuffle. Saved with the sound
+    // settings; the default (single) stays out of the saved JSON.
+    const modeRow = document.createElement('div');
+    modeRow.className = 'sound-row';
+    const modeHead = document.createElement('div');
+    modeHead.className = 'sound-row-head';
+    const modeLabel = document.createElement('label');
+    modeLabel.htmlFor = 'sound-track-mode';
+    modeLabel.textContent = 'Track mode';
+    const modeSelect = document.createElement('select');
+    modeSelect.id = 'sound-track-mode';
+    modeSelect.style.width = '100%';
+    for (const mode of TRACK_MODES) {
+      const opt = document.createElement('option');
+      opt.value = mode;
+      opt.textContent = TRACK_MODE_LABELS[mode];
+      modeSelect.append(opt);
+    }
+    modeHead.append(modeLabel);
+    modeRow.append(modeHead, modeSelect);
+    const modeBlurb = document.createElement('p');
+    modeBlurb.className = 'sound-note sound-radio-blurb';
+    modeBlurb.textContent = 'Single plays one track. In order or Shuffle changes track after every two loops with a smooth crossfade.';
+    modeRow.append(modeBlurb);
+    panel.append(modeRow);
+
     // Mix preset picker. The chosen preset is saved with the sound settings in
     // this browser and restored on reload.
     const presetRow = document.createElement('div');
@@ -200,6 +232,7 @@ export function installAudio(sim: Simulation): void {
       const trackId = engine.getMusicTrack();
       trackSelect.value = trackId;
       trackBlurb.textContent = TRACKS[resolveTrackId(trackId)].description;
+      modeSelect.value = engine.getMusicTrackMode();
       presetSelect.value = engine.getPreset();
     };
     engine.onSettingsChange = sync;
@@ -222,6 +255,12 @@ export function installAudio(sim: Simulation): void {
     trackSelect.addEventListener('change', () => {
       engine.setMusicTrack(trackSelect.value as MusicTrackId);
       applyMusicTrack(engine.getMusicTrack());
+      engine.play('uiClick');
+    });
+
+    modeSelect.addEventListener('change', () => {
+      engine.setMusicTrackMode(modeSelect.value as TrackMode);
+      applyMusicRadio(engine.getMusicTrackMode());
       engine.play('uiClick');
     });
 

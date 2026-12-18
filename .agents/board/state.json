@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-17T23:43:59.433Z",
+  "updatedAt": "2026-12-18T00:02:12.206Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -513,7 +513,19 @@
     "ECO-005": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-17T23:53:59.700Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T23:57:17.468Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (tests/economy/ECO-005.test.ts 5 pass, 148 expects; reports.ts typecheck clean). Gate blocked by other active workers' files (rail/path.ts, towns/news.ts, routePanel.ts). Will reclaim to submit when gate is green."
+        }
+      ]
     },
     "ECO-006": {
       "status": "ready",
@@ -793,9 +805,18 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-011": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:01:11.838Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:01:11.838Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "FLT-012": {
       "status": "accepted",
@@ -1517,7 +1538,25 @@
     "RD-004": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-17T23:44:09.834Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:51:44.970Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Tunnels implemented; focused tests/sim/roads/tunnels.test.ts 6 pass 255 expects. bun run check fails at typecheck only in other active cards: TWN-006 (src/sim/roads/townStops.ts getStopLayout, src/sim/towns/stops.ts unused state), AUD-015 (src/audio/transportVoices.ts), and src/ui/panels/routePanel.ts (FLT-021/UI-005)"
+        },
+        {
+          "at": "2026-12-17T23:59:47.975Z",
+          "event": "released",
+          "agent": "worker-systems",
+          "note": "Back to ready: RD-004 code and focused tests are done, parked for check. Will reclaim when check is green."
+        }
+      ]
     },
     "RD-005": {
       "status": "accepted",
@@ -1860,9 +1899,18 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-007": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:01:05.041Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:01:05.041Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-008": {
       "status": "blocked",
@@ -1957,16 +2005,25 @@
       "acceptedBy": "worker-industry"
     },
     "TWN-004": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-17T23:40:46.815Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:40:46.815Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:47:44.866Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code + focused tests complete: bun test tests/towns/TWN-004.test.ts -> 5 pass, 0 fail, 254 expects. Typecheck of own files clean; bun run typecheck blocked only by active UI-005 (worker-graphics) in its write path src/ui/panels/routePanel.ts(875,5): TS6133 'label' declared but never read. Ready to submit when gate is green."
+        },
+        {
+          "at": "2026-12-17T23:54:14.833Z",
+          "event": "released",
+          "agent": "worker-industry",
+          "note": "Code + focused tests complete (5 pass, 254 expects). Released to free a parked slot while the gate is blocked by UI-005."
         }
       ]
     },
@@ -1992,12 +2049,46 @@
     "TWN-006": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-17T23:47:44.917Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-17T23:54:14.887Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code + focused tests complete: bun test tests/towns/TWN-006.test.ts -> 6 pass, 0 fail, 217 expects. Own files typecheck clean; bun run check blocked only by active UI-005 (worker-graphics) in its write path src/ui/panels/routePanel.ts(875,5): TS6133 'label' declared but never read."
+        },
+        {
+          "at": "2026-12-18T00:00:50.448Z",
+          "event": "released",
+          "agent": "worker-industry",
+          "note": "Code + focused tests complete (6 pass, 217 expects). Released to free a parked slot while the gate is blocked by UI-005."
+        }
+      ]
     },
     "TWN-007": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:00:50.493Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-17T23:54:14.936Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:00:50.493Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code + focused tests complete: bun test tests/towns/TWN-007.test.ts -> 6 pass, 0 fail, 191 expects. Own files typecheck clean; bun run typecheck blocked only by active UI-005 (worker-graphics) in its write path src/ui/panels/routePanel.ts(875,5): TS6133 'label' declared but never read."
+        }
+      ]
     },
     "TWN-008": {
       "status": "blocked",
@@ -2404,7 +2495,19 @@
     "VEH-011": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-17T23:57:17.519Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:01:11.786Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (VEH-011.test.ts 5 pass, 684 expects; bun test tests/vehicles 96 pass, 7017 expects). Gate blocked only by another worker's untracked src/ui/panels/routePanel.ts TS6133. Will reclaim to submit when gate is green."
+        }
+      ]
     },
     "VEH-012": {
       "status": "blocked",
@@ -4103,14 +4206,29 @@
       "acceptedBy": "worker-fleet"
     },
     "RD-016": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:59:48.061Z",
+        "parked": true
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.434Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add rail track graph build remove and block pathfinding"
+        },
+        {
+          "at": "2026-12-17T23:51:45.041Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-17T23:59:48.061Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "RD-016 code and focused tests are done (9 pass, 394 expects). bun run check stops at typecheck only in other active cards: VEH-011 src/data/vehicles/stage3.ts (STAGE1/STAGE2_VEHICLE_TYPES), TWN-007 src/sim/towns/news.ts (lastDayShortage), UI-005 src/ui/panels/routePanel.ts (unused label)."
         }
       ]
     },
@@ -4213,11 +4331,8 @@
       ]
     },
     "FLT-021": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T23:36:26.179Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.865Z",
@@ -4229,18 +4344,32 @@
           "at": "2026-12-17T23:36:26.179Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-17T23:53:59.639Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (transfer.test 7 pass, 186 expects) but git gate blocked by another worker's untracked src/ui/panels/routePanel.ts TS6133; releasing active slot to work ECO-005 while FLT-006 stays parked. Will reclaim FLT-021 to submit when gate is green."
         }
       ]
     },
     "RD-019": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-17T23:59:48.123Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.930Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add water depth docks and water pathfinding"
+        },
+        {
+          "at": "2026-12-17T23:59:48.123Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -4341,14 +4470,22 @@
       ]
     },
     "AUD-015": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-17T23:49:28.486Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:53.396Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add train ship and aircraft voices and cues"
+        },
+        {
+          "at": "2026-12-17T23:49:28.486Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
@@ -4672,11 +4809,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-17T23:42:09.644Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T22:58:50.697Z",
@@ -4688,8 +4822,22 @@
           "at": "2026-12-17T23:42:09.644Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-17T23:49:28.419Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "AUD-022 code + focused tests complete (11 pass; audio suite green). Gate blocked only by UI-005 src/ui/panels/routePanel.ts(875,5) TS6133 in another worker's active write path."
+        },
+        {
+          "at": "2026-12-18T00:02:12.206Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "AUD-022 done. Radio track mode (single, inOrder, shuffle) implemented. src/audio/musicLayers.ts: TrackMode/TRACK_MODES/DEFAULT_TRACK_MODE/TRACK_MODE_LABELS, RADIO_LOOPS_PER_TRACK=2, RADIO_CROSSFADE_SECONDS=1.75, CROSSFADE_STEPS=16, isTrackMode, pure nextTrackForMode (single same, inOrder TRACK_IDS wrap, shuffle never same), pure equalPowerCrossfade, LayeredMusic.setBarLimit. src/audio/musicMixer.ts: mode/loopsPerTrack/random options, per-track deck gains in radio mode, rotation when a track reaches its loop limit: next track starts bar 0 exactly on the handoff bar line, old/new decks follow equal-power cos/sin linear ramps over 1.75 s, outgoing deck stops after fade; getMode/getLoopsPerTrack/getRotations/setMode; mute/hidden gate, state and setTrack preserved; single mode keeps direct player-to-gate wiring. src/audio/music.ts: getTrackMode/setTrackMode forwarded to mixer, pre-attach mode passed, tick syncs live track for stingers. src/audio/audioEngine.ts: getMusicTrackMode/setMusicTrackMode persisted in tycoon3d.sound.v1 as optional trackMode (default single omitted; old saves and unknown modes load single). src/audio/installAudio.ts + audio.css: Track mode select #sound-track-mode with labels and blurb, saved/restored, applied before attach, uiClick. tests/audio/AUD-022.test.ts: 11 pass (helpers, crossfade curves, inOrder handoff, shuffle no repeat, single no rotation, gates/state across handoff, engine mode, persistence, panel wiring). Focused audio tests: 189 pass, 0 fail, 15 files. Full bun run check PASS: typecheck, build, board verify, 1170 pass, 0 fail, 1457929 expects, 161 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:02:12.206Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-023": {
       "status": "ready",
@@ -5345,8 +5493,8 @@
   ],
   "live": {
     "worker-audio": {
-      "note": "AUD-022: radio modes, track rotation, smooth crossfades",
-      "since": "2026-12-17T23:42:09.706Z"
+      "note": "AUD-022 + AUD-015 done; waiting on UI/towns gate",
+      "since": "2026-12-17T23:52:45.728Z"
     }
   }
 }

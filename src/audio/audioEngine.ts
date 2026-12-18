@@ -6,7 +6,7 @@ import {
   type SoundName,
   type SoundPlayOptions,
 } from './synth';
-import type { MusicContextLike } from './musicLayers';
+import { DEFAULT_TRACK_MODE, isTrackMode, type MusicContextLike, type TrackMode } from './musicLayers';
 import { DEFAULT_MIX_STATE, MixDesk, isMixPreset, type MixPresetName } from './mixPresets';
 import { DEFAULT_TRACK_ID, isTrackId, type MusicTrackId } from './musicTracks';
 
@@ -44,11 +44,13 @@ export interface SoundSettings {
 }
 
 // Stored shape: the original three keys plus optional mix preset, ambience
-// volume and music track. Old three-key saves load with the defaults below.
+// volume, music track and radio track mode. Old three-key saves load with the
+// defaults below (single track mode).
 interface StoredSoundSettings extends SoundSettings {
   preset?: MixPresetName;
   ambience?: number;
   track?: MusicTrackId;
+  trackMode?: TrackMode;
 }
 
 interface LoadedSoundSettings {
@@ -56,6 +58,7 @@ interface LoadedSoundSettings {
   preset: MixPresetName;
   ambience: number;
   track: MusicTrackId;
+  trackMode: TrackMode;
 }
 
 interface VoiceEnd {
@@ -72,6 +75,7 @@ function loadSettings(): LoadedSoundSettings {
     preset: DEFAULT_MIX_STATE.preset,
     ambience: DEFAULT_AMBIENCE_VOLUME,
     track: DEFAULT_TRACK_ID,
+    trackMode: DEFAULT_TRACK_MODE,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -96,6 +100,7 @@ function loadSettings(): LoadedSoundSettings {
           ? clamp01(data.ambience)
           : DEFAULT_AMBIENCE_VOLUME,
       track: isTrackId(data.track) ? data.track : DEFAULT_TRACK_ID,
+      trackMode: isTrackMode(data.trackMode) ? data.trackMode : DEFAULT_TRACK_MODE,
     };
   } catch {
     return fallback;
@@ -117,10 +122,11 @@ export class AudioEngine {
   onSettingsChange: ((settings: SoundSettings) => void) | null = null;
 
   private settings: SoundSettings;
-  // Saved mix preset, ambience volume and music track. All persist in tycoon3d.sound.v1.
+  // Saved mix preset, ambience volume, music track and track mode. All persist in tycoon3d.sound.v1.
   private preset: MixPresetName;
   private ambienceVolume: number;
   private musicTrack: MusicTrackId;
+  private musicTrackMode: TrackMode;
   // Last ambience gain value written to the graph, for smooth ramps.
   private ambienceLevel: number;
   private ctx: AudioContext | null = null;
@@ -152,6 +158,7 @@ export class AudioEngine {
     this.ambienceVolume = loaded.ambience;
     this.ambienceLevel = loaded.ambience;
     this.musicTrack = loaded.track;
+    this.musicTrackMode = loaded.trackMode;
   }
 
   getSettings(): SoundSettings {
@@ -216,6 +223,19 @@ export class AudioEngine {
   setMusicTrack(track: MusicTrackId): void {
     if (!isTrackId(track) || this.musicTrack === track) return;
     this.musicTrack = track;
+    this.save();
+    this.onSettingsChange?.(this.getSettings());
+  }
+
+  // Radio track mode: single (default), inOrder or shuffle. The default stays
+  // out of the saved JSON, so old saves load on single.
+  getMusicTrackMode(): TrackMode {
+    return this.musicTrackMode;
+  }
+
+  setMusicTrackMode(mode: TrackMode): void {
+    if (!isTrackMode(mode) || this.musicTrackMode === mode) return;
+    this.musicTrackMode = mode;
     this.save();
     this.onSettingsChange?.(this.getSettings());
   }
@@ -510,6 +530,7 @@ export class AudioEngine {
       if (this.preset !== DEFAULT_MIX_STATE.preset) data.preset = this.preset;
       if (this.ambienceVolume !== DEFAULT_AMBIENCE_VOLUME) data.ambience = this.ambienceVolume;
       if (this.musicTrack !== DEFAULT_TRACK_ID) data.track = this.musicTrack;
+      if (this.musicTrackMode !== DEFAULT_TRACK_MODE) data.trackMode = this.musicTrackMode;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
       // Storage can be blocked. Sound still works for this session.
