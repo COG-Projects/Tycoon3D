@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:16:03.900Z",
+  "updatedAt": "2026-12-18T00:16:10.339Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2572,7 +2572,7 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2615,7 +2615,7 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-011": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -2628,11 +2628,24 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Code + focused tests complete (VEH-011.test.ts 5 pass, 684 expects; bun test tests/vehicles 96 pass, 7017 expects). Gate blocked only by another worker's untracked src/ui/panels/routePanel.ts TS6133. Will reclaim to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T00:16:10.286Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:16:10.339Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass; focused tests/vehicles/VEH-011.test.ts 5 pass, 684 expects; bun test tests/vehicles 96 pass"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:16:10.339Z",
+      "acceptedBy": "worker-fleet"
     },
     "VEH-012": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2681,7 +2694,7 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-003": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
