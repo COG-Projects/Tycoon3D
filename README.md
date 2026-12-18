@@ -52,7 +52,7 @@ Eight chat leads work on the same project through a shared task board: Taskmaste
 - Roles and ownership: `docs/agents/ownership.md`, `docs/agents/roles/`
 - Git workflow and account handoff: `docs/GIT_WORKFLOW.md`
 - Board status: `bun run board status`
-- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 subagents and 8 chat leads (40 board agents) is doing now with a plain description and its card, and `Last seen ...` for idle agents. Each chat card has a lead row above its 4 subagents. A live line expires after 15 minutes without a heartbeat, so stale work drops back to idle.
+- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 subagents and 8 chat leads (40 board agents) is doing now with a plain description and its card, and `Last seen ...` for idle agents. Each chat card has a lead row above its 4 subagents; click a lead row (or focus it and press Enter or Space) to open a lead detail panel with its status, current work, current card, last action and recent notes. A live line expires after 15 minutes without a heartbeat, so stale work drops back to idle.
 
 Each card is a small checked change with one owner and exact write paths. Work is committed per accepted card to `main` with the card ID in the commit message. Every push runs `bun run check` in GitHub Actions.
 
