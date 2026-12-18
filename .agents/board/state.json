@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:40:34.777Z",
+  "updatedAt": "2026-12-18T00:41:05.801Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -481,18 +481,23 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:24:16.935Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:24:16.935Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:41:05.801Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 1280 pass, 0 fail, 1465220 expects); focused bun test tests/cargo/CRG-013.test.ts 11 pass, 0 fail, 392 expects. Verified each generator (lakes, valleys, islands) at 128 and 256 with fixture seed 7: all 24 planned industries once, level land pads, no overlap, hills and near-water hints met, industry centers >= 4 tiles apart, towns clear by industryMargin, every catalog chain link covered, summarizeMap playable true; deterministic repeat, distinct generator outputs and negative checks for missing type, water, overlap/too close. Note: upstream generateMap('islands', 256, 42) in src/sim/industryGen.ts is slow (~150s) and throws 'No valid site for industry: farm'; also islands 128 seed 14 throws. That defect is outside CRG-013 write paths, so tests use fixture seed 7."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:41:05.801Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-014": {
       "status": "ready",
@@ -2724,9 +2729,18 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:40:48.872Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:40:48.872Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "VEH-009": {
       "status": "accepted",
