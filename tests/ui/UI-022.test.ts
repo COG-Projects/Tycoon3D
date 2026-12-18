@@ -1,0 +1,586 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { CARGO_TYPES } from '../../src/data/cargoTypes';
+import { getOrientation } from '../../src/data/orientation';
+import { buyVehicle } from '../../src/sim/fleet/actions';
+import { findTruckMirror } from '../../src/sim/fleet/state';
+import type { VehicleState } from '../../src/sim/fleet/types';
+import { DEFAULT_WAIT_TICKS } from '../../src/sim/fleet/orders';
+import { Simulation } from '../../src/sim/simulation';
+import { FleetWiringController } from '../../src/ui/panels/fleetWiring';
+import { OrderWiringController } from '../../src/ui/panels/orderWiring';
+
+const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+
+class FakeClassList {
+  constructor(private readonly el: FakeElement) {}
+  private tokens(): string[] {
+    return this.el.className.split(/\s+/).filter(Boolean);
+  }
+  add(...names: string[]): void {
+    const tokens = this.tokens();
+    for (const name of names) if (!tokens.includes(name)) tokens.push(name);
+    this.el.className = [...new Set(tokens)].join(' ');
+  }
+  remove(...names: string[]): void {
+    this.el.className = this.tokens().filter((name) => !names.includes(name)).join(' ');
+  }
+  contains(name: string): boolean {
+    return this.tokens().includes(name);
+  }
+  toggle(name: string, force?: boolean): boolean {
+    const next = force === undefined ? !this.contains(name) : !!force;
+    if (next) this.add(name);
+    else this.remove(name);
+    return next;
+  }
+}
+
+class FakeElement {
+  parent: FakeElement | null = null;
+  id = '';
+  className = '';
+  textContent = '';
+  dataset: Record<string, string> = {};
+  style: Record<string, string> = {};
+  title = '';
+  type = '';
+  value = '';
+  placeholder = '';
+  disabled = false;
+  children: FakeElement[] = [];
+  listeners: Array<{ type: string; fn: (event: unknown) => void }> = [];
+  readonly classList = new FakeClassList(this);
+
+  constructor(readonly tagName: string) {}
+
+  addEventListener(type: string, fn: (event: unknown) => void): void {
+    this.listeners.push({ type, fn });
+  }
+  removeEventListener(type: string, fn: (event: unknown) => void): void {
+    this.listeners = this.listeners.filter((listener) => listener.type !== type || listener.fn !== fn);
+  }
+  append(...nodes: FakeElement[]): void {
+    for (const node of nodes) {
+      if (node.parent) {
+        node.parent.children = node.parent.children.filter((child) => child !== node);
+      }
+      node.parent = this;
+      this.children.push(node);
+    }
+  }
+  replaceChildren(...nodes: FakeElement[]): void {
+    for (const child of this.children) child.parent = null;
+    this.children = [];
+    if (nodes.length > 0) this.append(...nodes);
+  }
+}
+
+class FakeDocument {
+  createElement(tag: string): FakeElement {
+    return new FakeElement(tag.toUpperCase());
+  }
+}
+
+let previousDocument: unknown;
+
+beforeEach(() => {
+  previousDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = new FakeDocument();
+});
+
+afterEach(() => {
+  (globalThis as { document?: unknown }).document = previousDocument;
+});
+
+function fakeEl(tag = 'div'): FakeElement {
+  return new FakeDocument().createElement(tag);
+}
+
+function allText(root: FakeElement): string {
+  let text = root.textContent ?? '';
+  for (const child of root.children) text += '\n' + allText(child);
+  return text;
+}
+
+function makeSim(): Simulation {
+  const sim = Simulation.newGame(31);
+  const size = sim.state.mapSize;
+  sim.state.money = 50_000_000;
+  sim.state.nextId = Math.max(sim.state.nextId, 5000);
+  sim.state.roads = new Array<boolean>(size * size).fill(false);
+  sim.state.routes = [];
+  sim.state.groups = [];
+  sim.state.depots.push({ id: 1, tile: { x: 10, y: 10 }, orientation: 1 });
+  const entry = getOrientation(1);
+  sim.state.roads[(10 + entry.dy) * size + (10 + entry.dx)] = true;
+  sim.state.stations = [];
+  return sim;
+}
+
+function addStation(sim: Simulation, id: number, x: number, y: number): void {
+  sim.state.stations.push({ id, tile: { x, y }, orientation: 0, industryId: null, waiting: 0 });
+}
+
+function addTruck(sim: Simulation): VehicleState {
+  const result = buyVehicle(sim.state, { transport: 'truck', typeId: 'small_truck', depotId: 1 });
+  expect(result.ok).toBe(true);
+  const vehicles = sim.state.vehicles;
+  return vehicles[vehicles.length - 1] as VehicleState;
+}
+
+interface TestRoute {
+  id: number;
+  name: string;
+  transport: 'truck';
+  orders: Array<Record<string, unknown>>;
+  groupId: number | null;
+}
+
+function addRoute(sim: Simulation, id = 900, name = 'Test Route'): TestRoute {
+  const route: TestRoute = { id, name, transport: 'truck', orders: [], groupId: null };
+  sim.state.routes.push(route as never);
+  return route;
+}
+
+interface WiringLog {
+  notes: string[];
+  focuses: number[];
+  orders: Array<[number, number]>;
+  edited: number[];
+}
+
+function makeWiring(sim: Simulation): {
+  fleet: FleetWiringController;
+  order: OrderWiringController;
+  root: FakeElement;
+  log: WiringLog;
+} {
+  const log: WiringLog = { notes: [], focuses: [], orders: [], edited: [] };
+  const fleet = new FleetWiringController({
+    sim,
+    notify: (text, kind) => log.notes.push(`${kind ?? 'info'}:${text}`),
+    focusVehicle: (vehicle) => log.focuses.push(vehicle.id),
+    followVehicle: () => ({ ok: true }),
+    openOrders: (vehicleId, routeId) => log.orders.push([vehicleId, routeId]),
+  });
+  const order = new OrderWiringController({
+    sim,
+    notify: (text, kind) => log.notes.push(`${kind ?? 'info'}:${text}`),
+    getSelectedVehicleId: () => fleet.fleetPanel.getSelectedId(),
+    getSelectedRouteId: () => fleet.routePanel.getSelectedRouteId(),
+    onEdited: (routeId) => log.edited.push(routeId),
+  });
+  const root = fakeEl();
+  order.attach(root as unknown as HTMLElement);
+  return { fleet, order, root, log };
+}
+
+describe('UI-022 order editor selection wiring', () => {
+  test('selecting a route in the live route panel opens the full order editor', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    addRoute(sim, 900);
+    const { fleet, order, root } = makeWiring(sim);
+    fleet.mountRoutes(fakeEl() as unknown as HTMLElement);
+    order.setActivePanel('routes');
+    expect(order.getCurrentRouteId()).toBeNull();
+    expect(allText(root)).toContain('Select a vehicle or route to edit its orders.');
+
+    expect(fleet.routePanel.selectRoute(900)).toBe(true);
+    order.sync();
+    const view = order.editor.getView();
+    expect(view).not.toBeNull();
+    expect(view?.routeId).toBe(900);
+    expect(view?.routeName).toBe('Test Route');
+    expect(view?.canAdd).toBe(true);
+    expect(view?.stops.map((stop) => stop.id)).toEqual([701, 702]);
+    expect(view?.stops[0]?.name).toBe('Truck stop (5,5)');
+    expect(view?.stops[1]?.tile).toEqual({ x: 7, y: 8 });
+    const rules = view?.ruleOptions.map((option) => option.rule) ?? [];
+    for (const rule of ['load', 'full', 'noLoad', 'skip', 'wait', 'transfer']) {
+      expect(rules).toContain(rule as never);
+    }
+    expect(view?.cargoOptions.length).toBe(CARGO_TYPES.length);
+    expect(view?.cargoOptions[0]?.id).toBe(CARGO_TYPES[0]?.id);
+    expect(allText(root)).toContain('Orders — Test Route');
+    expect(allText(root)).toContain('Add stop');
+    expect(order.getSource()).toBe('route');
+    expect(order.getCurrentRouteId()).toBe(900);
+  });
+
+  test('edits opened from a route show wait ticks and cargo filters in the editor', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addRoute(sim, 900);
+    const { order, root } = makeWiring(sim);
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.setRule(0, 'wait')).toBe(true);
+    const view = order.editor.getView();
+    expect(view?.orders[0]?.load).toBe('wait');
+    expect(view?.orders[0]?.usesWaitTicks).toBe(true);
+    expect(view?.orders[0]?.waitTicks).toBe(DEFAULT_WAIT_TICKS);
+    expect(allText(root)).toContain('Wait ticks');
+    expect(order.editor.setRule(0, 'load')).toBe(true);
+    expect(order.editor.setCargoFilter(0, 'grain')).toBe(true);
+    const after = order.editor.getView();
+    expect(after?.orders[0]?.allowsCargoFilter).toBe(true);
+    expect(after?.orders[0]?.cargoId).toBe('grain');
+    expect(after?.orders[0]?.cargoName).toBeTruthy();
+    expect(allText(root)).toContain('Cargo');
+  });
+
+  test('selecting a vehicle opens the editor for its route and reports missing routes', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addRoute(sim, 900);
+    const vehicle = addTruck(sim);
+    const { fleet, order, root, log } = makeWiring(sim);
+    fleet.mountFleet(fakeEl() as unknown as HTMLElement);
+    order.setActivePanel('fleet');
+    expect(fleet.fleetPanel.assignRoute(900)).toBe(false);
+    expect(fleet.fleetPanel.selectVehicle(vehicle.id)).toBe(true);
+    // The vehicle has no route yet: the editor shows a hint and the toast explains why.
+    order.sync();
+    expect(order.getCurrentRouteId()).toBeNull();
+    expect(order.getSource()).toBeNull();
+    expect(log.notes.some((note) => note.startsWith('info:') && note.includes('has no route yet'))).toBe(true);
+    expect(allText(root)).toContain('Select a vehicle or route to edit its orders.');
+
+    fleet.refreshFleet();
+    expect(fleet.fleetPanel.assignRoute(900)).toBe(true);
+    fleet.refreshFleet();
+    fleet.fleetPanel.clearSelection();
+    order.sync();
+    fleet.fleetPanel.selectVehicle(vehicle.id);
+    order.sync();
+    expect(order.getCurrentRouteId()).toBe(900);
+    expect(order.getSource()).toBe('vehicle');
+    expect(order.editor.getView()?.routeId).toBe(900);
+    expect(allText(root)).toContain('Orders — Test Route');
+
+    expect(order.openRoute(424242)).toBe(false);
+    expect(log.notes.some((note) => note.startsWith('error:') && note.includes('Unknown route'))).toBe(true);
+    expect(order.openVehicle(999999)).toBe(false);
+  });
+});
+
+describe('UI-022 order editor live actions', () => {
+  test('add, rule, wait ticks, cargo filter, move and remove edit the live route plan', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    const { order, log } = makeWiring(sim);
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(route.orders).toHaveLength(1);
+    const first = route.orders[0] as Record<string, unknown>;
+    expect(first.stopId).toBe(701);
+    expect(first.tile).toEqual({ x: 5, y: 5 });
+    expect(first.load).toBe('load');
+    expect(first.status).toBe('active');
+    expect(first.waitTicks).toBe(0);
+    expect(first.cargoId).toBeNull();
+    expect(typeof first.id).toBe('number');
+    expect(log.edited).toEqual([900]);
+
+    expect(order.editor.setRule(0, 'wait')).toBe(true);
+    expect(route.orders[0]?.load).toBe('wait');
+    expect(route.orders[0]?.waitTicks).toBe(DEFAULT_WAIT_TICKS);
+    expect(order.editor.setWaitTicks(0, 25)).toBe(true);
+    expect(route.orders[0]?.waitTicks).toBe(25);
+    expect(order.editor.getView()?.orders[0]?.waitTicks).toBe(25);
+
+    expect(order.editor.setRule(0, 'load')).toBe(true);
+    expect(route.orders[0]?.load).toBe('load');
+    expect(route.orders[0]?.waitTicks).toBe(0);
+    expect(order.editor.setCargoFilter(0, 'grain')).toBe(true);
+    expect(route.orders[0]?.cargoId).toBe('grain');
+    expect(order.editor.setCargoFilter(0, '')).toBe(true);
+    expect(route.orders[0]?.cargoId).toBeNull();
+
+    expect(order.editor.setRule(0, 'transfer')).toBe(true);
+    expect(route.orders[0]?.load).toBe('transfer');
+    expect(order.editor.setCargoFilter(0, 'milk')).toBe(true);
+    expect(route.orders[0]?.cargoId).toBe('milk');
+    expect(order.editor.setRule(0, 'full')).toBe(true);
+    expect(route.orders[0]?.load).toBe('full');
+    expect(route.orders[0]?.cargoId).toBeNull();
+
+    expect(order.editor.addStop(702)).toBe(true);
+    expect(route.orders).toHaveLength(2);
+    const firstId = route.orders[0]?.id;
+    const secondId = route.orders[1]?.id;
+    expect(secondId).not.toBe(firstId);
+    expect(order.editor.moveOrder(0, 1)).toBe(true);
+    expect(route.orders.map((item) => item.id)).toEqual([secondId, firstId]);
+    expect(order.editor.moveOrderUp(1)).toBe(true);
+    expect(route.orders.map((item) => item.id)).toEqual([firstId, secondId]);
+    expect(order.editor.moveOrderDown(0)).toBe(true);
+    expect(route.orders.map((item) => item.id)).toEqual([secondId, firstId]);
+
+    expect(order.editor.removeOrder(0)).toBe(true);
+    expect(route.orders).toHaveLength(1);
+    expect(route.orders[0]?.id).toBe(firstId);
+    expect(route.orders[0]?.stopId).toBe(701);
+    expect(order.editor.getPlan()?.orders.map((item) => item.id)).toEqual([firstId]);
+    expect(order.editor.getView()?.count).toBe(1);
+    expect(log.edited.length).toBeGreaterThanOrEqual(8);
+    expect(log.notes.some((note) => note.startsWith('error:'))).toBe(false);
+  });
+
+  test('keeps vehicles on the edited route on the same order after a list change', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    const vehicle = addTruck(sim);
+    const { order } = makeWiring(sim);
+    order.setActivePanel('routes');
+    order.openRoute(900);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.addStop(702)).toBe(true);
+    const firstId = route.orders[0]?.id as number;
+    const secondId = route.orders[1]?.id as number;
+    vehicle.routeId = 900;
+    vehicle.currentOrder = 1;
+    expect(order.editor.removeOrder(0)).toBe(true);
+    expect(route.orders.map((item) => item.id)).toEqual([secondId]);
+    expect(vehicle.currentOrder).toBe(0);
+
+    expect(order.editor.addStop(701)).toBe(true);
+    const addedId = route.orders[1]?.id as number;
+    vehicle.currentOrder = 1;
+    expect(order.editor.moveOrder(0, 1)).toBe(true);
+    expect(route.orders.map((item) => item.id)).toEqual([addedId, secondId]);
+    expect(route.orders[vehicle.currentOrder]?.id).toBe(addedId);
+    expect(vehicle.currentOrder).toBe(0);
+  });
+
+  test('shared group orders are edited through live group actions', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    const route = addRoute(sim, 900);
+    addTruck(sim);
+    const { fleet, order, log } = makeWiring(sim);
+    fleet.mountRoutes(fakeEl() as unknown as HTMLElement);
+    expect(fleet.routePanel.createGroup('Chain')).toBe(true);
+    const group = sim.fleet.groups[0];
+    expect(group).toBeDefined();
+    expect(fleet.routePanel.addRouteToGroup(group.id, 900)).toBe(true);
+    expect(fleet.routePanel.shareOrders(group.id, 900)).toBe(true);
+    const shared = sim.fleet.groups[0];
+    expect(shared?.sharedOrders).toEqual([]);
+
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(sim.fleet.groups[0]?.sharedOrders).toHaveLength(1);
+    expect(sim.fleet.groups[0]?.sharedOrders?.[0]?.stopId).toBe(701);
+    expect(route.orders).toHaveLength(0);
+    expect(order.editor.setRule(0, 'full')).toBe(true);
+    expect(sim.fleet.groups[0]?.sharedOrders?.[0]?.load).toBe('full');
+    expect(route.orders).toHaveLength(0);
+    expect(order.editor.getView()?.orders[0]?.load).toBe('full');
+    expect(order.editor.moveOrder(0, 0)).toBe(true);
+    expect(order.editor.removeOrder(0)).toBe(true);
+    expect(sim.fleet.groups[0]?.sharedOrders).toHaveLength(0);
+    expect(log.notes.some((note) => note.startsWith('error:'))).toBe(false);
+    expect(log.edited).toContain(900);
+  });
+});
+
+describe('UI-022 order editor validation, legacy truck and reopening', () => {
+  test('shows live action validation errors and keeps the old plan', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    const { order, root, log } = makeWiring(sim);
+    order.setActivePanel('routes');
+    order.openRoute(900);
+    expect(order.editor.addStop(701)).toBe(true);
+    const planBefore = order.editor.getPlan();
+
+    // A stop that is no longer in the live game state is refused by the live action.
+    sim.state.stations = sim.state.stations.filter((station) => station.id !== 702);
+    expect(order.editor.addStop(702)).toBe(false);
+    expect(order.editor.getMessage()?.kind).toBe('error');
+    expect(order.editor.getMessage()?.text).toContain('Unknown stop: 702');
+    expect(route.orders).toHaveLength(1);
+    expect(order.editor.getPlan()?.orders).toHaveLength(planBefore?.orders.length as number);
+    expect(allText(root)).toContain('Unknown stop: 702');
+
+    // An order edit on a route that was removed from the game is refused too.
+    const routes = sim.state.routes;
+    sim.state.routes = [];
+    expect(order.editor.setRule(0, 'full')).toBe(false);
+    expect(order.editor.getMessage()?.text).toContain('Unknown route: 900');
+    sim.state.routes = routes;
+    expect(route.orders[0]?.load).toBe('load');
+  });
+
+  test('edits the legacy single truck mirror route and refuses rules the legacy list cannot hold', () => {
+    const sim = Simulation.newGame(32);
+    const size = sim.state.mapSize;
+    sim.state.money = 1_000_000;
+    sim.state.roads = new Array<boolean>(size * size).fill(false);
+    sim.state.roads[20 * size + 20] = true;
+    sim.state.stations = [];
+    addStation(sim, 703, 21, 21);
+    expect(sim.buyTruck(20, 20).ok).toBe(true);
+    sim.tick();
+    const truck = sim.state.truck;
+    expect(truck).not.toBeNull();
+    const mirror = findTruckMirror(sim.state);
+    expect(mirror).not.toBeNull();
+    const route = sim.state.routes.find((entry) => entry.id === mirror?.routeId);
+    expect(route).toBeDefined();
+    if (!truck || !route) return;
+
+    const { order, log } = makeWiring(sim);
+    order.setActivePanel('routes');
+    expect(order.openRoute(route.id)).toBe(true);
+    expect(order.editor.addStop(703)).toBe(true);
+    expect(route.orders).toHaveLength(1);
+    expect(truck.orders).toHaveLength(1);
+    expect(truck.orders[0]?.stopId).toBe(703);
+    expect(truck.orders[0]?.load).toBe('load');
+
+    expect(order.editor.setRule(0, 'full')).toBe(true);
+    expect(route.orders[0]?.load).toBe('full');
+    expect(truck.orders[0]?.load).toBe('full');
+
+    // Wait ticks, cargo filters and the other fleet-only rules do not fit the legacy truck.
+    expect(order.editor.setRule(0, 'wait')).toBe(false);
+    expect(order.editor.getMessage()?.kind).toBe('error');
+    expect(order.editor.getMessage()?.text).toContain('single truck supports only');
+    expect(route.orders[0]?.load).toBe('full');
+    expect(truck.orders[0]?.load).toBe('full');
+    expect(order.editor.setRule(0, 'transfer')).toBe(false);
+    expect(route.orders[0]?.load).toBe('full');
+
+    // A tick keeps truck and mirror route in step after the order edit.
+    sim.tick();
+    expect(route.orders).toHaveLength(1);
+    expect(route.orders[0]?.load).toBe('full');
+    expect(truck.orders).toHaveLength(1);
+    expect(truck.orders[0]?.load).toBe('full');
+    expect(log.notes.some((note) => note.startsWith('error:'))).toBe(false);
+  });
+
+  test('closes and reopens without losing edits and resets on a new game', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    addRoute(sim, 901, 'Other Route');
+    const { order, root } = makeWiring(sim);
+    order.setActivePanel('routes');
+    order.openRoute(900);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.addStop(702)).toBe(true);
+    expect(order.editor.setRule(0, 'wait')).toBe(true);
+    expect(order.editor.setWaitTicks(0, 12)).toBe(true);
+    expect(order.editor.setCargoFilter(1, 'grain')).toBe(true);
+    expect(route.orders).toHaveLength(2);
+    const savedIds = route.orders.map((item) => item.id);
+
+    // Close the HUD panel: the editor hides. Reopen it: the edits are still there.
+    order.setActivePanel(null);
+    expect(root.classList.contains('hidden')).toBe(true);
+    expect(allText(root)).not.toContain('Orders — Test Route');
+    order.setActivePanel('routes');
+    expect(root.classList.contains('hidden')).toBe(false);
+    const reopened = order.editor.getView();
+    expect(reopened?.routeId).toBe(900);
+    expect(reopened?.orders.map((item) => item.orderId)).toEqual(savedIds);
+    expect(reopened?.orders[0]?.load).toBe('wait');
+    expect(reopened?.orders[0]?.waitTicks).toBe(12);
+    expect(reopened?.orders[1]?.cargoId).toBe('grain');
+    expect(order.editor.getMessage()).toBeNull();
+
+    // Opening another route and coming back keeps the first route's edits.
+    expect(order.openRoute(901)).toBe(true);
+    expect(order.editor.getView()?.count).toBe(0);
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.getView()?.orders.map((item) => item.orderId)).toEqual(savedIds);
+
+    // A new game or loaded save resets the editor and hides it again.
+    order.reset();
+    expect(root.classList.contains('hidden')).toBe(true);
+    expect(order.getCurrentRouteId()).toBeNull();
+    expect(order.getSource()).toBeNull();
+    order.setActivePanel('routes');
+    expect(allText(root)).toContain('Select a vehicle or route to edit its orders.');
+  });
+
+  test('closing the selection that opened the editor closes it again', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addRoute(sim, 900);
+    const vehicle = addTruck(sim);
+    const { fleet, order, root } = makeWiring(sim);
+    fleet.mountRoutes(fakeEl() as unknown as HTMLElement);
+    order.setActivePanel('routes');
+    fleet.routePanel.selectRoute(900);
+    order.sync();
+    expect(order.getCurrentRouteId()).toBe(900);
+    fleet.routePanel.clearSelection();
+    order.sync();
+    expect(order.getCurrentRouteId()).toBeNull();
+    expect(allText(root)).toContain('Select a vehicle or route to edit its orders.');
+
+    fleet.mountFleet(fakeEl() as unknown as HTMLElement);
+    order.setActivePanel('fleet');
+    vehicle.routeId = 900;
+    fleet.refreshFleet();
+    fleet.fleetPanel.selectVehicle(vehicle.id);
+    order.sync();
+    expect(order.getCurrentRouteId()).toBe(900);
+    expect(order.getSource()).toBe('vehicle');
+    fleet.fleetPanel.clearSelection();
+    order.sync();
+    expect(order.getCurrentRouteId()).toBeNull();
+    expect(order.getSource()).toBeNull();
+  });
+});
+
+describe('UI-022 main HUD wiring', () => {
+  test('main registers the order editor in the HUD panel host and keeps the legacy order list', () => {
+    const main = read('../../src/main.ts');
+    expect(main).toContain("import { OrderWiringController } from './ui/panels/orderWiring'");
+    expect(main).toContain('orderWiring = new OrderWiringController({');
+    expect(main).toContain("const hudHostEl = document.getElementById('hud-host')");
+    expect(main).toContain('orderWiring.attach(orderEditorRootEl)');
+    expect(main).toContain('getSelectedVehicleId: () => fleetWiring?.fleetPanel.getSelectedId() ?? null');
+    expect(main).toContain('getSelectedRouteId: () => fleetWiring?.routePanel.getSelectedRouteId() ?? null');
+    expect(main).toContain('orderWiring?.setActivePanel(panelId)');
+    expect(main).toContain('orderWiring?.setActivePanel(null)');
+    expect(main).toContain('orderWiring?.sync()');
+    expect(main).toContain('orderWiring?.reset()');
+    // UI-021 panels stay mounted on the shell body.
+    expect(main).toContain("hudShell.registerPanel('fleet'");
+    expect(main).toContain('fleetWiring?.mountFleet(body)');
+    expect(main).toContain("hudShell.registerPanel('routes'");
+    expect(main).toContain('fleetWiring?.mountRoutes(body)');
+    // The legacy single-truck HUD and its order list are untouched.
+    expect(main).toContain('const hud = new Hud({');
+    expect(main).toContain('onOrderAdd: () =>');
+    expect(main).toContain('onOrdersClear: () =>');
+    const coreHud = read('../../src/ui/core/hud.ts');
+    expect(coreHud).toContain('new OrdersPanel(callbacks)');
+    expect(coreHud).toContain('orders,');
+    const wiringSource = read('../../src/ui/panels/orderWiring.ts');
+    expect(wiringSource).toContain("from '../../sim/routes/plans'");
+    expect(wiringSource).toContain("from '../../sim/fleet/groups'");
+    expect(wiringSource).toContain('class OrderWiringController');
+  });
+});

@@ -20,6 +20,7 @@ import { MenuController } from './ui/panels/menu';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { FleetWiringController } from './ui/panels/fleetWiring';
+import { OrderWiringController } from './ui/panels/orderWiring';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -108,6 +109,7 @@ let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
+let orderWiring: OrderWiringController | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -721,11 +723,35 @@ fleetWiring = new FleetWiringController({
   },
 });
 
+// UI-022: the full order editor opens for the selected live vehicle or route. Its root lives
+// inside the HUD panel host, next to the panel body, so panel re-renders keep it in place.
+orderWiring = new OrderWiringController({
+  sim,
+  notify: (text, kind) => hud.toast(text, kind ?? 'info'),
+  getSelectedVehicleId: () => fleetWiring?.fleetPanel.getSelectedId() ?? null,
+  getSelectedRouteId: () => fleetWiring?.routePanel.getSelectedRouteId() ?? null,
+  onEdited: () => {
+    fleetWiring?.refreshFleet();
+    fleetWiring?.refreshRoutes();
+  },
+});
+{
+  const hudHostEl = document.getElementById('hud-host');
+  if (hudHostEl) {
+    const orderEditorRootEl = document.createElement('div');
+    orderEditorRootEl.id = 'order-editor-root';
+    orderEditorRootEl.className = 'order-wiring-host hidden';
+    hudHostEl.append(orderEditorRootEl);
+    orderWiring.attach(orderEditorRootEl);
+  }
+}
+
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
   buyVehicle?.clearSelection();
   liveView?.handleWorldReset();
   fleetWiring?.reset();
+  orderWiring?.reset();
   hudShell?.close();
   resetInteraction();
   roadAnchor = null;
@@ -771,6 +797,7 @@ menu = new MenuController({
     buyVehicle?.clearSelection();
     liveView?.handleWorldReset();
     fleetWiring?.reset();
+    orderWiring?.reset();
     hudShell?.close();
     resetInteraction();
     hoverTile = null;
@@ -899,6 +926,12 @@ function registerShellPanels(shell: HudShell): void {
 
 hudShell = new HudShell({
   isBlocked: () => menu.isOpen || settingsController?.isOpen === true,
+  onOpen: (panelId) => {
+    orderWiring?.setActivePanel(panelId);
+  },
+  onClose: () => {
+    orderWiring?.setActivePanel(null);
+  },
 });
 registerShellPanels(hudShell);
 hudShell.registerPanel('buy', (body) => {
@@ -966,6 +999,7 @@ function frame(now: number): void {
   renderer.render();
   labelOverlay?.update(sim, renderer.rig.camera, { width: window.innerWidth, height: window.innerHeight });
   hud.update(sim);
+  orderWiring?.sync();
   requestAnimationFrame(frame);
 }
 

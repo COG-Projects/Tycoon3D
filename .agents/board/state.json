@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:55:01.031Z",
+  "updatedAt": "2026-12-18T15:55:55.952Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5082,14 +5082,22 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-021": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T15:55:24.690Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.747Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add rail track station depot and train models"
+        },
+        {
+          "at": "2026-12-18T15:55:24.690Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
@@ -5915,11 +5923,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T15:34:26.672Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:06.917Z",
@@ -5942,8 +5947,16 @@
           "at": "2026-12-18T15:34:26.672Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T15:55:55.952Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Order editor wired into live fleet HUD: new OrderWiringController opens the UI-003 editor on live vehicle or route selection (fleet/route panels), edits run FLT-003 route plan actions and FLT-005 group order actions on live state, shows validation errors, keeps legacy truck mirror in sync, hides/reopens with edits kept. Focused tests/ui/UI-022.test.ts: 11 pass, 0 fail, 217 expects. bun run check PASS: typecheck, build, board verify, 1565 pass 0 fail (224 files). UI not viewed in browser."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:55:55.952Z",
+      "acceptedBy": "worker-systems"
     },
     "VIS-025": {
       "status": "accepted",
@@ -6963,13 +6976,13 @@
       "note": "UI-022: running bun run check",
       "since": "2026-12-18T15:53:28.102Z"
     },
-    "worker-audio": {
-      "note": "VIS-012: running bun run check",
-      "since": "2026-12-18T15:52:30.153Z"
-    },
     "worker-industry": {
-      "note": "UI-011: reading card and planning",
-      "since": "2026-12-18T15:49:56.353Z"
+      "note": "UI-011: tutorial panel implemented; running focused tests",
+      "since": "2026-12-18T15:55:18.525Z"
+    },
+    "worker-audio": {
+      "note": "VIS-021: reading card and planning",
+      "since": "2026-12-18T15:55:24.751Z"
     }
   }
 }
