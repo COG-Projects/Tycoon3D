@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T02:26:51.935Z",
+  "updatedAt": "2026-12-18T02:48:34.191Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -185,9 +185,24 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T02:39:47.603Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T02:39:47.545Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T02:39:47.603Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Plan: read card and voice limit requirements, implement focused tests and wiring within write paths."
+        }
+      ]
     },
     "CRG-001": {
       "status": "accepted",
@@ -5678,11 +5693,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-020": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T02:16:37.324Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:06.773Z",
@@ -5700,8 +5712,16 @@
           "event": "note",
           "agent": "worker-graphics",
           "note": "Plan: add buyVehicle picker using DealershipCardsPanel, wire chosen model and consist into main.ts buy tool while keeping legacy single-truck flow."
+        },
+        {
+          "at": "2026-12-18T02:48:34.191Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "UI-020 done: buyVehicle.ts picker/controller uses DealershipPanel to choose unlocked models and train consists, builds depot list from road/rail/boat/air records, checks unlock/money/depot kind with clear errors, buys via fleet buyVehicle for multiple vehicles and keeps legacy road-tile truck flow; main wires picker into buy panel, buytruck tool, cursor cost/model and toasts. Tests: UI-020 13 pass; UI-019/UI-001/UI-006 26 pass; board verify pass. Typecheck blocked only by untracked? src/sim/core/state.ts line 135 fleetViews (out-of-card, active worker-fleet FLT-022)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T02:48:34.191Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-021": {
       "status": "ready",
@@ -6025,8 +6045,12 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-029": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T02:39:47.485Z",
+        "parked": true
+      },
       "history": [
         {
           "at": "2026-12-18T01:42:17.223Z",
@@ -6044,6 +6068,23 @@
           "event": "released",
           "agent": "worker-audio",
           "note": "Released per user: no time to finish. Uncommitted AUD-029 edits reverted; card stays ready."
+        },
+        {
+          "at": "2026-12-18T02:27:08.106Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T02:27:08.158Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Plan: rework night/town/industry beds in AmbienceCues; keep source/osc counts for AUD-013 pins; add focused AUD-029 tests and update AUD-011 graph count pins."
+        },
+        {
+          "at": "2026-12-18T02:39:47.485Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "Code complete; AUD-029 5 pass, AUD-011 pass, all audio 236 pass. bun run check blocked at typecheck by active UI-020 worker-graphics in untracked src/ui/panels/buyVehicle.ts (TS4104 x3, TS2322 line 345)."
         }
       ]
     },

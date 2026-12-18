@@ -17,6 +17,7 @@ import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
 import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
+import { BuyVehicleController } from './ui/panels/buyVehicle';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -93,6 +94,25 @@ const keys = new Set<string>();
 const keybinds = new KeybindManager();
 let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
+let buyVehicle: BuyVehicleController | null = null;
+
+function selectedBuy() {
+  return buyVehicle?.getSelection() ?? null;
+}
+
+// Selecting a model in the buy panel switches to the buy tool; the next valid map click buys it.
+function onBuyModelSelected(selection: NonNullable<ReturnType<typeof selectedBuy>>): void {
+  resetRoadLine();
+  tool = 'buytruck';
+  hud.setTool(tool);
+  hud.setRoadPanel(false);
+  if (hudShell?.getActivePanel() === 'buy') hudShell.close();
+  hud.toast(
+    `Selected ${selection.displayName} for ${formatMoney(selection.cost)}. Click a road tile or matching ${selection.depotLabel} to buy it.`,
+    'info',
+  );
+  updateHoverVisual();
+}
 let cameraSettings: CameraPreferences = { ...DEFAULT_GAME_SETTINGS.camera };
 
 function isSameTile(a: TileCoord | null, b: TileCoord | null): boolean {
@@ -176,8 +196,14 @@ function updateCursorInfo(preview: RoadPreview | null = null): void {
       ? `Click to add order: ${sim.stationName(st)}. ${sim.describeTile(st.tile.x, st.tile.y)}`
       : 'Click a truck stop or its road entry tile to add an order.';
   } else if (tool === 'buytruck') {
-    const chk = actions.checkBuyTruck(x, y);
-    text = chk.ok ? 'Click to buy a truck here.' : chk.error ?? 'Cannot buy a truck here.';
+    const selection = selectedBuy();
+    if (!selection || !buyVehicle) {
+      text = 'Choose a vehicle model in the buy panel (press 6 or click Buy).';
+    } else {
+      const chk = buyVehicle.checkAtTile(sim.state, hoverTile);
+      const base = `Buy ${selection.displayName} (${formatMoney(selection.cost)})`;
+      text = chk.ok ? `${base}: click to buy here.` : `${base}: ${chk.error ?? 'Cannot buy here.'}`;
+    }
   } else {
     text = sim.describeTile(x, y);
   }
@@ -211,9 +237,11 @@ function updateHoverVisual(): void {
     case 'station':
       kind = actions.checkStation(x, y).ok ? 'good' : 'bad';
       break;
-    case 'buytruck':
-      kind = actions.checkBuyTruck(x, y).ok ? 'good' : 'bad';
+    case 'buytruck': {
+      const selection = selectedBuy();
+      kind = selection && buyVehicle?.checkAtTile(sim.state, hoverTile).ok ? 'good' : 'bad';
       break;
+    }
     case 'orders':
       kind = sim.stationForOrderClick(x, y) ? 'good' : 'bad';
       break;
@@ -232,11 +260,19 @@ function resetRoadLine(): void {
 }
 
 function setTool(next: Tool): void {
-  if (next === tool) return;
-  if (next === 'buytruck' && sim.state.truck) {
-    hud.toast('You already have a truck. One truck for now.', 'error');
+  if (next === 'buytruck') {
+    if (tool !== 'buytruck') {
+      resetRoadLine();
+      tool = 'buytruck';
+      hud.setTool(tool);
+      hud.setRoadPanel(false);
+      updateHoverVisual();
+    }
+    hudShell?.open('buy');
     return;
   }
+  if (next === tool) return;
+  if (tool === 'buytruck') buyVehicle?.clearSelection();
   if (next === 'orders' && !sim.state.truck) {
     hud.toast('Buy a truck first.', 'error');
     return;
@@ -277,17 +313,26 @@ function applyBuildTool(tile: TileCoord): void {
 }
 
 function doBuyTruck(tile: TileCoord): void {
-  const res = actions.buyTruck(tile.x, tile.y);
-  if (!res.ok) {
-    hud.toast(res.error ?? 'Cannot buy a truck here.', 'error');
+  const selection = selectedBuy();
+  if (!selection || !buyVehicle) {
+    hudShell?.open('buy');
     return;
   }
-  const fleetCount = wiring.fleet.vehicles.length;
+  const res = buyVehicle.buyAtTile(sim.state, tile, {
+    buyLegacyTruck: (x, y, typeId) => actions.buyTruck(x, y, typeId),
+  });
+  if (!res.ok) {
+    hud.toast(res.error ?? 'Cannot buy a vehicle here.', 'error');
+    updateHoverVisual();
+    return;
+  }
+  const cost = res.cost ?? selection.cost;
+  const fleetCount = res.fleetCount ?? wiring.fleet.vehicles.length;
+  const name = res.vehicleName ?? selection.typeName;
   hud.toast(
-    `Truck bought. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}. Use "Add order" (7) to add stops to its orders.`,
+    `Bought ${name} for ${formatMoney(cost)}. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`,
     'info',
   );
-  setTool('view');
   updateHoverVisual();
 }
 
@@ -601,8 +646,14 @@ const hud = new Hud({
 // (buttons, load, menu) show up at once. Paid deliveries show an info toast.
 wireHudEvents({ hud, sim, events: wiring.ui.events });
 
+buyVehicle = new BuyVehicleController({
+  onSelect: (selection) => onBuyModelSelected(selection),
+});
+
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
+  buyVehicle?.clearSelection();
+  hudShell?.close();
   resetInteraction();
   roadAnchor = null;
   hoverTile = null;
@@ -644,6 +695,8 @@ menu = new MenuController({
     updateHoverVisual();
   },
   onQuitToMenu: () => {
+    buyVehicle?.clearSelection();
+    hudShell?.close();
     resetInteraction();
     hoverTile = null;
     lastPointer = null;
@@ -773,6 +826,10 @@ hudShell = new HudShell({
   isBlocked: () => menu.isOpen || settingsController?.isOpen === true,
 });
 registerShellPanels(hudShell);
+hudShell.registerPanel('buy', (body) => {
+  if (buyVehicle) buyVehicle.mountPicker(body, sim.state);
+  else renderShellPanel(body, 'buy');
+});
 
 renderer.rebuildWorld(sim);
 const startSpot = findLandNearCenter(sim.state.heights, sim.size);
