@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:45:50.999Z",
+  "updatedAt": "2026-12-18T15:47:08.336Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2768,9 +2768,18 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T15:45:58.261Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:45:58.261Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "UI-009": {
       "status": "accepted",
@@ -3230,12 +3239,8 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-006": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T15:39:58.464Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:34:48.475Z",
@@ -3259,15 +3264,20 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Code complete; focused VIS-006 6 pass; check blocked by VIS-025 (worker-industry: src/render/fleetVehicles.ts TS6133 unused getLiveryKey/transport/livery)"
+        },
+        {
+          "at": "2026-12-18T15:47:08.335Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Files: src/render/models/industry/states.ts, tests/render/VIS-006.test.ts. Focused bun test ./tests/render/VIS-006.test.ts: 6 pass, 0 fail, 873 expect() calls (all 24 INDUSTRY_TYPES map to model/kind/colors and output/input gauges, stock thresholds and clamping, all CRG-006 event kinds + closed state + highlight window, live Simulation read without mutation with CRG-006 event lookup, producer/processor/consumer gauge and event marker meshes + disposal, mount on createIndustryMesh group). Full bun run check PASS: typecheck, build, board verify, 1537 pass, 0 fail (220 files). Assumption: renderer.ts wiring is outside this card's non-integration write paths; module API is ready (mountIndustryStateVisual/updateIndustryStateVisual)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:47:08.335Z",
+      "acceptedBy": "worker-audio"
     },
     "VIS-007": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T15:45:08.583Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:40:05.865Z",
@@ -3279,8 +3289,16 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Focused: 6 tests pass (871 expects), typecheck clean. Running bun run check."
+        },
+        {
+          "at": "2026-12-18T15:47:08.281Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Files: src/render/models/town/states.ts, tests/render/VIS-007.test.ts. Focused bun test ./tests/render/VIS-007.test.ts: 6 pass, 0 fail, 871 expect() calls (data-driven 3 town kinds/density levels, growth stages and demand-adjusted thresholds from TWN-001/TWN-003, demand levels/rating/clamping, marker meshes + disposal, live Simulation read creates no townGrowth/townDemand fields, incremental TownStateLayer adds only new building batches and keeps old meshes, town-local rebuild on shrink/kind change, cleanup). Full bun run check PASS: typecheck, build, board verify, 1537 pass, 0 fail, 223? expects (220 files). Assumption: renderer/main wiring is outside this card's non-integration write paths; module API is ready (TownStateLayer + create/update/disposeTownStateMarker)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T15:47:08.281Z",
+      "acceptedBy": "worker-audio"
     },
     "VIS-008": {
       "status": "accepted",
@@ -5889,7 +5907,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-18T15:34:38.697Z"
+        "at": "2026-12-18T15:46:36.538Z"
       },
       "history": [
         {
@@ -5902,6 +5920,12 @@
           "at": "2026-12-18T15:34:38.697Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T15:46:36.538Z",
+          "event": "note",
+          "agent": "worker-industry",
+          "note": "Implemented fleetVehicles renderer, renderer sync wiring, selection marker API; running checks"
         }
       ]
     },
@@ -6893,16 +6917,12 @@
       "since": "2026-12-18T15:34:26.730Z"
     },
     "worker-industry": {
-      "note": "VIS-025: reading card and planning",
-      "since": "2026-12-18T15:34:38.779Z"
+      "note": "VIS-025: focused tests pass; running bun run check",
+      "since": "2026-12-18T15:46:36.461Z"
     },
     "worker-audio": {
       "note": "VIS-007: running bun run check",
       "since": "2026-12-18T15:45:08.535Z"
-    },
-    "worker-graphics": {
-      "note": "UI-007: tests pass; waiting for VIS-025 typecheck",
-      "since": "2026-12-18T15:42:22.108Z"
     }
   }
 }
