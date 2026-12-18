@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:20:17.292Z",
+  "updatedAt": "2026-12-18T00:20:28.461Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -295,9 +295,18 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-006": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:20:28.461Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:20:28.461Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "CRG-007": {
       "status": "accepted",
