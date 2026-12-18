@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:25:26.901Z",
+  "updatedAt": "2026-12-18T01:25:48.169Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -760,11 +760,8 @@
       "acceptedBy": "worker-fleet"
     },
     "ECO-010": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T01:20:01.167Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T01:08:32.240Z",
@@ -782,8 +779,16 @@
           "event": "note",
           "agent": "worker-fleet",
           "note": "Code complete: tests/economy/ECO-010.test.ts focused 7 pass, 203 expects (ledger, loans, value, contracts, cycles, difficulty, balance harness no cash trap + start-to-late-game path + all 4 modes). bun run check blocked only by active UI-024 worker-graphics src/ui/panels/industryInfo.ts lines 229-230 typecheck (Unterminated string literal); our files typecheck clean. Submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:25:48.169Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1387 tests, 200 files, 0 fail); focused ECO-010.test.ts 7 pass, 203 expects; ledger, loans, value, contracts, cycles, difficulty, balance harness no cash trap + start-to-late-game path + all 4 modes"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:25:48.169Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-001": {
       "status": "accepted",
@@ -5694,14 +5699,22 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-025": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T01:25:30.167Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:20:17.121Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add vehicle info panel"
+        },
+        {
+          "at": "2026-12-18T01:25:30.167Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
