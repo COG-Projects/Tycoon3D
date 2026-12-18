@@ -16,7 +16,7 @@ import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type { GameState, IndustryState, StationState, TileCoord, TruckState } from '../../src/sim/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v12';
+const CURRENT_KEY = 'tycoon3d.save.v13';
 
 interface MemoryStorage {
   restore: () => void;
@@ -125,9 +125,9 @@ function isWholePositive(value: number | undefined): boolean {
 
 describe('CRG-021 new game runtime state', () => {
   test('initializes recipe and consumer demand state for every live industry and validates', () => {
-    expect(SAVE_VERSION).toBe(12);
+    expect(SAVE_VERSION).toBe(13);
     const state = Simulation.newGame(SEED).state;
-    expect(state.version).toBe(12);
+    expect(state.version).toBe(13);
     expect(state.industries.length).toBe(24);
 
     let recipeCount = 0;
@@ -380,7 +380,7 @@ describe('CRG-021 save v9, migration and validation', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(12);
+      expect(loaded.state.version).toBe(13);
       expect(loaded.state).toEqual(snapshot);
       expect(loaded.state.recipes).toEqual(snapshot.recipes);
       expect(loaded.state.consumerDemand).toEqual(snapshot.consumerDemand);
@@ -411,7 +411,7 @@ describe('CRG-021 save v9, migration and validation', () => {
     const migrated = validateGameState(v8);
     expect(migrated).not.toBeNull();
     if (!migrated) return;
-    expect(migrated.version).toBe(12);
+    expect(migrated.version).toBe(13);
     expect(migrated.industries).toEqual(fresh.industries);
     expect(Object.keys(migrated.recipes).length).toBe(17);
     expect(Object.keys(migrated.consumerDemand).length).toBe(7);
@@ -435,7 +435,7 @@ describe('CRG-021 save v9, migration and validation', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (loaded.ok) {
-        expect(loaded.state.version).toBe(12);
+        expect(loaded.state.version).toBe(13);
         expect(loaded.state.recipes).toEqual(migrated.recipes);
         expect(loaded.state.consumerDemand).toEqual(migrated.consumerDemand);
         expect(storage.store.has(CURRENT_KEY)).toBe(true);
@@ -458,7 +458,7 @@ describe('CRG-021 save v9, migration and validation', () => {
     const fromV7 = validateGameState(v7);
     expect(fromV7).not.toBeNull();
     if (fromV7) {
-      expect(fromV7.version).toBe(12);
+      expect(fromV7.version).toBe(13);
       expect(Object.keys(fromV7.recipes).length).toBe(17);
       expect(Object.keys(fromV7.consumerDemand).length).toBe(7);
     }
@@ -473,7 +473,7 @@ describe('CRG-021 save v9, migration and validation', () => {
     const fromV6 = validateGameState(v6);
     expect(fromV6).not.toBeNull();
     if (fromV6) {
-      expect(fromV6.version).toBe(12);
+      expect(fromV6.version).toBe(13);
       expect(Object.keys(fromV6.recipes).length).toBe(17);
     }
 
@@ -483,7 +483,7 @@ describe('CRG-021 save v9, migration and validation', () => {
     const fromV5 = validateGameState(v5);
     expect(fromV5).not.toBeNull();
     if (fromV5) {
-      expect(fromV5.version).toBe(12);
+      expect(fromV5.version).toBe(13);
       expect(fromV5.towns.length).toBeGreaterThanOrEqual(4);
       expect(Object.keys(fromV5.consumerDemand).length).toBe(7);
     }

@@ -19,7 +19,7 @@ import type { GameState, TileCoord } from '../../src/sim/types';
 import type { VehicleState } from '../../src/sim/fleet/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v12';
+const CURRENT_KEY = 'tycoon3d.save.v13';
 const OLD_KEY = 'tycoon3d.save.v10';
 
 interface MemoryStorage {
@@ -181,10 +181,10 @@ describe('RD-021 rail network and train consists in save v11', () => {
   test('new games start at save v11 and validate and round-trip through localStorage', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(12);
+      expect(SAVE_VERSION).toBe(13);
       const sim = Simulation.newGame(SEED);
       const state = sim.state;
-      expect(state.version).toBe(12);
+      expect(state.version).toBe(13);
       expect(state.rail).toBeUndefined();
       expect(validateGameState(state)).not.toBeNull();
       expect(validateGameState(cloneRaw(state))).not.toBeNull();
@@ -196,7 +196,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(12);
+      expect(loaded.state.version).toBe(13);
       expect(loaded.state.seed).toBe(SEED);
       expect(loaded.state.mapSize).toBe(state.mapSize);
       expect(loaded.state.rail).toBeUndefined();
@@ -247,7 +247,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = validateGameState(raw);
       expect(loaded).not.toBeNull();
       if (!loaded) return;
-      expect(loaded.version).toBe(12);
+      expect(loaded.version).toBe(13);
 
       // Rail graph state.
       expect(loaded.rail?.version).toBe(1);
@@ -285,7 +285,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const game = loadGame();
       expect(game.ok).toBe(true);
       if (!game.ok) return;
-      expect(game.state.version).toBe(12);
+      expect(game.state.version).toBe(13);
       expect(game.state.rail).toEqual(state.rail);
       expect(game.state.railStations).toEqual(state.railStations);
       expect(game.state.railDepots).toEqual(state.railDepots);
@@ -305,12 +305,12 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const state = sim.state;
       const v10 = toV10(state);
       expect(v10.version).toBe(10);
-      expect(migrateV10ToV11(v10).version).toBe(12);
+      expect(migrateV10ToV11(v10).version).toBe(13);
 
       const migrated = validateGameState(v10);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(12);
+      expect(migrated.version).toBe(13);
       expect(migrated.rail).toBeUndefined();
       expect(migrated.railStations).toBeUndefined();
       expect(migrated.railDepots).toBeUndefined();
@@ -331,7 +331,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(12);
+      expect(loaded.state.version).toBe(13);
       expect(loaded.state).toEqual(migrated);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
       expect(storage.store.has(OLD_KEY)).toBe(true);
@@ -350,12 +350,12 @@ describe('RD-021 rail network and train consists in save v11', () => {
 
       const raw = migrateSave(v5);
       expect(raw).not.toBeNull();
-      expect((raw as { version?: unknown }).version).toBe(12);
+      expect((raw as { version?: unknown }).version).toBe(13);
 
       const migrated = validateGameState(v5);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(12);
+      expect(migrated.version).toBe(13);
       expect(migrated.rail).toBeUndefined();
       expect(migrated.railStations).toBeUndefined();
       expect(migrated.railDepots).toBeUndefined();
@@ -374,7 +374,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(12);
+      expect(loaded.state.version).toBe(13);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
     } finally {
       storage.restore();

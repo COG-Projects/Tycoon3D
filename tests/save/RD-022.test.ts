@@ -10,7 +10,7 @@ import type { GameState, TileCoord } from '../../src/sim/types';
 import type { VehicleState } from '../../src/sim/fleet/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v12';
+const CURRENT_KEY = 'tycoon3d.save.v13';
 const OLD_KEY = 'tycoon3d.save.v11';
 
 interface MemoryStorage {
@@ -168,10 +168,10 @@ describe('RD-022 water docks and ships in save v12', () => {
   test('new games start at save v12 and validate and round-trip through localStorage', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(12);
+      expect(SAVE_VERSION).toBe(13);
       const sim = Simulation.newGame(SEED);
       const state = sim.state;
-      expect(state.version).toBe(12);
+      expect(state.version).toBe(13);
       expect(state.docks).toBeUndefined();
       expect(validateGameState(state)).not.toBeNull();
       expect(validateGameState(cloneRaw(state))).not.toBeNull();
@@ -183,7 +183,7 @@ describe('RD-022 water docks and ships in save v12', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(12);
+      expect(loaded.state.version).toBe(13);
       expect(loaded.state.seed).toBe(SEED);
       expect(loaded.state.docks).toBeUndefined();
     } finally {
@@ -219,7 +219,7 @@ describe('RD-022 water docks and ships in save v12', () => {
       const loaded = validateGameState(cloneRaw(state));
       expect(loaded).not.toBeNull();
       if (!loaded) return;
-      expect(loaded.version).toBe(12);
+      expect(loaded.version).toBe(13);
 
       // Dock state round-trips.
       expect(loaded.docks?.version).toBe(1);
@@ -246,7 +246,7 @@ describe('RD-022 water docks and ships in save v12', () => {
       const game = loadGame();
       expect(game.ok).toBe(true);
       if (!game.ok) return;
-      expect(game.state.version).toBe(12);
+      expect(game.state.version).toBe(13);
       expect(game.state.docks).toEqual(state.docks);
       expect(game.state.vehicles.find((vehicle) => vehicle.transport === 'boat')).toEqual(ship);
     } finally {
@@ -261,12 +261,12 @@ describe('RD-022 water docks and ships in save v12', () => {
       const state = sim.state;
       const v11 = toV11(state);
       expect(v11.version).toBe(11);
-      expect(migrateV11ToV12(v11).version).toBe(12);
+      expect(migrateV11ToV12(v11).version).toBe(13);
 
       const migrated = validateGameState(v11);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(12);
+      expect(migrated.version).toBe(13);
       expect(migrated.docks).toBeUndefined();
       expect(migrated.seed).toBe(state.seed);
       expect(migrated.roads).toEqual(state.roads);
@@ -284,7 +284,7 @@ describe('RD-022 water docks and ships in save v12', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(12);
+      expect(loaded.state.version).toBe(13);
       expect(loaded.state).toEqual(migrated);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
       expect(storage.store.has(OLD_KEY)).toBe(true);
@@ -301,12 +301,12 @@ describe('RD-022 water docks and ships in save v12', () => {
 
     const raw = migrateSave(v5);
     expect(raw).not.toBeNull();
-    expect((raw as { version?: unknown }).version).toBe(12);
+    expect((raw as { version?: unknown }).version).toBe(13);
 
     const migrated = validateGameState(v5);
     expect(migrated).not.toBeNull();
     if (!migrated) return;
-    expect(migrated.version).toBe(12);
+    expect(migrated.version).toBe(13);
     expect(migrated.docks).toBeUndefined();
     expect(migrated.roads).toEqual(state.roads);
     expect(migrated.industries).toEqual(state.industries);

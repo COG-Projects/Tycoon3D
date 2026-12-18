@@ -14,7 +14,7 @@ const SEEDS = [
 ] as const;
 
 const LEGACY_SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v12';
+const CURRENT_KEY = 'tycoon3d.save.v13';
 const LEGACY_KEY = 'tycoon3d.save.v7';
 
 const LEGACY_INDUSTRY_IDS = [
@@ -273,7 +273,7 @@ function makeLegacyV7Fixture(seed: number): Record<string, unknown> {
 
 describe('CRG-022 v9 save round-trip for live cargo and industries', () => {
   test('saveGame and loadGame round-trip mid-game states on 20 seeds with all 24 live industry types and recipe fields unchanged', () => {
-    expect(SAVE_VERSION).toBe(12);
+    expect(SAVE_VERSION).toBe(13);
     expect(INDUSTRY_TYPES.length).toBe(24);
     expect(INDUSTRY_CATALOG.length).toBe(24);
     expect(CARGO_TYPES.length).toBe(19);
@@ -303,7 +303,7 @@ describe('CRG-022 v9 save round-trip for live cargo and industries', () => {
         expect(loaded.ok).toBe(true);
         if (!loaded.ok) continue;
         const after = loaded.state;
-        expect(after.version).toBe(12);
+        expect(after.version).toBe(13);
         expect(after).toEqual(snapshot);
 
         // Every one of the 24 live industry types is present exactly once after the load.
@@ -384,7 +384,7 @@ describe('CRG-022 v9 save round-trip for live cargo and industries', () => {
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
       const state = loaded.state;
-      expect(state.version).toBe(12);
+      expect(state.version).toBe(13);
       expect(state.version).toBe(SAVE_VERSION);
 
       // The 8 old industries, money, roads and towns survive the v7 -> v8 migration.
