@@ -156,6 +156,8 @@ export interface BoardPageLead {
   liveNote: string | null;
   liveSince: string | null;
   currentCard: { id: string; title: string } | null;
+  /** Newest plain notes the lead wrote to the board, up to 5. */
+  recentNotes: Array<{ at: string; note: string }>;
 }
 
 export interface BoardPageSwarmChat {
@@ -909,6 +911,11 @@ export function buildBoardPageData(root: string): BoardPageData {
       liveNote: leadLive ? leadLive.note : null,
       liveSince: leadLive ? leadLive.since : null,
       currentCard: leadLive ? leadCurrentCard : null,
+      recentNotes: allNotes
+        .filter((note) => note.agent === leadDef.id)
+        .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+        .slice(0, 5)
+        .map((note) => ({ at: note.at, note: note.note })),
     };
     return {
       chat: group.chat,

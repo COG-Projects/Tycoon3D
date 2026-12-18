@@ -380,6 +380,43 @@ describe('live page agent activity and current card', () => {
       expect(chat.lead.chatName).toBe(chat.name);
       expect(chat.lead.color).toBe(chat.agents[0].color);
       expect(chat.lead.status).toBe('idle');
+      expect(chat.lead.recentNotes).toEqual([]);
     }
+  });
+
+  test('lead recentNotes keeps the newest 5 notes for that lead only, newest first', () => {
+    const dir = activityBoard();
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    const t0 = Date.parse('2026-12-18T20:00:00.000Z');
+    raw.notes = [
+      { at: new Date(t0 + 1000).toISOString(), agent: 'lead-2', note: 'First lead note' },
+      { at: new Date(t0 + 2000).toISOString(), agent: 'taskmaster-5', note: 'Subagent note' },
+      { at: new Date(t0 + 3000).toISOString(), agent: 'lead-2', note: 'Second lead note' },
+      { at: new Date(t0 + 4000).toISOString(), agent: 'lead-2', note: '   ' },
+      { at: new Date(t0 + 5000).toISOString(), agent: 'lead-2', note: 'Third lead note' },
+      { at: new Date(t0 + 6000).toISOString(), agent: 'lead-2', note: 'Fourth lead note' },
+      { at: new Date(t0 + 7000).toISOString(), agent: 'lead-2', note: 'Fifth lead note' },
+      { at: new Date(t0 + 8000).toISOString(), agent: 'lead-2', note: 'Sixth lead note' },
+      { at: new Date(t0 + 9000).toISOString(), agent: 'lead-3', note: 'Other lead note' },
+    ];
+    writeFileSync(statePath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+
+    const data = buildBoardPageData(dir);
+    const lead = data.chats[1].lead;
+    expect(lead.recentNotes).toEqual([
+      { at: new Date(t0 + 8000).toISOString(), note: 'Sixth lead note' },
+      { at: new Date(t0 + 7000).toISOString(), note: 'Fifth lead note' },
+      { at: new Date(t0 + 6000).toISOString(), note: 'Fourth lead note' },
+      { at: new Date(t0 + 5000).toISOString(), note: 'Third lead note' },
+      { at: new Date(t0 + 3000).toISOString(), note: 'Second lead note' },
+    ]);
+    expect(data.chats[0].lead.recentNotes).toEqual([]);
+    expect(data.chats[2].lead.recentNotes).toEqual([
+      { at: new Date(t0 + 9000).toISOString(), note: 'Other lead note' },
+    ]);
+    expect(data.agents).toHaveLength(32);
+    expect(data.chats[1].agents).toHaveLength(4);
   });
 });

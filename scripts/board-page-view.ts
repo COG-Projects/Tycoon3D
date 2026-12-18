@@ -369,7 +369,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 .agent-status.finished { color: var(--faint); }
 .agent-status strong { color: var(--text); font-weight: 600; }
 .agent-status .since { color: var(--muted); font-weight: 500; }
-.lead-row { cursor: default; }
+.lead-row { cursor: pointer; }
 .lead-row:hover { background: color-mix(in srgb, var(--agent-color, #64748b) 7%, rgba(255, 255, 255, 0.025)); border-color: color-mix(in srgb, var(--agent-color, #64748b) 16%, transparent); }
 .lead-badge { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; font-size: 8.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; color: var(--muted); border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); }
 .agent-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; margin-top: 1px; font-size: 10.5px; color: var(--faint); min-width: 0; }
@@ -1027,6 +1027,15 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     return null;
   }
 
+  function leadInfo(id) {
+    var chats = (data && Array.isArray(data.chats)) ? data.chats : [];
+    for (var i = 0; i < chats.length; i++) {
+      var info = chats[i].lead;
+      if (info && info.id === id) return info;
+    }
+    return null;
+  }
+
   function agentName(id) {
     if (data && data.agentLabels && data.agentLabels[id]) return data.agentLabels[id];
     var info = agentInfo(id);
@@ -1507,6 +1516,13 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     var row = el('div', 'agent lead-row');
     row.setAttribute('data-lead', lead.id || '');
     row.style.setProperty('--agent-color', lead.color || agentColor(lead.id));
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
+    row.title = t('openAgentHint');
+    row.addEventListener('click', function () { openAgent(lead.id); });
+    row.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAgent(lead.id); }
+    });
     row.appendChild(el('span', 'agent-dot' + (lead.status === 'working' ? ' working' : '')));
     var main = el('div', 'agent-main');
     var nameLine = el('div', 'agent-name');
@@ -2128,9 +2144,85 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     sheetEl.appendChild(meta);
   }
 
+  function renderLeadSheet(leadId) {
+    var lead = leadInfo(leadId);
+    if (!lead) { closeSheet(); return; }
+    var badgeCls = lead.status === 'working' ? 'progress' : 'ready';
+    var badgeText = (t('agentBadges') && t('agentBadges')[lead.status]) ? t('agentBadges')[lead.status] : lead.status;
+    sheetEl.textContent = '';
+    sheetEl.appendChild(sheetTopBar(badgeCls, badgeText));
+    sheetEl.style.setProperty('--agent-color', lead.color || agentColor(lead.id));
+    var title = el('h2', 'sheet-title agent-title', lead.name || agentName(lead.id));
+    title.id = 'sheet-title';
+    sheetEl.appendChild(title);
+    sheetEl.appendChild(el('p', 'sheet-summary', t('leadBadge') + ' · ' + lead.chatName + ' · ' + lead.id));
+
+    var nowLine = el('p', 'sheet-now');
+    if (lead.status === 'working') {
+      nowLine.appendChild(el('b', '', t('doingNow') + ' '));
+      nowLine.appendChild(document.createTextNode((lead.plainDoing || lead.doing || '') + (lead.since ? ' · ' + t('startedAgo')(fmtAgo(lead.since)) : '')));
+    } else {
+      nowLine.textContent = t('idle');
+    }
+    sheetEl.appendChild(nowLine);
+
+    if (lead.currentCard) {
+      var cardLine = el('p', 'sheet-current-card');
+      cardLine.appendChild(el('b', '', t('currentCard') + ' '));
+      var cardBtn = el('button', 'card-link', lead.currentCard.id + (lead.currentCard.title ? ' · ' + lead.currentCard.title : ''));
+      cardBtn.type = 'button';
+      cardBtn.title = lead.currentCard.id + (lead.currentCard.title ? ' · ' + lead.currentCard.title : '');
+      var cardId = lead.currentCard.id;
+      cardBtn.addEventListener('click', function () { openSheet(cardId); });
+      cardLine.appendChild(cardBtn);
+      sheetEl.appendChild(cardLine);
+    }
+
+    function addSection(heading, buildBody) {
+      var section = el('section', 'sheet-section');
+      section.appendChild(el('h3', '', heading));
+      buildBody(section);
+      sheetEl.appendChild(section);
+    }
+
+    addSection(t('lastAction'), function (section) {
+      if (!lead.lastSeenAt) {
+        section.appendChild(el('p', 'sheet-muted', t('noActivity')));
+        return;
+      }
+      var seen = fmtAgo(lead.lastSeenAt) + ' · ' + fmtWhen(lead.lastSeenAt);
+      var line = lead.lastActionText
+        ? t('lastSeenDid')(seen, shortNote(lead.lastActionText))
+        : t('lastSeen')(seen);
+      if (lead.lastActionKind) line += ' (' + lead.lastActionKind + ')';
+      var actionEl = el('p', 'sheet-muted', line);
+      actionEl.title = lead.lastActionText || line;
+      section.appendChild(actionEl);
+    });
+
+    var recentNotes = Array.isArray(lead.recentNotes) ? lead.recentNotes : [];
+    addSection(t('lastNotes'), function (section) {
+      if (!recentNotes.length) {
+        section.appendChild(el('p', 'sheet-muted', t('noNotes')));
+        return;
+      }
+      recentNotes.forEach(function (note) {
+        var row = el('div', 'sheet-note-row');
+        row.appendChild(el('b', '', fmtWhen(note.at)));
+        row.appendChild(el('span', '', shortNote(note.note)));
+        row.title = note.note;
+        section.appendChild(row);
+      });
+    });
+  }
+
   function renderAgentSheet(agentId) {
     var agent = agentInfo(agentId);
-    if (!agent) { closeSheet(); return; }
+    if (!agent) {
+      if (leadInfo(agentId)) { renderLeadSheet(agentId); return; }
+      closeSheet();
+      return;
+    }
     var badgeCls = agent.status === 'working' ? 'progress' : agent.status === 'paused' ? 'parked' : agent.status === 'idle' ? 'ready' : 'done';
     sheetEl.textContent = '';
     sheetEl.appendChild(sheetTopBar(badgeCls, (t('agentBadges') && t('agentBadges')[agent.status]) ? t('agentBadges')[agent.status] : agent.status));

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T22:54:02.071Z",
+  "updatedAt": "2026-12-18T23:03:25.914Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7159,6 +7159,56 @@
       ],
       "acceptedAt": "2026-12-18T22:54:02.071Z",
       "acceptedBy": "taskmaster-8"
+    },
+    "FND-027": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:56:02.681Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Make chat lead rows clickable with a lead detail panel for last action and notes"
+        },
+        {
+          "at": "2026-12-18T22:57:03.610Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-18T23:03:25.842Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: typecheck, build, board verify, 1763 pass, 0 fail, 2265580 expect() calls, 247 files. Preview on port 5195: clicking lead-2 row (role=button, tabindex=0, cursor pointer) opened the lead panel with Working, Taskmaster 2 (lead), Lead · Taskmaster 2 · lead-2, Doing now line, LAST ACTION with time, LAST NOTES with the lead note; Enter on focused lead-1 row opened its panel (Idle, No activity yet, No notes yet.); Escape closed the panel; a subagent row still opened the Taskmaster 1 sheet; after board now --lead 2 --clear the lead row showed Idle + last seen and the panel showed Idle with last action and notes; no console errors."
+        }
+      ],
+      "acceptedAt": "2026-12-18T23:03:25.842Z",
+      "acceptedBy": "taskmaster-5"
+    },
+    "FND-028": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:56:02.770Z",
+          "event": "added",
+          "agent": "taskmaster-7",
+          "note": "Document the clickable lead row and lead detail panel"
+        },
+        {
+          "at": "2026-12-18T22:57:07.714Z",
+          "event": "claimed",
+          "agent": "taskmaster-7"
+        },
+        {
+          "at": "2026-12-18T23:03:25.914Z",
+          "event": "accepted",
+          "agent": "taskmaster-7",
+          "note": "Docs updated in 15 files (AGENTS.md, README.md, docs/agent-protocol.md, docs/agents/roles/lead.md, chat-1..8 prompts, swarm-lead.md, handoff, ROADMAP): lead rows are clickable (click or Enter/Space) and open a lead detail panel with status, current work, current card, last action and recent notes. handoff/ROADMAP snapshots show 264 cards (160 planned, 104 added), 255 accepted, 7 ready, 0 claimed, 2 blocked; handoff test counts refreshed to 1763 pass, 0 fail, 2265580 expect() calls, 247 files (~124 s, after FND-023 to FND-028). bun test tests/scripts 84 pass."
+        }
+      ],
+      "acceptedAt": "2026-12-18T23:03:25.914Z",
+      "acceptedBy": "taskmaster-7"
     }
   },
   "notes": [
@@ -7726,6 +7776,11 @@
       "at": "2026-12-17T21:46:34.480Z",
       "agent": "advisor",
       "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
+    },
+    {
+      "at": "2026-12-18T23:02:41.360Z",
+      "agent": "lead-2",
+      "note": "Checked the clickable lead row and the lead detail panel"
     }
   ],
   "allHands": {
@@ -7793,37 +7848,33 @@
       "cardTitle": "Finish Sunday Drive feel profile and Boogie feel values"
     },
     "taskmaster-6": {
-      "at": "2026-12-18T22:48:03.027Z",
-      "kind": "submitted",
-      "doing": "Finished FND-024",
-      "cardId": "FND-024",
-      "cardTitle": "Show chat lead activity on the live board page: lead row per chat"
+      "at": "2026-12-18T22:57:05.447Z",
+      "kind": "live",
+      "doing": "Checking click and detail sheet code for clickable lead rows"
     },
     "taskmaster-7": {
-      "at": "2026-12-18T22:48:03.108Z",
+      "at": "2026-12-18T23:03:25.914Z",
       "kind": "submitted",
-      "doing": "Finished FND-025",
-      "cardId": "FND-025",
-      "cardTitle": "Document chat lead live lines: lead-1..lead-8, --lead command and the live page lead row"
+      "doing": "Finished FND-028",
+      "cardId": "FND-028",
+      "cardTitle": "Document the clickable lead row and lead detail panel"
     },
     "taskmaster-8": {
-      "at": "2026-12-18T22:54:02.071Z",
-      "kind": "submitted",
-      "doing": "Finished FND-026",
-      "cardId": "FND-026",
-      "cardTitle": "Reject chat lead names in commit-card, share lead defs on the page and fix the missions note"
+      "at": "2026-12-18T22:57:04.357Z",
+      "kind": "live",
+      "doing": "Checking how lead notes and last action are stored for the lead panel"
     },
     "taskmaster-5": {
-      "at": "2026-12-18T22:48:02.777Z",
+      "at": "2026-12-18T23:03:25.842Z",
       "kind": "submitted",
-      "doing": "Finished FND-023",
-      "cardId": "FND-023",
-      "cardTitle": "Add chat lead live lines to the board: lead-1..lead-8 and board now --lead"
+      "doing": "Finished FND-027",
+      "cardId": "FND-027",
+      "cardTitle": "Make chat lead rows clickable with a lead detail panel for last action and notes"
     },
     "lead-2": {
-      "at": "2026-12-18T22:47:22.733Z",
+      "at": "2026-12-18T23:02:41.432Z",
       "kind": "live",
-      "doing": "Checking the live board lead row"
+      "doing": "Checking the clickable lead row in the live page preview"
     }
   }
 }

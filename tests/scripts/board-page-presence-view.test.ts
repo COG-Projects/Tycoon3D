@@ -62,6 +62,32 @@ describe('live board page: agent activity view', () => {
     expect(html).toContain('group.agents.length + (lead ? 1 : 0)');
   });
 
+  test('lead rows are clickable and open a lead detail panel with last action and notes', () => {
+    const html = BOARD_PAGE_HTML;
+    const leadFn = html.slice(html.indexOf('function leadRowEl(lead)'), html.indexOf('function chatCardEl(group)'));
+    expect(leadFn).toContain("setAttribute('data-lead', lead.id || '')");
+    expect(leadFn).toContain("setAttribute('role', 'button')");
+    expect(leadFn).toContain("setAttribute('tabindex', '0')");
+    expect(leadFn).toContain("addEventListener('click'");
+    expect(leadFn).toContain('openAgent(lead.id)');
+    expect(leadFn).toContain("ev.key === 'Enter' || ev.key === ' '");
+    expect(html).not.toContain('.lead-row { cursor: default; }');
+    expect(html).toContain('.lead-row { cursor: pointer; }');
+    expect(html).toContain('function leadInfo(id)');
+    expect(html).toContain('function renderLeadSheet(leadId)');
+    expect(html).toContain('if (leadInfo(agentId)) { renderLeadSheet(agentId); return; }');
+    const sheetFn = html.slice(html.indexOf('function renderLeadSheet(leadId)'), html.indexOf('function renderAgentSheet(agentId)'));
+    expect(sheetFn).toContain("t('leadBadge')");
+    expect(sheetFn).toContain("t('doingNow')");
+    expect(sheetFn).toContain("t('idle')");
+    expect(sheetFn).toContain("t('currentCard')");
+    expect(sheetFn).toContain("t('lastAction')");
+    expect(sheetFn).toContain("t('lastNotes')");
+    expect(sheetFn).toContain("t('noNotes')");
+    expect(sheetFn).toContain('lead.recentNotes');
+    expect(sheetFn).toContain("addEventListener('click', function () { openSheet(cardId); })");
+  });
+
   test('inline script still parses and stays text-only', () => {
     const html = BOARD_PAGE_HTML;
     expect(html).not.toContain('innerHTML');
