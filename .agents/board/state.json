@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:50:17.285Z",
+  "updatedAt": "2026-12-18T00:50:35.325Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2122,9 +2122,18 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-005": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:50:26.902Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:50:26.902Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-006": {
       "status": "accepted",
@@ -4910,11 +4919,8 @@
       "acceptedBy": "worker-systems"
     },
     "VEH-018": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:48:51.480Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:50.576Z",
@@ -4926,11 +4932,19 @@
           "at": "2026-12-18T00:48:51.480Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:50:35.325Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1307 tests, 186 files, 0 fail); focused VEH-018.test.ts 5 pass, 698 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:50:35.325Z",
+      "acceptedBy": "worker-fleet"
     },
     "VIS-023": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4942,7 +4956,7 @@
       ]
     },
     "UI-018": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
