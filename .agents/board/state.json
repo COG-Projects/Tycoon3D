@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:02:08.247Z",
+  "updatedAt": "2026-12-18T16:05:40.004Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2868,7 +2868,7 @@
       "history": []
     },
     "UI-014": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -5252,14 +5252,22 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-022": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T16:02:23.624Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:28.050Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add dock boatyard and ship models with wake"
+        },
+        {
+          "at": "2026-12-18T16:02:23.624Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -6123,11 +6131,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-026": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T15:56:08.217Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:20:17.177Z",
@@ -6139,8 +6144,16 @@
           "at": "2026-12-18T15:56:08.217Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T16:05:40.003Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Click selection wired to live info panels: new SelectionController resolves town building, industry or fleet vehicle clicks (vehicle screen picking via projected fleet meshes; legacy truck tile fallback), opens UI-023/024/025 panels in one HUD host, refreshes once per tick, closes on empty-space click or Escape, clears vehicle marker on reset; panels are read-only. Focused tests/ui/UI-026.test.ts: 8 pass, 0 fail, 99 expects; UI-022/021/023/024/025: 53 pass. bun run check PASS: typecheck, build, board verify, 1595 pass 0 fail (228 files). UI not viewed in browser."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:05:40.003Z",
+      "acceptedBy": "worker-systems"
     },
     "UI-027": {
       "status": "accepted",
@@ -7018,12 +7031,12 @@
       "since": "2026-12-18T15:55:24.751Z"
     },
     "worker-systems": {
-      "note": "UI-026: writing focused tests",
-      "since": "2026-12-18T16:00:25.905Z"
+      "note": "UI-026: running bun run check",
+      "since": "2026-12-18T16:03:41.426Z"
     },
     "worker-industry": {
-      "note": "VIS-013: reading card and planning",
-      "since": "2026-12-18T15:59:11.077Z"
+      "note": "VIS-013: implementing depot/terminal visuals; focused tests running",
+      "since": "2026-12-18T16:05:31.028Z"
     }
   }
 }

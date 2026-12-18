@@ -13,6 +13,7 @@ import { hasSave, loadGame, saveGame } from './save';
 import { Simulation } from './sim/simulation';
 import { findLandNearCenter } from './sim/terrain';
 import type { ActionResult, GameState, TileCoord } from './sim/types';
+import { Vector3 } from 'three';
 import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
 import { KeybindManager } from './ui/panels/keybinds';
@@ -21,6 +22,7 @@ import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { FleetWiringController } from './ui/panels/fleetWiring';
 import { OrderWiringController } from './ui/panels/orderWiring';
+import { SelectionController } from './ui/panels/selection';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -110,6 +112,7 @@ let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
 let orderWiring: OrderWiringController | null = null;
+let selection: SelectionController | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -390,6 +393,43 @@ function capturePointer(event: PointerEvent): void {
   }
 }
 
+const pickPoint = new Vector3();
+// UI-026 vehicle picking: project live fleet vehicle meshes to the screen and take the nearest
+// one to the click point. The legacy single truck mirror has no fleet mesh, so its tile centre
+// stands in for it.
+function pickVehicleAt(clientX: number, clientY: number): number | null {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return null;
+  const vehicles = sim.state.vehicles;
+  if (!Array.isArray(vehicles) || vehicles.length === 0) return null;
+  const camera = renderer.rig.camera;
+  const fleetRenderer = renderer.getFleetVehicleRenderer();
+  const size = sim.size;
+  let bestId: number | null = null;
+  let bestDistance = Infinity;
+  for (const vehicle of vehicles) {
+    const object = fleetRenderer.getVehicleObject(vehicle.id);
+    if (object) object.getWorldPosition(pickPoint);
+    else {
+      if (!sim.state.truck || !vehicle.tile) continue;
+      pickPoint.set(tileCenterX(vehicle.tile.x, size), 0.6, tileCenterZ(vehicle.tile.y, size));
+    }
+    pickPoint.project(camera);
+    if (pickPoint.z < -1 || pickPoint.z > 1) continue;
+    const screenX = rect.left + ((pickPoint.x + 1) / 2) * rect.width;
+    const screenY = rect.top + ((1 - pickPoint.y) / 2) * rect.height;
+    const dx = screenX - clientX;
+    const dy = screenY - clientY;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance > 32) continue;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestId = vehicle.id;
+    }
+  }
+  return bestId;
+}
+
 canvas.addEventListener('pointerdown', (event) => {
   if (event.button === 1) {
     event.preventDefault();
@@ -430,6 +470,9 @@ canvas.addEventListener('pointerdown', (event) => {
     } else if (tool === 'orders') {
       addOrderAtTile(tile);
     }
+  }
+  if (tool === 'view') {
+    selection?.handleClick(tile, event.clientX, event.clientY);
   }
   updateHoverVisual();
 });
@@ -587,6 +630,10 @@ window.addEventListener('keydown', (event) => {
       }
       break;
     case 'Escape':
+      if (selection?.isOpen()) {
+        selection.close();
+        break;
+      }
       if (roadAnchor) {
         resetRoadLine();
         updateHoverVisual();
@@ -746,12 +793,30 @@ orderWiring = new OrderWiringController({
   }
 }
 
+// UI-026: click selection opens the town, industry or vehicle info panel in the live HUD.
+selection = new SelectionController({
+  sim,
+  pickVehicle: (_tile, clientX, clientY) => pickVehicleAt(clientX, clientY),
+  onVehicleSelected: (vehicleId) => renderer.setSelectedVehicle(vehicleId),
+});
+{
+  const uiRoot = document.getElementById('ui');
+  if (uiRoot) {
+    const selectionRoot = document.createElement('section');
+    selectionRoot.id = 'selection-info-root';
+    selectionRoot.className = 'panel selection-info hidden';
+    uiRoot.append(selectionRoot);
+    selection.attach(selectionRoot);
+  }
+}
+
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
   buyVehicle?.clearSelection();
   liveView?.handleWorldReset();
   fleetWiring?.reset();
   orderWiring?.reset();
+  selection?.reset();
   hudShell?.close();
   resetInteraction();
   roadAnchor = null;
@@ -798,6 +863,7 @@ menu = new MenuController({
     liveView?.handleWorldReset();
     fleetWiring?.reset();
     orderWiring?.reset();
+    selection?.reset();
     hudShell?.close();
     resetInteraction();
     hoverTile = null;
@@ -1000,6 +1066,7 @@ function frame(now: number): void {
   labelOverlay?.update(sim, renderer.rig.camera, { width: window.innerWidth, height: window.innerHeight });
   hud.update(sim);
   orderWiring?.sync();
+  selection?.refreshIfChanged();
   requestAnimationFrame(frame);
 }
 
