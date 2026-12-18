@@ -5,6 +5,11 @@ import type { Route, RouteGroup } from './routes/types';
 import type { UnlockState, VehicleState } from './fleet/types';
 import type { ConsumerDemandState } from './cargo/consumerDemand';
 import type { RecipeRuntimeState } from './cargo/recipes';
+import type { RailNetworkState } from './rail/graph';
+import type { RailStationsState } from './rail/stations';
+import type { RailDepotsState } from './rail/depots';
+import type { RailBridgeState, RailTunnelState } from './rail/bridges';
+import type { RailCrossingState } from './rail/crossings';
 
 export interface TileCoord {
   x: number;
@@ -179,6 +184,15 @@ export interface GameState {
   recipes: Record<string, RecipeRuntimeState>;
   // v9 consumer demand state, keyed by industry type id. Consumers only.
   consumerDemand: Record<string, ConsumerDemandState>;
+  // v11 rail network state. Optional: older saves and new games may omit it.
+  rail?: RailNetworkState;
+  // v11 rail stations and rail depots. Optional.
+  railStations?: RailStationsState;
+  railDepots?: RailDepotsState;
+  // v11 rail bridges, tunnels and road crossings. Optional.
+  railBridges?: RailBridgeState;
+  railTunnels?: RailTunnelState;
+  railCrossings?: RailCrossingState;
 }
 
 export interface ActionResult {

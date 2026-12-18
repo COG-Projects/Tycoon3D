@@ -1,17 +1,17 @@
 import { migrateSave } from './sim/save/migrate';
 import { FIRST_SAVE_VERSION, SAVE_KEY_PREFIX } from './sim/save/schema';
-import { validateV9GameState } from './sim/save/v9';
+import { validateV11GameState } from './sim/save/v11';
 import { SAVE_VERSION } from './sim/simulation';
 import type { GameState } from './sim/types';
 
 const STORAGE_KEY = `${SAVE_KEY_PREFIX}${SAVE_VERSION}`;
 
-// Entry point for save validation. Current v9 saves are validated directly.
-// Valid v5 to v8 saves are migrated to v9 first and then validated.
+// Entry point for save validation. Current v11 saves are validated directly.
+// Valid v5 to v10 saves are migrated to v11 first and then validated.
 export function validateGameState(data: unknown): GameState | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const version = (data as { version?: unknown }).version;
-  if (version === SAVE_VERSION) return validateV9GameState(data);
+  if (version === SAVE_VERSION) return validateV11GameState(data);
   if (
     typeof version === 'number' &&
     Number.isInteger(version) &&
@@ -20,12 +20,12 @@ export function validateGameState(data: unknown): GameState | null {
   ) {
     const migrated = migrateSave(data);
     if (migrated === null) return null;
-    return validateV9GameState(migrated);
+    return validateV11GameState(migrated);
   }
   return null;
 }
 
-export { validateV9GameState };
+export { validateV11GameState };
 
 // Older save keys, newest first, used only when the current key is missing.
 function legacyKeys(): string[] {
@@ -61,7 +61,7 @@ export function loadGame(): { ok: true; state: GameState } | { ok: false; error:
     }
   }
 
-  // No current save: look for an older v5 to v8 save and migrate it.
+  // No current save: look for an older v5 to v10 save and migrate it.
   for (const key of legacyKeys()) {
     let oldRaw: string | null = null;
     try {
@@ -74,7 +74,7 @@ export function loadGame(): { ok: true; state: GameState } | { ok: false; error:
       const parsed: unknown = JSON.parse(oldRaw);
       const state = validateGameState(parsed);
       if (!state) return { ok: false, error: 'Saved game is not valid.' };
-      // Keep the upgraded save under the v9 key. The old key stays as a backup.
+      // Keep the upgraded save under the v11 key. The old key stays as a backup.
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch {

@@ -8,7 +8,7 @@ import { generateHeights } from '../terrain';
 import { generateTowns } from '../townGen';
 import type { GameState, TileCoord } from '../types';
 
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 
 export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],

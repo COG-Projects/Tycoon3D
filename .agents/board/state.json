@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:57:22.755Z",
+  "updatedAt": "2026-12-18T00:57:59.702Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2243,9 +2243,18 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-010": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:57:31.767Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:57:31.767Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "TWN-001": {
       "status": "accepted",
@@ -5159,11 +5168,8 @@
       "acceptedBy": "worker-industry"
     },
     "RD-021": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T00:52:16.012Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:48:54.910Z",
@@ -5175,11 +5181,19 @@
           "at": "2026-12-18T00:52:16.012Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:57:59.702Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "RD-021 rail network and train consists in save v11: SAVE_VERSION 11; v11 migration (v5..v10 load, v9->v10 pinned to 10 then v11); state.rail, state.railStations, state.railDepots, state.railBridges, state.railTunnels, state.railCrossings validated in v11; train consists with units round-trip; src/save.ts uses validateV11GameState. tests/save/RD-021.test.ts 5 tests, 113 expects; updated SAVE_VERSION/key pins in listed test files and the other pinning tests (CRG-011, CRG-021, CRG-022, VEH-014, split.test.ts). bun run check PASS: 1342 pass, 0 fail, 192 files; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:57:59.702Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-022": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
