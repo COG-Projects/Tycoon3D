@@ -88,7 +88,7 @@ describe('Agent 2 Systems world seed', () => {
 
   test('map size, save version and town building block match the seed', () => {
     expect(SETTINGS.mapSize).toBe(128);
-    expect(SAVE_VERSION).toBe(13);
+    expect(SAVE_VERSION).toBe(14);
     const sim = Simulation.newGame(SEED);
     expect(sim.state.towns.length).toBeGreaterThanOrEqual(4);
     const building = sim.state.towns[0].buildings[0];

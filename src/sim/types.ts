@@ -12,6 +12,7 @@ import type { RailBridgeState, RailTunnelState } from './rail/bridges';
 import type { RailCrossingState } from './rail/crossings';
 import type { DocksState } from './water/docks';
 import type { AirportsState } from './air/airports';
+import type { SavedFleetView } from './fleet/state';
 
 export interface TileCoord {
   x: number;
@@ -199,6 +200,8 @@ export interface GameState {
   docks?: DocksState;
   // v13 airports and hangars. Optional: flight paths and runway queues rebuild on load.
   airports?: AirportsState;
+  // v14 saved fleet views. Optional: older saves and new games may omit it.
+  fleetViews?: SavedFleetView[];
 }
 
 export interface ActionResult {

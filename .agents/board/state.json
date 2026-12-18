@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T03:16:48.632Z",
+  "updatedAt": "2026-12-18T03:22:29.788Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5178,11 +5178,8 @@
       ]
     },
     "FLT-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T02:15:39.392Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:53.336Z",
@@ -5205,8 +5202,16 @@
           "at": "2026-12-18T02:15:39.392Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T03:22:29.788Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "Bulk fleet actions (sell, assignRoute, assignGroup, refit, sendToDepot, pause, resume, setAutoReplace) with per-item validation, done/skipped/failed counts, cost/resale preview and money changes only for done items across 120 vehicles and all four modes; saved views filters (transport, class, status, alert, route, group, profit) persisted in fleetViews with save v14 migration from v5-v13; pause halves daily running cost. bun test tests/sim/fleet/bulk.test.ts -> 12 pass, 0 fail, 633 expects. bun run check -> PASS typecheck, build, board verify, 1484 tests / 212 files, 0 fail. Integration edits outside write paths: src/sim/core/state.ts (SAVE_VERSION 14, fleetViews []), src/save.ts (validateV14GameState), src/sim/core/tick.ts (paused half cost), version pins in CRG-011/021/022, RD-021/022/023, split.test, VEH-014."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T03:22:29.788Z",
+      "acceptedBy": "worker-fleet"
     },
     "AUD-015": {
       "status": "accepted",
@@ -5234,7 +5239,7 @@
       "acceptedBy": "worker-audio"
     },
     "FLT-023": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -6131,14 +6136,28 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-030": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T03:17:39.072Z"
+      },
       "history": [
         {
           "at": "2026-12-18T01:42:17.277Z",
           "event": "added",
           "agent": "unknown",
           "note": "Add ocean waves and rare ambient one-shots"
+        },
+        {
+          "at": "2026-12-18T03:17:39.014Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T03:17:39.072Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Claimed; AUD-031 blocked by active UI-021 overlap on src/main.ts. Implementing ocean waves and rare ambient one-shots."
         }
       ]
     },

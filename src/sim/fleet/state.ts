@@ -407,6 +407,212 @@ function syncFleetFromTruckState(
   return vehicle;
 }
 
+// --- Saved fleet views (FLT-022, save v14) ---
+
+export type SavedFleetViewAlert = 'all' | 'alert' | 'clear';
+export type SavedFleetViewProfit = 'all' | 'profit' | 'loss';
+
+// One player-saved fleet list view. Names are unique case-insensitively. Filters cover
+// transport, vehicle class, status, alert, route, group and profit.
+export interface SavedFleetView {
+  name: string;
+  transport: TransportKind | 'all';
+  vehicleClass: string | 'all';
+  status: VehicleStatus | 'all';
+  alert: SavedFleetViewAlert;
+  routeId: number | 'all';
+  groupId: number | 'all';
+  profit: SavedFleetViewProfit;
+}
+
+export const SAVED_FLEET_VIEW_NAME_MAX = 60;
+export const MAX_SAVED_FLEET_VIEWS = 50;
+
+export function createDefaultSavedFleetView(name = 'All vehicles'): SavedFleetView {
+  return {
+    name,
+    transport: 'all',
+    vehicleClass: 'all',
+    status: 'all',
+    alert: 'all',
+    routeId: 'all',
+    groupId: 'all',
+    profit: 'all',
+  };
+}
+
+interface SavedFleetViewRead {
+  ok: boolean;
+  view?: SavedFleetView;
+  error?: string;
+}
+
+function readSavedFleetView(raw: unknown): SavedFleetViewRead {
+  if (!isRecord(raw)) return { ok: false, error: 'Saved fleet view must be an object.' };
+  const rawName = raw.name;
+  if (typeof rawName !== 'string') {
+    return { ok: false, error: 'Saved fleet view name must be a non-empty string.' };
+  }
+  const name = rawName.trim();
+  if (name.length === 0 || name.length > SAVED_FLEET_VIEW_NAME_MAX) {
+    return {
+      ok: false,
+      error: `Saved fleet view name must be 1 to ${SAVED_FLEET_VIEW_NAME_MAX} characters.`,
+    };
+  }
+  if (raw.transport !== 'all' && !isTransportKind(raw.transport)) {
+    return { ok: false, error: `Saved fleet view transport is not valid: ${String(raw.transport)}.` };
+  }
+  if (raw.status !== 'all' && !isVehicleStatus(raw.status)) {
+    return { ok: false, error: `Saved fleet view status is not valid: ${String(raw.status)}.` };
+  }
+  if (raw.alert !== 'all' && raw.alert !== 'alert' && raw.alert !== 'clear') {
+    return { ok: false, error: `Saved fleet view alert filter is not valid: ${String(raw.alert)}.` };
+  }
+  if (raw.profit !== 'all' && raw.profit !== 'profit' && raw.profit !== 'loss') {
+    return { ok: false, error: `Saved fleet view profit filter is not valid: ${String(raw.profit)}.` };
+  }
+  if (raw.vehicleClass !== 'all') {
+    if (
+      typeof raw.vehicleClass !== 'string' ||
+      raw.vehicleClass.trim().length === 0 ||
+      raw.vehicleClass.trim().length > 40
+    ) {
+      return { ok: false, error: 'Saved fleet view class filter must be "all" or a class name.' };
+    }
+  }
+  if (raw.routeId !== 'all' && !isPositiveInt(raw.routeId)) {
+    return { ok: false, error: 'Saved fleet view route filter must be "all" or a positive integer.' };
+  }
+  if (raw.groupId !== 'all' && !isPositiveInt(raw.groupId)) {
+    return { ok: false, error: 'Saved fleet view group filter must be "all" or a positive integer.' };
+  }
+  const view = createDefaultSavedFleetView(name);
+  view.transport = raw.transport as SavedFleetView['transport'];
+  view.status = raw.status as SavedFleetView['status'];
+  view.alert = raw.alert as SavedFleetViewAlert;
+  view.profit = raw.profit as SavedFleetViewProfit;
+  if (raw.vehicleClass !== 'all') view.vehicleClass = (raw.vehicleClass as string).trim();
+  view.routeId = raw.routeId as number | 'all';
+  view.groupId = raw.groupId as number | 'all';
+  return { ok: true, view };
+}
+
+// Lenient parser for UI input: unknown filter values fall back to 'all'. Returns null only
+// when the name is missing, blank or too long.
+export function normalizeSavedFleetView(raw: unknown): SavedFleetView | null {
+  if (!isRecord(raw)) return null;
+  const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (rawName.length === 0 || rawName.length > SAVED_FLEET_VIEW_NAME_MAX) return null;
+  const view = createDefaultSavedFleetView(rawName);
+  if (raw.transport === 'all' || isTransportKind(raw.transport)) view.transport = raw.transport;
+  if (raw.status === 'all' || isVehicleStatus(raw.status)) view.status = raw.status;
+  if (raw.alert === 'all' || raw.alert === 'alert' || raw.alert === 'clear') view.alert = raw.alert;
+  if (raw.profit === 'all' || raw.profit === 'profit' || raw.profit === 'loss') view.profit = raw.profit;
+  if (typeof raw.vehicleClass === 'string') {
+    const cls = raw.vehicleClass.trim();
+    if (cls.length > 0 && cls.length <= 40) view.vehicleClass = cls;
+  }
+  if (raw.routeId === 'all' || isPositiveInt(raw.routeId)) view.routeId = raw.routeId;
+  if (raw.groupId === 'all' || isPositiveInt(raw.groupId)) view.groupId = raw.groupId;
+  return view;
+}
+
+// Strict check of the saved fleet view list in a save. Returns an empty list when valid,
+// otherwise one message per problem. Names must be present and unique case-insensitively.
+export function validateFleetViews(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return ['Saved fleet views must be a list.'];
+  if (raw.length > MAX_SAVED_FLEET_VIEWS) {
+    return [`Saved fleet views are limited to ${MAX_SAVED_FLEET_VIEWS}.`];
+  }
+  const errors: string[] = [];
+  const names = new Set<string>();
+  raw.forEach((entry, index) => {
+    const read = readSavedFleetView(entry);
+    if (!read.ok || !read.view) {
+      errors.push(`Saved fleet view ${index}: ${read.error ?? 'not valid.'}`);
+      return;
+    }
+    const key = read.view.name.toLowerCase();
+    if (names.has(key)) {
+      errors.push(`Saved fleet view ${index} repeats name ${read.view.name}.`);
+      return;
+    }
+    names.add(key);
+  });
+  return errors;
+}
+
+// Saved fleet views of a game state, in saved order. Returns [] when the field is missing.
+export function getFleetViews(state: GameState): SavedFleetView[] {
+  const raw: unknown = state.fleetViews;
+  if (!Array.isArray(raw)) return [];
+  const views: SavedFleetView[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const read = readSavedFleetView(entry);
+    if (read.ok && read.view) views.push(read.view);
+  }
+  return views;
+}
+
+// Add a saved fleet view, or replace the view with the same name (case-insensitive).
+export function saveFleetView(
+  state: GameState,
+  input: unknown,
+): { ok: boolean; error?: string; view?: SavedFleetView; replaced?: boolean } {
+  if (!isRecord(state)) return { ok: false, error: 'Game state must be an object.' };
+  const read = readSavedFleetView(input);
+  if (!read.ok || !read.view) return { ok: false, error: read.error ?? 'Saved fleet view is not valid.' };
+  const raw: unknown = state.fleetViews;
+  if (raw !== undefined && !Array.isArray(raw)) {
+    return { ok: false, error: 'Saved fleet views must be a list.' };
+  }
+  const views = raw === undefined ? [] : (raw as unknown[]);
+  const key = read.view.name.toLowerCase();
+  let index = -1;
+  for (let i = 0; i < views.length; i++) {
+    const entry = views[i];
+    if (isRecord(entry) && typeof entry.name === 'string' && entry.name.trim().toLowerCase() === key) {
+      index = i;
+      break;
+    }
+  }
+  if (index === -1) {
+    if (views.length >= MAX_SAVED_FLEET_VIEWS) {
+      return { ok: false, error: `Saved fleet views are limited to ${MAX_SAVED_FLEET_VIEWS}.` };
+    }
+    views.push({ ...read.view });
+    state.fleetViews = views as SavedFleetView[];
+    return { ok: true, view: { ...read.view }, replaced: false };
+  }
+  views[index] = { ...read.view };
+  state.fleetViews = views as SavedFleetView[];
+  return { ok: true, view: { ...read.view }, replaced: true };
+}
+
+// Remove a saved fleet view by name (case-insensitive).
+export function removeFleetView(
+  state: GameState,
+  name: unknown,
+): { ok: boolean; error?: string; view?: SavedFleetView } {
+  if (!isRecord(state)) return { ok: false, error: 'Game state must be an object.' };
+  if (typeof name !== 'string' || name.trim() === '') {
+    return { ok: false, error: 'Saved fleet view name must be a non-empty string.' };
+  }
+  const label = name.trim();
+  const raw: unknown = state.fleetViews;
+  if (!Array.isArray(raw)) return { ok: false, error: `Unknown saved fleet view: ${label}.` };
+  const key = label.toLowerCase();
+  const index = raw.findIndex(
+    (entry: unknown) =>
+      isRecord(entry) && typeof entry.name === 'string' && entry.name.trim().toLowerCase() === key,
+  );
+  if (index === -1) return { ok: false, error: `Unknown saved fleet view: ${label}.` };
+  const [removed] = raw.splice(index, 1);
+  return { ok: true, view: removed as SavedFleetView };
+}
+
 export function serializeFleetState(fleet: FleetState): string {
   return JSON.stringify(fleet);
 }

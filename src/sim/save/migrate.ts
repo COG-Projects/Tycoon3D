@@ -7,8 +7,9 @@ import { migrateV9ToV10 } from './v10';
 import { migrateV10ToV11 } from './v11';
 import { migrateV11ToV12 } from './v12';
 import { migrateV12ToV13 } from './v13';
+import { migrateV13ToV14 } from './v14';
 
-// Migration chain for saved games: v5 -> v6 -> v7 -> v8 -> v9 -> v10 -> v11 -> v12 -> v13.
+// Migration chain for saved games: v5 -> v6 -> v7 -> v8 -> v9 -> v10 -> v11 -> v12 -> v13 -> v14.
 // Returns the migrated raw save, or null when the version is unknown or the save is not an object.
 export function migrateSave(data: unknown): unknown {
   if (!isRecord(data)) return null;
@@ -43,7 +44,11 @@ export function migrateSave(data: unknown): unknown {
         // migrateV11ToV12 stamps SAVE_VERSION; pin the step to v12 so the chain reaches v13.
         const next = migrateV11ToV12(current);
         current = isRecord(next) ? { ...next, version: 12 } : next;
-      } else if (from === 12) current = migrateV12ToV13(current);
+      } else if (from === 12) {
+        // migrateV12ToV13 stamps SAVE_VERSION; pin the step to v13 so the chain reaches v14.
+        const next = migrateV12ToV13(current);
+        current = isRecord(next) ? { ...next, version: 13 } : next;
+      } else if (from === 13) current = migrateV13ToV14(current);
       else return null;
     } catch {
       return null;
