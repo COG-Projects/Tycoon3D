@@ -60,8 +60,14 @@ export interface BoardPageAgent {
   startedAt: string | null;
   /** True when the current step has no new activity for STALL_MS. */
   stalled: boolean;
+  /** The agent's own short line about what it is doing now, card or no card. */
+  liveNote: string | null;
+  /** Start time of the live line; null when the agent has no live line. */
+  liveSince: string | null;
   working: Array<{ id: string; title: string }>;
   paused: Array<{ id: string; title: string; note: string | null }>;
+  /** Latest plain notes the agent wrote to the board. */
+  recentNotes: Array<{ at: string; note: string }>;
   readyCount: number;
   doneCount: number;
   categoryTotal: number;
@@ -560,6 +566,20 @@ export function buildBoardPageData(root: string): BoardPageData {
   events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   createdCards.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const recentCutoff = nowMs - RECENT_DONE_MS;
+  // Notes for the agent detail panel: board check-ins plus card history notes.
+  const allNotes: Array<{ at: string; agent: string; note: string }> = [];
+  for (const note of state.notes ?? []) {
+    if (note && note.agent && typeof note.note === 'string' && note.note.trim()) {
+      allNotes.push({ at: note.at, agent: note.agent, note: note.note });
+    }
+  }
+  for (const task of Object.values(state.tasks)) {
+    for (const entry of task.history ?? []) {
+      if (entry.agent && typeof entry.note === 'string' && entry.note.trim()) {
+        allNotes.push({ at: entry.at ?? '', agent: entry.agent, note: entry.note });
+      }
+    }
+  }
   const stalled: BoardPageStall[] = [];
   const agents: BoardPageAgent[] = PAGE_AGENTS.map((def) => {
     const workingCards = pageCards.filter((card) => card.status === 'claimed' && !card.parked && card.claimAgent === def.id);
@@ -627,8 +647,15 @@ export function buildBoardPageData(root: string): BoardPageData {
       since,
       startedAt,
       stalled: isStalled,
+      liveNote: live ? live.note : null,
+      liveSince: live ? live.since : null,
       working,
       paused,
+      recentNotes: allNotes
+        .filter((note) => note.agent === def.id)
+        .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+        .slice(0, 5)
+        .map((note) => ({ at: note.at, note: note.note })),
       readyCount,
       doneCount: doneCards.length,
       categoryTotal: laneCards.length,
@@ -930,6 +957,46 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
 .request-title { min-width: 0; flex: 1 1 auto; color: var(--text); }
 .request-meta { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .agent.stalled { border-color: rgba(251, 191, 36, 0.45); }
+.agent { cursor: pointer; text-align: left; width: 100%; }
+.agent:hover { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.18); }
+.agent:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.agent-card-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+.agent-card-link { appearance: none; border: 0; padding: 0; background: transparent; color: var(--blue-soft); font: inherit; cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: rgba(139, 188, 255, 0.35); text-underline-offset: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-card-link:hover { color: var(--text); }
+.agent-card-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.agent-more { color: var(--muted); }
+.ready-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ready-row { appearance: none; display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(45, 212, 191, 0.2); border-left: 3px solid var(--teal); border-radius: 9px; padding: 7px 10px; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.ready-row:hover { background: rgba(255, 255, 255, 0.07); }
+.ready-row:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.ready-row-title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ready-row-lane { flex: 0 0 auto; font-size: 11px; color: var(--faint); white-space: nowrap; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.filter-btn { appearance: none; border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-size: 11.5px; font-weight: 600; padding: 4px 10px; min-height: 28px; border-radius: 999px; cursor: pointer; }
+.filter-btn:hover { background: var(--panel-2); color: var(--text); }
+.filter-btn[aria-pressed="true"] { background: rgba(91, 157, 255, 0.16); border-color: rgba(91, 157, 255, 0.55); color: var(--blue-soft); }
+.filter-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.group-head { display: flex; align-items: center; gap: 7px; margin: 14px 0 6px; font-size: 12.5px; font-weight: 700; color: var(--text); }
+.group-head:first-child { margin-top: 0; }
+.group-head .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--agent-color, var(--gray)); }
+.group-count { color: var(--faint); font-weight: 500; font-size: 11.5px; }
+.clickable { cursor: pointer; }
+.clickable:hover { background: rgba(255, 255, 255, 0.05); }
+.clickable:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.sheet-section { margin-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 10px; }
+.sheet-section h3 { margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: var(--faint); }
+.sheet-now { margin: 0 0 4px; font-size: 13.5px; color: var(--text); line-height: 1.45; }
+.sheet-now b { color: var(--blue-soft); }
+.sheet-muted { color: var(--muted); font-size: 12.5px; margin: 0; }
+.sheet-cards { display: flex; flex-direction: column; gap: 6px; }
+.sheet-card { appearance: none; display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; color: var(--text); font: inherit; cursor: pointer; }
+.sheet-card:hover { background: var(--panel-2); }
+.sheet-card:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.sheet-card-title { display: block; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+.sheet-card-meta { display: block; margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+.sheet-note-row { display: flex; gap: 10px; font-size: 12px; line-height: 1.4; padding: 3px 0; color: var(--muted); }
+.sheet-note-row b { flex: 0 0 auto; color: var(--faint); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sheet-note-row span { min-width: 0; overflow-wrap: anywhere; }
 .hero { margin: 0 0 14px; }
 .hero-line { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3; }
 .hero-line strong { color: var(--blue-soft); font-weight: 700; }
@@ -1184,7 +1251,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
   .now-grid { grid-template-columns: 1fr; }
   .finished-list { flex: none; min-height: 0; max-height: 200px; }
 }
-@media (max-width: 640px) {
+    @media (max-width: 640px) {
+  .ready-list { grid-template-columns: 1fr; }
   .topbar-inner { padding: 9px 14px; }
   .tabs { padding: 0 14px 9px; }
   .shell { padding: 12px 14px 32px; }
@@ -1253,6 +1321,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
   var winHours = 2;
   var showAllFinished = false;
   var openCardId = null;
+  var openAgentId = null;
+  var agentFilter = 'all';
   var prevStatus = {};
   var prevFinished = {};
   var freshIds = {};
@@ -1318,6 +1388,21 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
       pausedReason: function (note) { return 'waiting: ' + note; },
       pausedShort: function (note) { return 'Paused: ' + note; },
       sheetNote: 'Note',
+      doingNow: 'Doing now:',
+      cardLinksMore: function (n) { return '+' + n + ' more'; },
+      readyNow: 'Ready now',
+      readyNowNote: 'Card names at a glance. Click one for details.',
+      allAgents: 'All agents',
+      workingCards: 'Working on',
+      pausedCards: 'Paused cards',
+      lastNotes: 'Last notes',
+      noNotes: 'No notes yet.',
+      doneRecently: 'Done recently',
+      noDone: 'Nothing finished yet.',
+      progressLabel: 'Category progress',
+      waitsFor: 'Waits for',
+      openAgentHint: 'Click an agent for details',
+      agentBadges: { working: 'Working', paused: 'Paused', idle: 'Idle', finished: 'Finished for now' },
       tabs: { now: 'Now', progress: 'In progress', ready: 'Ready to start', done: 'Completed', blocked: 'Not started' },
       agents: 'Agents',
       agentsNote: 'What each agent is doing now',
@@ -1416,6 +1501,21 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
       pausedReason: function (note) { return 'wartet: ' + note; },
       pausedShort: function (note) { return 'Pausiert: ' + note; },
       sheetNote: 'Notiz',
+      doingNow: 'Macht gerade:',
+      cardLinksMore: function (n) { return '+' + n + ' mehr'; },
+      readyNow: 'Jetzt bereit',
+      readyNowNote: 'Kartennamen auf einen Blick. Klicke für Details.',
+      allAgents: 'Alle Agenten',
+      workingCards: 'Arbeitet an',
+      pausedCards: 'Pausierte Karten',
+      lastNotes: 'Letzte Notizen',
+      noNotes: 'Noch keine Notizen.',
+      doneRecently: 'Kürzlich erledigt',
+      noDone: 'Noch nichts erledigt.',
+      progressLabel: 'Fortschritt der Kategorie',
+      waitsFor: 'Wartet auf',
+      openAgentHint: 'Klicke einen Agenten für Details',
+      agentBadges: { working: 'Arbeitet', paused: 'Pausiert', idle: 'Leerlauf', finished: 'Vorerst fertig' },
       tabs: { now: 'Jetzt', progress: 'In Arbeit', ready: 'Bereit', done: 'Erledigt', blocked: 'Nicht gestartet' },
       agents: 'Agenten',
       agentsNote: 'Was jeder Agent gerade macht',
@@ -1655,9 +1755,35 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     });
   }
 
+  function findCardById(cardId) {
+    if (!data || !data.cards) return null;
+    for (var i = 0; i < data.cards.length; i++) {
+      if (data.cards[i].id === cardId) return data.cards[i];
+    }
+    return null;
+  }
+
+  function cardLinkEl(card) {
+    var btn = el('button', 'agent-card-link', card.title || card.id);
+    btn.type = 'button';
+    btn.title = card.id + ' · ' + (card.title || '');
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      openSheet(card.id);
+    });
+    return btn;
+  }
+
   function agentRowEl(agent) {
     var row = el('div', 'agent' + (flashAgents[agent.id] ? ' flash' : '') + (agent.stalled ? ' stalled' : ''));
     row.style.setProperty('--agent-color', agentColor(agent.id));
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
+    row.title = t('openAgentHint');
+    row.addEventListener('click', function () { openAgent(agent.id); });
+    row.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAgent(agent.id); }
+    });
     var dot = el('span', 'agent-dot' + (agent.status === 'working' ? ' working' : ''));
     row.appendChild(dot);
 
@@ -1670,7 +1796,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     var statusLine = el('div', 'agent-status ' + agent.status);
     if (agent.status === 'working') {
       var workLabel = agent.special
-        ? (agent.id === 'advisor' || agent.working.length > 0 ? t('nowLabel') : t('specialTask'))
+        ? t('doingNow')
         : (agent.id === 'advisor' ? t('nowLabel') : t('workingOn'));
       statusLine.appendChild(el('span', '', workLabel + ' '));
       var doing = agent.doing || '';
@@ -1693,8 +1819,17 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     if (agent.id === 'advisor') {
       var noteText = agent.note ? shortNote(agent.note) : t('noNote');
       main.appendChild(el('div', 'agent-note', noteText));
-    } else if (agent.status === 'working' && agent.special && agent.working.length) {
-      main.appendChild(el('div', 'agent-note', t('onCard') + ' ' + agent.working[0].title));
+    }
+    if (agent.status === 'working' && agent.working.length && (agent.special || agent.working.length > 1)) {
+      var links = el('div', 'agent-card-links');
+      agent.working.slice(0, 2).forEach(function (card, index) {
+        if (index > 0) links.appendChild(el('span', 'agent-more', '·'));
+        links.appendChild(cardLinkEl(card));
+      });
+      if (agent.working.length > 2) {
+        links.appendChild(el('span', 'agent-more', t('cardLinksMore')(agent.working.length - 2)));
+      }
+      main.appendChild(links);
     }
     row.appendChild(main);
 
@@ -1752,7 +1887,14 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     var list = el('div', 'finished-list' + (showAllFinished ? ' expanded' : ''));
     var shown = showAllFinished ? recent : recent.slice(0, 40);
     shown.forEach(function (card) {
-      var row = el('div', 'finished-row' + (freshIds[card.id] ? ' fresh' : ''));
+      var row = el('div', 'finished-row clickable' + (freshIds[card.id] ? ' fresh' : ''));
+      row.setAttribute('role', 'button');
+      row.setAttribute('tabindex', '0');
+      row.title = t('openAgentHint');
+      row.addEventListener('click', function () { openSheet(card.id); });
+      row.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openSheet(card.id); }
+      });
       var owner = card.claimAgent || card.acceptedBy || '';
       var dot = el('span', 'dot');
       dot.style.setProperty('--agent-color', agentColor(owner));
@@ -1820,7 +1962,17 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     }
     var list = el('div', 'feed');
     events.forEach(function (ev) {
-      var row = el('div', 'feed-row');
+      var eventCard = findCardById(ev.cardId);
+      var row = el('div', 'feed-row' + (eventCard ? ' clickable' : ''));
+      if (eventCard) {
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        row.title = t('openAgentHint');
+        row.addEventListener('click', function () { openSheet(ev.cardId); });
+        row.addEventListener('keydown', function (keyEv) {
+          if (keyEv.key === 'Enter' || keyEv.key === ' ') { keyEv.preventDefault(); openSheet(ev.cardId); }
+        });
+      }
       var dot = el('span', 'dot');
       dot.style.setProperty('--agent-color', agentColor(ev.agent));
       row.appendChild(dot);
@@ -1852,6 +2004,52 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     });
     panel.appendChild(list);
     return panel;
+  }
+
+  function readyPanel() {
+    var readyCards = getBuckets().ready;
+    if (!readyCards.length) return null;
+    var panel = el('section', 'panel now-extra');
+    var head = el('div', 'panel-head');
+    head.appendChild(el('h2', 'panel-title', t('readyNow')));
+    head.appendChild(el('span', 'panel-note', t('readyNowNote')));
+    panel.appendChild(head);
+    var list = el('div', 'ready-list');
+    readyCards.forEach(function (card) {
+      var btn = el('button', 'ready-row');
+      btn.type = 'button';
+      btn.title = card.id + ' · ' + (card.summary || card.title || '');
+      btn.appendChild(el('span', 'ready-row-title', card.title || card.id));
+      btn.appendChild(el('span', 'ready-row-lane', card.laneLabel || card.lane || ''));
+      btn.addEventListener('click', function () { openSheet(card.id); });
+      list.appendChild(btn);
+    });
+    panel.appendChild(list);
+    return panel;
+  }
+
+  function filterBar(cards, kind) {
+    var key = kind === 'done' ? 'acceptedBy' : 'claimAgent';
+    var counts = {};
+    cards.forEach(function (card) {
+      var owner = card[key];
+      if (owner) counts[owner] = (counts[owner] || 0) + 1;
+    });
+    var bar = el('div', 'filters');
+    var allBtn = el('button', 'filter-btn', t('allAgents'));
+    allBtn.type = 'button';
+    allBtn.setAttribute('aria-pressed', agentFilter === 'all' ? 'true' : 'false');
+    allBtn.addEventListener('click', function () { agentFilter = 'all'; renderBoard(); });
+    bar.appendChild(allBtn);
+    AGENT_ORDER.forEach(function (id) {
+      if (!counts[id]) return;
+      var btn = el('button', 'filter-btn', agentName(id) + ' (' + counts[id] + ')');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', agentFilter === id ? 'true' : 'false');
+      btn.addEventListener('click', function () { agentFilter = id; renderBoard(); });
+      bar.appendChild(btn);
+    });
+    return bar;
   }
 
   function cardRowEl(card) {
@@ -1919,6 +2117,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
       grid.appendChild(agentsPanel);
       grid.appendChild(finishedListEl());
       boardEl.appendChild(grid);
+      var ready = readyPanel();
+      if (ready) boardEl.appendChild(ready);
       boardEl.appendChild(activityFeedEl());
       if (data.requests && data.requests.length) boardEl.appendChild(requestsPanel());
       return;
@@ -1926,11 +2126,37 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
 
     if (activeTab === 'progress') {
       var all = buckets.progress.concat(buckets.parked);
-      boardEl.appendChild(listEl(all, t('emptyProgress')));
+      if (!all.length) {
+        boardEl.appendChild(el('div', 'empty', t('emptyProgress')));
+        return;
+      }
+      boardEl.appendChild(filterBar(all, 'progress'));
+      var shown = agentFilter === 'all' ? all : all.filter(function (card) { return card.claimAgent === agentFilter; });
+      if (!shown.length) {
+        boardEl.appendChild(el('div', 'empty', t('emptyProgress')));
+        return;
+      }
+      var groupIds = agentFilter === 'all'
+        ? AGENT_ORDER.filter(function (id) { return shown.some(function (card) { return card.claimAgent === id; }); })
+        : [agentFilter];
+      groupIds.forEach(function (id) {
+        var groupCards = shown.filter(function (card) { return card.claimAgent === id; });
+        if (!groupCards.length) return;
+        var head = el('div', 'group-head');
+        var dot = el('span', 'dot');
+        dot.style.setProperty('--agent-color', agentColor(id));
+        head.appendChild(dot);
+        head.appendChild(el('span', '', agentName(id)));
+        head.appendChild(el('span', 'group-count', String(groupCards.length)));
+        boardEl.appendChild(head);
+        boardEl.appendChild(listEl(groupCards, t('emptyProgress')));
+      });
     } else if (activeTab === 'ready') {
       boardEl.appendChild(listEl(buckets.ready, t('emptyReady')));
     } else if (activeTab === 'done') {
-      boardEl.appendChild(listEl(buckets.done, t('emptyDone')));
+      boardEl.appendChild(filterBar(buckets.done, 'done'));
+      var doneShown = agentFilter === 'all' ? buckets.done : buckets.done.filter(function (card) { return card.acceptedBy === agentFilter; });
+      boardEl.appendChild(listEl(doneShown, t('emptyDone')));
     } else if (activeTab === 'blocked') {
       boardEl.appendChild(listEl(buckets.blocked, t('emptyBlocked')));
     }
@@ -1946,7 +2172,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     renderTabs();
     renderBoard();
     renderFoot();
-    if (openCardId) renderSheet(openCardId);
+    if (openCardId || openAgentId) renderSheet();
   }
 
   function setTab(tabId) {
@@ -1958,33 +2184,51 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
 
   function openSheet(cardId) {
     openCardId = cardId;
-    renderSheet(cardId);
+    openAgentId = null;
+    renderSheet();
+    sheetBackdrop.hidden = false;
+  }
+
+  function openAgent(agentId) {
+    openAgentId = agentId;
+    openCardId = null;
+    renderSheet();
     sheetBackdrop.hidden = false;
   }
 
   function closeSheet() {
     openCardId = null;
+    openAgentId = null;
     sheetBackdrop.hidden = true;
     sheetEl.textContent = '';
   }
 
-  function renderSheet(cardId) {
-    if (!data) return;
-    var card = null;
-    for (var i = 0; i < data.cards.length; i++) {
-      if (data.cards[i].id === cardId) { card = data.cards[i]; break; }
-    }
-    if (!card) { closeSheet(); return; }
-    var info = statusInfo(card);
-    sheetEl.textContent = '';
+  function sheetTopBar(badgeCls, badgeText) {
     var top = el('div', 'sheet-top');
-    top.appendChild(el('span', 'sheet-badge ' + info.cls, info.label));
+    top.appendChild(el('span', 'sheet-badge ' + badgeCls, badgeText));
     var close = el('button', 'sheet-close', '×');
     close.type = 'button';
     close.setAttribute('aria-label', t('sheetClose'));
     close.addEventListener('click', closeSheet);
     top.appendChild(close);
-    sheetEl.appendChild(top);
+    return top;
+  }
+
+  function renderSheet() {
+    if (!data) return;
+    if (openAgentId) {
+      renderAgentSheet(openAgentId);
+      return;
+    }
+    if (openCardId) renderCardSheet(openCardId);
+  }
+
+  function renderCardSheet(cardId) {
+    var card = findCardById(cardId);
+    if (!card) { closeSheet(); return; }
+    var info = statusInfo(card);
+    sheetEl.textContent = '';
+    sheetEl.appendChild(sheetTopBar(info.cls, info.label));
     var title = el('h2', 'sheet-title', card.title || '');
     title.id = 'sheet-title';
     sheetEl.appendChild(title);
@@ -2014,9 +2258,116 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     if (card.status === 'accepted') when = t('doneAt')(fmtWhen(card.acceptedAt)) + ' · ' + fmtAgo(card.acceptedAt);
     else if (card.status === 'claimed') when = card.parked ? t('pausedState') : t('startedAgo')(fmtAgo(card.claimAt));
     if (when) addRow(t('sheetTime'), when);
-    if (card.latestNote) addRow(t('sheetNote'), card.latestNote);
+    if (card.parkedNote) addRow(t('sheetNote'), card.parkedNote);
+    else if (card.latestNote) addRow(t('sheetNote'), card.latestNote);
+    if (card.blockingDeps && card.blockingDeps.length) {
+      addRow(t('waitsFor'), card.blockingDeps.map(function (depId) {
+        var dep = findCardById(depId);
+        return dep ? dep.id + ' · ' + dep.title : depId;
+      }).join('; '));
+    }
     addRow(t('sheetId'), card.id);
     sheetEl.appendChild(meta);
+  }
+
+  function renderAgentSheet(agentId) {
+    var agent = null;
+    for (var i = 0; i < data.agents.length; i++) {
+      if (data.agents[i].id === agentId) { agent = data.agents[i]; break; }
+    }
+    if (!agent) { closeSheet(); return; }
+    var badgeCls = agent.status === 'working' ? 'progress' : agent.status === 'paused' ? 'parked' : agent.status === 'idle' ? 'ready' : 'done';
+    sheetEl.textContent = '';
+    sheetEl.appendChild(sheetTopBar(badgeCls, t('agentBadges')[agent.status] || agent.status));
+    var title = el('h2', 'sheet-title', agentName(agent.id));
+    title.id = 'sheet-title';
+    sheetEl.appendChild(title);
+    sheetEl.appendChild(el('p', 'sheet-summary', agentRole(agent.id)));
+    sheetEl.appendChild(el('p', 'sheet-now'));
+    var nowLine = sheetEl.lastChild;
+    if (agent.status === 'working' && agent.special) {
+      nowLine.appendChild(el('b', '', t('doingNow') + ' '));
+      nowLine.appendChild(document.createTextNode((agent.doing || '') + (agent.startedAt ? ' · ' + t('startedAgo')(fmtAgo(agent.startedAt)) : '')));
+    } else if (agent.status === 'working') {
+      nowLine.appendChild(el('b', '', t('workingOn') + ' '));
+      nowLine.appendChild(document.createTextNode((agent.doing || '') + (agent.startedAt ? ' · ' + t('startedAgo')(fmtAgo(agent.startedAt)) : '')));
+    } else if (agent.status === 'paused') {
+      nowLine.appendChild(el('b', '', t('pausedOn') + ' '));
+      nowLine.appendChild(document.createTextNode(agent.doing || ''));
+    } else {
+      nowLine.appendChild(document.createTextNode(agent.status === 'idle' ? (agent.readyCount > 0 ? t('idleReady')(agent.readyCount) : t('idle')) : t('finishedForNow')));
+    }
+
+    function addSection(heading, buildBody) {
+      var section = el('section', 'sheet-section');
+      section.appendChild(el('h3', '', heading));
+      buildBody(section);
+      sheetEl.appendChild(section);
+    }
+    function cardButton(card, metaText) {
+      var btn = el('button', 'sheet-card');
+      btn.type = 'button';
+      btn.appendChild(el('span', 'sheet-card-title', card.title || card.id));
+      btn.appendChild(el('span', 'sheet-card-meta', metaText));
+      btn.addEventListener('click', function () { openSheet(card.id); });
+      return btn;
+    }
+
+    if (agent.working.length) {
+      addSection(t('workingCards') + ' (' + agent.working.length + ')', function (section) {
+        var list = el('div', 'sheet-cards');
+        agent.working.forEach(function (item) {
+          var card = findCardById(item.id);
+          var metaText = item.id + (card && card.claimAt ? ' · ' + t('startedAgo')(fmtAgo(card.claimAt)) : '');
+          list.appendChild(cardButton(item, metaText));
+        });
+        section.appendChild(list);
+      });
+    }
+    if (agent.paused.length) {
+      addSection(t('pausedCards') + ' (' + agent.paused.length + ')', function (section) {
+        var list = el('div', 'sheet-cards');
+        agent.paused.forEach(function (item) {
+          var metaText = item.id + (item.note ? ' · ' + t('pausedReason')(shortNote(item.note)) : ' · ' + t('pausedWait'));
+          list.appendChild(cardButton(item, metaText));
+        });
+        section.appendChild(list);
+      });
+    }
+    if (agent.categoryTotal > 0) {
+      addSection(t('progressLabel'), function (section) {
+        var pct = Math.round((agent.categoryDone / agent.categoryTotal) * 100);
+        section.appendChild(el('p', 'sheet-muted', t('catTitle')(agentName(agent.id), agent.categoryDone, agent.categoryTotal, pct)));
+      });
+    }
+    addSection(t('lastNotes'), function (section) {
+      if (!agent.recentNotes.length) {
+        section.appendChild(el('p', 'sheet-muted', t('noNotes')));
+        return;
+      }
+      agent.recentNotes.forEach(function (note) {
+        var row = el('div', 'sheet-note-row');
+        row.appendChild(el('b', '', fmtWhen(note.at)));
+        row.appendChild(el('span', '', shortNote(note.note)));
+        row.title = note.note;
+        section.appendChild(row);
+      });
+    });
+    var doneCards = data.cards
+      .filter(function (card) { return card.status === 'accepted' && card.acceptedBy === agent.id; })
+      .sort(function (a, b) { return (Date.parse(b.acceptedAt) || 0) - (Date.parse(a.acceptedAt) || 0); })
+      .slice(0, 5);
+    addSection(t('doneRecently'), function (section) {
+      if (!doneCards.length) {
+        section.appendChild(el('p', 'sheet-muted', t('noDone')));
+        return;
+      }
+      var list = el('div', 'sheet-cards');
+      doneCards.forEach(function (card) {
+        list.appendChild(cardButton(card, card.id + ' · ' + fmtWhen(card.acceptedAt) + ' · ' + fmtAgo(card.acceptedAt)));
+      });
+      section.appendChild(list);
+    });
   }
 
   function flashLive() {
@@ -2065,7 +2416,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line
     if (ev.target === sheetBackdrop) closeSheet();
   });
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape' && openCardId) closeSheet();
+    if (ev.key === 'Escape' && (openCardId || openAgentId)) closeSheet();
   });
   // A poll must not rebuild the page while a button is pressed, or the click is lost.
   var pointerDown = false;

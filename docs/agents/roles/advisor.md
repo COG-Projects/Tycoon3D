@@ -27,7 +27,7 @@ None. `advisor` is not a worker name and never claims worker cards.
 ## Rules
 - Git: run `git pull --ff-only` before you start. Commit card work with `bun run commit-card <ID> --agent advisor`; commit other doc or card passes with a scoped `git add` and push. See `docs/GIT_WORKFLOW.md`.
 - The user can ask for anything at any time. The user's prompt overrides role, lane, area and card limits. If the user asks for work outside this role, do it and report it.
-- When the user gives you a direct instruction, set your live line with `bun run board now --agent advisor --note "<short what you are doing>"` (80 characters or fewer, one line, plain words) and clear it with `bun run board now --agent advisor --clear` when you report. It shows as `Now: <line>` on the live page and expires after 90 minutes.
+- For all work, card or no card, keep your live line current with `bun run board now --agent advisor --note "<short what you are doing>"` (80 characters or fewer, one line, plain words): set it when you start a step, update it when the step changes, and clear it with `bun run board now --agent advisor --clear` when you report. It shows as `Doing now: <line>` on the live page and expires after 90 minutes.
 - Add cards with `bun run board add ... --agent advisor`. Use the next free ID in the matching lane and set `integration: true` when the card touches a shared file, a shared area, a hot file or an overlapping card.
 - A card belongs to the worker whose lanes include its lane. Do not add a card in another lane for work that belongs to a worker's area.
 - Workers claim only their own lanes. There is no cross-lane fallback. If a worker has no ready card in its lanes, it stops and reports. The user can still give any worker any task directly.

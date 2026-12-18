@@ -30,7 +30,7 @@ The user can ask for anything at any time. The user's prompt overrides role, lan
 - If the board blocks a claim, tell the user. If the user still wants the work, do it directly in the chat without claiming the card, or ask the Taskmaster to move the card to your lane.
 - If the task touches files under another active claim, tell the user before you edit. If the user says go ahead, do it and report the overlap.
 - Always run `bun run check` and focused tests, report files and results, and clean up processes you started.
-- When the user gives a direct task with no card (a special task), set your live line with `bun run board now --agent <name> --note "<short line>"` when you start and clear it with `bun run board now --agent <name> --clear` when you report, so the live page shows what you are doing. Keep it short and plain (80 characters, one line).
+- Keep your live line current for all work, card or no card: set it with `bun run board now --agent <name> --note "<short line>"` when you start a step, update it when the step changes, and clear it with `bun run board now --agent <name> --clear` when you report. A claim clears the line, so set it again after you claim. Keep it short and plain (80 characters, one line) so the user can follow along on the live page.
 
 ## Area map
 

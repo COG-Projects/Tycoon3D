@@ -1133,7 +1133,19 @@ describe('board v2 flow', () => {
     expect(BOARD_PAGE_HTML).toContain("agentsNote: 'What each agent is doing now'");
     expect(BOARD_PAGE_HTML).toContain("agentsNote: 'Was jeder Agent gerade macht'");
     expect(BOARD_PAGE_HTML).toContain("t('startedAgo')(fmtAgo(started))");
-    expect(BOARD_PAGE_HTML).toContain("(agent.id === 'advisor' || agent.working.length > 0 ? t('nowLabel') : t('specialTask'))");
+    expect(BOARD_PAGE_HTML).toContain("? t('doingNow')");
+    // Clickable agents open a detail sheet; card names show on the row and in a Ready now list.
+    expect(BOARD_PAGE_HTML).toContain("doingNow: 'Doing now:'");
+    expect(BOARD_PAGE_HTML).toContain("doingNow: 'Macht gerade:'");
+    expect(BOARD_PAGE_HTML).toContain('function openAgent(agentId)');
+    expect(BOARD_PAGE_HTML).toContain('function renderAgentSheet(agentId)');
+    expect(BOARD_PAGE_HTML).toContain('function readyPanel()');
+    expect(BOARD_PAGE_HTML).toContain('function filterBar(cards, kind)');
+    expect(BOARD_PAGE_HTML).toContain('function cardLinkEl(card)');
+    expect(BOARD_PAGE_HTML).toContain('agent.recentNotes');
+    expect(BOARD_PAGE_HTML).toContain("t('waitsFor')");
+    expect(BOARD_PAGE_HTML).toContain("readyNow: 'Ready now'");
+    expect(BOARD_PAGE_HTML).toContain("allAgents: 'All agents'");
     // All-hands banner, stall alert, activity feed, parked reasons and card requests.
     expect(BOARD_PAGE_HTML).toContain("allHandsTitle: 'All-hands mode is ON'");
     expect(BOARD_PAGE_HTML).toContain("stalledTitle: 'Stall alert'");
@@ -1221,5 +1233,17 @@ describe('board v2 flow', () => {
     expect(data.agents.find((agent) => agent.id === 'worker-systems')!.stalled).toBe(false);
     // The read-only page never writes state.
     expect(readFileSync(statePath, 'utf8')).toBe(rawText);
+
+    // A live line shows what the agent is doing now, even while it holds a card.
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-audio', '--note', 'Writing the audio test']))).toBe(0);
+    expect(quiet(() => run(dir, ['note', 'AUD-090', '--agent', 'worker-audio', '--note', 'First step done']))).toBe(0);
+    data = buildBoardPageData(dir);
+    const liveAudio = data.agents.find((agent) => agent.id === 'worker-audio')!;
+    expect(liveAudio.liveNote).toBe('Writing the audio test');
+    expect(liveAudio.liveSince).toBeTruthy();
+    expect(liveAudio.doing).toBe('Writing the audio test');
+    expect(liveAudio.working.map((card) => card.id)).toEqual(['AUD-090']);
+    expect(liveAudio.recentNotes[0].note).toBe('First step done');
+    expect(data.agents.find((agent) => agent.id === 'worker-systems')!.recentNotes.some((note) => note.note.includes('waits for hot file'))).toBe(true);
   });
 });
