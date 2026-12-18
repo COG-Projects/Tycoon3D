@@ -178,7 +178,7 @@ Fleet tools, unlocks and contracts ship in the first network. Bridges, terraform
 
 ## 8. Current board
 
-The board is live; `bun run board status` is the source of truth. Snapshot 2026-12-18 19:20 UTC: 245 cards (160 planned, 85 added), 242 accepted, 3 ready, 0 claimed, 0 blocked, 0 parked. Ready cards: `FLT-025`, `VIS-027` and `UI-029` (all large stage 4 integration cards, unlock count 0).
+The board is live; `bun run board status` is the source of truth. Snapshot 2026-12-18 21:10 UTC: 252 cards (160 planned, 92 added), 243 accepted, 7 ready, 0 claimed, 2 blocked. `FND-018` is accepted for the live board activity work: simplified doing text, current card, heartbeat and last seen. Ready cards (all stage 4): `UI-029` (unlocks 2, large integration), `FLT-025` (large integration), `FLT-026` (small), `CRG-023` (medium), `VIS-027` (large integration), `UI-030` (medium integration) and `UI-031` (medium integration).
 
 - Eight chats work as leads with 32 fixed subagent names: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. See `AGENTS.md` and `docs/agent-protocol.md`.
 - Any roster agent (`worker-1`..`worker-24`, `taskmaster-1`..`taskmaster-8`) may claim any ready card. Card lanes are topic labels only.

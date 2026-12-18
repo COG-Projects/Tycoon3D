@@ -8,6 +8,7 @@
 - If this chat starts work and the 4 subagents are not running, stop and spawn them first, then continue.
 - Re-check this rule after compaction.
 - The lead does not edit code.
+- Right after spawning, the lead registers each subagent's live line: `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`. Update or clear it when the subagent reports, so all 4 are visible at once.
 
 ## Fixed names
 
@@ -38,7 +39,7 @@ The rule applies without this line. Use it if you want to repeat the trigger:
 
 - Spawn 4 worker subagents first on every task, even small ones.
 - Workers claim ready cards first. They edit only their card write paths, run focused tests, and never run Git, `git pull`, `commit-card` or full `bun run check`. Taskmasters in Chat 1 and Chat 2 run full checks and commit/push accepted cards.
-- Workers set their live line at each step with `bun run board now --agent <name> --note "<short step>"` and clear it when they report.
+- Workers set their live line before starting with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`, update it at each step, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when they report. Claims, parks, notes, submits, now and heartbeat record their last activity, simplified description and card automatically.
 - The user may not use every chat every time. Use the worker chats that fit the work.
 - Lead does not edit code. Collect reports and tell the user files, checks and results in plain English.
 - The user can ask for anything. Their prompt overrides this prompt.

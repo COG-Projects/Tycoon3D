@@ -16,6 +16,7 @@ import {
   type AgentRole,
 } from './roster';
 import { BOARD_PAGE_HTML } from './board-page-view';
+import { simplifyCardTitle, simplifyText, type AgentActivity } from './board-activity';
 export { BOARD_PAGE_HTML };
 
 const CLAIM_LEASE_MS = 90 * 60 * 1000;
@@ -80,6 +81,16 @@ export interface BoardPageAgent {
   liveNote: string | null;
   /** Start time of the live line; null when the agent has no live line. */
   liveSince: string | null;
+  /** Short plain description of current work; null when idle or finished. */
+  plainDoing: string | null;
+  /** The card the agent is working on (claim or live line), or null. */
+  currentCard: { id: string; title: string } | null;
+  /** Latest timestamp from any board report for this agent; null if never seen. */
+  lastSeenAt: string | null;
+  /** Kind of the last board report ('live', 'claimed', 'submitted', 'parked', 'note'), else null. */
+  lastActionKind: string | null;
+  /** Short plain line about the last reported action; stays after the agent goes idle. */
+  lastActionText: string | null;
   working: Array<{ id: string; title: string }>;
   paused: Array<{ id: string; title: string; note: string | null }>;
   /** Latest plain notes the agent wrote to the board. */
@@ -280,8 +291,8 @@ const RECENT_DONE_MS = 2 * 60 * 60 * 1000;
 
 // Live lines from state.live (set with `board now`). The page never writes
 // state; expired or malformed entries are ignored here, as on the next tool load.
-function readLiveLines(state: PageState, nowMs: number): Map<string, { note: string; since: string }> {
-  const result = new Map<string, { note: string; since: string }>();
+function readLiveLines(state: PageState, nowMs: number): Map<string, { note: string; since: string; cardId: string | null }> {
+  const result = new Map<string, { note: string; since: string; cardId: string | null }>();
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return result;
   for (const [agentId, raw] of Object.entries(live)) {
@@ -291,7 +302,31 @@ function readLiveLines(state: PageState, nowMs: number): Map<string, { note: str
     const since = typeof raw.since === 'string' ? raw.since : '';
     const at = Date.parse(since);
     if (!note || !Number.isFinite(at) || nowMs - at > LIVE_LEASE_MS) continue;
-    result.set(agentId, { note, since });
+    const cardId = typeof raw.cardId === 'string' && raw.cardId.trim() ? raw.cardId.trim() : null;
+    result.set(agentId, { note, since, cardId });
+  }
+  return result;
+}
+
+// Last reported activity per agent from state.activity (set by board commands).
+// Malformed or unknown entries are ignored; the page never writes state.
+function readPageActivity(state: PageState): Map<string, AgentActivity> {
+  const result = new Map<string, AgentActivity>();
+  const raw = state.activity;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+  const kinds: Array<AgentActivity['kind']> = ['claimed', 'parked', 'submitted', 'note', 'live'];
+  for (const [agentId, item] of Object.entries(raw)) {
+    if (!isKnownAgent(agentId) || !item || typeof item !== 'object') continue;
+    const at = typeof item.at === 'string' ? item.at : '';
+    const atMs = Date.parse(at);
+    if (!Number.isFinite(atMs)) continue;
+    const doing = typeof item.doing === 'string' ? simplifyText(item.doing) : '';
+    if (!doing) continue;
+    const kindRaw = typeof item.kind === 'string' ? item.kind : '';
+    const kind = (kinds as string[]).includes(kindRaw) ? (kindRaw as AgentActivity['kind']) : 'note';
+    const cardId = typeof item.cardId === 'string' && item.cardId.trim() ? item.cardId.trim() : null;
+    const cardTitle = typeof item.cardTitle === 'string' && item.cardTitle.trim() ? simplifyText(item.cardTitle) : null;
+    result.set(agentId, { at, kind, doing, cardId, cardTitle });
   }
   return result;
 }
@@ -328,7 +363,8 @@ interface PageState {
   updatedAt: string;
   tasks: Record<string, PageTask>;
   notes?: Array<{ at: string; agent: string; note: string }>;
-  live?: Record<string, { note?: unknown; since?: unknown }>;
+  live?: Record<string, { note?: unknown; since?: unknown; cardId?: unknown }>;
+  activity?: Record<string, { at?: unknown; kind?: unknown; doing?: unknown; cardId?: unknown; cardTitle?: unknown }>;
 }
 
 function stripQuotes(value: string): string {
@@ -602,6 +638,8 @@ export function buildBoardPageData(root: string): BoardPageData {
     note: note.note,
   }));
   const liveByAgent = readLiveLines(state, nowMs);
+  const activityByAgent = readPageActivity(state);
+  const pageCardById = new Map(pageCards.map((card) => [card.id, card]));
   let taskmasterLive: { note: string; since: string } | null = null;
   for (const id of [...TASKMASTER_IDS, 'advisor']) {
     const line = liveByAgent.get(id);
@@ -667,12 +705,17 @@ export function buildBoardPageData(root: string): BoardPageData {
     const doneRecent = doneCards.filter((card) => card.acceptedAt && Date.parse(card.acceptedAt) >= recentCutoff).length;
     // Project progress shown on the agent sheet (lanes are not owned by agents).
     const live = liveByAgent.get(def.id) ?? null;
+    const activity = activityByAgent.get(def.id) ?? null;
     let status: BoardPageAgent['status'];
     let doing: string | null = null;
     let special = false;
     let since: string | null = null;
     let startedAt: string | null = null;
     let lastActivityMs = 0;
+    let plainDoing: string | null = null;
+    let currentCard: { id: string; title: string } | null = null;
+    const activityForCard = (cardId: string): string | null =>
+      activity && activity.cardId === cardId && activity.kind !== 'submitted' && activity.doing ? activity.doing : null;
     if (live) {
       // The agent's own live line is what it is doing now, card or no card.
       status = 'working';
@@ -681,20 +724,65 @@ export function buildBoardPageData(root: string): BoardPageData {
       since = live.since;
       startedAt = live.since;
       lastActivityMs = Date.parse(live.since);
+      plainDoing = simplifyText(live.note);
+      const liveCardId = live.cardId;
+      if (liveCardId) {
+        const card = pageCardById.get(liveCardId);
+        currentCard = { id: liveCardId, title: card?.title ?? activity?.cardTitle ?? liveCardId };
+      } else if (working.length) {
+        currentCard = { id: working[0].id, title: working[0].title };
+      }
     } else if (working.length) {
       status = 'working';
       doing = working[0].title;
       startedAt = workingCards[0]?.claimAt ?? null;
       const task = state.tasks[workingCards[0]?.id ?? ''];
       lastActivityMs = task ? lastActivityMsForPage(task) : startedAt ? Date.parse(startedAt) : 0;
+      currentCard = { id: working[0].id, title: working[0].title };
+      plainDoing = activityForCard(working[0].id) ?? simplifyCardTitle(working[0].title);
     } else if (paused.length) {
       status = 'paused';
       doing = paused[0].title;
+      currentCard = { id: paused[0].id, title: paused[0].title };
+      // The pause reason is shown on its own; the plain line stays the card topic.
+      plainDoing = simplifyCardTitle(paused[0].title);
     } else if (readyCount > 0) {
       status = 'idle';
     } else {
       status = 'finished';
     }
+    // Last board report for this agent, kept after it goes idle.
+    let lastSeenMs = 0;
+    let lastActionKind: string | null = null;
+    let lastActionText: string | null = null;
+    const consider = (at: string | null | undefined, kind: string | null, text: string | null | undefined): void => {
+      if (!at || !kind || !text) return;
+      const ms = Date.parse(at);
+      const clean = simplifyText(text);
+      if (!Number.isFinite(ms) || !clean || ms <= lastSeenMs) return;
+      lastSeenMs = ms;
+      lastActionKind = kind;
+      lastActionText = clean;
+    };
+    if (activity) consider(activity.at, activity.kind, activity.doing);
+    if (live) consider(live.since, 'live', live.note);
+    for (const card of workingCards) {
+      const task = state.tasks[card.id];
+      const atMs = Math.max(Date.parse(card.claimAt ?? '') || 0, task ? lastActivityMsForPage(task) : 0);
+      if (atMs > 0) consider(new Date(atMs).toISOString(), 'claimed', simplifyCardTitle(card.title));
+    }
+    for (const card of paused) {
+      const task = state.tasks[card.id];
+      const atMs = Math.max(Date.parse(card.claimAt ?? '') || 0, task ? lastActivityMsForPage(task) : 0);
+      if (atMs > 0) consider(new Date(atMs).toISOString(), 'parked', simplifyCardTitle(card.title));
+    }
+    for (const card of doneCards) {
+      if (card.acceptedAt) consider(card.acceptedAt, 'submitted', `Finished ${card.id}`);
+    }
+    for (const entry of allNotes) {
+      if (entry.agent === def.id) consider(entry.at, 'note', entry.note);
+    }
+    const lastSeenAt = lastSeenMs > 0 ? new Date(lastSeenMs).toISOString() : null;
     const isStalled =
       status === 'working' && startedAt !== null && Number.isFinite(lastActivityMs) && nowMs - lastActivityMs > STALL_MS;
     if (isStalled && doing && startedAt) {
@@ -722,6 +810,11 @@ export function buildBoardPageData(root: string): BoardPageData {
       stalled: isStalled,
       liveNote: live ? live.note : null,
       liveSince: live ? live.since : null,
+      plainDoing,
+      currentCard,
+      lastSeenAt,
+      lastActionKind,
+      lastActionText,
       working,
       paused,
       recentNotes: allNotes

@@ -39,7 +39,7 @@ The user can ask for anything at any time. The user's prompt overrides role, cha
 
 ### Baseline rules for every subagent
 
-- Work only on the task from your lead or the user. Set your live line at each step with `bun run board now --agent <name> --note "<short step>"` and clear it when you report. A claim clears the line, so set it again after you claim.
+- Work only on the task from your lead or the user. Set your live line before starting with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`, update it at each step, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when you report. A claim clears the line, so set it again after you claim; park, submit, release and accept clear it for that card too. Claims, parks, notes, submits, now and heartbeat record your last activity, simplified description and card automatically. The lead registers the live line of each spawned subagent right after spawning and clears or updates it when the subagent reports.
 - Any roster agent may claim any ready card: `bun run board claim <id> --agent <name>`. Edit only the card's `write_paths`, post notes, meet the acceptance checks, run focused tests, then `bun run board submit <id> --agent <name> --note "<evidence>"`.
 - For direct work with no card, edit only the files the task needs. Do not edit `docs/backlog/`, `.agents/board/` or the main docs. Do not touch files under another active or parked claim unless the user says to go ahead.
 - Workers never run Git, `git pull` or `commit-card`. Workers run focused tests only. Taskmasters run full `bun run check` and commit accepted cards with `bun run commit-card <id> --agent <name>`, one at a time behind the locks.
@@ -67,7 +67,7 @@ Ready cards are open to all 32 roster names. Agents keep taking the next highest
 
 ## Notes
 
-- The live board page shows all 32 agents grouped by 8 chats (Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6), with what each one is doing now and what they are working on. A swarm-start marker on the live page is a later task and does not exist yet.
+- The live board page shows all 32 agents grouped by 8 chats (Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6), with a simplified description of what each one is doing and the card they are working on. Agents with no active work show Idle plus their last seen action (`Last seen <time>: <last action>`), or `No activity yet` if never seen. A swarm-start marker on the live page is a later task and does not exist yet.
 - Role files live in `docs/agents/roles/` (`lead.md`, `worker.md`, `taskmaster.md`). Chat fixed names and optional first-message templates live in `docs/agents/prompts/chat-1.md` .. `chat-8.md`.
 - Old names in board history and card notes are historical.
 - Game scope: trucks, trains, planes and boats. Multiplayer and mods stay parked.

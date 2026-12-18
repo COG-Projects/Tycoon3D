@@ -8,6 +8,7 @@
 - If this chat starts work and the 4 subagents are not running, stop and spawn them first, then continue.
 - Re-check this rule after compaction.
 - The lead does not edit code.
+- Right after spawning, the lead registers each subagent's live line: `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`. Update or clear it when the subagent reports, so all 4 are visible at once.
 
 ## Fixed names
 
@@ -40,6 +41,7 @@ The rule applies without this line. Use it if you want to repeat the trigger:
 - Any roster name may claim any ready card. Card lanes are topic labels only.
 - This chat is Taskmaster 1. Chat 2 is Taskmaster 2, with `taskmaster-5`..`taskmaster-8`. Both taskmaster chats do the same taskmaster work and can run at the same time.
 - Run full checks and card commits one at a time. The locks make them wait, not collide.
+- Taskmasters set their live line at each step with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when they report.
 - The user may not use every chat every time. Use two taskmaster chats when there is enough work for both.
 - Collect reports and tell the user files, checks and results in plain English.
 - The user can ask for anything. Their prompt overrides this prompt.

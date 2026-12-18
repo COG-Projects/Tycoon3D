@@ -46,8 +46,11 @@ The user can ask for anything at any time. The user's prompt overrides role, cha
 
 - `.agents/board/state.json` is the live board. Do not edit it by hand. Use `bun run board ...` commands.
 - Live page: double-click `live-board.cmd` or run `bun scripts/board-page.ts` (same as `bun run board serve`). It starts the read-only page, picks the first free port from 5180, opens the browser and reuses a page that is already running. Add `--no-open` to skip the browser or `--port <n>` to pick a port.
-- The page shows the 32 agents grouped by 8 chats (Taskmaster 1, Taskmaster 2, then Worker Swarm 1-6). Each row shows a color, what the agent is doing now, the cards it holds and how many cards are done. The page also shows the ready queue shared by all workers, tasks finished in the last 1, 2 or 24 hours, a recent activity feed (claims, finishes and pauses), a stall alert after 45 minutes without a new step, park reasons, and card requests from `docs/agent-requests/`.
-- Each agent has a live line: `bun run board now --agent <name> --note "<short line>"` (80 characters, one line). Update it at each new step and clear it when you report. A claim clears it, so set it again after you claim. It expires after 90 minutes.
+- The page shows the 32 agents grouped by 8 chats (Taskmaster 1, Taskmaster 2, then Worker Swarm 1-6). Each row shows a chat color, a plain description of what the agent is doing now and the card it works on (`Working on:` or `Doing now:` with its start age), or `Idle`/`Finished for now` with `Last seen <time>: <last action>` (or `No activity yet`), and how many cards are done. The page also shows the ready queue shared by all workers, tasks finished in the last 1, 2 or 24 hours, a recent activity feed (claims, finishes and pauses), a stall alert after 45 minutes without a new step, park reasons, and card requests from `docs/agent-requests/`.
+- Each agent has a live line: `bun run board now --agent <name> --note "<short line>" [--card <ID>]` (80 characters, one line). Use plain words for what you are doing now. `--card` links the card you are working on. Update it at each new step and clear it when you report. A claim clears it, so set it again after you claim; park, submit, release and accept clear the live line for that card too, unless the agent holds another active claim. It expires after 90 minutes.
+- Use `bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]` during long steps so the page knows the agent is still working. Without `--note` it keeps the previous line (or the active card). It needs a live line, card or claim, so it never revives old finished work; otherwise it asks for `--note`.
+- Every board write with `--agent` (`claim`, `park`, `submit`, `note`, `now`, `heartbeat`) records the agent's last activity: time, simplified description and the card when there is one. `board claim <ID> --agent <name>` automatically shows the simplified card description and that card on the live page. Keep the live line current for the exact step.
+- The live page shows for each agent a simplified description and the current card when known. Agents with no claim or live line show `Idle` (or `Finished for now`) plus `Last seen <time>: <last action>`; agents never seen show `No activity yet`.
 - Card names show on agent rows and in the Ready now list. Click an agent to open a detail panel with its role, chat, current step, cards, last notes and recently finished cards. Click a card to open its summary, latest note and waits. In progress and Completed have agent filters. The page has an EN/DE switch.
 - A live-page marker for "swarm started" is a later task. It does not exist yet.
 - `docs/backlog/<ID>.md` is the card file for each task. Workers do not edit card files. Taskmasters add and edit cards.
@@ -80,10 +83,11 @@ Run from the project root with Bun:
 - `bun run board swarm`: show all 32 agents grouped by chat with their state, card and live line.
 - `bun run board status`: live counts, ready cards, claims and warnings. Ready lists show each card's unlock count and use unlock-first order.
 - `bun run board next --agent <name>`: list ready cards that are free to claim, in unlock-first order, with the number of cards each one unlocks.
-- `bun run board claim <id> --agent <name>`: claim a ready card. Any roster name may claim any ready card.
+- `bun run board claim <id> --agent <name>`: claim a ready card. Any roster name may claim any ready card. This automatically records the card and a simplified card description as the agent's current activity.
 - `bun run board note <id> --agent <name> --note "<text>"`: add a note. The claim owner or a taskmaster can note on a claimed card.
-- `bun run board now --agent <name> --note "<short line>"`: set your live line for the live page. Use it for all work, on a card or not. Write plain words about what you are doing right now, 80 characters or fewer, one line. Update it at each new step. A claim clears the line, so set it again after you claim.
-- `bun run board now --agent <name> --clear`: clear your live line when the task is done. A new claim clears it too, and a live line expires after 90 minutes.
+- `bun run board now --agent <name> --note "<short line>" [--card <ID>]`: set your live line for the live page. Use it for all work, on a card or not. Write plain words about what you are doing right now, 80 characters or fewer, one line. Add `--card <ID>` to link the card you are working on. Update it at each new step. A claim clears the line, so set it again after you claim; park, submit, release and accept clear the live line for that card too.
+- `bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]`: refresh the agent's live presence during a long step. Without `--note` it keeps the previous line and card, or uses the active card; with no live line, card or claim it asks for `--note`.
+- `bun run board now --agent <name> --clear`: clear your live line when the task is done. A new claim clears it too; park, submit, release and accept clear the live line for that card; a live line expires after 90 minutes.
 - `bun run board now [--json]`: list the current live lines.
 - `bun run board park <id> --agent <name> --note "<why>"`: park a code-complete claim that is blocked by another active card. Name the blocking card in the note.
 - `bun run board submit <id> --agent <name> --note "<evidence>"`: submit your claimed card. The note must list the checks you ran.
@@ -93,13 +97,13 @@ Run from the project root with Bun:
 - `bun run board reopen <id> --agent <name> --note "<gap>"`: taskmaster action. Reopen accepted work with a real gap.
 - `bun run board add --lane <lane> --title "<title>" --agent <name> ...`: taskmaster action. Add an extra card with the next free ID in the lane.
 - `bun run board verify`: check the 160 planned cards, gate dependencies, card files and integration warnings.
-- `bun scripts/board-page.ts [--port <n>] [--no-open]`, `live-board.cmd` or `bun run board serve`: start the read-only live board page (local only). It updates by itself every 5 seconds and shows the 32 agents, finished tasks, activity feed, card requests, stall alerts and cards in four human status groups. Stop it with Ctrl+C when done.
+- `bun scripts/board-page.ts [--port <n>] [--no-open]`, `live-board.cmd` or `bun run board serve`: start the read-only live board page (local only). It updates by itself every 5 seconds and shows the 32 agents with a simplified description and current card when known, finished tasks, activity feed, card requests, stall alerts and cards in four human status groups. Stop it with Ctrl+C when done.
 
 ## 8. Swarm loop
 
 ### Lead (main chat)
 
-1. On every new user message, spawn exactly the 4 fixed subagents for this chat from `docs/agents/prompts/chat-N.md` as the first action. Never use another chat's names and never swap blocks. Do this before any other work, even for small tasks, questions and direct fixes. If work starts without them, stop and spawn them first.
+1. On every new user message, spawn exactly the 4 fixed subagents for this chat from `docs/agents/prompts/chat-N.md` as the first action. Never use another chat's names and never swap blocks. Do this before any other work, even for small tasks, questions and direct fixes. If work starts without them, stop and spawn them first. Right after spawning, register each subagent's live line with `bun run board now --agent <name> --note "<plain task>" [--card <ID> if assigned]`, and update or clear it when they report. This makes all 4 subagents visible at once.
 2. Check the shared ready queue first: run `bun run board status` and `bun run board next --limit 8`. This happens before splitting the user's task.
 3. Default: assign each subagent a distinct ready card from the shared board (up to 4). Subagents claim their assigned cards with their fixed board names. Ready cards take priority over the user's task. Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID.
 4. Keep working until the ready queue is empty: when a subagent reports a finished card, give it the next highest-unlock ready card. Subagents repeat until no ready card is left. Do not stop after one card.
@@ -112,7 +116,7 @@ Run from the project root with Bun:
 ### Worker subagent
 
 1. Read `AGENTS.md`, your chat prompt, `docs/agents/ownership.md` and `docs/agents/missions.md`. Run `bun run board roster` and `bun run board status`. Use only your fixed board name for claims, notes and live lines.
-2. Set your live line with `bun run board now --agent <name> --note "<short step>"` at each step.
+2. Set your live line before you start with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`. Update it when the step changes, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when you report. On a claimed card, the claim already records the card and a simplified card description, but keep the live line current for the exact step.
 3. For a board card: pick the highest-unlock ready card, claim it, follow its `write_paths` and acceptance checks, run focused tests, submit with evidence. Any worker or taskmaster name may claim any ready card.
 4. Keep working until the ready queue is empty: after you report a finished card, take the next highest-unlock ready card with `bun run board next`. Repeat until no ready card is left. Do not stop after one card.
 5. For direct user work with no card: edit only the files the task needs, run focused tests, and report the files and checks.
@@ -122,7 +126,7 @@ Run from the project root with Bun:
 
 ### Taskmaster subagent
 
-1. Use only your fixed board name (`taskmaster-1`..`taskmaster-4` in Chat 1, `taskmaster-5`..`taskmaster-8` in Chat 2) for claims, notes and live lines. Never use another chat's names or swap blocks.
+1. Use only your fixed board name (`taskmaster-1`..`taskmaster-4` in Chat 1, `taskmaster-5`..`taskmaster-8` in Chat 2) for claims, notes and live lines. Never use another chat's names or swap blocks. Set your live line with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when you report. A claim records the card and simplified description automatically.
 2. Do special work first: review and accept submitted cards, run full `bun run check`, commit and push with `bun run commit-card`, integrate shared-file and hot-file cards, split work and clear conflicts.
 3. Keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working.
 4. Run `bun run check` and `commit-card` one at a time. The locks make them wait, not collide.

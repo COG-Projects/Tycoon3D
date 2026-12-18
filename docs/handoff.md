@@ -5,9 +5,9 @@ Short record for the next worker or the user. It says where the board stands, wh
 ## State snapshot
 
 - `main`: pushed to `origin`. The 8-chat / 32-agent swarm workflow is on `main`.
-- Board (`bun run board status`): 245 cards — **ready 3 | claimed 0 | accepted 242 | blocked 0**. Ready cards: `FLT-025`, `VIS-027`, `UI-029` (all stage 4 integration cards). New cards can be added by any taskmaster in Chat 1 or Chat 2.
+- Board (`bun run board status`, 21:10 UTC): 252 cards (160 planned, 92 added) — **ready 7 | claimed 0 | accepted 243 | blocked 2**. `FND-018` is accepted: the live board activity card (simplified doing text, current card, heartbeat and last seen). Ready cards: `UI-029`, `FLT-025`, `FLT-026`, `CRG-023`, `VIS-027`, `UI-030`, `UI-031`. New cards can be added by any taskmaster in Chat 1 or Chat 2.
 - Save version: **v14**, with v5 to v13 migrations loading.
-- Latest full check on this code: `bun run check` **PASS** — typecheck, build, board verify, **1720 pass, 0 fail, 2264237 expect() calls, 243 files** (~114 s).
+- Latest full check on this code: `bun run check` **PASS** — typecheck, build, board verify, **1743 pass, 0 fail, 2265113 expect() calls, 247 files** (~114 s, after FND-018).
 - `bun scripts/release-check.ts`: **PASS**, exit 0 (all evidence rules plus `bun run check`).
 - Automated gates: **PASS**. Release candidate sign-off: **WITHHELD** (see below).
 
@@ -64,8 +64,8 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 
 1. Work in `C:/Users/Crimson/Desktop/Freebuff Projects/tycoon3d`. Read `AGENTS.md` first.
 2. Start: `git pull --ff-only`, `bun install` only if `bun.lock` changed, `bun run board status`, `bun run board next --agent <name> --limit 10`.
-3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because the 242 old cards are accepted and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
-4. Gate command: `bun run check` takes ~110–140 s and passes at 1720 tests / 243 files. Redirect it to a log file and check the exit code.
+3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because the 243 old cards are accepted and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
+4. Gate command: `bun run check` takes ~110–140 s and passes at 1743 tests / 247 files. Redirect it to a log file and check the exit code.
 5. Do not stop the shared dev server at `http://127.0.0.1:5173/`. Do not hand-edit `docs/backlog/`, `.agents/board/state.json` or `src/generated/`.
 6. Card flow: `bun run board claim <ID> --agent <name>` → set `bun run board now --agent <name> --note "..."` → edit only the card `write_paths` → run checks → `bun run board submit <ID> --agent <name> --note "..."` → `bun run commit-card <ID> --agent <name>`. Clear your live line with `bun run board now --agent <name> --clear`.
 7. Card requests go in `docs/agent-requests/<board-name>.md`; commit and push only that file.

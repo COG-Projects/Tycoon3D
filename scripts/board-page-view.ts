@@ -368,6 +368,13 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 .agent-status strong { color: var(--text); font-weight: 600; }
 .agent-status .since { color: var(--muted); font-weight: 500; }
 .agent-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; margin-top: 1px; font-size: 10.5px; color: var(--faint); min-width: 0; }
+.agent-last { font-size: 10.5px; color: var(--faint); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-card-label { color: var(--faint); white-space: nowrap; }
+.agent-no-card { color: var(--faint); font-style: italic; }
+.agent-card-link { color: var(--blue-soft); }
+.sheet-current-card { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.sheet-current-card b { color: var(--blue-soft); }
+.sheet-current-card .card-link { display: inline; font-size: 12px; white-space: normal; }
 .card-link {
   appearance: none;
   border: 0;
@@ -784,6 +791,13 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       idle: 'Idle',
       idleReady: function (n) { return 'Idle · ' + n + ' ready'; },
       finishedForNow: 'Finished for now',
+      cardLabel: 'Card:',
+      noCard: 'No card · direct task',
+      lastSeen: function (t) { return 'Last seen ' + t; },
+      lastSeenDid: function (t, what) { return 'Last seen ' + t + ': ' + what; },
+      noActivity: 'No activity yet',
+      lastAction: 'Last action',
+      currentCard: 'Current card:',
       doneWord: 'done',
       cardLinksMore: function (n) { return '+' + n + ' more'; },
       openAgentHint: 'Click for agent details',
@@ -878,6 +892,13 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       idle: 'Leerlauf',
       idleReady: function (n) { return 'Leerlauf · ' + n + ' bereit'; },
       finishedForNow: 'Vorerst fertig',
+      cardLabel: 'Karte:',
+      noCard: 'Keine Karte · direkte Aufgabe',
+      lastSeen: function (t) { return 'Zuletzt gesehen ' + t; },
+      lastSeenDid: function (t, what) { return 'Zuletzt ' + t + ': ' + what; },
+      noActivity: 'Noch keine Aktivität',
+      lastAction: 'Letzte Aktion',
+      currentCard: 'Aktuelle Karte:',
       doneWord: 'erledigt',
       cardLinksMore: function (n) { return '+' + n + ' mehr'; },
       openAgentHint: 'Klicke für Agentendetails',
@@ -1011,20 +1032,22 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     return info && info.color ? info.color : '#94a3b8';
   }
 
+  // 13 category colors with a minimum CIEDE2000 distance of 20.
+  // The old set had two yellows only 5.1 apart. Keep this set separated.
   var LANE_COLORS = {
-    foundation: '#60a5fa',
-    world: '#34d399',
-    roads: '#fbbf24',
-    vehicles: '#fb923c',
-    fleet: '#38bdf8',
-    cargo: '#a3e635',
-    towns: '#f472b6',
-    economy: '#facc15',
-    visuals: '#a78bfa',
-    ui: '#fb7185',
-    audio: '#2dd4bf',
-    rivals: '#e879f9',
-    qa: '#94a3b8'
+    foundation: '#2f8baf',
+    world: '#a6cc88',
+    roads: '#eeb318',
+    vehicles: '#c55d41',
+    fleet: '#66d2ce',
+    cargo: '#778a2d',
+    towns: '#b95f7d',
+    economy: '#ac731a',
+    visuals: '#7d76b9',
+    ui: '#f3aa85',
+    audio: '#369375',
+    rivals: '#dca2ff',
+    qa: '#e2e8f0'
   };
 
   function laneColor(lane) {
@@ -1342,8 +1365,9 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     smallStat(t('statChats'), String(chatGroups().length));
   }
 
-  function cardLinkEl(card) {
-    var btn = el('button', 'card-link', card.title || card.id);
+  function cardLinkEl(card, includeId) {
+    var text = includeId ? ((card.id || '') + (card.title ? ' · ' + card.title : '')) : (card.title || card.id);
+    var btn = el('button', 'card-link' + (includeId ? ' agent-card-link' : ''), text);
     btn.type = 'button';
     btn.title = card.id + (card.title ? ' · ' + card.title : '');
     btn.addEventListener('click', function (ev) {
@@ -1351,6 +1375,18 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       openSheet(card.id);
     });
     return btn;
+  }
+
+  function sameCardId(a, b) {
+    return !!(a && b && a.id && b.id && a.id === b.id);
+  }
+
+  function cardLabelLine(card) {
+    if (!card) return el('span', 'agent-no-card', t('noCard'));
+    var wrap = el('span', 'agent-card-line');
+    wrap.appendChild(el('span', 'agent-card-label', t('cardLabel') + ' '));
+    wrap.appendChild(cardLinkEl(card, true));
+    return wrap;
   }
 
   function agentRowEl(agent) {
@@ -1371,15 +1407,19 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     var statusLine = el('div', 'agent-status ' + (agent.status || ''));
     var working = Array.isArray(agent.working) ? agent.working : [];
     var paused = Array.isArray(agent.paused) ? agent.paused : [];
+    var currentCard = agent.currentCard || null;
+    if (!currentCard && working.length) currentCard = working[0];
+    if (!currentCard && paused.length) currentCard = paused[0];
     if (agent.status === 'working') {
       var label = agent.special ? t('doingNow') : t('workingOn');
       statusLine.appendChild(el('span', '', label + ' '));
-      if (agent.doing) statusLine.appendChild(el('strong', '', agent.doing));
+      var workText = agent.plainDoing || agent.doing || '';
+      if (workText) statusLine.appendChild(el('strong', '', workText));
       var started = agent.startedAt || agent.since || agent.liveSince;
       if (started) statusLine.appendChild(el('span', 'since', ' · ' + t('startedAgo')(fmtAgo(started))));
     } else if (agent.status === 'paused') {
       statusLine.appendChild(el('span', '', t('pausedOn') + ' '));
-      statusLine.appendChild(el('strong', '', agent.doing || ''));
+      statusLine.appendChild(el('strong', '', agent.plainDoing || agent.doing || ''));
       var pausedNote = paused[0] && paused[0].note ? paused[0].note : null;
       statusLine.appendChild(el('span', '', ' · ' + (pausedNote ? t('pausedReason')(shortNote(pausedNote)) : t('pausedWait'))));
     } else if (agent.status === 'idle') {
@@ -1390,15 +1430,39 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     statusLine.title = statusLine.textContent;
     main.appendChild(statusLine);
 
-    // The current card names stay visible even when a special live line is shown.
-    if (agent.status === 'working' && working.length && (agent.special || working.length > 1)) {
-      var links = el('div', 'agent-links');
-      working.slice(0, 2).forEach(function (card, index) {
-        if (index > 0) links.appendChild(el('span', 'agent-more', '·'));
-        links.appendChild(cardLinkEl(card));
-      });
-      if (working.length > 2) links.appendChild(el('span', 'agent-more', t('cardLinksMore')(working.length - 2)));
-      main.appendChild(links);
+    if (agent.status === 'working' || agent.status === 'paused') {
+      if (agent.special) {
+        // A live line is a direct task or side step. Show its card when there is one.
+        var cardLine = el('div', 'agent-links');
+        cardLine.appendChild(cardLabelLine(currentCard));
+        main.appendChild(cardLine);
+      } else {
+        // Always show the card the agent works on, even when it holds only one.
+        var links = el('div', 'agent-links');
+        var shownCards = working.slice();
+        if (currentCard && !shownCards.some(function (item) { return sameCardId(item, currentCard); })) shownCards.unshift(currentCard);
+        if (shownCards.length) {
+          links.appendChild(el('span', 'agent-card-label', t('cardLabel') + ' '));
+          shownCards.slice(0, 2).forEach(function (card, index) {
+            if (index > 0) links.appendChild(el('span', 'agent-more', '·'));
+            links.appendChild(cardLinkEl(card, true));
+          });
+          if (shownCards.length > 2) links.appendChild(el('span', 'agent-more', t('cardLinksMore')(shownCards.length - 2)));
+          main.appendChild(links);
+        }
+      }
+    } else {
+      // Idle or finished agents show their last known activity, not a fake working state.
+      var lastText = '';
+      if (agent.lastSeenAt) {
+        var ago = fmtAgo(agent.lastSeenAt);
+        lastText = agent.lastActionText ? t('lastSeenDid')(ago, shortNote(agent.lastActionText)) : t('lastSeen')(ago);
+      } else {
+        lastText = t('noActivity');
+      }
+      var lastLine = el('div', 'agent-last', lastText);
+      lastLine.title = agent.lastActionText || lastText;
+      main.appendChild(lastLine);
     }
     row.appendChild(main);
 
@@ -2003,18 +2067,38 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     sheetEl.appendChild(title);
     sheetEl.appendChild(el('p', 'sheet-summary', chatNameForAgent(agent) + ' · ' + agent.id));
 
+    var working = Array.isArray(agent.working) ? agent.working : [];
+    var paused = Array.isArray(agent.paused) ? agent.paused : [];
+    var currentCard = agent.currentCard || null;
+    if (!currentCard && working.length) currentCard = working[0];
+    if (!currentCard && paused.length) currentCard = paused[0];
     var nowLine = el('p', 'sheet-now');
     if (agent.status === 'working') {
       var liveLabel = agent.special ? t('doingNow') : t('workingOn');
       nowLine.appendChild(el('b', '', liveLabel + ' '));
-      nowLine.appendChild(document.createTextNode((agent.doing || '') + (agent.startedAt ? ' · ' + t('startedAgo')(fmtAgo(agent.startedAt)) : '')));
+      nowLine.appendChild(document.createTextNode((agent.plainDoing || agent.doing || '') + (agent.startedAt ? ' · ' + t('startedAgo')(fmtAgo(agent.startedAt)) : '')));
     } else if (agent.status === 'paused') {
       nowLine.appendChild(el('b', '', t('pausedOn') + ' '));
-      nowLine.appendChild(document.createTextNode(agent.doing || ''));
+      nowLine.appendChild(document.createTextNode(agent.plainDoing || agent.doing || ''));
     } else {
       nowLine.textContent = agent.status === 'idle' ? (agent.readyCount > 0 ? t('idleReady')(agent.readyCount) : t('idle')) : t('finishedForNow');
     }
     sheetEl.appendChild(nowLine);
+
+    if (agent.status === 'working' || agent.status === 'paused') {
+      var cardLine = el('p', 'sheet-current-card');
+      cardLine.appendChild(el('b', '', t('currentCard') + ' '));
+      if (currentCard) {
+        var cardBtn = el('button', 'card-link', currentCard.id + (currentCard.title ? ' · ' + currentCard.title : ''));
+        cardBtn.type = 'button';
+        cardBtn.title = currentCard.id + (currentCard.title ? ' · ' + currentCard.title : '');
+        cardBtn.addEventListener('click', function () { openSheet(currentCard.id); });
+        cardLine.appendChild(cardBtn);
+      } else {
+        cardLine.appendChild(document.createTextNode(t('noCard')));
+      }
+      sheetEl.appendChild(cardLine);
+    }
 
     function addSection(heading, buildBody) {
       var section = el('section', 'sheet-section');
@@ -2031,8 +2115,21 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       return btn;
     }
 
-    var working = Array.isArray(agent.working) ? agent.working : [];
-    var paused = Array.isArray(agent.paused) ? agent.paused : [];
+    addSection(t('lastAction'), function (section) {
+      if (!agent.lastSeenAt) {
+        section.appendChild(el('p', 'sheet-muted', t('noActivity')));
+        return;
+      }
+      var seen = fmtAgo(agent.lastSeenAt) + ' · ' + fmtWhen(agent.lastSeenAt);
+      var line = agent.lastActionText
+        ? t('lastSeenDid')(seen, shortNote(agent.lastActionText))
+        : t('lastSeen')(seen);
+      if (agent.lastActionKind) line += ' (' + agent.lastActionKind + ')';
+      var actionEl = el('p', 'sheet-muted', line);
+      actionEl.title = agent.lastActionText || line;
+      section.appendChild(actionEl);
+    });
+
     if (working.length) {
       addSection(t('workingCards') + ' (' + working.length + ')', function (section) {
         var list = el('div', 'sheet-cards');

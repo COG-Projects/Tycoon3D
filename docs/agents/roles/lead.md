@@ -20,17 +20,18 @@ Chats 1 and 2 are Taskmaster 1 and Taskmaster 2 and do the same work. Chats 3-8 
 ## How to lead
 
 1. Spawn 4 subagents first.
-2. Check the shared ready card queue with `bun run board status` and `bun run board next --limit 8`.
-3. Ready cards are the default. Each subagent claims a distinct ready card from the shared board with its fixed board name. Ready cards take priority over splitting the user's task.
-4. Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID. `bun run board next` and `status` show the unlock count and use this order.
-5. Keep working until the ready queue is empty: when a subagent reports a finished card, give it the next highest-unlock ready card. Subagents keep taking the next highest-unlock ready card until no ready card is left. Do not stop after one card.
-6. Only when there are not enough ready cards, split the user's task into clear parts for the remaining slots. Give each subagent exact files, checks and a plain report format.
-7. If a slot has no ready card and no user task part, give that subagent review, cleanup, search, test or docs work.
-8. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working. Agents stop only when no ready card is left and no blocked card can be unlocked.
-9. Let them work in parallel. Do not edit code yourself.
-10. Collect reports. For code changes, ask a taskmaster to run the full `bun run check` and commit accepted cards with `bun run commit-card`. In worker swarms 1-6 (Chats 3-8), hand card commits to either taskmaster chat (Chat 1 or Chat 2).
-11. Report to the user in short, plain English. State files changed, checks run and anything left undone.
-12. Re-check the spawn rule after chat compaction and on every new user message. If you skipped it, stop and spawn the 4 subagents at once.
+2. Right after spawning, register each subagent's live line with `bun run board now --agent <name> --note "<plain task>" [--card <ID> if assigned]`. Update or clear it when the subagent reports, so all 4 are visible on the live page at once.
+3. Check the shared ready card queue with `bun run board status` and `bun run board next --limit 8`.
+4. Ready cards are the default. Each subagent claims a distinct ready card from the shared board with its fixed board name. Ready cards take priority over splitting the user's task.
+5. Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID. `bun run board next` and `status` show the unlock count and use this order.
+6. Keep working until the ready queue is empty: when a subagent reports a finished card, give it the next highest-unlock ready card. Subagents keep taking the next highest-unlock ready card until no ready card is left. Do not stop after one card.
+7. Only when there are not enough ready cards, split the user's task into clear parts for the remaining slots. Give each subagent exact files, checks and a plain report format.
+8. If a slot has no ready card and no user task part, give that subagent review, cleanup, search, test or docs work.
+9. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working. Agents stop only when no ready card is left and no blocked card can be unlocked.
+10. Let them work in parallel. Do not edit code yourself.
+11. Collect reports. For code changes, ask a taskmaster to run the full `bun run check` and commit accepted cards with `bun run commit-card`. In worker swarms 1-6 (Chats 3-8), hand card commits to either taskmaster chat (Chat 1 or Chat 2).
+12. Report to the user in short, plain English. State files changed, checks run and anything left undone.
+13. Re-check the spawn rule after chat compaction and on every new user message. If you skipped it, stop and spawn the 4 subagents at once.
 
 ## Rules
 

@@ -42,9 +42,17 @@ import {
   isRosterAgent,
   type RosterAgent,
 } from './roster';
+import {
+  activityFor,
+  simplifyCardTitle,
+  simplifyText,
+  type AgentActivity,
+} from './board-activity';
 
 export { AGENT_IDS, CHAT_GROUPS, LEGACY_AGENT_IDS, ROSTER_AGENTS, isKnownAgent, isLegacyAgent, isRosterAgent };
 export type { RosterAgent };
+export { activityFor, simplifyCardTitle, simplifyText };
+export type { AgentActivity };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BACKLOG_REL = path.join('docs', 'backlog');
@@ -196,6 +204,7 @@ export interface BoardNote {
 export interface LiveLine {
   note: string;
   since: string;
+  cardId?: string | null;
 }
 
 export interface AllHandsState {
@@ -211,6 +220,7 @@ export interface BoardState {
   tasks: Record<string, TaskState>;
   notes: BoardNote[];
   live?: Record<string, LiveLine>;
+  activity?: Record<string, AgentActivity>;
   allHands?: AllHandsState;
 }
 
@@ -218,6 +228,7 @@ interface LiveEntry {
   agent: string;
   note: string;
   since: string;
+  cardId?: string | null;
 }
 
 export interface Flags {
@@ -739,7 +750,9 @@ function liveEntries(state: BoardState): LiveEntry[] {
     if (!line || typeof line !== 'object') continue;
     if (typeof line.note !== 'string' || !line.note.trim()) continue;
     if (typeof line.since !== 'string' || !Number.isFinite(Date.parse(line.since))) continue;
-    entries.push({ agent, note: line.note, since: line.since });
+    const entry: LiveEntry = { agent, note: line.note, since: line.since };
+    if (typeof line.cardId === 'string' && line.cardId.trim()) entry.cardId = line.cardId;
+    entries.push(entry);
   }
   return entries;
 }
@@ -750,6 +763,24 @@ function clearLiveLine(state: BoardState, agent: string): boolean {
   delete state.live[agent];
   if (Object.keys(state.live).length === 0) delete state.live;
   return true;
+}
+
+function recordActivity(
+  state: BoardState,
+  agent: string,
+  at: string,
+  kind: AgentActivity['kind'],
+  doing: string,
+  cardId?: string | null,
+  cardTitle?: string | null,
+): void {
+  if (!state.activity || typeof state.activity !== 'object' || Array.isArray(state.activity)) {
+    state.activity = {};
+  }
+  const entry: AgentActivity = { at, kind, doing: simplifyText(doing, 80) };
+  if (cardId) entry.cardId = cardId;
+  if (cardTitle) entry.cardTitle = cardTitle;
+  state.activity[agent] = entry;
 }
 
 function compareTasks(a: TaskCard, b: TaskCard): number {
@@ -1128,6 +1159,35 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
         if (typeof since !== 'string' || !Number.isFinite(Date.parse(since))) {
           errors.push(`State: live line for ${agent} has an invalid time`);
         }
+        if (line.cardId !== undefined && (typeof line.cardId !== 'string' || !line.cardId.trim())) {
+          errors.push(`State: live line for ${agent} has an invalid cardId`);
+        }
+      }
+    }
+  }
+
+  if (state.activity !== undefined) {
+    if (typeof state.activity !== 'object' || state.activity === null || Array.isArray(state.activity)) {
+      errors.push('State: activity must be an object keyed by agent name');
+    } else {
+      const kinds = ['claimed', 'parked', 'submitted', 'note', 'live'];
+      for (const [agent, entry] of Object.entries(state.activity)) {
+        if (!isKnownAgent(agent)) errors.push(`State: activity for unknown agent ${agent}`);
+        if (!entry || typeof entry !== 'object') {
+          errors.push(`State: activity for ${agent} is invalid`);
+          continue;
+        }
+        if (typeof entry.at !== 'string' || !Number.isFinite(Date.parse(entry.at))) {
+          errors.push(`State: activity for ${agent} has an invalid time`);
+        }
+        if (typeof entry.kind !== 'string' || !kinds.includes(entry.kind)) {
+          errors.push(`State: activity for ${agent} has an invalid kind`);
+        }
+        if (typeof entry.doing !== 'string' || !entry.doing.trim()) {
+          errors.push(`State: activity for ${agent} is empty`);
+        } else if (/[\r\n]/.test(entry.doing)) {
+          errors.push(`State: activity for ${agent} must be one line`);
+        }
       }
     }
   }
@@ -1322,6 +1382,7 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   task.history.push({ at, event: 'claimed', agent });
   // Starting card work replaces any special-task live line for this agent.
   clearLiveLine(state, agent);
+  recordActivity(state, agent, at, 'claimed', simplifyCardTitle(card.title), id, card.title);
   writeState(ctx, state);
 
   console.log(`Claimed ${id} for ${agent}.`);
@@ -1359,6 +1420,8 @@ export function cmdPark(ctx: Ctx, cards: TaskCard[], state: BoardState, position
   task.claim.parked = true;
   task.claim.at = at;
   task.history.push({ at, event: 'parked', agent, note });
+  recordActivity(state, agent, at, 'parked', simplifyText(`Paused: ${note}`), id, card.title);
+  clearCardLiveLine(cards, state, agent, id);
   writeState(ctx, state);
   console.log(`Parked ${id} for ${agent}. The claim stays yours and still blocks overlapping write paths.`);
   console.log('You may hold one active claim plus this parked claim. Report and stop; submit the parked card when check is green.');
@@ -1386,6 +1449,8 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   task.acceptedAt = at;
   task.acceptedBy = agent;
   task.history.push({ at, event: 'accepted', agent, note });
+  recordActivity(state, agent, at, 'submitted', simplifyText(`Finished ${id}`), id, card.title);
+  clearCardLiveLine(cards, state, agent, id);
 
   const unblocked: string[] = [];
   for (const other of cards) {
@@ -1411,12 +1476,14 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
   const at = nowIso(ctx);
   if (!id) {
     state.notes.push({ at, agent, note });
+    recordActivity(state, agent, at, 'note', simplifyText(note));
     writeState(ctx, state);
     console.log(`Check-in added by ${agent}.`);
     console.log(`Note: ${note}`);
     return;
   }
-  if (!cards.some((item) => item.id === id)) throw new Error(`Unknown task: ${id}`);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
   if (task.status !== 'claimed' && task.status !== 'accepted' && task.status !== 'ready') {
@@ -1428,6 +1495,7 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
   task.history.push({ at, event: 'note', agent, note });
   // A note on a claimed task refreshes the claim lease.
   if (task.status === 'claimed' && task.claim) task.claim.at = at;
+  recordActivity(state, agent, at, 'note', simplifyText(note), id, card.title);
   writeState(ctx, state);
   console.log(`Note added to ${id} by ${agent}.`);
   console.log(`Note: ${note}`);
@@ -1438,7 +1506,67 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
  * not on a card (a special task). Stored in state.live[agent]; lasts
  * LIVE_LEASE_MS (same as the claim lease).
  */
-export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags): void {
+function validateLiveNote(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    throw new Error('Missing note text: use --note "<short line>".');
+  }
+  const note = raw.trim();
+  if (!note) throw new Error('The live line is empty. Use --note "<short line>" or --clear.');
+  if (/[\r\n]/.test(note)) throw new Error('Keep the live line on one line. Remove line breaks.');
+  if (note.length > LIVE_NOTE_MAX) {
+    throw new Error(`Keep the live line short: ${LIVE_NOTE_MAX} characters or fewer (this one has ${note.length}).`);
+  }
+  return note;
+}
+
+function resolveCardFlag(ctx: Ctx, cards: TaskCard[], raw: unknown): TaskCard | null {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Missing card ID: use --card <ID>.');
+  }
+  const id = raw.trim();
+  const list = cards.length ? cards : loadCards(ctx);
+  const card = list.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  return card;
+}
+
+function activeClaimCardFor(cards: TaskCard[], state: BoardState, agent: string): TaskCard | null {
+  return (
+    cards.find((card) => {
+      const task = state.tasks[card.id];
+      return task?.status === 'claimed' && task.claim?.agent === agent && task.claim.parked !== true;
+    }) ?? null
+  );
+}
+
+function cardFromLiveLine(cards: TaskCard[], state: BoardState, agent: string): TaskCard | null {
+  const cardId = state.live?.[agent]?.cardId;
+  if (typeof cardId !== 'string' || !cardId.trim()) return null;
+  return cards.find((card) => card.id === cardId) ?? null;
+}
+
+/**
+ * A card that is parked, released, accepted or submitted ends its live line,
+ * so the page shows the agent as paused or idle with its last action instead
+ * of old work. A live line that belongs to another active claim the agent
+ * still holds stays.
+ */
+function clearCardLiveLine(cards: TaskCard[], state: BoardState, agent: string, cardId: string): void {
+  const line = state.live?.[agent];
+  if (!line) return;
+  const liveCardId = typeof line.cardId === 'string' && line.cardId.trim() ? line.cardId.trim() : null;
+  const otherActive = activeClaimCardFor(cards, state, agent);
+  if (liveCardId === cardId || !otherActive) clearLiveLine(state, agent);
+}
+
+/**
+ * Post, clear or list an agent's live line: a short status for work that is
+ * not on a card (a special task). Stored in state.live[agent]; lasts
+ * LIVE_LEASE_MS (same as the claim lease). Optional --card links the card the
+ * agent is working on.
+ */
+export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCard[] = []): void {
   const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
   const hasNote = flags.note !== undefined;
   const wantClear = flags.clear !== undefined && flags.clear !== false;
@@ -1454,7 +1582,10 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags): void {
       return;
     }
     console.log('Live now (special tasks):');
-    for (const entry of entries) console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}`);
+    for (const entry of entries) {
+      const card = entry.cardId ? `  · card ${entry.cardId}` : '';
+      console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}${card}`);
+    }
     return;
   }
   const agent = requireAgent(ctx, flags);
@@ -1470,20 +1601,64 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags): void {
   if (!hasNote) {
     throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now [--json]');
   }
-  if (typeof flags.note !== 'string') {
-    throw new Error('Missing note text: use --note "<short line>".');
-  }
-  const note = flags.note.trim();
-  if (!note) throw new Error('The live line is empty. Use --note "<short line>" or --clear.');
-  if (/[\r\n]/.test(note)) throw new Error('Keep the live line on one line. Remove line breaks.');
-  if (note.length > LIVE_NOTE_MAX) {
-    throw new Error(`Keep the live line short: ${LIVE_NOTE_MAX} characters or fewer (this one has ${note.length}).`);
-  }
+  const note = validateLiveNote(flags.note);
+  let card = resolveCardFlag(ctx, cards, flags.card);
+  if (!card) card = activeClaimCardFor(cards, state, agent);
   const at = nowIso(ctx);
   if (!state.live) state.live = {};
-  state.live[agent] = { note, since: at };
+  state.live[agent] = card ? { note, since: at, cardId: card.id } : { note, since: at };
+  recordActivity(state, agent, at, 'live', note, card?.id ?? null, card?.title ?? null);
   writeState(ctx, state);
   console.log(`Live line set for ${agent}: ${note}`);
+  if (card) console.log(`Card: ${card.id} — ${card.title}`);
+  console.log(`The live page shows it within 5 seconds. Clear it when done: bun run board now --agent ${agent} --clear`);
+}
+
+/**
+ * Refresh an agent's presence. With --note it works like `now`. Without a
+ * note it keeps the current live note (or the active claim description) and
+ * refreshes since, so a long task stays visible as working.
+ */
+export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const agent = requireAgent(ctx, flags);
+  if (!isKnownAgent(agent)) {
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+  }
+  const hasNote = flags.note !== undefined;
+  let card = resolveCardFlag(ctx, cards, flags.card);
+  let note: string;
+  if (hasNote) {
+    note = validateLiveNote(flags.note);
+  } else {
+    const previous = state.live?.[agent];
+    if (previous && typeof previous.note === 'string' && previous.note.trim()) {
+      note = previous.note.trim();
+    } else if (card) {
+      note = simplifyCardTitle(card.title, LIVE_NOTE_MAX);
+    } else {
+      const claimed = activeClaimCardFor(cards, state, agent);
+      if (claimed) {
+        card = claimed;
+        note = simplifyCardTitle(claimed.title, LIVE_NOTE_MAX);
+      } else {
+        // No live line, card or claim: never revive an old finished note as live work.
+        note = '';
+      }
+    }
+    if (!note) {
+      throw new Error('Heartbeat needs a note or active work: use --note "<short line>".');
+    }
+    note = validateLiveNote(note);
+  }
+  if (!card) card = cardFromLiveLine(cards, state, agent);
+  if (!card) card = activeClaimCardFor(cards, state, agent);
+  const at = nowIso(ctx);
+  if (!state.live) state.live = {};
+  state.live[agent] = card ? { note, since: at, cardId: card.id } : { note, since: at };
+  recordActivity(state, agent, at, 'live', note, card?.id ?? null, card?.title ?? null);
+  writeState(ctx, state);
+  console.log(`Heartbeat for ${agent}: ${note}`);
+  if (card) console.log(`Card: ${card.id} — ${card.title}`);
   console.log(`The live page shows it within 5 seconds. Clear it when done: bun run board now --agent ${agent} --clear`);
 }
 
@@ -1548,11 +1723,13 @@ export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Accept needs evidence: use --note "<checks run and results>".');
   const at = nowIso(ctx);
+  const claimOwner = task.claim?.agent ?? null;
   task.history.push({ at, event: 'accepted', agent, note });
   task.status = 'accepted';
   task.claim = null;
   task.acceptedAt = at;
   task.acceptedBy = agent;
+  if (claimOwner) clearCardLiveLine(cards, state, claimOwner, id);
 
   const unblocked: string[] = [];
   for (const other of cards) {
@@ -1582,9 +1759,11 @@ export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
   }
   const note = typeof flags.note === 'string' ? flags.note : '';
   const at = nowIso(ctx);
+  const claimOwner = task.claim?.agent ?? null;
   task.claim = null;
   task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
   task.history.push({ at, event: 'released', agent, note });
+  if (claimOwner) clearCardLiveLine(cards, state, claimOwner, id);
   writeState(ctx, state);
   console.log(`Released ${id} back to ${task.status}.`);
   if (note) console.log(`Note: ${note}`);
@@ -1774,6 +1953,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
           byLane,
           activeClaims: active,
           live: liveEntries(state),
+          activity: state.activity ?? {},
           allHands: state.allHands ?? null,
           readyByAgent,
           ready,
@@ -1829,7 +2009,19 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     console.log('Live now (special tasks): none');
   } else {
     console.log('Live now (special tasks):');
-    for (const entry of live) console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}`);
+    for (const entry of live) {
+      const card = entry.cardId ? `  · card ${entry.cardId}` : '';
+      console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}${card}`);
+    }
+  }
+  const activityRows = Object.entries(state.activity ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
+  if (activityRows.length > 0) {
+    console.log('');
+    console.log('Agent activity (last reported step):');
+    for (const [agent, entry] of activityRows) {
+      const card = entry.cardId ? ` · card ${entry.cardId}` : '';
+      console.log(`  ${agent.padEnd(16)} ${entry.kind.padEnd(9)} at ${entry.at}  — ${entry.doing}${card}`);
+    }
   }
   console.log('');
   const readyWithUnlocks = (ids: string[]): string => ids.map((id) => `${id} (unlocks ${unlocks.get(id) ?? 0})`).join(', ');
@@ -1887,7 +2079,9 @@ function validLiveLine(state: BoardState, agent: string, now: number): LiveEntry
   if (typeof line.note !== 'string' || !line.note.trim()) return null;
   if (typeof line.since !== 'string' || !Number.isFinite(Date.parse(line.since))) return null;
   if (now - Date.parse(line.since) > LIVE_LEASE_MS) return null;
-  return { agent, note: line.note, since: line.since };
+  const entry: LiveEntry = { agent, note: line.note, since: line.since };
+  if (typeof line.cardId === 'string' && line.cardId.trim()) entry.cardId = line.cardId;
+  return entry;
 }
 
 function ageMinutes(iso: string, now: number): string {
@@ -1924,6 +2118,37 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
       if (live) lastActivity = Math.max(lastActivity, Date.parse(live.since));
       if (!Number.isFinite(lastActivity) && activeClaim) lastActivity = Date.parse(state.tasks[activeClaim.id].claim?.at ?? '');
       const stalled = status === 'working' && Number.isFinite(lastActivity) && now - lastActivity > STALL_MS;
+      const stored = activityFor(state, agent.id);
+      const activity = stored ?? null;
+      let currentCardId: string | null = activeClaim?.id ?? null;
+      let currentCardTitle: string | null = activeClaim?.title ?? null;
+      let plainDoing: string | null = null;
+      if (live) {
+        plainDoing = live.note;
+        const liveCard = live.cardId ? cards.find((card) => card.id === live.cardId) : null;
+        if (liveCard) {
+          currentCardId = liveCard.id;
+          currentCardTitle = liveCard.title;
+        } else if (live.cardId) {
+          currentCardId = live.cardId;
+          currentCardTitle = activity && activity.cardId === live.cardId ? activity.cardTitle ?? null : null;
+        }
+      } else if (activeClaim) {
+        plainDoing =
+          activity && activity.cardId === activeClaim.id && activity.doing
+            ? activity.doing
+            : simplifyCardTitle(activeClaim.title);
+      } else if (parkedClaim) {
+        currentCardId = parkedClaim.id;
+        currentCardTitle = parkedClaim.title;
+        plainDoing = simplifyCardTitle(parkedClaim.title);
+      } else if (activity) {
+        plainDoing = activity.doing ?? null;
+        currentCardId = activity.cardId ?? null;
+        currentCardTitle = activity.cardTitle ?? null;
+      }
+      const lastSeenAt =
+        stored?.at ?? live?.since ?? activeClaim?.claim?.at ?? parkedClaim?.claim?.at ?? null;
       const parts: string[] = [];
       if (activeClaim) parts.push(`${activeClaim.id} ${activeClaim.title}`);
       if (parkedClaim) parts.push(`parked ${parkedClaim.id} ${parkedClaim.title}`);
@@ -1938,10 +2163,14 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
         status,
         stalled,
         card: activeClaim?.id ?? null,
-        cardTitle: activeClaim?.title ?? null,
+        cardId: currentCardId,
+        cardTitle: currentCardTitle,
         parkedCard: parkedClaim?.id ?? null,
         live: live?.note ?? null,
         doing: parts.join(' | '),
+        plainDoing,
+        activity,
+        lastSeenAt,
         since,
         age: since ? ageMinutes(since, now) : null,
       };
@@ -1968,7 +2197,9 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
       const tag = agent.stalled ? 'STALLED' : agent.status;
       const detail = agent.doing || '-';
       const age = agent.age ? ` (${agent.age})` : '';
-      console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${tag.padEnd(8)} ${detail}${age}`);
+      const plain = agent.plainDoing && !detail.includes(agent.plainDoing) ? ` — ${agent.plainDoing}` : '';
+      const card = agent.cardId ? ` — card ${agent.cardId}` : '';
+      console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${tag.padEnd(8)} ${detail}${plain}${card}${age}`);
     }
   }
 }
@@ -2013,9 +2244,10 @@ Usage:
   bun run board park <task-id> --agent <name> --note "<why>"
   bun run board submit <task-id> --agent <name> --note "<evidence>"
   bun run board note [<task-id>] --agent <name> --note "<text>"
-  bun run board now --agent <name> --note "<short line>"
+  bun run board now --agent <name> --note "<short line>" [--card <ID>]
   bun run board now --agent <name> --clear
   bun run board now [--json]
+  bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]
   bun run board accept <task-id> --agent <name> --note "<evidence>"
   bun run board release <task-id> --agent <name> [--note <text>]
   bun run board reopen <task-id> --agent <name> --note "<why>"
@@ -2040,6 +2272,7 @@ If your work is done but check fails only in another active card, park your
 claim (\`park\`) and submit it when check is green. A claim with no note for
 90 minutes is released by the board. Any roster agent can post a short live
 line for work off the cards with the 'now' command: 80 characters, one line.
+Add --card <ID> to link the card; heartbeat refreshes the line without a new note.
 Taskmasters handle integration, review, accept, commit and conflicts first; when
 that queue is empty they claim ready cards like workers.
 \`bun run board roster\` lists the 32 names. \`bun run board swarm\` shows what
@@ -2133,7 +2366,10 @@ export function run(
           cmdNote(ctx, cards, state, positional, flags);
           break;
         case 'now':
-          cmdNow(ctx, state, flags);
+          cmdNow(ctx, state, flags, cards);
+          break;
+        case 'heartbeat':
+          cmdHeartbeat(ctx, cards, state, flags);
           break;
         case 'allhands':
           cmdAllHands(ctx, state, positional, flags);

@@ -89,6 +89,14 @@ describe('live page redesign: 8-chat swarm roster', () => {
     expect(CHAT_GROUPS.slice(0, 2).every((group) => group.role === 'taskmaster')).toBe(true);
     expect(CHAT_GROUPS.slice(2).every((group) => group.role === 'worker')).toBe(true);
   });
+
+  test('each chat has one distinct color shared by all four agents', () => {
+    const chatColors = CHAT_GROUPS.map((group) => group.agents[0].color);
+    expect(new Set(chatColors).size).toBe(8);
+    for (const group of CHAT_GROUPS) {
+      expect(group.agents.every((agent) => agent.color === group.agents[0].color)).toBe(true);
+    }
+  });
 });
 
 describe('live page redesign: chats and progress data', () => {

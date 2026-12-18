@@ -27,7 +27,7 @@ Rules:
 - If the lead gave you both a ready card and a user-task part, finish the ready card first. Work on only one active card at a time.
 - Any worker or taskmaster name may claim any ready card. Edit only its `write_paths`.
 - Run focused tests for the change. Workers never run Git, `git pull` or `commit-card`; workers do not run full `bun run check`. Taskmasters run the full check and `commit-card` one at a time.
-- Set your live line at each step with `bun run board now --agent <name> --note "<short step>"` and clear it when you report. A claim clears the line, so set it again after you claim.
+- Set your live line before starting with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`, update it at each step, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when you report. A claim clears the line, so set it again after you claim; park, submit, release and accept clear it for that card too. Claims, parks, notes, submits, now and heartbeat record your last activity, simplified description and card automatically.
 - Do not edit `docs/backlog/`, `.agents/board/`, `src/generated/**` or main docs. Do not touch another active or parked claim without the user's okay.
 - Shared files and areas need an `integration: true` card and taskmaster review, unless the user says otherwise.
 - Show browser tests live in the side panel with the preview tools, close the preview tab, and clean up every process you started. Never stop the shared dev server at `http://127.0.0.1:5173/` or close tabs another chat opened.

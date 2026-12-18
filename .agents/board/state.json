@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T20:09:39.234Z",
+  "updatedAt": "2026-12-18T21:18:08.742Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6756,6 +6756,12 @@
           "event": "added",
           "agent": "advisor",
           "note": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
+        },
+        {
+          "at": "2026-12-18T20:51:51.467Z",
+          "event": "note",
+          "agent": "taskmaster-1",
+          "note": "Scope update: hub state is runtime-only (TransferWorld in memory, no save change); non-mirror fleet vehicles run tickFleet instead of the old FLT-017 advanceFleetVehicle path walk; legacy truck tick and mirror sync stay."
         }
       ]
     },
@@ -6768,6 +6774,12 @@
           "event": "added",
           "agent": "advisor",
           "note": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
+        },
+        {
+          "at": "2026-12-18T20:51:51.622Z",
+          "event": "note",
+          "agent": "taskmaster-1",
+          "note": "Scope update: extend the Tool union (src/ui/core/panels.ts) and toolbar/keyboard/hud.setTool wiring for rail, dock and airport tools; ghost preview comes from the tool getGhost, only with a hovered in-bounds land tile, cleared on tool switch or cancel; UI-032 and UI-033 stay out of scope."
         }
       ]
     },
@@ -6780,6 +6792,12 @@
           "event": "added",
           "agent": "advisor",
           "note": "Wire accepted render layers, fleet models and performance tools into the live renderer"
+        },
+        {
+          "at": "2026-12-18T20:51:51.546Z",
+          "event": "note",
+          "agent": "taskmaster-1",
+          "note": "Scope update: VIS-027 supersedes the non-truck fallback part checks in tests/render/VIS-025.test.ts (cab/cargo/alert); tests/render/VIS-025.test.ts added to write paths; other VIS-025 assertions stay."
         }
       ]
     },
@@ -6854,6 +6872,31 @@
           "note": "Use full default movement handlers in fleet recovery"
         }
       ]
+    },
+    "FND-018": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T20:52:04.804Z",
+          "event": "added",
+          "agent": "taskmaster-1",
+          "note": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+        },
+        {
+          "at": "2026-12-18T20:53:21.254Z",
+          "event": "claimed",
+          "agent": "taskmaster-1"
+        },
+        {
+          "at": "2026-12-18T21:18:08.742Z",
+          "event": "accepted",
+          "agent": "taskmaster-1",
+          "note": "bun run check PASS: typecheck, build, board verify 0 errors 0 warnings, 1743 pass, 0 fail, 2265113 expects across 247 files. Focused: bun test board-activity board-page-activity board-page-presence-view board-page-redesign board commit-card FND-002 -> 66 pass, 0 fail across 7 files. Live page checked: 32 agents in 8 chats with one color per chat; working agents show plain doing text plus linked card; idle agents show Last seen or No activity yet; paused shows the card topic; dead online field removed; park, submit, release and accept clear the card live line; heartbeat needs a note or active work; board swarm prints the live note once."
+        }
+      ],
+      "acceptedAt": "2026-12-18T21:18:08.742Z",
+      "acceptedBy": "taskmaster-1"
     }
   },
   "notes": [
@@ -7429,17 +7472,67 @@
     "by": "advisor",
     "note": "Final push: any worker may claim any ready card"
   },
-  "live": {
-    "worker-1": {
-      "note": "Writing board-activity helper and tests",
-      "since": "2026-12-18T19:58:04.028Z"
-    }
-  },
   "activity": {
     "worker-2": {
-      "at": "2026-12-18T20:07:33.619Z",
+      "at": "2026-12-18T20:17:09.174Z",
       "kind": "live",
-      "doing": "Writing tests for page activity data"
+      "doing": "Adding live doing text and current card to board page data"
+    },
+    "worker-1": {
+      "at": "2026-12-18T20:20:32.183Z",
+      "kind": "live",
+      "doing": "Checking live board status display",
+      "cardId": "FLT-025",
+      "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
+    },
+    "worker-3": {
+      "at": "2026-12-18T20:17:09.231Z",
+      "kind": "live",
+      "doing": "Showing doing text and current card on live board page"
+    },
+    "worker-4": {
+      "at": "2026-12-18T20:21:51.141Z",
+      "kind": "live",
+      "doing": "Finishing live status docs cleanup"
+    },
+    "taskmaster-1": {
+      "at": "2026-12-18T21:18:08.742Z",
+      "kind": "submitted",
+      "doing": "Finished FND-018",
+      "cardId": "FND-018",
+      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+    },
+    "taskmaster-3": {
+      "at": "2026-12-18T21:04:39.998Z",
+      "kind": "live",
+      "doing": "Reviewing the full live board activity diff",
+      "cardId": "FND-018",
+      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+    },
+    "taskmaster-2": {
+      "at": "2026-12-18T21:04:52.488Z",
+      "kind": "live",
+      "doing": "Adding park and submit live-line notes to docs",
+      "cardId": "FND-018",
+      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+    },
+    "taskmaster-4": {
+      "at": "2026-12-18T21:04:51.228Z",
+      "kind": "live",
+      "doing": "Checking FND-018 write paths and commit plan",
+      "cardId": "FND-018",
+      "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
+    }
+  },
+  "live": {
+    "worker-1": {
+      "note": "Checking live board status display",
+      "since": "2026-12-18T20:20:32.183Z",
+      "cardId": "FLT-025"
+    },
+    "worker-4": {
+      "note": "Finishing live status docs cleanup",
+      "since": "2026-12-18T20:21:51.141Z"
     }
   }
 }

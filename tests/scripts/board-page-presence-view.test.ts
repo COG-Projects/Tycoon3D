@@ -1,0 +1,47 @@
+import { describe, expect, test } from 'bun:test';
+import { BOARD_PAGE_HTML } from '../../scripts/board-page-view';
+
+describe('live board page: agent activity view', () => {
+  test('renders plain doing text and the current card for each agent', () => {
+    const html = BOARD_PAGE_HTML;
+    expect(html).toContain('plainDoing');
+    expect(html).toContain('currentCard');
+    expect(html).toContain('lastSeenAt');
+    expect(html).toContain('lastActionText');
+    expect(html).toContain("agent.plainDoing || agent.doing");
+    expect(html).toContain('cardLabelLine(currentCard)');
+    expect(html).toContain('cardLinkEl(card, true)');
+    expect(html).toContain('No card · direct task');
+    expect(html).toContain('Last seen ');
+    expect(html).toContain('No activity yet');
+    expect(html).toContain('sheet-current-card');
+  });
+
+  test('keeps both languages and the existing color markers', () => {
+    const html = BOARD_PAGE_HTML;
+    // EN and DE labels for the new rows.
+    expect(html).toContain("cardLabel: 'Card:'");
+    expect(html).toContain("cardLabel: 'Karte:'");
+    expect(html).toContain("noCard: 'No card · direct task'");
+    expect(html).toContain("noCard: 'Keine Karte · direkte Aufgabe'");
+    expect(html).toContain("lastAction: 'Last action'");
+    expect(html).toContain("lastAction: 'Letzte Aktion'");
+    expect(html).toContain("noActivity: 'No activity yet'");
+    expect(html).toContain("noActivity: 'Noch keine Aktivität'");
+    // Existing markers stay intact.
+    expect(html).toContain('LANE_COLORS');
+    expect(html).toContain('function progressBar(done, total, label, color)');
+    expect(html).toContain('activityTitle: \'Recent activity\'');
+    expect(html).toContain('function activityFeedEl()');
+  });
+
+  test('inline script still parses and stays text-only', () => {
+    const html = BOARD_PAGE_HTML;
+    expect(html).not.toContain('innerHTML');
+    expect(html).not.toContain('insertAdjacentHTML');
+    expect(html).not.toContain('document.write');
+    const script = html.match(/<script>([\s\S]*)<\/script>/);
+    expect(script).not.toBeNull();
+    expect(() => new Function(script![1])).not.toThrow();
+  });
+});
