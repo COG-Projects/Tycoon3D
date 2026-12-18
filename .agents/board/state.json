@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:24:06.661Z",
+  "updatedAt": "2026-12-18T00:40:15.708Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -135,7 +135,7 @@
       "acceptedBy": "worker-industry"
     },
     "AUD-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -481,9 +481,18 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-013": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:24:16.935Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:24:16.935Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "CRG-014": {
       "status": "ready",
@@ -608,19 +617,57 @@
       "acceptedBy": "worker-fleet"
     },
     "ECO-006": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T00:32:19.317Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:40:15.707Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1280 tests, 181 files, 0 fail); focused ECO-006.test.ts 6 pass, 143 expects"
+        }
+      ],
+      "acceptedAt": "2026-12-18T00:40:15.707Z",
+      "acceptedBy": "worker-fleet"
     },
     "ECO-007": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T00:26:39.589Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:29:05.242Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (ECO-007.test.ts 4 pass, 42 expects; awards.ts typecheck clean). Full check blocked by another active worker's src/sim/world/industryPlacement.ts typecheck errors. Will reclaim to submit when gate is green."
+        }
+      ]
     },
     "ECO-008": {
       "status": "ready",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T00:24:18.821Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:26:39.535Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (ECO-008.test.ts 3 pass, 55 expects; cycles.ts typecheck clean). Full check blocked by another active worker's src/sim/world/industryPlacement.ts typecheck errors. Will reclaim to submit when gate is green."
+        }
+      ]
     },
     "ECO-009": {
       "status": "accepted",
@@ -1983,7 +2030,7 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-004": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -4473,16 +4520,23 @@
           "event": "added",
           "agent": "advisor",
           "note": "Add rail bridges tunnels and road crossings"
+        },
+        {
+          "at": "2026-12-18T00:25:28.934Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:25:51.820Z",
+          "event": "released",
+          "agent": "worker-systems",
+          "note": "Released without code: stopping session per user request."
         }
       ]
     },
     "RD-018": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T00:21:51.182Z",
-        "parked": true
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.561Z",
@@ -4500,6 +4554,12 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "RD-018 code and focused tests done (4 pass, 128 expects). bun run check stops at typecheck only in other active cards: cargo/events.ts and ui/panels/dealershipFilters.ts (cargoClasses on train loco)."
+        },
+        {
+          "at": "2026-12-18T00:25:22.968Z",
+          "event": "released",
+          "agent": "worker-systems",
+          "note": "RD-018 code/tests done; released to ready while parking RD-020. Reclaim later."
         }
       ]
     },
@@ -4647,6 +4707,17 @@
           "event": "added",
           "agent": "advisor",
           "note": "Add 16 ships across 4 boat classes and 4 eras"
+        },
+        {
+          "at": "2026-12-18T00:29:05.296Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:32:19.264Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (VEH-017.test.ts 5 pass, 616 expects; ships.ts typecheck clean). Full check blocked by other active worker CRG-013 src/sim/world/industryPlacement.ts typecheck errors. Will reclaim to submit when gate is green."
         }
       ]
     },
@@ -4678,7 +4749,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-18T00:21:56.727Z"
+        "at": "2026-12-18T00:25:23.047Z",
+        "parked": true
       },
       "history": [
         {
@@ -4691,6 +4763,12 @@
           "at": "2026-12-18T00:21:56.727Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:25:23.047Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "RD-020 code and focused tests done (4 pass, 191 expects). bun run check stops at typecheck only in other active card: src/sim/world/industryPlacement.ts (getIndustry/links)."
         }
       ]
     },
