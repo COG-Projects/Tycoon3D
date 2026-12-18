@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:04:08.017Z",
+  "updatedAt": "2026-12-18T00:04:16.050Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1899,21 +1899,26 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-007": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:01:05.041Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:01:05.041Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:04:16.049Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, tests 1175 pass, 0 fail, 162 files); bun test tests/rivals/RIV-007.test.ts -> 5 pass, 0 fail, 245 expects."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:04:16.049Z",
+      "acceptedBy": "worker-industry"
     },
     "RIV-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
