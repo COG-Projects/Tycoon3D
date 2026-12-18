@@ -9,3 +9,11 @@ Requests from Agent 4 Industry (`worker-industry`) for the user to review after 
 - Why it matters: a player who picks a large (256) islands map with seed 42 cannot start a new game. The fallback `tryFullScan` in `src/sim/industryGen.ts` also takes about 148 s before it fails, so the UI freezes for that time. Other large-map seeds may fail the same way.
 - Suggested scope and write paths: `src/sim/industryGen.ts` (make placement fall back to a valid smaller/rotated footprint or relax the connectivity check instead of throwing; add a fast fail-safe so the full scan does not run 5 spacing steps x 4 rotations x 65536 tiles with a full BFS per candidate), `tests/cargo/CRG-013.test.ts` or a new `tests/cargo/CRG-*.test.ts` covering seed 42 and a few more seeds on 256 for all three generators. A real fix likely needs `src/sim/industryPlacement.ts` too, and should check whether `keepsLandConnected` rejects every farm site on that terrain.
 - Blocking a current card: no
+
+## 2026-12-18 16:55 UTC — Wire fleet selection to the VIS-025 renderer marker in main.ts
+- Type: gap / follow-up
+- Found while: VIS-025 (Render all live fleet vehicles)
+- Evidence: `Renderer.setSelectedVehicle(vehicleId)` renders the highlight ring and beacon for a selected fleet vehicle (`src/render/fleetVehicles.ts`, `src/render/renderer.ts`), but `src/main.ts` never calls it. The live selection lives in `FleetWiringController.selectedVehicleId` (`src/ui/panels/fleetWiring.ts:121`) and the follow selection in `LiveViewController.selectedKey` (`src/render/liveView.ts:67`). `renderer.sync(sim)` in the `frame()` loop (`src/main.ts:965`) has no selection input.
+- Why it matters: in the running game the player cannot see which fleet vehicle is selected; the selection marker only appears when another caller calls `renderer.setSelectedVehicle`.
+- Suggested scope and write paths: `src/main.ts` (pass the fleet list or follow selection to `renderer.setSelectedVehicle(id)` when it changes, and clear it on load/new game), optionally `src/render/liveView.ts` to expose the followed/selected vehicle ID. Add a small test in `tests/ui/*` or `tests/render/*` that checks the wiring string/behavior.
+- Blocking a current card: no
