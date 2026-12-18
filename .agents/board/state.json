@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:10:09.372Z",
+  "updatedAt": "2026-12-18T16:11:08.140Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5320,11 +5320,8 @@
       ]
     },
     "UI-017": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T16:06:38.201Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:28.110Z",
@@ -5336,8 +5333,16 @@
           "at": "2026-12-18T16:06:38.201Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:11:08.140Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Dock build tool previews footprint, berth entry, access tiles, depth, bays and cost for river dock, cargo harbour, deep-water port and boatyard with quote errors and action-host commits; boatyard panel lists 16 ships with draft/capacity/speed/price stats, buys ships, refits to a target type, services ships and shows action errors; focused tests 6 pass (303 expects); full bun run check exit 0 (1622 pass)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:11:08.140Z",
+      "acceptedBy": "worker-graphics"
     },
     "RD-020": {
       "status": "accepted",
@@ -5396,26 +5401,42 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-023": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T16:10:18.804Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:50.636Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add airport hangar and aircraft models with flight animation"
+        },
+        {
+          "at": "2026-12-18T16:10:18.804Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
     "UI-018": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T16:10:22.736Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:50.696Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add airport build tools hangar and aircraft dealership"
+        },
+        {
+          "at": "2026-12-18T16:10:22.736Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -7082,17 +7103,17 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-audio": {
-      "note": "VIS-021: running bun run check",
-      "since": "2026-12-18T16:07:34.182Z"
-    },
-    "worker-systems": {
-      "note": "QA-014: running perf and balance harnesses",
-      "since": "2026-12-18T16:07:15.595Z"
-    },
     "worker-industry": {
       "note": "UI-013: reading save UI card and main.ts",
       "since": "2026-12-18T16:06:46.134Z"
+    },
+    "worker-audio": {
+      "note": "VIS-023: reading card and planning",
+      "since": "2026-12-18T16:10:18.884Z"
+    },
+    "worker-systems": {
+      "note": "UI-018: reading card and planning",
+      "since": "2026-12-18T16:10:22.818Z"
     }
   }
 }
