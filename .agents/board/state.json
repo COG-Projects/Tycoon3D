@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:48:43.971Z",
+  "updatedAt": "2026-12-18T00:50:17.285Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2103,18 +2103,23 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-004": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:46:22.901Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:46:22.901Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:50:17.285Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 1302 pass, 0 fail, 1465972 expects); focused bun test tests/rivals/RIV-004.test.ts 8 pass, 0 fail, 81 expects. Added src/sim/rivals/market.ts: market share per cargo and region (4 default map quadrants, custom regions supported) updated from delivered units, with marketShareFor, marketLeaderFor, marketShareView/cells/rows/cargoTotals/regionTotals plain UI data; contract competition over ECO-006 definitions with lowest price, then shorter delivery days, then lower company id, active/completed awards block retries, failed awards can be re-contested; immutable updates, strict validation and versioned save/load. Tests cover share gain/loss, leader changes, cargo/region separation, UI view rows and totals, bid win/tie/loss, completed vs failed contracts and corrupt saves."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:50:17.285Z",
+      "acceptedBy": "worker-industry"
     },
     "RIV-005": {
       "status": "ready",
@@ -2198,7 +2203,7 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-010": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -4606,8 +4611,11 @@
       "acceptedBy": "worker-systems"
     },
     "RD-017": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T00:48:45.328Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:27.495Z",
@@ -4625,6 +4633,11 @@
           "event": "released",
           "agent": "worker-systems",
           "note": "Released without code: stopping session per user request."
+        },
+        {
+          "at": "2026-12-18T00:48:45.328Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
@@ -4897,14 +4910,22 @@
       "acceptedBy": "worker-systems"
     },
     "VEH-018": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:48:51.480Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:50.576Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add 16 aircraft across 4 plane classes and 4 eras"
+        },
+        {
+          "at": "2026-12-18T00:48:51.480Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
@@ -5502,14 +5523,22 @@
       ]
     },
     "AUD-025": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T00:48:56.565Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:46:42.223Z",
           "event": "added",
           "agent": "advisor",
           "note": "Audit sound coverage for every player action and sim event"
+        },
+        {
+          "at": "2026-12-18T00:48:56.565Z",
+          "event": "claimed",
+          "agent": "worker-audio"
         }
       ]
     },
