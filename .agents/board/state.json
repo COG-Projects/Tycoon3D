@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T15:58:38.128Z",
+  "updatedAt": "2026-12-18T16:02:08.247Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -3209,18 +3209,23 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T15:57:50.223Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T15:57:50.223Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:02:08.247Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Truck livery render helpers paint company cab/box colors from saved livery data, add stripe/split/band pattern meshes, reapply cleanly and expose color-blind-safe Okabe-Ito palettes; focused tests 5 pass (347 expects); full bun run check exit 0 (1587 pass)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:02:08.247Z",
+      "acceptedBy": "worker-graphics"
     },
     "VIS-004": {
       "status": "accepted",
@@ -3422,9 +3427,18 @@
       "acceptedBy": "worker-audio"
     },
     "VIS-013": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T15:59:11.017Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:59:11.017Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "VIS-014": {
       "status": "blocked",
@@ -6999,17 +7013,17 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-industry": {
-      "note": "UI-011: tutorial panel implemented; running focused tests",
-      "since": "2026-12-18T15:55:18.525Z"
-    },
     "worker-audio": {
       "note": "VIS-021: reading card and planning",
       "since": "2026-12-18T15:55:24.751Z"
     },
     "worker-systems": {
-      "note": "UI-026: reading card and planning",
-      "since": "2026-12-18T15:56:08.290Z"
+      "note": "UI-026: writing focused tests",
+      "since": "2026-12-18T16:00:25.905Z"
+    },
+    "worker-industry": {
+      "note": "VIS-013: reading card and planning",
+      "since": "2026-12-18T15:59:11.077Z"
     }
   }
 }
