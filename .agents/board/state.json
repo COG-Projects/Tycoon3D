@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:09:14.420Z",
+  "updatedAt": "2026-12-18T01:25:26.901Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -763,13 +763,25 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-fleet",
-        "at": "2026-12-18T01:08:32.240Z"
+        "at": "2026-12-18T01:20:01.167Z"
       },
       "history": [
         {
           "at": "2026-12-18T01:08:32.240Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T01:16:12.419Z",
+          "event": "note",
+          "agent": "worker-fleet",
+          "note": "Code complete: tests/economy/ECO-010.test.ts focused 7 pass, 203 expects (ledger, loans, value, contracts, cycles, difficulty, balance harness no cash trap + start-to-late-game path + all 4 modes). bun run check blocked only by active AUD-028 worker-audio tests/audio/AUD-028.test.ts failure in full suite (passes alone); our files typecheck clean. Submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:20:01.167Z",
+          "event": "note",
+          "agent": "worker-fleet",
+          "note": "Code complete: tests/economy/ECO-010.test.ts focused 7 pass, 203 expects (ledger, loans, value, contracts, cycles, difficulty, balance harness no cash trap + start-to-late-game path + all 4 modes). bun run check blocked only by active UI-024 worker-graphics src/ui/panels/industryInfo.ts lines 229-230 typecheck (Unterminated string literal); our files typecheck clean. Submit when gate is green."
         }
       ]
     },
@@ -1097,6 +1109,12 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Code complete: tests/fleet/FLT-014.test.ts, focused 1 pass, 30 expects. Report: 120 trucks + 10 train consists (3 wagons each); buy p95 0.031 ms, list p95 0.032 ms max 0.119 ms, sell p95 0.030 ms, replace p95 1.253 ms, clone p95 0.120 ms, train unit replace p95 0.224 ms; all inside 16 ms frame budget. bun run check blocked only by active AUD-028 worker-audio tests/audio/AUD-028.test.ts failure; our files typecheck clean. Reclaim to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:22:38.347Z",
+          "event": "note",
+          "agent": "worker-fleet",
+          "note": "Code complete: tests/fleet/FLT-014.test.ts focused 1 pass, 30 expects. Report: 120 trucks + 10 train consists (3 wagons each); buy p95 0.031 ms, list p95 0.032 ms max 0.119 ms, sell p95 0.030 ms, replace p95 1.253 ms, clone p95 0.120 ms, train unit replace p95 0.224 ms; all inside 16 ms frame budget. bun run check blocked only by active UI-024 worker-graphics src/ui/panels/industryInfo.ts lines 229-230 typecheck (Unterminated string literal); our files typecheck clean. Reclaim to submit when gate is green."
         }
       ]
     },
@@ -1715,13 +1733,25 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-18T01:08:32.288Z"
+        "at": "2026-12-18T01:16:54.292Z"
       },
       "history": [
         {
           "at": "2026-12-18T01:08:32.288Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T01:14:46.577Z",
+          "event": "note",
+          "agent": "worker-systems",
+          "note": "QA-013 report written at docs/gates/stage-1.md. Blocked only by other active cards: AUD-028 (worker-audio) and ECO-010 (worker-fleet) fail in the full parallel run, both pass alone. Balance all chains PASS, QA-003 150-truck 5-year and FLT-013 132-vehicle 10-year soaks PASS, perf harness PASS, focused Stage 1 tests 25 pass. Human 30-minute playtest PENDING."
+        },
+        {
+          "at": "2026-12-18T01:16:54.292Z",
+          "event": "note",
+          "agent": "worker-systems",
+          "note": "QA-013 report written at docs/gates/stage-1.md. Latest bun run check: 1374 pass, 1 fail; only AUD-028 (tests/audio/AUD-028.test.ts, worker-audio active claim) fails in the full parallel run and passes alone. Balance all chains PASS, QA-003 150-truck 5-year and FLT-013 132-vehicle 10-year soaks PASS, perf harness PASS, focused Stage 1 tests 25 pass. Human 30-minute playtest PENDING. Submit when AUD-028 is green."
         }
       ]
     },
@@ -2276,13 +2306,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-18T00:57:31.767Z"
+        "at": "2026-12-18T01:10:21.851Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-18T00:57:31.767Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T01:10:21.851Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code complete: tests/rivals/RIV-010.test.ts focused 2 pass, 0 fail, 269002 expects (20-year soak across truck/train/ship/plane rivals, ledger parity with player, values/market share report). bun run check passes typecheck/build/board verify and 1367/1368 tests; only failure is AUD-028 tests/audio/AUD-028.test.ts (worker-audio live claim AUD-028). Submit when gate is green."
         }
       ]
     },
@@ -2867,7 +2904,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-fleet",
-        "at": "2026-12-18T01:02:34.516Z",
+        "at": "2026-12-18T01:20:01.112Z",
         "parked": true
       },
       "history": [
@@ -2898,6 +2935,12 @@
           "event": "parked",
           "agent": "worker-fleet",
           "note": "Code complete: src/data/vehicles/balance.ts + tests/vehicles/VEH-008.test.ts, focused 5 pass, 1493 expects, failures 0 (78 types, 27 within 5-15 min, 51 below, 0 above/never; era-1 mode winners truck/train/boat/plane). bun run check blocked only by active RD-022 worker-systems tests/save/RD-022.test.ts timeouts and save v12 in progress; our files typecheck clean. Submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:20:01.112Z",
+          "event": "note",
+          "agent": "worker-fleet",
+          "note": "Code complete: src/data/vehicles/balance.ts + tests/vehicles/VEH-008.test.ts, focused 5 pass, 1493 expects, failures 0 (78 types, 27 within 5-15 min, 51 below, 0 above/never; era-1 mode winners truck/train/boat/plane). bun run check blocked only by active UI-024 worker-graphics src/ui/panels/industryInfo.ts lines 229-230 typecheck (Unterminated string literal); our files typecheck clean. Submit when gate is green."
         }
       ]
     },
@@ -5239,7 +5282,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-18T01:08:17.945Z",
+        "at": "2026-12-18T01:16:48.283Z",
         "parked": true
       },
       "history": [
@@ -5259,6 +5302,18 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "RD-022 code and focused tests done (5 pass, 80 expects). bun run check fails only in another active card: tests/audio/AUD-028.test.ts (AUD-028, worker-audio) fails in the full suite with 1 failure; it passes when run alone. All other 1356 tests pass."
+        },
+        {
+          "at": "2026-12-18T01:14:30.822Z",
+          "event": "note",
+          "agent": "worker-systems",
+          "note": "RD-022 code and focused tests done (5 pass, 80 expects). bun run check fails only in other active cards: AUD-028 tests/audio/AUD-028.test.ts (worker-audio) and ECO-010 tests/economy/ECO-010.test.ts (worker-fleet) fail only in the full parallel run and pass alone. All Stage 1 and RD-022 tests pass (1373/1375)."
+        },
+        {
+          "at": "2026-12-18T01:16:48.283Z",
+          "event": "note",
+          "agent": "worker-systems",
+          "note": "RD-022 code and focused tests done (5 pass, 80 expects). Latest bun run check: 1374 pass, 1 fail; the only failure is tests/audio/AUD-028.test.ts (AUD-028, worker-audio active claim), which passes alone. All Stage 1 and RD-022 tests pass. Submit when AUD-028 is green."
         }
       ]
     },
@@ -5614,7 +5669,7 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-024": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -5622,8 +5677,21 @@
           "event": "added",
           "agent": "advisor",
           "note": "Add industry info panel"
+        },
+        {
+          "at": "2026-12-18T01:09:45.795Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T01:25:26.901Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Industry info panel in src/ui/panels/industryInfo.ts: pure buildIndustryInfoView plus IndustryInfoPanel showing type, kind, inputs/outputs per day, stock lines with caps, demand summary and consumer delivered/sold totals. Reads state.industries, state.recipes and state.consumerDemand directly without creating runtime state. Focused bun test tests/ui/UI-024.test.ts -> 12 pass, 0 fail, 115 expects. typecheck PASS, build PASS. Full check has the same out-of-scope AUD-028 Web Audio smoke failure from audio lane; no failures in UI-024 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:25:26.901Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-025": {
       "status": "ready",
@@ -5720,7 +5788,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-18T00:59:58.583Z",
+        "at": "2026-12-18T01:17:54.593Z",
         "parked": true
       },
       "history": [
@@ -5740,6 +5808,12 @@
           "event": "parked",
           "agent": "worker-audio",
           "note": "Code-complete; tests/audio/AUD-027.test.ts 6 pass and all audio tests 224 pass. bun run check passes typecheck, build and board verify, then tests fail only in FND-003 tests/sim/core/split.test.ts (SAVE_VERSION expects 12, state is 11) from RD-022 worker-systems save v12 in progress. Submit when green."
+        },
+        {
+          "at": "2026-12-18T01:17:54.593Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Code-complete; tests/audio/AUD-027.test.ts 6 pass and all 225 audio tests pass. Current blocker: bun run check fails at typecheck in src/ui/panels/industryInfo.ts lines 229-230 (Unterminated string literal) from UI-024 worker-graphics in progress; earlier RD-022 SAVE_VERSION failure is resolved. Submit when check is green."
         }
       ]
     },
@@ -5747,7 +5821,7 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-audio",
-        "at": "2026-12-18T00:59:58.635Z"
+        "at": "2026-12-18T01:17:54.540Z"
       },
       "history": [
         {
@@ -5760,6 +5834,12 @@
           "at": "2026-12-18T00:59:58.635Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T01:17:54.540Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Code and live browser check complete: tests/audio/AUD-028.test.ts passes (all 225 audio tests pass; fixed full-suite isolation from AUD-016 mock.module). Live browser check on http://127.0.0.1:5173/: AudioContext running after unlock, engine.play recorded roadBuild (road + depotBuild), roadRemove, bulldoze, buyTruck and coin for deliveryPaid via live event bus, each with new oscillator/source starts; 3 ambience buffer beds started at enable, ambience levels town/industry/water all 1 near their tiles (night 1), ambience bus present, no console errors. Blocked from parking by board rule (AUD-027 already parked); bun run check currently fails at typecheck in src/ui/panels/industryInfo.ts lines 229-230 (Unterminated string literal, UI-024 worker-graphics in progress). Submit when check is green."
         }
       ]
     }
