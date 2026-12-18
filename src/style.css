@@ -568,36 +568,79 @@ button:disabled {
 
 #menu-main h1 {
   margin: 0;
-  font-size: 30px;
-  letter-spacing: 0.01em;
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.menu-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.menu-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #93c5fd;
 }
 
 .menu-subtitle {
   margin: 0;
+  max-width: 40ch;
   color: var(--muted);
-  font-size: 13.5px;
-  line-height: 1.45;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.menu-status {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(147, 197, 253, 0.08);
+  border: 1px solid rgba(147, 197, 253, 0.18);
+  color: #dbeafe;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .menu-actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 10px;
+  margin-top: 2px;
 }
 
 .menu-button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   width: 100%;
-  min-height: 40px;
-  padding: 9px 14px;
-  border-radius: 9px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: #243140;
   color: var(--text);
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.25;
   cursor: pointer;
   text-align: left;
+}
+
+.menu-button-label {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.menu-button-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .menu-button:hover:not(:disabled) {
@@ -609,8 +652,20 @@ button:disabled {
   border-color: #93c5fd;
 }
 
+.menu-button.primary .menu-button-hint {
+  color: #e0efff;
+}
+
 .menu-button.primary:hover:not(:disabled) {
   background: #2a82ce;
+}
+
+.menu-footer {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: center;
 }
 
 .menu-button:focus-visible,

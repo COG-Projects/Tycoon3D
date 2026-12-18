@@ -289,6 +289,7 @@ export class MenuController {
   private readonly settingsMessage: HTMLElement;
   private readonly menuButton: HTMLButtonElement;
   private readonly helpEl: HTMLElement | null;
+  private readonly statusEl: HTMLElement | null;
 
   private settings: MenuSettings;
   private view: MenuView = 'main';
@@ -317,6 +318,7 @@ export class MenuController {
     this.settingsMessage = this.byId<HTMLElement>('menu-settings-message');
     this.menuButton = this.byId<HTMLButtonElement>('btn-menu');
     this.helpEl = this.doc.getElementById('help');
+    this.statusEl = this.doc.getElementById('menu-status');
 
     this.settings = readMenuSettings();
     this.settingsHelp.checked = this.settings.showHelp;
@@ -372,6 +374,20 @@ export class MenuController {
     this.saveGameBtn.classList.toggle('hidden', !this.inGame);
     this.newGameBtn.classList.toggle('primary', !this.inGame);
     this.resumeBtn.classList.toggle('primary', this.inGame);
+    this.updateMainStatus();
+  }
+
+  // Main menu status line: never leave the menu with an empty message.
+  private updateMainStatus(): void {
+    if (!this.statusEl) return;
+    const saved = listSaveSlots().some((slot) => slot.occupied);
+    if (this.inGame) {
+      this.statusEl.textContent = 'Game in progress. Resume to continue, or start a new game.';
+    } else if (saved) {
+      this.statusEl.textContent = 'Saved games are ready. Load game to continue, or start a new game.';
+    } else {
+      this.statusEl.textContent = 'No saved games yet. Choose New game to start your company.';
+    }
   }
 
   backToMain(): void {

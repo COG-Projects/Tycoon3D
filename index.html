@@ -139,16 +139,36 @@
 
     <div id="main-menu" class="menu-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="menu-title">
       <div class="menu-card">
-        <section id="menu-main" class="menu-view">
-          <h1 id="menu-title">Tycoon 3D</h1>
-          <p class="menu-subtitle">Build roads, connect industries and grow your trucking company.</p>
-          <div class="menu-actions">
-            <button type="button" id="menu-resume" class="menu-button hidden">Resume</button>
-            <button type="button" id="menu-new-game" class="menu-button primary">New game</button>
-            <button type="button" id="menu-load-game" class="menu-button">Load game</button>
-            <button type="button" id="menu-save-game" class="menu-button hidden">Save game</button>
-            <button type="button" id="menu-settings" class="menu-button">Settings</button>
+        <section id="menu-main" class="menu-view" aria-labelledby="menu-title">
+          <header class="menu-header">
+            <span class="menu-eyebrow">Transport tycoon</span>
+            <h1 id="menu-title">Tycoon 3D</h1>
+            <p class="menu-subtitle">Build roads, connect industries and grow your trucking company.</p>
+          </header>
+          <p id="menu-status" class="menu-status" role="status">Choose New game to start your company.</p>
+          <div class="menu-actions" role="group" aria-label="Main menu actions">
+            <button type="button" id="menu-resume" class="menu-button hidden">
+              <span class="menu-button-label">Resume</span>
+              <span class="menu-button-hint">Return to your company</span>
+            </button>
+            <button type="button" id="menu-new-game" class="menu-button primary">
+              <span class="menu-button-label">New game</span>
+              <span class="menu-button-hint">Start a fresh map with a new company</span>
+            </button>
+            <button type="button" id="menu-load-game" class="menu-button">
+              <span class="menu-button-label">Load game</span>
+              <span class="menu-button-hint">Pick up from a saved slot</span>
+            </button>
+            <button type="button" id="menu-save-game" class="menu-button hidden">
+              <span class="menu-button-label">Save game</span>
+              <span class="menu-button-hint">Store your progress in a slot</span>
+            </button>
+            <button type="button" id="menu-settings" class="menu-button">
+              <span class="menu-button-label">Settings</span>
+              <span class="menu-button-hint">Help, sound, graphics and controls</span>
+            </button>
           </div>
+          <p class="menu-footer">Tab moves between actions · Enter chooses · Esc goes back</p>
         </section>
         <section id="menu-slots" class="menu-view hidden">
           <div class="menu-head">

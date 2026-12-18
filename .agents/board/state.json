@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:42:17.333Z",
+  "updatedAt": "2026-12-18T01:50:29.605Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5813,11 +5813,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-028": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T01:41:46.222Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:20:17.292Z",
@@ -5829,8 +5826,16 @@
           "at": "2026-12-18T01:41:46.222Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T01:50:29.605Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Main menu refresh: index.html menu header with eyebrow/title/subtitle, non-empty status line (#menu-status role=status), five actions each with label and hint, footer keyboard hints, native buttons kept. src/ui/panels/menu.ts adds updateMainStatus (in game / saved games / no saved games) called from setInGame; Escape/Tab focus trap unchanged. src/style.css clearer menu typography, status strip, label+hint buttons (min-height 48px), footer. Focused bun test tests/ui/UI-028.test.ts + tests/ui/UI-010.test.ts -> 12 pass, 0 fail, 316 expects. typecheck PASS, build PASS. Browser view not checked. Full check may still have other-lane failures."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:50:29.605Z",
+      "acceptedBy": "worker-graphics"
     },
     "AUD-025": {
       "status": "accepted",
