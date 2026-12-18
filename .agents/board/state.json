@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:19:23.162Z",
+  "updatedAt": "2026-12-18T16:23:55.429Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1744,9 +1744,18 @@
       "history": []
     },
     "QA-007": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T16:21:41.837Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:21:41.837Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        }
+      ]
     },
     "QA-008": {
       "status": "blocked",
@@ -3527,9 +3536,18 @@
       "acceptedBy": "worker-industry"
     },
     "VIS-014": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T16:19:33.662Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:19:33.662Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        }
+      ]
     },
     "WLD-001": {
       "status": "accepted",
@@ -5480,12 +5498,8 @@
       "acceptedBy": "worker-audio"
     },
     "UI-018": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T16:14:46.885Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:50.696Z",
@@ -5503,8 +5517,16 @@
           "event": "parked",
           "agent": "worker-systems",
           "note": "Code complete; focused UI-018 tests 14 pass; check blocked by VIS-011 (worker-graphics untracked src/render/models/aircraft.ts imports missing AircraftClass)"
+        },
+        {
+          "at": "2026-12-18T16:23:55.429Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Airport build ghost previews footprint, flat-land check and cost for airstrip/regional/international/hangar; build tool commits via buildAirport and reports errors. Aircraft dealer panel shows range, speed, capacity, minimum airport, price, range warnings, and buys/refits/services via real fleet actions. Focused bun test tests/ui/UI-018.test.ts: 14 pass, 0 fail, 285 expects. bun run check: PASS, 1658 pass, 0 fail, 236 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:23:55.429Z",
+      "acceptedBy": "worker-systems"
     },
     "FLT-022": {
       "status": "accepted",
@@ -7170,20 +7192,20 @@
   },
   "live": {
     "worker-systems": {
-      "note": "Waiting for VIS-011 typecheck fix; UI-018 parked",
-      "since": "2026-12-18T16:14:50.635Z"
-    },
-    "advisor": {
-      "note": "Improving the live board page so every agent shows what it is doing",
-      "since": "2026-12-18T16:11:41.243Z"
+      "note": "UI-018: running bun run check after VIS-023 fix",
+      "since": "2026-12-18T16:21:25.697Z"
     },
     "worker-graphics": {
-      "note": "VIS-011 parked on VIS-023 typecheck; monitoring board",
-      "since": "2026-12-18T16:14:55.530Z"
+      "note": "VIS-014: reading card and planning",
+      "since": "2026-12-18T16:19:33.721Z"
+    },
+    "worker-industry": {
+      "note": "UI-014: reading layout, panels and onboarding setup",
+      "since": "2026-12-18T16:19:39.630Z"
     },
     "worker-audio": {
-      "note": "Waiting for UI-013/VIS-011 claims to clear; monitoring board",
-      "since": "2026-12-18T16:18:36.362Z"
+      "note": "QA-007: reading card and planning",
+      "since": "2026-12-18T16:21:41.926Z"
     }
   }
 }
