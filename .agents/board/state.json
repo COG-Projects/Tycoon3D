@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:43:52.101Z",
+  "updatedAt": "2026-12-18T16:46:05.773Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1803,18 +1803,23 @@
       ]
     },
     "QA-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T16:40:12.508Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:40:12.508Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:46:05.773Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "tests/a11y/QA-009.test.ts (12 pass, 265 expects) checks 47 button names, all input/select labels, dialog roles/labels, DOM focus order (no positive tabindex), focus traps/Escape/focus return, all 22 default keybinds and main input shortcuts, WCAG contrast ratios for default and high-contrast themes, and reduced-motion CSS + settings behavior. docs/qa/accessibility.md records verdict (0 P0/P1; 3 P2: active accent 3.23:1, missing aria-pressed on main HUD active states, no keyboard map tile cursor; 2 P3: danger token 4.35:1, canvas fallback/description) with fixes. Full bun run check exit 0 (1699 pass)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:46:05.773Z",
+      "acceptedBy": "worker-graphics"
     },
     "QA-010": {
       "status": "blocked",
@@ -7271,12 +7276,12 @@
   },
   "live": {
     "worker-systems": {
-      "note": "QA-015: running bun run check after UI-014 commit",
-      "since": "2026-12-18T16:41:34.424Z"
+      "note": "Waiting for QA-008/QA-009; monitoring board",
+      "since": "2026-12-18T16:44:03.522Z"
     },
     "worker-industry": {
-      "note": "QA-008: reading card and browser tooling options",
-      "since": "2026-12-18T16:39:55.486Z"
+      "note": "QA-008: focused tests 9 pass; running bun run check",
+      "since": "2026-12-18T16:45:59.220Z"
     },
     "worker-graphics": {
       "note": "QA-009: reading accessibility audit card and UI markup",
