@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:45:24.141Z",
+  "updatedAt": "2026-12-18T00:45:42.528Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4596,7 +4596,7 @@
       ]
     },
     "RD-018": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -4621,8 +4621,21 @@
           "event": "released",
           "agent": "worker-systems",
           "note": "RD-018 code/tests done; released to ready while parking RD-020. Reclaim later."
+        },
+        {
+          "at": "2026-12-18T00:45:36.168Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:45:42.528Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "RD-018 rail stations and depots: src/sim/rail/stations.ts, src/sim/rail/depots.ts, tests/sim/rail/stations.test.ts. Focused test 4 pass, 128 expects. bun run check PASS: 1280 pass, 0 fail, 181 files; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:45:42.528Z",
+      "acceptedBy": "worker-systems"
     },
     "VEH-015": {
       "status": "accepted",
@@ -4675,7 +4688,7 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-021": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4687,7 +4700,7 @@
       ]
     },
     "UI-016": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -5034,7 +5047,7 @@
       "acceptedBy": "worker-industry"
     },
     "RD-021": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
