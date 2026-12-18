@@ -1,4 +1,6 @@
 import './style.css';
+import './ui/panels/polish.css';
+import './ui/panels/tutorial.css';
 import { cameraListenerSource, registerPositionalCamera, wireAudio } from './app/wiring/audio';
 import { wireSim } from './app/wiring/sim';
 import { COSTS } from './data/costs';
@@ -18,6 +20,8 @@ import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
 import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
+import { OnboardingGuide, PolishController, applyPolishToDocument } from './ui/panels/polish';
+import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';
 import { SaveUiController } from './ui/panels/saveUi';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
@@ -42,6 +46,7 @@ if (!(canvasEl instanceof HTMLCanvasElement)) throw new Error('Canvas #scene not
 const canvas = canvasEl;
 
 const renderer = new Renderer(canvas);
+new PolishController();
 let menu: MenuController;
 let liveView: LiveViewController | null = null;
 const cameraListener = cameraListenerSource(renderer.rig, {
@@ -115,6 +120,8 @@ let fleetWiring: FleetWiringController | null = null;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
+let onboarding: OnboardingGuide | null = null;
+let tutorialPanel: TutorialPanel | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -684,6 +691,9 @@ function handleLoad(): void {
   updateHoverVisual();
   saveUi?.resetAutosaveClock();
   saveUi?.refresh();
+  tutorialPanel?.reset();
+  tutorialPanel?.update(sim.state);
+  applyPolishToDocument(document);
   menu.setInGame(true);
   menu.close();
 }
@@ -848,6 +858,9 @@ function resetViewForState(state: GameState, message: string): void {
   hud.setLoadAvailable(hasSave());
   saveUi?.resetAutosaveClock();
   saveUi?.refresh();
+  tutorialPanel?.reset();
+  tutorialPanel?.update(sim.state);
+  applyPolishToDocument(document);
   menu.setInGame(true);
   menu.close();
   updateHoverVisual();
@@ -859,7 +872,11 @@ function resetViewForState(state: GameState, message: string): void {
 
 menu = new MenuController({
   onNewGame: () => {
-    resetViewForState(Simulation.newGame().state, 'New game started.');
+    const startNewGame = (): void => {
+      resetViewForState(Simulation.newGame().state, 'New game started.');
+    };
+    if (onboarding) onboarding.beginNewGame(startNewGame);
+    else startNewGame();
   },
   onLoadGame: (state) => {
     resetViewForState(state, 'Game loaded.');
@@ -898,6 +915,21 @@ saveUi = new SaveUiController({
 document.getElementById('btn-saves')?.addEventListener('click', () => {
   saveUi?.toggle();
 });
+
+// UI-014: first-run new-player guide from the main menu plus the live Getting started panel.
+onboarding = new OnboardingGuide({
+  notify: (text, kind) => hud.toast(text, kind ?? 'info'),
+});
+{
+  const tutorialRootEl = document.getElementById('tutorial-root');
+  if (tutorialRootEl) {
+    tutorialPanel = createTutorialPanel({
+      onNotify: (text, kind) => hud.toast(text, kind ?? 'info'),
+    });
+    tutorialPanel.mount(tutorialRootEl);
+    tutorialPanel.update(sim.state);
+  }
+}
 
 function shellParagraph(body: HTMLElement, className: string, text: string): HTMLElement {
   const p = document.createElement('p');
@@ -1013,7 +1045,8 @@ function registerShellPanels(shell: HudShell): void {
 }
 
 hudShell = new HudShell({
-  isBlocked: () => menu.isOpen || settingsController?.isOpen === true || saveUi?.isOpen === true,
+  isBlocked: () => menu.isOpen || settingsController?.isOpen === true ||
+    saveUi?.isOpen === true || onboarding?.isOpen === true,
   onOpen: (panelId) => {
     orderWiring?.setActivePanel(panelId);
   },
@@ -1063,6 +1096,7 @@ settingsController = new SettingsController({
 const STEP_MS = 1000 / SETTINGS.ticksPerSecond;
 let lastTime = performance.now();
 let accumulator = 0;
+let lastTutorialUpdate = 0;
 
 function frame(now: number): void {
   const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
@@ -1083,6 +1117,10 @@ function frame(now: number): void {
     accumulator = 0;
   }
   if (speed > 0 && !menu.isOpen) saveUi?.maybeAutosave(sim.state);
+  if (tutorialPanel && !menu.isOpen && now - lastTutorialUpdate > 500) {
+    lastTutorialUpdate = now;
+    tutorialPanel.update(sim.state);
+  }
 
   renderer.sync(sim);
   renderer.render();

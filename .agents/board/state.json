@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:37:49.608Z",
+  "updatedAt": "2026-12-18T16:39:37.278Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1789,12 +1789,12 @@
       "acceptedBy": "worker-audio"
     },
     "QA-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
     "QA-009": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2964,18 +2964,23 @@
       "acceptedBy": "worker-industry"
     },
     "UI-014": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T16:19:17.134Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:19:17.134Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T16:39:37.278Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, 1687 pass 0 fail). Focused tests/ui/UI-014.test.ts 12 pass: viewport classes, polish controller, empty/list/tip classes, onboarding storage/steps/keyboard/focus, main wiring. Live checked in browser at 1280x720 and 1920x1080: no overlap between top bar, columns, tutorial/help and HUD host; main menu guide button opens review, Escape closes, New game opens guide then starts; Saves panel opens/saves/exports/closes with Escape. Console clean."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:39:37.278Z",
+      "acceptedBy": "worker-industry"
     },
     "VEH-001": {
       "status": "accepted",
@@ -7246,10 +7251,6 @@
     "worker-industry": {
       "note": "UI-014: live checked at 1280x720/1920x1080; running final check",
       "since": "2026-12-18T16:37:12.524Z"
-    },
-    "worker-audio": {
-      "note": "QA-007: retrying bun run check after UI fixes",
-      "since": "2026-12-18T16:35:27.517Z"
     },
     "worker-systems": {
       "note": "QA-015 parked: check blocked by UI-014 (main.ts/index.html)",

@@ -123,6 +123,8 @@
         </section>
       </div>
 
+      <div id="tutorial-root" class="tutorial-root"></div>
+
       <aside id="help" class="panel">
         <div class="help-head">
           <h2>How to play</h2>
@@ -186,6 +188,24 @@
           </section>
         </div>
       </div>
+
+      <div id="onboarding-overlay" class="onboarding-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+        <div class="onboarding-card">
+          <div class="onboarding-head">
+            <span class="onboarding-eyebrow">New player guide</span>
+            <span id="onboarding-progress" class="onboarding-progress">Step 1 of 5</span>
+          </div>
+          <h2 id="onboarding-title">Welcome to Tycoon 3D</h2>
+          <p id="onboarding-text" class="onboarding-text"></p>
+          <ul id="onboarding-points" class="onboarding-points"></ul>
+          <p id="onboarding-tip" class="onboarding-tip"></p>
+          <div class="onboarding-actions">
+            <button type="button" id="onboarding-skip" class="menu-button">Skip guide</button>
+            <button type="button" id="onboarding-back" class="menu-button" title="Previous step">Back</button>
+            <button type="button" id="onboarding-next" class="menu-button primary" title="Next step">Next</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="main-menu" class="menu-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="menu-title">
@@ -217,6 +237,10 @@
             <button type="button" id="menu-settings" class="menu-button">
               <span class="menu-button-label">Settings</span>
               <span class="menu-button-hint">Help, sound, graphics and controls</span>
+            </button>
+            <button type="button" id="menu-onboarding-open" class="menu-button menu-onboarding-button" title="Open the new player guide">
+              <span class="menu-onboarding-label">New player? How to play</span>
+              <span class="menu-onboarding-hint">A quick tour of roads, stops, vehicles and orders</span>
             </button>
           </div>
           <p class="menu-footer">Tab moves between actions · Enter chooses · Esc goes back</p>

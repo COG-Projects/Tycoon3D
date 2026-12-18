@@ -1,0 +1,407 @@
+/* UI-014 UI polish, responsive layout and new-player onboarding. */
+
+/* Shared look for empty states, lists and tips. Original selectors are covered too so
+   panels created after startup match without extra markup work. */
+.ui-empty,
+.menu-slot-empty,
+.hud-shell-empty,
+.hud-shell-hint,
+#truck-empty,
+#orders-empty {
+  margin: 0;
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.ui-list,
+#orders-list,
+.slot-list,
+.hud-shell-list,
+.tutorial-steps,
+.onboarding-points,
+#chains-list {
+  list-style-position: inside;
+}
+
+#orders-list,
+.slot-list,
+.hud-shell-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ui-tip,
+.tutorial-hint,
+.onboarding-tip,
+.menu-note,
+#road-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Tooltips: keep the native title hint readable and consistent on every control. */
+#ui [title],
+#main-menu [title],
+#onboarding-overlay [title] {
+  text-decoration: none;
+}
+
+/* Onboarding guide, reachable from the main menu. */
+#main-menu .menu-onboarding-button {
+  margin-top: 2px;
+}
+
+#main-menu .menu-onboarding-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#main-menu .menu-onboarding-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.onboarding-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: radial-gradient(circle at 50% 30%, rgba(20, 42, 60, 0.78), rgba(7, 12, 18, 0.92));
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.onboarding-card {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px;
+  border-radius: 16px;
+  border: 1px solid var(--panel-border);
+  background: rgba(15, 23, 32, 0.98);
+  color: var(--text);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+}
+
+.onboarding-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.onboarding-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent, #93c5fd);
+}
+
+.onboarding-progress {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.onboarding-card h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.onboarding-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.onboarding-points {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.onboarding-points li::marker {
+  color: var(--accent, #93c5fd);
+}
+
+.onboarding-tip {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  background: rgba(147, 197, 253, 0.08);
+}
+
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.onboarding-actions .menu-button {
+  flex: 1 1 120px;
+}
+
+.onboarding-actions .menu-button.primary {
+  flex: 0 0 auto;
+  min-width: 110px;
+}
+
+/* 1280x720 and other compact windows: dial panels down, scroll columns instead of
+   covering the toolbar or the top bar. */
+:root.ui-compact #top-bar {
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  transform: none;
+  max-width: none;
+  padding: 5px 10px;
+  gap: 9px;
+  font-size: 12px;
+}
+
+:root.ui-compact #top-bar button {
+  padding: 4px 7px;
+  font-size: 12px;
+}
+
+:root.ui-compact #left-column {
+  top: 66px;
+  left: 12px;
+  width: 206px;
+  gap: 8px;
+  max-height: calc(100vh - 80px);
+  pointer-events: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+:root.ui-compact #right-column {
+  top: 66px;
+  right: 12px;
+  width: 262px;
+  gap: 8px;
+  max-height: calc(100vh - 80px);
+  pointer-events: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+:root.ui-compact .panel {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+:root.ui-compact .panel h2 {
+  margin-bottom: 6px;
+  font-size: 10.5px;
+}
+
+:root.ui-compact #toolbar {
+  gap: 4px;
+}
+
+:root.ui-compact #toolbar button {
+  padding: 5px 7px;
+}
+
+:root.ui-compact #hud-host {
+  top: 66px;
+  width: min(500px, calc(100vw - 540px));
+  max-height: calc(100vh - 92px);
+  padding: 9px 11px;
+}
+
+:root.ui-compact #help {
+  left: 12px;
+  bottom: 12px;
+  width: 222px;
+  padding: 6px 9px;
+}
+
+:root.ui-compact #help-body p {
+  font-size: 10px;
+  line-height: 1.28;
+}
+
+:root.ui-compact .tutorial-panel {
+  left: 12px;
+  bottom: 12px;
+  width: 238px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.32;
+}
+
+:root.ui-compact .tutorial-steps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 4px;
+  margin-bottom: 6px;
+}
+
+:root.ui-compact .tutorial-step {
+  padding: 1px 3px;
+  font-size: 10.5px;
+}
+
+:root.ui-compact .tutorial-current {
+  padding-top: 5px;
+}
+
+:root.ui-compact .tutorial-title {
+  font-size: 11.5px;
+}
+
+:root.ui-compact .tutorial-hint {
+  font-size: 10.5px;
+}
+
+:root.ui-compact .tutorial-actions {
+  margin-top: 5px;
+}
+
+/* The tutorial and help panel share the lower-left corner: show the live onboarding guide
+   instead of the static help while the guide is visible, and shorten the left column so
+   the guide never covers the panel bar. */
+#ui:has(.tutorial-panel:not(.hidden)) #help {
+  display: none;
+}
+
+:root.ui-compact #ui:has(.tutorial-panel:not(.hidden)) #left-column {
+  max-height: calc(100vh - 340px);
+}
+
+#ui:has(.tutorial-panel:not(.hidden)) #chains-panel {
+  display: none;
+}
+
+:root.ui-compact .onboarding-card {
+  padding: 16px;
+  gap: 8px;
+}
+
+:root.ui-compact .onboarding-card h2 {
+  font-size: 18px;
+}
+
+:root.ui-compact .onboarding-text {
+  font-size: 13px;
+}
+
+:root.ui-compact .onboarding-points {
+  font-size: 12px;
+  gap: 3px;
+}
+
+/* 1920x1080 and other large windows: use the extra space without stretching panels. */
+:root.ui-large #top-bar {
+  top: 14px;
+  padding: 9px 16px;
+  gap: 18px;
+}
+
+:root.ui-large .stat .value {
+  font-size: 17px;
+}
+
+:root.ui-large #left-column {
+  top: 92px;
+  left: 20px;
+  width: 240px;
+  gap: 12px;
+}
+
+:root.ui-large #right-column {
+  top: 92px;
+  right: 20px;
+  width: 300px;
+  gap: 12px;
+}
+
+:root.ui-large .panel {
+  padding: 12px 14px;
+}
+
+:root.ui-large #hud-host {
+  top: 92px;
+  width: min(600px, calc(100vw - 640px));
+  max-width: 640px;
+  max-height: calc(100vh - 124px);
+  padding: 12px 14px;
+}
+
+:root.ui-large #help {
+  left: 20px;
+  bottom: 20px;
+  width: 268px;
+}
+
+:root.ui-large .tutorial-panel {
+  left: 20px;
+  bottom: 20px;
+  width: 288px;
+}
+
+/* Keep the onboarding guide usable on short or narrow windows. */
+@media (max-height: 640px) {
+  .onboarding-card {
+    padding: 14px 16px;
+    gap: 6px;
+  }
+  .onboarding-card h2 {
+    font-size: 17px;
+  }
+  .onboarding-text {
+    font-size: 12.5px;
+  }
+  .onboarding-points {
+    font-size: 11.5px;
+    gap: 2px;
+  }
+}
+
+@media (max-width: 760px) {
+  :root.ui-compact #left-column,
+  :root.ui-compact #right-column {
+    width: 180px;
+  }
+  :root.ui-compact #hud-host {
+    left: 12px;
+    right: 12px;
+    transform: none;
+    width: auto;
+    max-width: none;
+  }
+  .onboarding-actions .menu-button {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-overlay,
+  .onboarding-card {
+    transition: none;
+  }
+}
