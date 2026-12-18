@@ -3,3 +3,11 @@
 export { Hud, type HudCallbacks } from './core/hud';
 export { formatMoney } from './core/widgets';
 export type { RoadMode, Tool } from './core/panels';
+export {
+  buildFleetHudView,
+  createFleetHudHook,
+  formatFleetHudLines,
+  liveFleetHudView,
+  type LiveFleetHudOptions,
+  type LiveFleetHudView,
+} from '../sim/fleet/liveFleet';

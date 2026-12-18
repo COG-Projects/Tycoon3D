@@ -5,6 +5,28 @@ import * as systems from './core/systems';
 import { tick as tickCore } from './core/tick';
 import { getFleetFromGameState, syncFleetFromTruck } from './fleet/state';
 import type { FleetState } from './fleet/types';
+import type { LiveFleet } from './fleet/liveFleet';
+import {
+  liveAddStopCall,
+  liveCommitRouteDraft,
+  liveFleetAlerts,
+  liveFleetHudView,
+  liveFleetSummary,
+  liveIsValidDepotAssignment,
+  liveIsValidRouteDraft,
+  liveIsValidStopCall,
+  liveIsValidVehicleDraft,
+  liveMoveStopCall,
+  liveRemoveStopCall,
+  liveRouteSummary,
+  liveRouteSummaries,
+  liveUpdateOrderLoad,
+  liveUpdateStopCall,
+  liveValidateDepotAssignment,
+  liveValidateRouteDraft,
+  liveValidateStopCall,
+  liveValidateVehicleDraft,
+} from './fleet/liveFleet';
 import type {
   ActionResult,
   DepotState,
@@ -27,7 +49,7 @@ export { SAVE_VERSION } from './core/state';
 
 // The simulation is plain TypeScript. It has no render code.
 // This class is a thin facade over src/sim/core/: state, tick, queries and rule systems.
-export class Simulation {
+export class Simulation implements LiveFleet {
   private readonly ctx: SimContext;
 
   private constructor(state: GameState) {
@@ -288,4 +310,87 @@ export class Simulation {
   getTruckProfit(t: TruckState): TruckProfit {
     return queries.getTruckProfit(this.ctx, t);
   }
+
+  // FLT-024 live fleet wrappers. These expose FLT-018/FLT-019/FLT-020 helpers through the
+  // live Simulation without changing single-truck play.
+  get liveFleet(): LiveFleet {
+    return this;
+  }
+
+  validateVehicleDraft(draft: unknown, registry?: unknown): ReturnType<typeof liveValidateVehicleDraft> {
+    return liveValidateVehicleDraft(this, draft, registry as never);
+  }
+
+  isValidVehicleDraft(draft: unknown, registry?: unknown): boolean {
+    return liveIsValidVehicleDraft(this, draft, registry as never);
+  }
+
+  validateDepotAssignment(assignment: unknown, registry?: unknown): ReturnType<typeof liveValidateDepotAssignment> {
+    return liveValidateDepotAssignment(this, assignment, registry as never);
+  }
+
+  isValidDepotAssignment(assignment: unknown, registry?: unknown): boolean {
+    return liveIsValidDepotAssignment(this, assignment, registry as never);
+  }
+
+  validateRouteDraft(draft: unknown): ReturnType<typeof liveValidateRouteDraft> {
+    return liveValidateRouteDraft(this, draft);
+  }
+
+  isValidRouteDraft(draft: unknown): boolean {
+    return liveIsValidRouteDraft(this, draft);
+  }
+
+  commitRouteDraft(draft: unknown, allocateId?: (idSource?: never) => number): ReturnType<typeof liveCommitRouteDraft> {
+    return liveCommitRouteDraft(this, draft, allocateId as never);
+  }
+
+  validateStopCall(call: unknown): ReturnType<typeof liveValidateStopCall> {
+    return liveValidateStopCall(this, call);
+  }
+
+  isValidStopCall(call: unknown): boolean {
+    return liveIsValidStopCall(this, call);
+  }
+
+  addStopCall(draft: unknown, call: unknown, index?: number): ReturnType<typeof liveAddStopCall> {
+    return liveAddStopCall(this, draft, call, index);
+  }
+
+  removeStopCall(draft: unknown, index: number): ReturnType<typeof liveRemoveStopCall> {
+    return liveRemoveStopCall(this, draft, index);
+  }
+
+  moveStopCall(draft: unknown, fromIndex: number, toIndex: number): ReturnType<typeof liveMoveStopCall> {
+    return liveMoveStopCall(this, draft, fromIndex, toIndex);
+  }
+
+  updateStopCall(draft: unknown, index: number, patch: unknown): ReturnType<typeof liveUpdateStopCall> {
+    return liveUpdateStopCall(this, draft, index, patch);
+  }
+
+  updateOrderLoad(draft: unknown, index: number, patch: unknown): ReturnType<typeof liveUpdateOrderLoad> {
+    return liveUpdateOrderLoad(this, draft, index, patch);
+  }
+
+  fleetSummary(): ReturnType<typeof liveFleetSummary> {
+    return liveFleetSummary(this);
+  }
+
+  fleetAlerts(): ReturnType<typeof liveFleetAlerts> {
+    return liveFleetAlerts(this);
+  }
+
+  routeSummary(routeId: number): ReturnType<typeof liveRouteSummary> {
+    return liveRouteSummary(this, routeId);
+  }
+
+  routeSummaries(): ReturnType<typeof liveRouteSummaries> {
+    return liveRouteSummaries(this);
+  }
+
+  fleetHudView(options?: unknown): ReturnType<typeof liveFleetHudView> {
+    return liveFleetHudView(this, options as never);
+  }
 }
+

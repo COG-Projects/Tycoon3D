@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:15:47.959Z",
+  "updatedAt": "2026-12-18T00:15:50.810Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1480,7 +1480,7 @@
       "acceptedBy": "worker-systems"
     },
     "QA-013": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2330,18 +2330,23 @@
       "history": []
     },
     "UI-009": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T00:02:28.068Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:02:28.068Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T00:15:50.810Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "bun run check pass (1222 pass, 0 fail, 170 files; typecheck, build, board verify pass); tests/ui/UI-009.test.ts 9 pass, 209 expect. Alert center: fleet alerts (stuck, full stops, other), cash warnings, unlocks; select truck/stop/route/cash/unlock; filters and dismiss."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:15:50.810Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-010": {
       "status": "accepted",
@@ -4611,11 +4616,8 @@
       ]
     },
     "FLT-024": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:07:30.707Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:41:06.737Z",
@@ -4627,8 +4629,16 @@
           "at": "2026-12-18T00:07:30.707Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:15:49.375Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass; focused tests/sim/fleet/FLT-024.test.ts 2 pass, 46 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:15:49.375Z",
+      "acceptedBy": "worker-fleet"
     },
     "AUD-016": {
       "status": "accepted",
