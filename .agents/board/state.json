@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:46:09.123Z",
+  "updatedAt": "2026-12-18T00:46:49.381Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2093,9 +2093,18 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-004": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:46:22.901Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:46:22.901Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-005": {
       "status": "ready",
@@ -5479,6 +5488,54 @@
           "event": "added",
           "agent": "advisor",
           "note": "Refresh main menu presentation"
+        }
+      ]
+    },
+    "AUD-025": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:46:42.223Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Audit sound coverage for every player action and sim event"
+        }
+      ]
+    },
+    "AUD-026": {
+      "status": "blocked",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:46:42.276Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Fix missing bulldoze and removal sound cues"
+        }
+      ]
+    },
+    "AUD-027": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:46:49.328Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Wire transport voices into the live Director and event path"
+        }
+      ]
+    },
+    "AUD-028": {
+      "status": "ready",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T00:46:49.381Z",
+          "event": "added",
+          "agent": "advisor",
+          "note": "Add Web Audio smoke test and live sound browser check"
         }
       ]
     }
