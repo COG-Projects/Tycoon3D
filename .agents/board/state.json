@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:18:42.036Z",
+  "updatedAt": "2026-12-18T16:19:23.162Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2908,9 +2908,18 @@
       "acceptedBy": "worker-industry"
     },
     "UI-014": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T16:19:17.134Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:19:17.134Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "VEH-001": {
       "status": "accepted",
@@ -3437,12 +3446,8 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-011": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T16:14:55.468Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:11:24.604Z",
@@ -3454,8 +3459,16 @@
           "event": "parked",
           "agent": "worker-graphics",
           "note": "Code complete; focused tests 6 pass (1610 expects) and typecheck clean for VIS-011; check blocked by VIS-023 (src/render/models/aircraft.ts TS2724 AircraftClass missing in data/vehicles/types, owner worker-audio)."
+        },
+        {
+          "at": "2026-12-18T16:19:23.162Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "LOD policy with hysteresis covers trucks, trains, ships, aircraft and buildings; instanced renderer batches all 300 trucks into <=12 draw calls vs >600 naive (7/3/2 parts by LOD), reuses batches in place, supports per-instance company colors, and buildings/other kinds use instanced LOD parts; focused tests 6 pass (1610 expects); full bun run check exit 0 (1658 pass). Note: renderer integration is left to the owning integration card (write paths limited to core/lod.ts, core/instancing.ts, test)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:19:23.162Z",
+      "acceptedBy": "worker-graphics"
     },
     "VIS-012": {
       "status": "accepted",
@@ -3514,7 +3527,7 @@
       "acceptedBy": "worker-industry"
     },
     "VIS-014": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -7156,10 +7169,6 @@
     "note": "Final push: any worker may claim any ready card"
   },
   "live": {
-    "worker-industry": {
-      "note": "UI-013 code complete; waiting for VIS-011 typecheck fix",
-      "since": "2026-12-18T16:14:36.447Z"
-    },
     "worker-systems": {
       "note": "Waiting for VIS-011 typecheck fix; UI-018 parked",
       "since": "2026-12-18T16:14:50.635Z"
