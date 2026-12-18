@@ -137,12 +137,33 @@ export interface BoardPageRequest {
   type: string;
 }
 
+/** Chat lead row: lead-1..lead-8, one per chat. Live lines and activity only. */
+export interface BoardPageLead {
+  id: string;
+  /** Display name: '<chat name> (lead)', e.g. 'Taskmaster 2 (lead)'. */
+  name: string;
+  chat: number;
+  chatName: string;
+  color: string;
+  status: 'working' | 'idle';
+  doing: string | null;
+  plainDoing: string | null;
+  since: string | null;
+  lastSeenAt: string | null;
+  lastActionKind: string | null;
+  lastActionText: string | null;
+  liveNote: string | null;
+  liveSince: string | null;
+  currentCard: { id: string; title: string } | null;
+}
+
 export interface BoardPageSwarmChat {
   chat: number;
   /** Chat label: 'Taskmaster 1', 'Taskmaster 2', 'Worker Swarm 1'..'Worker Swarm 6'. */
   name: string;
   role: AgentRole;
   agents: BoardPageAgent[];
+  lead: BoardPageLead;
   working: number;
 }
 
@@ -194,8 +215,20 @@ export interface BoardPageData {
   requests: BoardPageRequest[];
 }
 
+// Chat leads: one per chat (lead-1..lead-8). The page shows them above the 4
+// subagents of their chat; they have live lines and activity but no card claims.
+const PAGE_LEADS = CHAT_GROUPS.map((group) => ({
+  id: `lead-${group.chat}`,
+  name: `${group.label} (lead)`,
+  chat: group.chat,
+  chatName: group.label,
+  color: group.agents[0]?.color ?? '#94a3b8',
+}));
+const PAGE_LEAD_IDS = new Set(PAGE_LEADS.map((lead) => lead.id));
+
 export const AGENT_LABELS: Record<string, string> = {
   ...Object.fromEntries(ROSTER_AGENTS.map((agent) => [agent.id, agent.label])),
+  ...Object.fromEntries(PAGE_LEADS.map((lead) => [lead.id, lead.name])),
   ...LEGACY_AGENT_LABELS,
   seed: 'Seed',
   board: 'Board',
@@ -205,6 +238,7 @@ export const AGENT_LABELS: Record<string, string> = {
 
 const AGENT_COLORS: Record<string, string> = {
   ...Object.fromEntries(ROSTER_AGENTS.map((agent) => [agent.id, agent.color])),
+  ...Object.fromEntries(PAGE_LEADS.map((lead) => [lead.id, lead.color])),
   advisor: '#fb7185',
   'worker-systems': '#fb923c',
   'worker-audio': '#facc15',
@@ -299,7 +333,7 @@ function readLiveLines(state: PageState, nowMs: number): Map<string, { note: str
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return result;
   for (const [agentId, raw] of Object.entries(live)) {
-    if (!isKnownAgent(agentId)) continue;
+    if (!isKnownAgent(agentId) && !PAGE_LEAD_IDS.has(agentId)) continue;
     if (!raw || typeof raw !== 'object') continue;
     const note = typeof raw.note === 'string' ? raw.note.trim() : '';
     const since = typeof raw.since === 'string' ? raw.since : '';
@@ -319,7 +353,7 @@ function readPageActivity(state: PageState): Map<string, AgentActivity> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
   const kinds: Array<AgentActivity['kind']> = ['claimed', 'parked', 'submitted', 'note', 'live'];
   for (const [agentId, item] of Object.entries(raw)) {
-    if (!isKnownAgent(agentId) || !item || typeof item !== 'object') continue;
+    if ((!isKnownAgent(agentId) && !PAGE_LEAD_IDS.has(agentId)) || !item || typeof item !== 'object') continue;
     const at = typeof item.at === 'string' ? item.at : '';
     const atMs = Date.parse(at);
     if (!Number.isFinite(atMs)) continue;
@@ -835,11 +869,52 @@ export function buildBoardPageData(root: string): BoardPageData {
   });
   const chats: BoardPageSwarmChat[] = CHAT_GROUPS.map((group) => {
     const chatAgents = agents.filter((agent) => agent.chat === group.chat);
+    const leadDef = PAGE_LEADS.find((lead) => lead.chat === group.chat)!;
+    const leadLive = liveByAgent.get(leadDef.id) ?? null;
+    const leadActivity = activityByAgent.get(leadDef.id) ?? null;
+    let leadCurrentCard: { id: string; title: string } | null = null;
+    if (leadLive?.cardId) {
+      const card = pageCardById.get(leadLive.cardId);
+      leadCurrentCard = { id: leadLive.cardId, title: card?.title ?? leadActivity?.cardTitle ?? leadLive.cardId };
+    }
+    // Lead last seen: newest report from activity or the live line, like an agent.
+    let leadLastSeenMs = 0;
+    let leadLastActionKind: string | null = null;
+    let leadLastActionText: string | null = null;
+    const considerLead = (at: string | null | undefined, kind: string | null, text: string | null | undefined): void => {
+      if (!at || !kind || !text) return;
+      const ms = Date.parse(at);
+      const clean = simplifyText(text);
+      if (!Number.isFinite(ms) || !clean || ms <= leadLastSeenMs) return;
+      leadLastSeenMs = ms;
+      leadLastActionKind = kind;
+      leadLastActionText = clean;
+    };
+    if (leadActivity) considerLead(leadActivity.at, leadActivity.kind, leadActivity.doing);
+    if (leadLive) considerLead(leadLive.since, 'live', leadLive.note);
+    const lead: BoardPageLead = {
+      id: leadDef.id,
+      name: leadDef.name,
+      chat: leadDef.chat,
+      chatName: leadDef.chatName,
+      color: leadDef.color,
+      status: leadLive ? 'working' : 'idle',
+      doing: leadLive ? leadLive.note : null,
+      plainDoing: leadLive ? simplifyText(leadLive.note) : null,
+      since: leadLive ? leadLive.since : null,
+      lastSeenAt: leadLastSeenMs > 0 ? new Date(leadLastSeenMs).toISOString() : null,
+      lastActionKind: leadLastActionKind,
+      lastActionText: leadLastActionText,
+      liveNote: leadLive ? leadLive.note : null,
+      liveSince: leadLive ? leadLive.since : null,
+      currentCard: leadLive ? leadCurrentCard : null,
+    };
     return {
       chat: group.chat,
       name: group.label,
       role: chatAgents[0]?.kind ?? (group.chat <= 2 ? 'taskmaster' : 'worker'),
       agents: chatAgents,
+      lead,
       working: chatAgents.filter((agent) => agent.status === 'working').length,
     };
   });

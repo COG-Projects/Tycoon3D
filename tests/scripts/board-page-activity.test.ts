@@ -270,4 +270,116 @@ describe('live page agent activity and current card', () => {
     expect(worker.currentCard).toEqual({ id: 'FLT-090', title: FLEET_TITLE });
     expect(data.stalled.map((item) => item.agent)).toEqual(['worker-1']);
   });
+
+  test('a chat lead live line shows the lead working above its subagents', () => {
+    const dir = activityBoard();
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    const t0 = new Date(Date.now() - 2 * 60_000).toISOString();
+    raw.live = { 'lead-2': { note: 'Talking to the user about the board', since: t0, cardId: 'UI-090' } };
+    raw.activity = {
+      'lead-2': { at: t0, kind: 'live', doing: 'Talking to the user about the board', cardId: 'UI-090', cardTitle: UI_TITLE },
+    };
+    writeFileSync(statePath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+
+    const data = buildBoardPageData(dir);
+    const lead = data.chats[1].lead;
+    expect(lead.id).toBe('lead-2');
+    expect(lead.name).toBe('Taskmaster 2 (lead)');
+    expect(lead.chat).toBe(2);
+    expect(lead.chatName).toBe('Taskmaster 2');
+    expect(lead.status).toBe('working');
+    expect(lead.doing).toBe('Talking to the user about the board');
+    expect(lead.plainDoing).toBe('Talking to the user about the board');
+    expect(lead.since).toBe(t0);
+    expect(lead.liveNote).toBe('Talking to the user about the board');
+    expect(lead.liveSince).toBe(t0);
+    expect(lead.lastSeenAt).toBe(t0);
+    expect(lead.lastActionKind).toBe('live');
+    expect(lead.currentCard).toEqual({ id: 'UI-090', title: UI_TITLE });
+    expect(data.agentLabels['lead-2']).toBe('Taskmaster 2 (lead)');
+    expect(data.agentColors['lead-2']).toBe(data.chats[1].agents[0].color);
+    expect(data.agents).toHaveLength(32);
+    expect(data.chats[1].agents).toHaveLength(4);
+    expect(data.chats[1].working).toBe(0);
+  });
+
+  test('a lead live line older than 15 minutes shows the lead idle with last seen, not working', () => {
+    const dir = activityBoard();
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    const stale = new Date(Date.now() - 16 * 60_000).toISOString();
+    raw.live = { 'lead-2': { note: 'Planning the chat work', since: stale } };
+    raw.activity = { 'lead-2': { at: stale, kind: 'live', doing: 'Planning the chat work' } };
+    writeFileSync(statePath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+
+    const data = buildBoardPageData(dir);
+    const lead = data.chats[1].lead;
+    expect(lead.status).toBe('idle');
+    expect(lead.doing).toBeNull();
+    expect(lead.plainDoing).toBeNull();
+    expect(lead.liveNote).toBeNull();
+    expect(lead.liveSince).toBeNull();
+    expect(lead.currentCard).toBeNull();
+    expect(lead.lastSeenAt).toBe(stale);
+    expect(lead.lastActionKind).toBe('live');
+    expect(lead.lastActionText).toBe('Planning the chat work');
+  });
+
+  test('a lead with only activity shows idle with last seen and a never-seen lead has none', () => {
+    const dir = activityBoard();
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    const at = new Date(Date.now() - 4 * 60_000).toISOString();
+    raw.activity = { 'lead-1': { at, kind: 'note', doing: 'Adding cards for the chat' } };
+    writeFileSync(statePath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+
+    const data = buildBoardPageData(dir);
+    const lead = data.chats[0].lead;
+    expect(lead.status).toBe('idle');
+    expect(lead.plainDoing).toBeNull();
+    expect(lead.lastSeenAt).toBe(at);
+    expect(lead.lastActionKind).toBe('note');
+    expect(lead.lastActionText).toBe('Adding cards for the chat');
+    const never = data.chats[2].lead;
+    expect(never.status).toBe('idle');
+    expect(never.lastSeenAt).toBeNull();
+    expect(never.lastActionKind).toBeNull();
+    expect(never.lastActionText).toBeNull();
+  });
+
+  test('every chat has its own lead row with the chat name and lead id', () => {
+    const dir = activityBoard();
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const data = buildBoardPageData(dir);
+    expect(data.chats.map((chat) => chat.lead.id)).toEqual([
+      'lead-1',
+      'lead-2',
+      'lead-3',
+      'lead-4',
+      'lead-5',
+      'lead-6',
+      'lead-7',
+      'lead-8',
+    ]);
+    expect(data.chats.map((chat) => chat.lead.name)).toEqual([
+      'Taskmaster 1 (lead)',
+      'Taskmaster 2 (lead)',
+      'Worker Swarm 1 (lead)',
+      'Worker Swarm 2 (lead)',
+      'Worker Swarm 3 (lead)',
+      'Worker Swarm 4 (lead)',
+      'Worker Swarm 5 (lead)',
+      'Worker Swarm 6 (lead)',
+    ]);
+    for (const chat of data.chats) {
+      expect(chat.lead.chat).toBe(chat.chat);
+      expect(chat.lead.chatName).toBe(chat.name);
+      expect(chat.lead.color).toBe(chat.agents[0].color);
+      expect(chat.lead.status).toBe('idle');
+    }
+  });
 });

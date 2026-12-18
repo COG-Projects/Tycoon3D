@@ -182,6 +182,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 }
 .pip.working { opacity: 1; animation: pipPulse 1.8s ease-in-out infinite; }
 .pip.paused { opacity: 0.8; }
+.pip.lead { border-radius: 2px; opacity: 0.5; box-shadow: 0 0 0 1px color-mix(in srgb, var(--agent-color, #64748b) 55%, transparent); }
+.pip.lead.working { opacity: 1; }
 @keyframes pipPulse {
   0%, 100% { box-shadow: 0 0 0 0 var(--agent-color, rgba(91, 157, 255, 0.5)); }
   50% { box-shadow: 0 0 0 3px transparent; }
@@ -367,6 +369,9 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 .agent-status.finished { color: var(--faint); }
 .agent-status strong { color: var(--text); font-weight: 600; }
 .agent-status .since { color: var(--muted); font-weight: 500; }
+.lead-row { cursor: default; }
+.lead-row:hover { background: color-mix(in srgb, var(--agent-color, #64748b) 7%, rgba(255, 255, 255, 0.025)); border-color: color-mix(in srgb, var(--agent-color, #64748b) 16%, transparent); }
+.lead-badge { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; font-size: 8.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; color: var(--muted); border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); }
 .agent-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; margin-top: 1px; font-size: 10.5px; color: var(--faint); min-width: 0; }
 .agent-last { font-size: 10.5px; color: var(--faint); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-card-label { color: var(--faint); white-space: nowrap; }
@@ -789,6 +794,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       pausedWait: 'waiting for another card',
       pausedReason: function (note) { return 'waiting: ' + note; },
       idle: 'Idle',
+      leadBadge: 'Lead',
       idleReady: function (n) { return 'Idle · ' + n + ' ready'; },
       finishedForNow: 'Finished for now',
       cardLabel: 'Card:',
@@ -890,6 +896,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       pausedWait: 'wartet auf eine andere Karte',
       pausedReason: function (note) { return 'wartet: ' + note; },
       idle: 'Leerlauf',
+      leadBadge: 'Leitung',
       idleReady: function (n) { return 'Leerlauf · ' + n + ' bereit'; },
       finishedForNow: 'Vorerst fertig',
       cardLabel: 'Karte:',
@@ -1087,6 +1094,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
           name: group.name || fallbackChatName(group.chat, group.role),
           role: group.role || (group.chat <= 2 ? 'taskmaster' : 'worker'),
           agents: agents,
+          lead: group.lead || null,
           working: working
         };
       });
@@ -1274,21 +1282,38 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   function workingCount() {
     var n = 0;
     agentRows().forEach(function (agent) { if (agent.status === 'working') n++; });
+    chatGroups().forEach(function (group) { if (group.lead && group.lead.status === 'working') n++; });
     return n;
+  }
+
+  function agentTotal() {
+    var total = agentRows().length;
+    chatGroups().forEach(function (group) { if (group.lead) total += 1; });
+    return total;
   }
 
   function renderSwarmStrip() {
     swarmEl.textContent = '';
     if (!data) return;
     chatGroups().forEach(function (group) {
+      var lead = group.lead || null;
+      var chipWorking = group.working + (lead && lead.status === 'working' ? 1 : 0);
+      var chipTotal = group.agents.length + (lead ? 1 : 0);
       var chip = el('div', 'chat-chip');
       chip.style.setProperty('--chat-color', chatColorFor(group));
-      chip.title = group.name + ' · ' + t('busy')(group.working, group.agents.length);
+      chip.title = group.name + ' · ' + t('busy')(chipWorking, chipTotal);
       var top = el('div', 'chat-chip-top');
       top.appendChild(el('span', 'chat-chip-name', group.name));
-      top.appendChild(el('span', 'chat-chip-count', t('busy')(group.working, group.agents.length)));
+      top.appendChild(el('span', 'chat-chip-count', t('busy')(chipWorking, chipTotal)));
       chip.appendChild(top);
       var pips = el('div', 'pips');
+      if (lead) {
+        var leadPip = el('span', 'pip lead ' + (lead.status || ''));
+        leadPip.style.setProperty('--agent-color', lead.color || agentColor(lead.id));
+        var leadState = (t('agentBadges') && t('agentBadges')[lead.status]) ? t('agentBadges')[lead.status] : lead.status;
+        leadPip.title = (lead.name || agentName(lead.id)) + ' · ' + (lead.plainDoing || lead.doing || leadState || '');
+        pips.appendChild(leadPip);
+      }
       group.agents.forEach(function (agent) {
         var pip = el('span', 'pip ' + (agent.status || ''));
         pip.style.setProperty('--agent-color', agentColor(agent.id));
@@ -1478,14 +1503,62 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     return row;
   }
 
+  function leadRowEl(lead) {
+    var row = el('div', 'agent lead-row');
+    row.setAttribute('data-lead', lead.id || '');
+    row.style.setProperty('--agent-color', lead.color || agentColor(lead.id));
+    row.appendChild(el('span', 'agent-dot' + (lead.status === 'working' ? ' working' : '')));
+    var main = el('div', 'agent-main');
+    var nameLine = el('div', 'agent-name');
+    nameLine.appendChild(document.createTextNode(lead.name || agentName(lead.id)));
+    nameLine.appendChild(el('span', 'lead-badge', t('leadBadge')));
+    main.appendChild(nameLine);
+    var statusLine = el('div', 'agent-status ' + (lead.status || ''));
+    if (lead.status === 'working') {
+      statusLine.appendChild(el('span', '', t('doingNow') + ' '));
+      var workText = lead.plainDoing || lead.doing || '';
+      if (workText) statusLine.appendChild(el('strong', '', workText));
+      var started = lead.since || lead.liveSince;
+      if (started) statusLine.appendChild(el('span', 'since', ' · ' + t('startedAgo')(fmtAgo(started))));
+    } else {
+      statusLine.textContent = t('idle');
+    }
+    statusLine.title = statusLine.textContent;
+    main.appendChild(statusLine);
+    if (lead.status === 'working') {
+      if (lead.currentCard) {
+        var cardLine = el('div', 'agent-links');
+        cardLine.appendChild(cardLabelLine(lead.currentCard));
+        main.appendChild(cardLine);
+      }
+    } else {
+      var lastText = '';
+      if (lead.lastSeenAt) {
+        var ago = fmtAgo(lead.lastSeenAt);
+        lastText = lead.lastActionText ? t('lastSeenDid')(ago, shortNote(lead.lastActionText)) : t('lastSeen')(ago);
+      } else {
+        lastText = t('noActivity');
+      }
+      var lastLine = el('div', 'agent-last', lastText);
+      lastLine.title = lead.lastActionText || lastText;
+      main.appendChild(lastLine);
+    }
+    row.appendChild(main);
+    return row;
+  }
+
   function chatCardEl(group) {
+    var lead = group.lead || null;
+    var active = group.working + (lead && lead.status === 'working' ? 1 : 0);
+    var total = group.agents.length + (lead ? 1 : 0);
     var card = el('section', 'panel chat-card');
     card.style.setProperty('--chat-color', chatColorFor(group));
     var head = el('div', 'panel-head');
     head.appendChild(el('h2', 'panel-title', group.name));
-    head.appendChild(el('span', 'panel-note', t('busy')(group.working, group.agents.length)));
+    head.appendChild(el('span', 'panel-note', t('busy')(active, total)));
     card.appendChild(head);
     var list = el('div', 'agent-list');
+    if (lead) list.appendChild(leadRowEl(lead));
     group.agents.forEach(function (agent) { list.appendChild(agentRowEl(agent)); });
     card.appendChild(list);
     return card;
@@ -1881,7 +1954,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       var groups = chatGroups();
       var head = el('div', 'section-head');
       head.appendChild(el('h2', 'section-title', t('swarmTitle')));
-      head.appendChild(el('span', 'section-note', t('swarmNote')(workingCount(), agentRows().length)));
+      head.appendChild(el('span', 'section-note', t('swarmNote')(workingCount(), agentTotal())));
       boardEl.appendChild(head);
       var grid = el('div', 'chat-grid');
       groups.forEach(function (group) { grid.appendChild(chatCardEl(group)); });

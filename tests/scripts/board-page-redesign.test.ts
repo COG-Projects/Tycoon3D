@@ -119,7 +119,18 @@ describe('live page redesign: chats and progress data', () => {
     expect(data.chats).toHaveLength(8);
     expect(data.chats.map((chat) => chat.name)).toEqual(CHAT_GROUPS.map((group) => group.label));
     expect(data.chats.map((chat) => chat.agents.length)).toEqual([4, 4, 4, 4, 4, 4, 4, 4]);
+    expect(data.chats.map((chat) => chat.lead.id)).toEqual([
+      'lead-1',
+      'lead-2',
+      'lead-3',
+      'lead-4',
+      'lead-5',
+      'lead-6',
+      'lead-7',
+      'lead-8',
+    ]);
     for (const chat of data.chats) {
+      expect(chat.lead.chat).toBe(chat.chat);
       expect(chat.agents.every((agent) => agent.chat === chat.chat)).toBe(true);
       expect(chat.agents.every((agent) => agent.chatName === chat.name)).toBe(true);
       expect(chat.role).toBe(chat.chat <= 2 ? 'taskmaster' : 'worker');

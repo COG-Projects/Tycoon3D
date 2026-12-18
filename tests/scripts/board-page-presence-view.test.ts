@@ -45,6 +45,23 @@ describe('live board page: agent activity view', () => {
     expect(html).toContain('lastSeen');
   });
 
+  test('shows a lead row per chat and counts leads in the swarm header', () => {
+    const html = BOARD_PAGE_HTML;
+    expect(html).toContain('function leadRowEl(lead)');
+    expect(html).toContain('lead-row');
+    expect(html).toContain('data-lead');
+    expect(html).toContain('lead-badge');
+    expect(html).toContain("leadBadge: 'Lead'");
+    expect(html).toContain("leadBadge: 'Leitung'");
+    expect(html).toContain('if (lead) list.appendChild(leadRowEl(lead))');
+    expect(html).toContain('pip lead');
+    expect(html).toContain('function agentTotal()');
+    expect(html).toContain('if (group.lead) total += 1;');
+    expect(html).toContain("t('swarmNote')(workingCount(), agentTotal())");
+    expect(html).toContain("if (group.lead && group.lead.status === 'working') n++;");
+    expect(html).toContain('group.agents.length + (lead ? 1 : 0)');
+  });
+
   test('inline script still parses and stays text-only', () => {
     const html = BOARD_PAGE_HTML;
     expect(html).not.toContain('innerHTML');
