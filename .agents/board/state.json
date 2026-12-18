@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T03:22:29.788Z",
+  "updatedAt": "2026-12-18T03:36:06.625Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5239,14 +5239,22 @@
       "acceptedBy": "worker-audio"
     },
     "FLT-023": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T03:23:51.410Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:41:06.672Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add mixed transport fleet soak and balance report"
+        },
+        {
+          "at": "2026-12-18T03:23:51.410Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
         }
       ]
     },
@@ -5740,11 +5748,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-021": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T03:10:29.000Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:06.845Z",
@@ -5756,11 +5761,19 @@
           "at": "2026-12-18T03:10:29.000Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T03:36:06.625Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Fleet/routes/alerts panels wired to live sim via FleetWiringController; focus, follow, orders, assign route, clone, sell, group actions and alert recovery/dismiss call real fleet actions with errors; 100+ vehicle list and legacy truck tested; focused tests 41 pass, typecheck pass, full bun run check exit 0; live preview at 5173 opened Fleet, Routes and Alerts from the HUD and showed live empty state. Commit follows."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T03:36:06.625Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-022": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {

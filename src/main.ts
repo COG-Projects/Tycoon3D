@@ -19,6 +19,7 @@ import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
+import { FleetWiringController } from './ui/panels/fleetWiring';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -97,6 +98,7 @@ let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let liveView: LiveViewController | null = null;
+let fleetWiring: FleetWiringController | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -682,10 +684,39 @@ liveView = new LiveViewController({
   onNotify: (text, kind) => hud.toast(text, kind ?? 'info'),
 });
 
+fleetWiring = new FleetWiringController({
+  sim,
+  notify: (text, kind) => hud.toast(text, kind ?? 'info'),
+  focusVehicle: (vehicle) => {
+    liveView?.stopFollow();
+    renderer.rig.setTarget(
+      tileCenterX(vehicle.tile.x, sim.size),
+      tileCenterZ(vehicle.tile.y, sim.size),
+    );
+  },
+  followVehicle: (vehicleId) => {
+    if (!liveView) return { ok: false, error: 'Camera follow is not ready.' };
+    if (liveView.following && liveView.followVehicleId === vehicleId) liveView.stopFollow();
+    else liveView.selectVehicle(vehicleId);
+    return { ok: true };
+  },
+  openOrders: (_vehicleId, routeId) => {
+    fleetWiring?.selectRoute(routeId);
+    hudShell?.open('routes');
+  },
+  openRoutes: () => {
+    hudShell?.open('routes');
+  },
+  openBuy: () => {
+    hudShell?.open('buy');
+  },
+});
+
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
   buyVehicle?.clearSelection();
   liveView?.handleWorldReset();
+  fleetWiring?.reset();
   hudShell?.close();
   resetInteraction();
   roadAnchor = null;
@@ -730,6 +761,7 @@ menu = new MenuController({
   onQuitToMenu: () => {
     buyVehicle?.clearSelection();
     liveView?.handleWorldReset();
+    fleetWiring?.reset();
     hudShell?.close();
     resetInteraction();
     hoverTile = null;
@@ -867,6 +899,15 @@ hudShell.registerPanel('buy', (body) => {
 hudShell.registerPanel('view', (body) => {
   renderShellPanel(body, 'view');
   liveView?.mountPanel(body);
+});
+hudShell.registerPanel('fleet', (body) => {
+  fleetWiring?.mountFleet(body);
+});
+hudShell.registerPanel('routes', (body) => {
+  fleetWiring?.mountRoutes(body);
+});
+hudShell.registerPanel('alerts', (body) => {
+  fleetWiring?.mountAlerts(body);
 });
 
 renderer.rebuildWorld(sim);
