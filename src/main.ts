@@ -18,6 +18,7 @@ import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
 import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
+import { SaveUiController } from './ui/panels/saveUi';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { FleetWiringController } from './ui/panels/fleetWiring';
@@ -113,6 +114,7 @@ let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
+let saveUi: SaveUiController | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -563,6 +565,10 @@ canvas.addEventListener(
 
 window.addEventListener('keydown', (event) => {
   if (settingsController?.isOpen) return;
+  if (saveUi?.isOpen && event.code === 'Escape') {
+    saveUi.close();
+    return;
+  }
   if (menu.isOpen) {
     if (event.code === 'Escape' && menu.currentView !== 'main') menu.backToMain();
     return;
@@ -676,6 +682,8 @@ function handleLoad(): void {
   const fleetCount = wiring.fleet.vehicles.length;
   hud.toast(`Game loaded. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`, 'info');
   updateHoverVisual();
+  saveUi?.resetAutosaveClock();
+  saveUi?.refresh();
   menu.setInGame(true);
   menu.close();
 }
@@ -838,6 +846,8 @@ function resetViewForState(state: GameState, message: string): void {
   hud.setRoadPanel(false);
   setSpeed(1);
   hud.setLoadAvailable(hasSave());
+  saveUi?.resetAutosaveClock();
+  saveUi?.refresh();
   menu.setInGame(true);
   menu.close();
   updateHoverVisual();
@@ -859,6 +869,7 @@ menu = new MenuController({
     updateHoverVisual();
   },
   onQuitToMenu: () => {
+    saveUi?.close();
     buyVehicle?.clearSelection();
     liveView?.handleWorldReset();
     fleetWiring?.reset();
@@ -875,6 +886,17 @@ menu = new MenuController({
     renderer.setPlacementGhost(null, null, orientation, sim);
     renderer.setBuildPreview([], true, sim);
   },
+});
+
+// UI-013 saves panel: export, import, manual slots and autosave status. The top bar Saves
+// button opens it; loading or importing goes through the same world reset as the menu.
+saveUi = new SaveUiController({
+  getState: () => sim.state,
+  onLoadState: (state, message) => resetViewForState(state, message),
+  notify: (text, kind) => hud.toast(text, kind ?? 'info'),
+});
+document.getElementById('btn-saves')?.addEventListener('click', () => {
+  saveUi?.toggle();
 });
 
 function shellParagraph(body: HTMLElement, className: string, text: string): HTMLElement {
@@ -991,7 +1013,7 @@ function registerShellPanels(shell: HudShell): void {
 }
 
 hudShell = new HudShell({
-  isBlocked: () => menu.isOpen || settingsController?.isOpen === true,
+  isBlocked: () => menu.isOpen || settingsController?.isOpen === true || saveUi?.isOpen === true,
   onOpen: (panelId) => {
     orderWiring?.setActivePanel(panelId);
   },
@@ -1060,6 +1082,7 @@ function frame(now: number): void {
   } else {
     accumulator = 0;
   }
+  if (speed > 0 && !menu.isOpen) saveUi?.maybeAutosave(sim.state);
 
   renderer.sync(sim);
   renderer.render();

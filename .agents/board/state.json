@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:18:39.036Z",
+  "updatedAt": "2026-12-18T16:18:42.036Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1744,7 +1744,7 @@
       "history": []
     },
     "QA-007": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2877,11 +2877,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T16:14:36.528Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:06:38.777Z",
@@ -2899,8 +2896,16 @@
           "event": "note",
           "agent": "worker-industry",
           "note": "Code complete: saveUi.ts + UI-013 test 11 pass. bun run check fails only in VIS-011 (worker-graphics, src/render/models/aircraft.ts). Waiting; cannot park while VIS-013 is parked."
+        },
+        {
+          "at": "2026-12-18T16:18:42.036Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, 1658 pass 0 fail). Focused tests/ui/UI-013.test.ts 11 pass: export file naming/content, import validation (export/slot records, invalid JSON, invalid/newer/oversized saves), autosave write/load/scheduler, panel slots + messages + file picker, main.ts wiring. Exports validated JSON; imports validate+migrate via validateGameState; autosave every 2 game days; slots reuse UI-010 keys."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:18:42.036Z",
+      "acceptedBy": "worker-industry"
     },
     "UI-014": {
       "status": "ready",

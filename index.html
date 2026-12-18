@@ -30,6 +30,7 @@
           <button type="button" id="btn-menu" title="Quit to menu">Menu</button>
           <button type="button" id="btn-save" title="Save the game in this browser">Save</button>
           <button type="button" id="btn-load" title="Load the saved game">Load</button>
+          <button type="button" id="btn-saves" title="Saves: export, import, autosave and manual slots">Saves</button>
           <button type="button" id="btn-settings" title="Settings (sound, graphics, camera, labels, keybinds)">Settings</button>
         </div>
       </header>
@@ -155,6 +156,36 @@
 
       <div id="cursor-info" class="hidden"></div>
       <div id="toast" role="status"></div>
+
+      <div id="save-panel" class="save-overlay hidden" role="dialog" aria-modal="false" aria-labelledby="save-panel-title">
+        <div class="save-card">
+          <div class="save-head">
+            <h2 id="save-panel-title">Saves</h2>
+            <button type="button" id="save-panel-close" class="menu-back" title="Close the saves panel (Esc)">Close</button>
+          </div>
+          <p id="save-message" class="menu-message save-message" role="status"></p>
+          <section class="save-section" aria-labelledby="save-autosave-heading">
+            <h3 id="save-autosave-heading">Autosave</h3>
+            <p id="save-autosave-status" class="save-autosave-status">No autosave yet.</p>
+            <div class="save-file-actions">
+              <button type="button" id="save-autosave-load" class="menu-slot-button" disabled>Load autosave</button>
+            </div>
+          </section>
+          <section class="save-section" aria-labelledby="save-slots-heading">
+            <h3 id="save-slots-heading">Manual slots</h3>
+            <div id="save-slot-list" class="slot-list"></div>
+          </section>
+          <section class="save-section" aria-labelledby="save-backup-heading">
+            <h3 id="save-backup-heading">Backup file</h3>
+            <p class="save-note">Export downloads the current game as a .json file. Import loads a save file after validation and shows a message when the file cannot be used.</p>
+            <div class="save-file-actions">
+              <button type="button" id="save-export" class="menu-slot-button">Export save file</button>
+              <button type="button" id="save-import-trigger" class="menu-slot-button">Import save file</button>
+              <input type="file" id="save-import-file" class="save-import-file" accept=".json,application/json" aria-label="Choose a save file to import" />
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
 
     <div id="main-menu" class="menu-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="menu-title">
