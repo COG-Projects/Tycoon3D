@@ -15,7 +15,21 @@ Eight chats act as leads. Each lead starts every new user task message by spawni
 | Chat 7 | 4 workers (Worker Swarm 5) | `worker-17` .. `worker-20` | `worker.md` |
 | Chat 8 | 4 workers (Worker Swarm 6) | `worker-21` .. `worker-24` | `worker.md` |
 
+Chat lead board names (live lines and activity only; they cannot claim cards):
+
+| Chat | Lead board name | Lead label |
+|---|---|---|
+| Chat 1 | `lead-1` | Taskmaster 1 (lead) |
+| Chat 2 | `lead-2` | Taskmaster 2 (lead) |
+| Chat 3 | `lead-3` | Worker Swarm 1 (lead) |
+| Chat 4 | `lead-4` | Worker Swarm 2 (lead) |
+| Chat 5 | `lead-5` | Worker Swarm 3 (lead) |
+| Chat 6 | `lead-6` | Worker Swarm 4 (lead) |
+| Chat 7 | `lead-7` | Worker Swarm 5 (lead) |
+| Chat 8 | `lead-8` | Worker Swarm 6 (lead) |
+
 - Every chat owns the fixed block of 4 names in the table. Never use another chat's names and never swap blocks. Subagents use only their fixed board names for claims, notes and live lines.
+- Each chat lead has its own board name (`lead-1`..`lead-8`) for the lead's own live lines and activity only. Lead names cannot claim cards. When a lead works directly without subagents it sets its own line with `bun run board now --lead <n> --note "<plain task>" [--card <ID>]` and clears it with `bun run board now --lead <n> --clear`; the live page shows it as the lead row in the chat card and counts 40 board agents (8 leads plus 32 subagents).
 - Spawn naming: in the spawn call, the lead sets each subagent's name to its fixed board name exactly (for example `taskmaster-5`); the user sees this name. Never use a work label, a generic name, a spaced or capitalised form or another chat's name. Open every subagent prompt with: `You are <name> (Chat <n>, <lead name>). Your board name is <name>. Use only this name in every board command. Read AGENTS.md and docs/agents/prompts/chat-<n>.md and docs/agents/roles/<taskmaster|worker>.md.`
 - A chat name is not a board name: "Taskmaster 2" (Chat 2) is not the board name `taskmaster-2`; `taskmaster-2` is a Chat 1 subagent. Leads and subagents never use a chat name as a board name. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
 - The chat leads are dispatchers: they spawn 4 subagents, check the shared ready queue, hand out ready cards or split the user's task, and talk to the user. They do not edit code. Their file is `lead.md`; their fixed names and optional first-message templates are in `docs/agents/prompts/chat-1.md` .. `chat-8.md`.

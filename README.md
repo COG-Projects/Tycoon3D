@@ -44,14 +44,15 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 
 ## Multi-agent workflow
 
-Eight chat leads work on the same project through a shared task board: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. Each chat starts up to 4 subagents, for 32 roster agents in total (8 taskmasters and 24 workers). Cards in `docs/backlog/` define each piece of work and its write paths. `.agents/board/state.json` holds live card status, claims, notes and history.
+Eight chat leads work on the same project through a shared task board: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. Each chat starts up to 4 subagents, for 32 roster agents in total (8 taskmasters and 24 workers). Each chat lead also has its own lead board name (`lead-1`..`lead-8`) for live lines and activity only; lead names cannot claim cards. Cards in `docs/backlog/` define each piece of work and its write paths. `.agents/board/state.json` holds live card status, claims, notes and history.
 
 - Rulebook: `docs/agent-protocol.md`
 - Subagent names: each lead sets the subagent name in the spawn call to its fixed board name exactly (for example `taskmaster-5`), and opens the subagent prompt with its board name. The user sees the spawn name; never use work labels, generic names or another chat's name.
+- Chat lead names: each chat lead has a board name for its own live lines and activity only: `lead-1` (Taskmaster 1 (lead)), `lead-2` (Taskmaster 2 (lead)), `lead-3`..`lead-8` (Worker Swarm 1..6 (lead)). A lead sets its own line with `bun run board now --lead <n> --note "<plain task>" [--card <ID>]` when it works directly without subagents, refreshes it with `bun run board heartbeat --lead <n>`, and clears it with `bun run board now --lead <n> --clear`; a lead line expires after 15 minutes without a heartbeat.
 - Roles and ownership: `docs/agents/ownership.md`, `docs/agents/roles/`
 - Git workflow and account handoff: `docs/GIT_WORKFLOW.md`
 - Board status: `bun run board status`
-- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 agents is doing now with a plain description and its card, and `Last seen ...` for idle agents. A live line expires after 15 minutes without a heartbeat, so stale work drops back to idle.
+- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 subagents and 8 chat leads (40 board agents) is doing now with a plain description and its card, and `Last seen ...` for idle agents. Each chat card has a lead row above its 4 subagents. A live line expires after 15 minutes without a heartbeat, so stale work drops back to idle.
 
 Each card is a small checked change with one owner and exact write paths. Work is committed per accepted card to `main` with the card ID in the commit message. Every push runs `bun run check` in GitHub Actions.
 

@@ -15,7 +15,7 @@ Template for the main chat agent. Fill in the chat number, names and role before
 | Chat 7 | Worker Swarm 5 | `worker-17`, `worker-18`, `worker-19`, `worker-20` |
 | Chat 8 | Worker Swarm 6 | `worker-21`, `worker-22`, `worker-23`, `worker-24` |
 
-Each chat owns only its block. Never use another chat's names and never swap blocks.
+Each chat owns only its block. Never use another chat's names and never swap blocks. The chat lead has a separate lead name for live lines: Chat 1 `lead-1`, Chat 2 `lead-2`, Chat 3 `lead-3`, Chat 4 `lead-4`, Chat 5 `lead-5`, Chat 6 `lead-6`, Chat 7 `lead-7`, Chat 8 `lead-8`.
 
 Spawn naming: in the spawn call, set each subagent's name to its fixed board name exactly (for example `taskmaster-5`); the user sees this name. Never use a work label, a generic name, a spaced or capitalised form or another chat's name. Open every subagent prompt with: `You are <name> (Chat <n>, <lead name>). Your board name is <name>. Use only this name in every board command. Read AGENTS.md and docs/agents/prompts/chat-<n>.md and docs/agents/roles/<taskmaster|worker>.md.` A chat name is not a board name: "Taskmaster 2" is not `taskmaster-2`, which is a Chat 1 subagent. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
 
@@ -30,6 +30,8 @@ You do not edit code.
 Name each subagent with its fixed board name in the spawn call and in the first line of its start prompt (see Spawn naming).
 
 Right after spawning, register all 4 subagents' live lines at once with `bun run board now --chat <n> --note "<plain task>"` (or one by one with `--agent <name> --note "<plain task>" [--card <ID> if assigned]`), and update or clear them when a subagent reports (`bun run board now --agent <name> --note ...` or `bun run board now --chat <n> --clear`), so all 4 subagents are visible on the live page at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen <time>: <last action>`. The live page shows a simplified description and the current card for each working agent, and `Last seen <time>: <last action>` for idle agents.
+
+Each chat lead also has its own board name (`lead-<n>`, chat 1 = `lead-1` Taskmaster 1 (lead) ... chat 8 = `lead-8` Worker Swarm 6 (lead)) for live lines and activity only; lead names cannot claim cards. Set your own lead line whenever you work directly without subagents (answering, planning, adding cards, checking results, running the full check, committing): `bun run board now --lead <n> --note "<plain task>" [--card <ID>]`. Refresh it during long steps with `bun run board heartbeat --lead <n>` and clear it with `bun run board now --lead <n> --clear` when done or only waiting. It shows as the lead row in your chat card and expires after 15 minutes without a heartbeat. The live page shows 40 board agents: 8 chat leads plus 32 subagents (each chat has 5: lead + 4 subagents).
 
 ## Ready cards first (default assignment)
 

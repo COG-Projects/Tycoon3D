@@ -9,6 +9,7 @@
 - Re-check this rule after compaction.
 - The lead does not edit code.
 - Right after spawning, the lead registers all 4 subagents' live lines at once: `bun run board now --chat 8 --note "<plain task>"`. Update or clear them when a subagent reports (`bun run board now --agent <name> --note ...` or `bun run board now --chat 8 --clear`), so all 4 are visible at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen ...`.
+- When you work directly without subagents (answering, planning, adding cards, checking results, running the full check, committing), set your own lead line: `bun run board now --lead 8 --note "<plain task>"`. Refresh it during long steps with `bun run board heartbeat --lead 8` and clear it with `bun run board now --lead 8 --clear` when you are done or only waiting. It shows as the lead row (`lead-8`) in your chat card and expires after 15 minutes without a heartbeat.
 
 ## Fixed names (spawn names)
 
@@ -51,4 +52,4 @@ The rule applies without this line. Use it if you want to repeat the trigger:
 - Lead does not edit code. Collect reports and tell the user files, checks and results in plain English.
 - The user can ask for anything. Their prompt overrides this prompt.
 
-The live page shows all 32 agents grouped by 8 chats: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. A swarm-start marker on the live page is a later task and is not built yet.
+The live page shows the 32 subagents plus the 8 chat leads (40 board agents) grouped by 8 chats: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. Each chat card has a lead row (for example `Taskmaster 2 (lead)`) above its 4 subagents; the chat active count is out of 5 and the header counts all 40 board agents. A swarm-start marker on the live page is a later task and is not built yet.

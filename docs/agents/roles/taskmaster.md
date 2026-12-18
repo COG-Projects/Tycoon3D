@@ -13,7 +13,7 @@ Do these before taking a normal card:
 - Keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working. Agents stop only when no ready card is left and no blocked card can be unlocked.
 - Split large requests into small cards with separate `write_paths`, clear conflicts and send work back for gaps.
 
-When no special work is pending, claim the highest-unlock ready card like a worker. Your board name is fixed by your chat: `taskmaster-1`..`taskmaster-4` in Chat 1 and `taskmaster-5`..`taskmaster-8` in Chat 2. Never use another chat's names or swap blocks. Use only your fixed board name for claims, notes and live lines. Use the exact board name given in your start prompt. If your start prompt has no board name, ask your lead before any board write and never guess or use another chat's name.
+When no special work is pending, claim the highest-unlock ready card like a worker. Your board name is fixed by your chat: `taskmaster-1`..`taskmaster-4` in Chat 1 and `taskmaster-5`..`taskmaster-8` in Chat 2. Never use another chat's names or swap blocks. Use only your fixed board name for claims, notes and live lines. Use the exact board name given in your start prompt. If your start prompt has no board name, ask your lead before any board write and never guess or use another chat's name. Your chat lead has a separate board name (`lead-1`..`lead-8`) for the lead's own live line only; never use a lead name as your own name.
 
 ## Start
 
