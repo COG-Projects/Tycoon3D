@@ -36,7 +36,7 @@ None found.
 | P1-04 | Live tick never advances refit jobs or reliability/service wear. A paid refit stays `servicing` past its finish tick and the unit never changes; condition never wears and breakdown checks never run live. | `advanceRefits` (`src/sim/fleet/refit.ts:772`), `applyVehicleWear` (`src/sim/fleet/service.ts:391`), `runReliabilityCheck` (`:559`) have no callers outside their modules. Reproduced: `Simulation.newGame(11)`, build hangar, buy `sky_hopper` ($12,000), refit to `cargo_twin` ($14,600, 30 ticks), tick 80 times → status still `servicing`, unit still `sky_hopper`, 1 active job. | `worker-systems.md` |
 | P1-05 | Accepted renderer layers are not wired into `src/render/renderer.ts`: bridges/tunnels (VIS-012), rail/trains (VIS-021), airports/aircraft (VIS-023), docks/ships (VIS-022), industry/town state overlays (VIS-006/007), LOD/instancing (VIS-011), perf probe (VIS-014), depot/terminal visuals (VIS-013). Non-truck fleet vehicles draw with `createFallbackVehicleModel`. | Exports such as `BridgeTunnelMeshLayer`, `RailInfrastructureLayer`, `TrainLayer`, `AirportModelLayer`, `AircraftLayer`, `DockLayer`, `ShipLayer`, `mountIndustryStateVisual`, `TownStateLayer` are referenced only in their own files/tests. | `worker-audio.md`, `worker-graphics.md`, `worker-industry.md`, `worker-systems.md` |
 
-Suggested first integration card: live fleet tick (P1-01 + P1-02 + P1-04 together, because all own `src/sim/core/tick.ts` or a new live tick module). Then main.ts tool/panel wiring (P1-03), then renderer wiring (P1-05). Add live loop tests: buy a fleet vehicle, assign a route, tick the real `Simulation`, see stops served and payment booked; and renderer mount tests for each visual layer.
+These P1 bugs now have ready cards on the board: `FLT-025` (P1-01 + P1-02 + P1-04 together), `UI-029` (P1-03), and `VIS-027` (P1-05). `UI-029`, `UI-030` and `UI-031` overlap on `src/main.ts`, `index.html` and `src/style.css`, so claim them one at a time in that order; the other cards are disjoint and can run in parallel. Add live loop tests: buy a fleet vehicle, assign a route, tick the real `Simulation`, see stops served and payment booked; and renderer mount tests for each visual layer.
 
 ### P2 — open (4)
 
@@ -64,7 +64,7 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 
 1. Work in `C:/Users/Crimson/Desktop/Freebuff Projects/tycoon3d`. Read `AGENTS.md` first.
 2. Start: `git pull --ff-only`, `bun install` only if `bun.lock` changed, `bun run board status`, `bun run board next --agent <name> --limit 10`.
-3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because the 245 old cards are accepted and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
+3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because most cards are already accepted (255 cards: 246 accepted, 7 ready, 2 blocked) and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
 4. Gate command: `bun run check` takes ~110–140 s and passes at 1751 tests / 247 files. Redirect it to a log file and check the exit code.
 5. Do not stop the shared dev server at `http://127.0.0.1:5173/`. Do not hand-edit `docs/backlog/`, `.agents/board/state.json` or `src/generated/`.
 6. Card flow: `bun run board claim <ID> --agent <name>` → set `bun run board now --agent <name> --note "..."` → edit only the card `write_paths` → run checks → `bun run board submit <ID> --agent <name> --note "..."` → `bun run commit-card <ID> --agent <name>`. Clear your live line with `bun run board now --agent <name> --clear`.
@@ -76,7 +76,7 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 - Long terminal heredocs are cut off around 4,500–5,000 characters. Write long docs in several smaller chunks and check the line count.
 - Some tests read `src/main.ts` as text and check exact wiring lines (for example UI-019, UI-028 and the fleet wiring test). Re-run `tests/ui` after you edit `main.ts`.
 - UI-018 (`src/ui/panels/aircraftDealer.ts`, `src/ui/tools/airportBuild.ts`) uses the same fake-DOM pattern as `tests/ui/UI-018.test.ts`; the hangar refit bug (P1-04) was found with `Simulation.newGame(11)` and `HangarManager`-style actions in a headless probe.
-- Files left uncommitted by another chat at handoff time (do not commit them as yours): `src/audio/musicFeel.ts`, `tests/audio/AUD-018.test.ts`.
+- The working tree was clean at the last handoff (`5719606`). Earlier leftovers were committed on their own cards: `AUD-032` (`src/audio/musicFeel.ts`, `tests/audio/AUD-018.test.ts`), `RD-024` (`src/sim/fleet/queueState.ts`) and `FND-018`/`FND-019` (live board activity). If `git status` shows changes, they belong to another chat; do not commit or revert them as yours.
 
 ## Where the evidence lives
 

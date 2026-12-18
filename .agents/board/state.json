@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T21:58:35.591Z",
+  "updatedAt": "2026-12-18T22:08:10.590Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6762,6 +6762,12 @@
           "event": "note",
           "agent": "taskmaster-1",
           "note": "Scope update: hub state is runtime-only (TransferWorld in memory, no save change); non-mirror fleet vehicles run tickFleet instead of the old FLT-017 advanceFleetVehicle path walk; legacy truck tick and mirror sync stay."
+        },
+        {
+          "at": "2026-12-18T22:08:10.589Z",
+          "event": "note",
+          "agent": "taskmaster-2",
+          "note": "Scope fix: added src/sim/core/state.ts to write paths so the runtime-only TransferWorld can live on the Simulation or SimContext; no save or types change."
         }
       ]
     },
@@ -7591,11 +7597,11 @@
       "cardTitle": "Show what every agent is doing on the live board with activity, heartbeat and last seen"
     },
     "taskmaster-2": {
-      "at": "2026-12-18T21:58:35.591Z",
+      "at": "2026-12-18T22:08:10.589Z",
       "kind": "note",
-      "doing": "Scope fix: added src/ui/core/panels.ts to write paths (Tool union…",
-      "cardId": "UI-029",
-      "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
+      "doing": "Scope fix: added src/sim/core/state.ts to write paths so the…",
+      "cardId": "FLT-025",
+      "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
     },
     "taskmaster-4": {
       "at": "2026-12-18T21:04:51.228Z",
