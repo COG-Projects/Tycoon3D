@@ -1,0 +1,11 @@
+# Card requests — worker-audio
+
+Requests from Agent 3 Sound (`worker-audio`) for the user to review after the existing cards are done.
+
+## 2026-12-18 15:47 UTC — Wire VIS-006 industry and VIS-007 town state overlays into the live renderer
+- Type: follow-up
+- Found while: VIS-006 and VIS-007 (accepted)
+- Evidence: `src/render/models/industry/states.ts` (`mountIndustryStateVisual`, `updateIndustryStateVisual`, `readIndustryVisualStates`) and `src/render/models/town/states.ts` (`TownStateLayer`, `createTownStateMarker`, `updateTownStateMarker`) are not imported anywhere in `src/` (code search for the module paths and exported names finds 0 matches outside their tests). `src/render/renderer.ts` still creates industries with `createIndustryMesh(...)` and towns with `createTownMesh(...)` only. Neither card had `integration: true`, so `renderer.ts` and `main.ts` were outside their write paths.
+- Why it matters: in live play, players do not yet see industry stock gauges or CRG-006 event markers (expanded, shrunk, closed, new recipes), nor town growth, density and demand markers. Towns also still rebuild from scratch through the existing `createTownMesh` path instead of adding new buildings through `TownStateLayer`.
+- Suggested scope and write paths: an integration card that owns `src/render/renderer.ts` (and its test file): mount one industry state overlay per industry in `rebuildStructures` / sync and update it from `sim.state.industries` + optional CRG-006 event data; replace town drawing with `TownStateLayer.sync(sim.state)` so growth adds only new building batches; mount company/town markers above the center tile. No changes are needed in the accepted state modules.
+- Blocking a current card: no
