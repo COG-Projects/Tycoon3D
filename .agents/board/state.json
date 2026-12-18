@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:45:42.528Z",
+  "updatedAt": "2026-12-18T00:46:09.123Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -500,18 +500,23 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-014": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:41:23.334Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:41:23.334Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:46:09.123Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 1285 pass, 0 fail, 1465358 expects); focused bun test tests/cargo/CRG-014.test.ts 5 pass, 0 fail, 138 expects. Balance harness on createNewGameState(2024) with all five chains placed: every route of every chain is profitable. Best route profit and payback days (capital = truck price + 2 stops (400) + depot (800)): food bread bakery->market cold_reefer 123.17/day, 74.69 days; timber furniture workshop->store metro_van 138.76/day, 69.90 days; manufacturing machinery machine_works->market metro_van 70.60/day, 137.39 days; fuel refinery->power_plant fuel_tanker 79.40/day, 109.57 days; medicine chemical_plant->pharmacy cold_reefer 133.33/day, 69.00 days. All best paybacks <= 150 game days (2 s per day at 1x). Edge-case tests cover recipes (forged recipe cannot run, missing input pauses, output cap, bad ticks/cargo), events (closed industry rejects changes, duplicate open, recipe validation, shrink trims stock/catchment, deterministic 14-day advance, save/load and corrupt saves), aging (fresh/decay/spoil boundaries, lot aging/merge/save round-trip, bad version) and payment (min distance, unsuitable 0.5 multiplier, lateness floor, trip totals incl. storage, spoiled pays 0, bad inputs throw)."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:46:09.123Z",
+      "acceptedBy": "worker-industry"
     },
     "ECO-001": {
       "status": "accepted",
@@ -1912,9 +1917,18 @@
       "acceptedBy": "worker-systems"
     },
     "RD-012": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T00:45:58.129Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:45:58.129Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "RD-013": {
       "status": "accepted",
