@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:05:40.004Z",
+  "updatedAt": "2026-12-18T16:09:57.046Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1819,9 +1819,18 @@
       "acceptedBy": "worker-systems"
     },
     "QA-014": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T16:05:53.331Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:05:53.331Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "QA-015": {
       "status": "blocked",
@@ -2863,9 +2872,18 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-013": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T16:06:38.777Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:06:38.777Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "UI-014": {
       "status": "ready",
@@ -3430,13 +3448,26 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-18T15:59:11.017Z"
+        "at": "2026-12-18T16:06:27.564Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-18T15:59:11.017Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T16:06:27.480Z",
+          "event": "note",
+          "agent": "worker-industry",
+          "note": "Code complete: depotTerminal.ts + VIS-013 test 9 pass. typecheck blocked only by untracked src/render/models/train.ts (VIS-021, worker-audio). Parking."
+        },
+        {
+          "at": "2026-12-18T16:06:27.564Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code complete; focused VIS-013 tests 9 pass; check blocked by VIS-021 (worker-audio typecheck errors in src/render/models/train.ts)"
         }
       ]
     },
@@ -5110,11 +5141,8 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-021": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T15:55:24.690Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:27.747Z",
@@ -5126,8 +5154,16 @@
           "at": "2026-12-18T15:55:24.690Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T16:09:57.046Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Instanced rail track/bridge/tunnel/crossing/station/depot render from sim state; parametric loco/wagon models for all 16 locos + 6 wagons from type data with livery colors and cargo fill; path-following wagons, wheel spin, sway; LOD near/mid/far + hide culling holds with 100 trains. Focused tests 5 pass (608 expects). Full bun run check PASS: typecheck, build, board verify, tests 1616 pass 0 fail across 231 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:09:57.046Z",
+      "acceptedBy": "worker-audio"
     },
     "UI-016": {
       "status": "accepted",
@@ -5255,7 +5291,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-graphics",
-        "at": "2026-12-18T16:02:23.624Z"
+        "at": "2026-12-18T16:06:38.092Z",
+        "parked": true
       },
       "history": [
         {
@@ -5268,18 +5305,32 @@
           "at": "2026-12-18T16:02:23.624Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:06:38.092Z",
+          "event": "parked",
+          "agent": "worker-graphics",
+          "note": "Code complete; focused tests 7 pass (902 expects); check blocked by VIS-021 (src/render/models/train.ts TS2740 Pick<GameState> passed where GameState required, owner worker-audio)."
         }
       ]
     },
     "UI-017": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T16:06:38.201Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:28.110Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add dock build tools boatyard and ship dealership"
+        },
+        {
+          "at": "2026-12-18T16:06:38.201Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -7027,16 +7078,16 @@
   },
   "live": {
     "worker-audio": {
-      "note": "VIS-021: reading card and planning",
-      "since": "2026-12-18T15:55:24.751Z"
+      "note": "VIS-021: running bun run check",
+      "since": "2026-12-18T16:07:34.182Z"
     },
     "worker-systems": {
-      "note": "UI-026: running bun run check",
-      "since": "2026-12-18T16:03:41.426Z"
+      "note": "QA-014: running perf and balance harnesses",
+      "since": "2026-12-18T16:07:15.595Z"
     },
     "worker-industry": {
-      "note": "VIS-013: implementing depot/terminal visuals; focused tests running",
-      "since": "2026-12-18T16:05:31.028Z"
+      "note": "UI-013: reading save UI card and main.ts",
+      "since": "2026-12-18T16:06:46.134Z"
     }
   }
 }
