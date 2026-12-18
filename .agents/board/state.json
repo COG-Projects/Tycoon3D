@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:31:25.891Z",
+  "updatedAt": "2026-12-18T01:40:46.179Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1675,18 +1675,23 @@
       "acceptedBy": "worker-systems"
     },
     "QA-004": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T01:27:32.507Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T01:27:32.507Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T01:40:46.179Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "Added tests/rivals/QA-004.test.ts (3 tests, 459487 expects). 20-year headless AI soak (7300 days, 3 rivals) runs manageRivalFleet growth/recovery and daily shared running costs and deliveries; reports rival profits, costs and market share. Checks no crashes, no deadlocks (every vehicle keeps a valid route, alert null, 10905 deliveries each), no hidden bonuses (cash reconciles with ledger, purchase/resale/running/delivery match shared rules), no runaway money. Negative tests inject cash bonus, purchase discount, running discount, delivery overpay and hidden delivery income and expect audit failures. Focused test: 3 pass 0 fail. bun run check: 1400 pass, 0 fail; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:40:46.179Z",
+      "acceptedBy": "worker-systems"
     },
     "QA-005": {
       "status": "accepted",
@@ -5775,14 +5780,22 @@
       ]
     },
     "UI-027": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T01:31:28.486Z"
+      },
       "history": [
         {
           "at": "2026-12-18T00:20:17.235Z",
           "event": "added",
           "agent": "advisor",
           "note": "Compact bottom-left help and cursor info"
+        },
+        {
+          "at": "2026-12-18T01:31:28.486Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
         }
       ]
     },
@@ -6467,5 +6480,11 @@
       "agent": "advisor",
       "note": "Handoff to new chats: released carried-over claims CRG-011, FLT-005 and RD-009. CRG-011 and FLT-005 look code-complete and need verification; RD-009 still needs tests/sim/roads/queues.test.ts. GitHub main is the source of truth."
     }
-  ]
+  ],
+  "live": {
+    "worker-industry": {
+      "note": "Ask advisor: move VIS-006 to worker-industry lane (graphics assist)",
+      "since": "2026-12-18T01:35:07.170Z"
+    }
+  }
 }
