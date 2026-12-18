@@ -5,9 +5,9 @@ Short record for the next worker or the user. It says where the board stands, wh
 ## State snapshot
 
 - `main`: pushed to `origin`. The 8-chat / 32-agent swarm workflow is on `main`.
-- Board (`bun run board status`, 22:15 UTC): 257 cards (160 planned, 97 added) — **ready 7 | claimed 0 | accepted 248 | blocked 2**. `FND-018` is accepted (live board activity: simplified doing text, current card, heartbeat and last seen) and `FND-019` is accepted (live board accuracy: 15-minute live-line lease, lead chat registration with `board now --chat <n>`). `FND-020` is accepted (the board rejects unknown agent names on write commands and in verify) and `FND-021` is accepted (leads pass each fixed board name as the spawn name and the first line of the subagent prompt). Ready cards: `UI-029`, `FLT-025`, `FLT-026`, `CRG-023`, `VIS-027`, `UI-030`, `UI-031`. New cards can be added by any taskmaster in Chat 1 or Chat 2.
+- Board (`bun run board status`, 22:30 UTC): 258 cards (160 planned, 98 added) — **ready 7 | claimed 0 | accepted 249 | blocked 2**. `FND-018` is accepted (live board activity: simplified doing text, current card, heartbeat and last seen) and `FND-019` is accepted (live board accuracy: 15-minute live-line lease, lead chat registration with `board now --chat <n>`). `FND-020` is accepted (the board rejects unknown agent names on write commands and in verify) and `FND-021` is accepted (leads pass each fixed board name as the spawn name and the first line of the subagent prompt). Ready cards: `UI-029`, `FLT-025`, `FLT-026`, `CRG-023`, `VIS-027`, `UI-030`, `UI-031`. New cards can be added by any taskmaster in Chat 1 or Chat 2.
 - Save version: **v14**, with v5 to v13 migrations loading.
-- Latest full check on this code: `bun run check` **PASS** — typecheck, build, board verify, **1752 pass, 0 fail, 2265265 expect() calls, 247 files** (~134 s, after FND-020 and FND-021).
+- Latest full check on this code: `bun run check` **PASS** — typecheck, build, board verify, **1753 pass, 0 fail, 2265278 expect() calls, 247 files** (~119 s, after FND-022).
 - `bun scripts/release-check.ts`: **PASS**, exit 0 (all evidence rules plus `bun run check`).
 - Automated gates: **PASS**. Release candidate sign-off: **WITHHELD** (see below).
 
@@ -65,7 +65,7 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 1. Work in `C:/Users/Crimson/Desktop/Freebuff Projects/tycoon3d`. Read `AGENTS.md` first.
 2. Start: `git pull --ff-only`, `bun install` only if `bun.lock` changed, `bun run board status`, `bun run board next --agent <name> --limit 10`.
 3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because most cards are already accepted (255 cards: 246 accepted, 7 ready, 2 blocked) and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
-4. Gate command: `bun run check` takes ~110–140 s and passes at 1752 tests / 247 files. Redirect it to a log file and check the exit code.
+4. Gate command: `bun run check` takes ~110–140 s and passes at 1753 tests / 247 files. Redirect it to a log file and check the exit code.
 5. Do not stop the shared dev server at `http://127.0.0.1:5173/`. Do not hand-edit `docs/backlog/`, `.agents/board/state.json` or `src/generated/`.
 6. Card flow: `bun run board claim <ID> --agent <name>` → set `bun run board now --agent <name> --note "..."` → edit only the card `write_paths` → run checks → `bun run board submit <ID> --agent <name> --note "..."` → `bun run commit-card <ID> --agent <name>`. Clear your live line with `bun run board now --agent <name> --clear`.
 7. Card requests go in `docs/agent-requests/<board-name>.md`; commit and push only that file.

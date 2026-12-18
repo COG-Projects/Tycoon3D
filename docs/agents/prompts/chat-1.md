@@ -22,7 +22,7 @@ Use these exact names as the subagent name in the spawn call and as the board na
 Open each subagent prompt with this exact first line, using that subagent's own name in both places. Example for the first subagent:
 `You are taskmaster-1 (Chat 1, Taskmaster 1). Your board name is taskmaster-1. Use only this name in every board command. Read AGENTS.md and docs/agents/prompts/chat-1.md and docs/agents/roles/taskmaster.md.`
 
-A chat name is not a board name: "Taskmaster 1" is the chat lead, not a subagent. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
+A chat name is not a board name by itself: "Taskmaster 1" is the chat lead name, and `taskmaster-1` is the first Chat 1 subagent. Board commands use `taskmaster-1`, `taskmaster-2`, `taskmaster-3` or `taskmaster-4`. The board rejects unknown agent names on write commands, so a wrong name fails with an error instead of being saved.
 
 Role file: `docs/agents/roles/taskmaster.md`. Lead file: `docs/agents/roles/lead.md`.
 

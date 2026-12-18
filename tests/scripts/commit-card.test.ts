@@ -11,6 +11,7 @@ import {
   parseCard,
   parseCommitCardArgs,
   toPathspec,
+  validateAgent,
   validateCommitType,
 } from '../../scripts/commit-card';
 
@@ -126,6 +127,14 @@ describe('commit-card helper parsing', () => {
     expect(() => parseCommitCardArgs(['CRG-011'])).toThrow(/Missing --agent/);
     expect(() => parseCommitCardArgs(['CRG-011', '--agent', 'worker-industry', '--bogus'])).toThrow(/Unknown option/);
     expect(() => parseCommitCardArgs(['CRG-011', '--agent', 'Bad Name'])).toThrow(/Invalid agent name/);
+  });
+
+  test('accepts roster and legacy agent names only', () => {
+    expect(validateAgent('taskmaster-8')).toBe('taskmaster-8');
+    expect(validateAgent('worker-industry')).toBe('worker-industry');
+    expect(() => validateAgent('taskmaster-9')).toThrow(/Unknown agent name/);
+    expect(() => validateAgent('worker-25')).toThrow(/Unknown agent name/);
+    expect(() => parseCommitCardArgs(['CRG-011', '--agent', 'taskmaster-9'])).toThrow(/Unknown agent name/);
   });
 
   test('turns glob write paths into git pathspecs', () => {

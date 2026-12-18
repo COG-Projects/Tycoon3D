@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T22:24:30.304Z",
+  "updatedAt": "2026-12-18T22:30:13.567Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7034,6 +7034,31 @@
       ],
       "acceptedAt": "2026-12-18T22:24:30.303Z",
       "acceptedBy": "taskmaster-6"
+    },
+    "FND-022": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:27:23.227Z",
+          "event": "added",
+          "agent": "taskmaster-7",
+          "note": "Reject unknown agent names in commit-card and fix the Chat 1 naming note"
+        },
+        {
+          "at": "2026-12-18T22:27:23.310Z",
+          "event": "claimed",
+          "agent": "taskmaster-7"
+        },
+        {
+          "at": "2026-12-18T22:30:13.567Z",
+          "event": "accepted",
+          "agent": "taskmaster-7",
+          "note": "bun run check PASS: typecheck, build, board verify, 1753 pass, 0 fail, 2265278 expect() calls, 247 files. Focused: bun test tests/scripts/commit-card.test.ts tests/scripts/board.test.ts -> 44 pass, 0 fail, 2925 expects. commit-card validateAgent now accepts roster and legacy names only and rejects taskmaster-9/worker-25; help text lists worker-1..24; chat-1.md wording fixed."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:30:13.567Z",
+      "acceptedBy": "taskmaster-7"
     }
   },
   "notes": [
@@ -7675,9 +7700,11 @@
       "cardTitle": "Define spawn naming for leads: fixed subagent name in the spawn call and start prompt"
     },
     "taskmaster-7": {
-      "at": "2026-12-18T22:15:59.193Z",
-      "kind": "live",
-      "doing": "Auditing subagent naming rules and drafting the Chat 1 update prompt"
+      "at": "2026-12-18T22:30:13.567Z",
+      "kind": "submitted",
+      "doing": "Finished FND-022",
+      "cardId": "FND-022",
+      "cardTitle": "Reject unknown agent names in commit-card and fix the Chat 1 naming note"
     },
     "taskmaster-8": {
       "at": "2026-12-18T22:15:55.935Z",

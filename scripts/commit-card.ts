@@ -9,6 +9,7 @@ import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, wr
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isKnownAgent } from './roster';
 
 export const COMMIT_TYPES = ['feat', 'fix', 'test', 'docs', 'chore', 'refactor', 'perf', 'build', 'ci', 'revert'] as const;
 export type CommitType = (typeof COMMIT_TYPES)[number];
@@ -46,6 +47,7 @@ export function validateCardId(value: string): string {
 export function validateAgent(value: string): string {
   const agent = value.trim();
   if (!AGENT_PATTERN.test(agent)) throw new Error(`Invalid agent name "${value}".`);
+  if (!isKnownAgent(agent)) throw new Error(`Unknown agent name "${value}". Use a roster name such as worker-1 or taskmaster-1.`);
   return agent;
 }
 
@@ -368,7 +370,7 @@ Commits the card's write paths, .agents/board/state.json and docs/agents/mission
 when changed, then pushes to origin. See docs/GIT_WORKFLOW.md.
 
 Options:
-  --agent <name>   Board agent name (worker-1..20, taskmaster-1..8, ...)
+  --agent <name>   Board agent name (worker-1..24, taskmaster-1..8, or a legacy history name)
   --type <type>    Commit type: ${COMMIT_TYPES.join(', ')} (default: feat)
   --no-push        Commit locally without pushing
   --help           Show this help`);
