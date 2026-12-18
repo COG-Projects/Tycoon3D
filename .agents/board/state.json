@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:48:37.601Z",
+  "updatedAt": "2026-12-18T00:48:43.971Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1030,21 +1030,26 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-013": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:41:31.619Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:41:31.619Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:48:43.971Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1294 tests, 184 files, 0 fail); focused FLT-013.test.ts 1 pass, 375 expects. Report: 132 vehicles (120 trucks, 4 trains, 4 planes, 4 boats), 7 routes, 2 groups, 10 game years (73000 ticks); tick p50 0.1621 ms, p95 0.3944 ms, max 7.5733 ms; per-mode p95 truck 0.3825 ms, train 0.0027 ms, plane 0.0029 ms, boat 0.0026 ms; heap start 1.2 MB, end 66.8 MB, peak 64.8 MB; frame target 16.67 ms PASS; ledger, route and mixed-mode group totals reconcile."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:48:43.971Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-014": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
