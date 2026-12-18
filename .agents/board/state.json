@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:16:10.339Z",
+  "updatedAt": "2026-12-18T00:16:16.496Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -226,9 +226,18 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-003": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:16:13.712Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:16:13.712Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "CRG-004": {
       "status": "accepted",
@@ -836,7 +845,7 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-011": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -849,8 +858,21 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Code + focused tests complete (conditionalOrders.test.ts 8 pass, 296 expects; conditionalOrders.ts typecheck clean). Full check: typecheck/build/board verify pass; tests 1190 pass, 2 fail only in active AUD-023 (worker-audio) master bus tests. Will reclaim to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T00:16:16.437Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:16:16.496Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass; focused tests/sim/fleet/conditionalOrders.test.ts 8 pass, 296 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:16:16.496Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-012": {
       "status": "accepted",
