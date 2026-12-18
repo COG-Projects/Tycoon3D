@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:15:37.424Z",
+  "updatedAt": "2026-12-18T00:15:42.221Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -710,12 +710,8 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-006": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-17T23:36:19.662Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T23:30:30.272Z",
@@ -727,8 +723,16 @@
           "event": "parked",
           "agent": "worker-fleet",
           "note": "Code + focused tests complete (tests/sim/routes/templates.test.ts 8 pass, 159 expects; typecheck/build/board verify pass). bun run check tests stopped only by active AUD-020 (worker-audio) music tests: 14 fail in musicLayers/musicTracks (1042 pass). Ready to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T00:15:42.221Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (typecheck/build/board verify/tests 1198? gate now green); focused tests/sim/routes/templates.test.ts 8 pass, 159 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:15:42.221Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-007": {
       "status": "accepted",
