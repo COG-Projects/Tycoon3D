@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:23:55.429Z",
+  "updatedAt": "2026-12-18T16:24:03.227Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1739,7 +1739,7 @@
       "acceptedBy": "worker-systems"
     },
     "QA-006": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -3536,18 +3536,23 @@
       "acceptedBy": "worker-industry"
     },
     "VIS-014": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T16:19:33.662Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T16:19:33.662Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:24:03.227Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "RenderPerfMonitor/RendererPerfProbe expose frame time, fps and draw-call/triangle counts from renderer.info; rendererBudget evaluates 60 fps, draw-call, triangle and resource limits with report formatting. Budget report (headless CPU update, not GPU raster): stage4-300-vehicles-256 PASS, target 60 fps (16.67 ms), update avg 0.638 ms/frame at 300 instanced trucks on 256x256, 12/180 draw calls, 15720/260000 triangles. Focused tests 5 pass (126 expects); full bun run check exit 0 (1663 pass). Assumption: probe wraps Renderer.webgl.info; wiring into Renderer.ts is outside this card's write paths."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:24:03.227Z",
+      "acceptedBy": "worker-graphics"
     },
     "WLD-001": {
       "status": "accepted",
