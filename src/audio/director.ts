@@ -23,6 +23,11 @@ import {
   type SimEventSource,
 } from './eventHooks';
 import type { MusicEngine, MusicState } from './music';
+import {
+  playRewardCue,
+  rewardCueKey,
+  rewardCueKind,
+} from './cues/unlockCues';
 
 interface OrderSnap {
   id: number;
@@ -372,7 +377,7 @@ export class Director {
   // still consume their keys so they never play late.
   handleSimEvent(event: SimEventLike): void {
     if (!event || typeof event.type !== 'string') return;
-    if (eventCueClass(event.type) === null) return;
+    if (eventCueClass(event.type) === null && rewardCueKind(event.type) === null) return;
     const tick =
       typeof event.tick === 'number' && Number.isFinite(event.tick) ? event.tick : undefined;
     if (this.ledger.isStaleTick(tick)) return;
@@ -388,6 +393,11 @@ export class Director {
     }
 
     const payload = this.payloadRecord(event);
+    const rewardKind = rewardCueKind(event.type);
+    if (rewardKind !== null) {
+      this.onRewardCue(rewardKind, payload, stamp);
+      return;
+    }
     switch (event.type) {
       // Buy
       case 'vehicleBought':
@@ -675,6 +685,18 @@ export class Director {
         this.music.playStinger('payback');
       }
     }
+  }
+
+  // Unlock, contract complete and award cues (AUD-006). One claim per
+  // identity keeps duplicate events silent; mute, hidden tab and pause
+  // spend the claim without playing so nothing plays late after resume.
+  private onRewardCue(
+    kind: 'unlock' | 'contract' | 'award',
+    p: Record<string, unknown>,
+    stamp: number,
+  ): void {
+    if (!this.ledger.claim(rewardCueKey(kind, p, stamp), stamp)) return;
+    playRewardCue(kind, this.engine, { paused: this.lastPaused });
   }
 
   private onAlert(p: Record<string, unknown>, stamp: number): void {
