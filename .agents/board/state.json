@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:27:04.334Z",
+  "updatedAt": "2026-12-18T01:31:25.891Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1675,9 +1675,18 @@
       "acceptedBy": "worker-systems"
     },
     "QA-004": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T01:27:32.507Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T01:27:32.507Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        }
+      ]
     },
     "QA-005": {
       "status": "accepted",
@@ -5729,11 +5738,8 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-025": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-graphics",
-        "at": "2026-12-18T01:25:30.167Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:20:17.121Z",
@@ -5745,8 +5751,16 @@
           "at": "2026-12-18T01:25:30.167Z",
           "event": "claimed",
           "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T01:31:25.891Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Vehicle info panel in src/ui/panels/vehicleInfo.ts: pure buildVehicleInfoView reusing buildFleetListView rows, plus VehicleInfoPanel showing name, type, status, cargo, route, profit, units, condition, age and alert. Reads state only. Focused bun test tests/ui/UI-025.test.ts -> 10 pass, 0 fail, 82 expects. typecheck PASS, build PASS. Full check has same out-of-scope AUD-028 audio failure; no UI-025 failures."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:31:25.891Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-026": {
       "status": "blocked",
