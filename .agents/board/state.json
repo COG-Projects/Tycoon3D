@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:40:31.731Z",
+  "updatedAt": "2026-12-18T00:40:34.777Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -4725,7 +4725,7 @@
       "acceptedBy": "worker-systems"
     },
     "VEH-017": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -4744,11 +4744,24 @@
           "event": "released",
           "agent": "worker-fleet",
           "note": "Code + focused tests complete (VEH-017.test.ts 5 pass, 616 expects; ships.ts typecheck clean). Full check blocked by other active worker CRG-013 src/sim/world/industryPlacement.ts typecheck errors. Will reclaim to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T00:40:34.725Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:40:34.777Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1280 tests, 181 files, 0 fail); focused VEH-017.test.ts 5 pass, 616 expects"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:40:34.777Z",
+      "acceptedBy": "worker-fleet"
     },
     "VIS-022": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -4760,7 +4773,7 @@
       ]
     },
     "UI-017": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
