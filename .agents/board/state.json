@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:20:28.461Z",
+  "updatedAt": "2026-12-18T00:23:51.717Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -295,18 +295,23 @@
       "acceptedBy": "worker-industry"
     },
     "CRG-006": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T00:20:28.461Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:20:28.461Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:23:51.717Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check PASS (typecheck, build, board verify, 1247 pass, 0 fail, 1463781 expects); focused bun test tests/cargo/CRG-006.test.ts 8 pass, 0 fail, 26 expects. Industry events module covers expand, shrink, open, close, recipe changes, notices, deterministic advancement and save/load."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:23:51.717Z",
+      "acceptedBy": "worker-industry"
     },
     "CRG-007": {
       "status": "accepted",
@@ -481,7 +486,7 @@
       "history": []
     },
     "CRG-014": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -524,16 +529,19 @@
       "acceptedBy": "worker-fleet"
     },
     "ECO-003": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T00:16:29.796Z"
-      },
+      "status": "ready",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:16:29.796Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T00:21:00.850Z",
+          "event": "released",
+          "agent": "worker-fleet",
+          "note": "Code + focused tests complete (ECO-003.test.ts 4 pass, 29 expects; companyValue.ts typecheck clean). Full check blocked only by active RD-018 (worker-systems) rail station tests. Will reclaim to submit when gate is green."
         }
       ]
     },
@@ -597,7 +605,7 @@
       "history": []
     },
     "ECO-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2703,9 +2711,18 @@
       "acceptedBy": "worker-fleet"
     },
     "VEH-012": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-fleet",
+        "at": "2026-12-18T00:21:00.901Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:21:00.901Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        }
+      ]
     },
     "VIS-001": {
       "status": "accepted",
@@ -4445,7 +4462,8 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-18T00:17:12.793Z"
+        "at": "2026-12-18T00:21:51.182Z",
+        "parked": true
       },
       "history": [
         {
@@ -4458,6 +4476,12 @@
           "at": "2026-12-18T00:17:12.793Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:21:51.182Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "RD-018 code and focused tests done (4 pass, 128 expects). bun run check stops at typecheck only in other active cards: cargo/events.ts and ui/panels/dealershipFilters.ts (cargoClasses on train loco)."
         }
       ]
     },
@@ -4633,14 +4657,22 @@
       ]
     },
     "RD-020": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T00:21:56.727Z"
+      },
       "history": [
         {
           "at": "2026-12-17T14:40:50.514Z",
           "event": "added",
           "agent": "advisor",
           "note": "Add airports runways and direct flight paths"
+        },
+        {
+          "at": "2026-12-18T00:21:56.727Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
