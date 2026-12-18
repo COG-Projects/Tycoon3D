@@ -465,7 +465,7 @@ export function detectQueueDeadlocks(
             const key = path.join(',');
             if (!seenCycles.has(key)) {
               seenCycles.add(key);
-              cycles.push(Object.freeze([...path]));
+              cycles.push([...path]);
             }
           }
           continue;
