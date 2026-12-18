@@ -34,12 +34,18 @@ import {
 import {
   AGENT_IDS,
   CHAT_GROUPS,
+  LEAD_AGENTS,
+  LEAD_IDS,
   LEGACY_AGENT_IDS,
   ROSTER_AGENTS,
+  agentLabel,
   agentRole,
   isKnownAgent,
+  isLeadAgent,
   isLegacyAgent,
   isRosterAgent,
+  leadAgent,
+  type LeadAgent,
   type RosterAgent,
 } from './roster';
 import {
@@ -49,8 +55,8 @@ import {
   type AgentActivity,
 } from './board-activity';
 
-export { AGENT_IDS, CHAT_GROUPS, LEGACY_AGENT_IDS, ROSTER_AGENTS, isKnownAgent, isLegacyAgent, isRosterAgent };
-export type { RosterAgent };
+export { AGENT_IDS, CHAT_GROUPS, LEAD_AGENTS, LEAD_IDS, LEGACY_AGENT_IDS, ROSTER_AGENTS, isKnownAgent, isLeadAgent, isLegacyAgent, isRosterAgent };
+export type { LeadAgent, RosterAgent };
 export { activityFor, simplifyCardTitle, simplifyText };
 export type { AgentActivity };
 
@@ -495,7 +501,7 @@ function isTaskmasterName(agent: string): boolean {
   return agentRole(agent) === 'taskmaster' || agent === 'advisor';
 }
 
-const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEGACY_AGENT_IDS];
+const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEAD_IDS, ...LEGACY_AGENT_IDS];
 
 function emptyState(ctx: Ctx): BoardState {
   return { version: 2, updatedAt: nowIso(ctx), tasks: {}, notes: [] };
@@ -750,6 +756,22 @@ function requireKnownAgent(ctx: Ctx, flags: Flags): string {
     throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
   }
   return agent;
+}
+
+/** Map --lead <1-8> to the lead-<n> board name. */
+function resolveLeadFlag(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  const chat = Number(text);
+  if (!text || !Number.isInteger(chat) || chat < 1 || chat > 8) {
+    throw new Error(`Unknown chat: ${String(raw)}. Use a chat number from 1 to 8.`);
+  }
+  return `lead-${chat}`;
+}
+
+/** The right clear command for an agent or a chat lead name. */
+function clearHint(agent: string): string {
+  const lead = leadAgent(agent);
+  return lead ? `bun run board now --lead ${lead.chat} --clear` : `bun run board now --agent ${agent} --clear`;
 }
 
 function liveEntries(state: BoardState): LiveEntry[] {
@@ -1117,6 +1139,7 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       if (!depsOk) errors.push(`State: claimed task ${card.id} has unmet dependencies`);
       if (!task.claim || !task.claim.agent) errors.push(`State: claimed task ${card.id} has no claim`);
       else if (!isKnownAgent(task.claim.agent)) errors.push(`State: claim for ${card.id} has unknown agent ${task.claim.agent}`);
+      else if (isLeadAgent(task.claim.agent)) errors.push(`State: claim for ${card.id} has chat lead name ${task.claim.agent}`);
     } else if (task.status === 'ready') {
       if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
@@ -1305,6 +1328,9 @@ function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { re
     if (!isKnownAgent(agent)) {
       throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
     }
+    if (isLeadAgent(agent)) {
+      throw new Error(`${agent} is a chat lead name and cannot claim cards. Use a roster subagent name such as worker-1 or taskmaster-1.`);
+    }
     if (!isRosterAgent(agent)) {
       throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a roster name such as worker-1 or taskmaster-1.`);
     }
@@ -1358,6 +1384,9 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   const agent = requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
     throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+  }
+  if (isLeadAgent(agent)) {
+    throw new Error(`${agent} is a chat lead name and cannot claim cards. Use a roster subagent name such as worker-1 or taskmaster-1.`);
   }
   if (!isRosterAgent(agent)) {
     throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a roster name such as worker-1 or taskmaster-1.`);
@@ -1584,9 +1613,15 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
   const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
   const rawChat = flags.chat;
   const hasChat = rawChat !== undefined;
+  const rawLead = flags.lead;
+  const hasLead = rawLead !== undefined;
   const hasNote = flags.note !== undefined;
   const wantClear = flags.clear !== undefined && flags.clear !== false;
   if (wantClear && hasNote) throw new Error('Use --note "<short line>" or --clear, not both.');
+  if (hasLead) {
+    if (explicitAgent) throw new Error('Use --lead <1-8> or --agent <name>, not both.');
+    if (hasChat) throw new Error('Use --lead <1-8> or --chat <n>, not both.');
+  }
   if (hasChat) {
     if (explicitAgent) throw new Error('Use --chat <n> or --agent <name>, not both.');
     if (flags.card !== undefined) {
@@ -1626,7 +1661,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     console.log(`The live page shows all ${agents.length} within 5 seconds. Clear them when done: bun run board now --chat ${chat} --clear`);
     return;
   }
-  if (!explicitAgent && !hasNote && !wantClear) {
+  if (!explicitAgent && !hasLead && !hasNote && !wantClear) {
     const entries = liveEntries(state);
     if (flags.json) {
       console.log(JSON.stringify(entries, null, 2));
@@ -1643,7 +1678,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     }
     return;
   }
-  const agent = requireAgent(ctx, flags);
+  const agent = hasLead ? resolveLeadFlag(rawLead) : requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
     throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
   }
@@ -1654,7 +1689,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     return;
   }
   if (!hasNote) {
-    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now --chat <1-8> --note "<short line>" | bun run board now --chat <1-8> --clear | bun run board now [--json]');
+    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now --lead <1-8> --note "<short line>" [--card <ID>] | bun run board now --lead <1-8> --clear | bun run board now --chat <1-8> --note "<short line>" | bun run board now --chat <1-8> --clear | bun run board now [--json]');
   }
   const note = validateLiveNote(flags.note);
   let card = resolveCardFlag(ctx, cards, flags.card);
@@ -1666,7 +1701,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
   writeState(ctx, state);
   console.log(`Live line set for ${agent}: ${note}`);
   if (card) console.log(`Card: ${card.id} — ${card.title}`);
-  console.log(`The live page shows it within 5 seconds. Clear it when done: bun run board now --agent ${agent} --clear`);
+  console.log(`The live page shows it within 5 seconds. Clear it when done: ${clearHint(agent)}`);
 }
 
 /**
@@ -1675,7 +1710,10 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
  * refreshes since, so a long task stays visible as working.
  */
 export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
-  const agent = requireAgent(ctx, flags);
+  const rawLead = flags.lead;
+  const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
+  if (rawLead !== undefined && explicitAgent) throw new Error('Use --lead <1-8> or --agent <name>, not both.');
+  const agent = rawLead !== undefined ? resolveLeadFlag(rawLead) : requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
     throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
   }
@@ -1714,7 +1752,7 @@ export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, fla
   writeState(ctx, state);
   console.log(`Heartbeat for ${agent}: ${note}`);
   if (card) console.log(`Card: ${card.id} — ${card.title}`);
-  console.log(`The live page shows it within 5 seconds. Clear it when done: bun run board now --agent ${agent} --clear`);
+  console.log(`The live page shows it within 5 seconds. Clear it when done: ${clearHint(agent)}`);
 }
 
 /**
@@ -2117,7 +2155,7 @@ export function cmdRoster(flags: Flags): void {
     })),
   }));
   if (flags.json) {
-    console.log(JSON.stringify({ total: ROSTER_AGENTS.length, chats, legacy: LEGACY_AGENT_IDS }, null, 2));
+    console.log(JSON.stringify({ total: ROSTER_AGENTS.length, chats, leads: LEAD_AGENTS, legacy: LEGACY_AGENT_IDS }, null, 2));
     return;
   }
   console.log(`Tycoon 3D swarm roster: ${ROSTER_AGENTS.length} agents in ${CHAT_GROUPS.length} chats (4 subagents per chat)`);
@@ -2127,6 +2165,11 @@ export function cmdRoster(flags: Flags): void {
     for (const agent of group.agents) {
       console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${agent.role.padEnd(10)} chat ${agent.chat}`);
     }
+  }
+  console.log('');
+  console.log('Chat leads (live lines and activity only, no card claims):');
+  for (const lead of LEAD_AGENTS) {
+    console.log(`  ${lead.label.padEnd(22)} ${lead.id.padEnd(8)} chat ${lead.chat}`);
   }
   console.log('');
   console.log(`Legacy names (history only, no new claims): ${LEGACY_AGENT_IDS.join(', ')}`);
@@ -2163,9 +2206,26 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
     claimedByAgent.set(agent, list);
   }
 
-  const chats = CHAT_GROUPS.map((group) => ({
+  const chats = CHAT_GROUPS.map((group) => {
+    const leadId = `lead-${group.chat}`;
+    const leadLive = validLiveLine(state, leadId, now);
+    const leadStored = activityFor(state, leadId) ?? null;
+    const leadSince = leadLive?.since ?? null;
+    const leadLastSeenAt = leadSince ?? leadStored?.at ?? null;
+    return {
     chat: group.chat,
     label: group.label,
+    lead: {
+      id: leadId,
+      label: agentLabel(leadId),
+      status: leadLive ? 'working' : 'idle',
+      stalled: false,
+      live: leadLive?.note ?? null,
+      plainDoing: leadLive ? leadLive.note : leadStored?.doing ?? null,
+      lastSeenAt: leadLastSeenAt,
+      since: leadSince,
+      age: leadLastSeenAt ? ageMinutes(leadLastSeenAt, now) : null,
+    },
     agents: group.agents.map((agent) => {
       const claimed = claimedByAgent.get(agent.id) ?? [];
       const activeClaim = claimed.find((card) => state.tasks[card.id]?.claim?.parked !== true) ?? null;
@@ -2234,7 +2294,8 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
         age: since ? ageMinutes(since, now) : null,
       };
     }),
-  }));
+    };
+  });
 
   const allAgents = chats.flatMap((group) => group.agents);
   const counts = {
@@ -2244,14 +2305,22 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
     stalled: allAgents.filter((agent) => agent.stalled).length,
     total: allAgents.length,
   };
+  const leadCounts = {
+    working: chats.filter((group) => group.lead.status === 'working').length,
+    idle: chats.filter((group) => group.lead.status === 'idle').length,
+  };
   if (flags.json) {
-    console.log(JSON.stringify({ now: new Date(now).toISOString(), counts, chats }, null, 2));
+    console.log(JSON.stringify({ now: new Date(now).toISOString(), counts, leads: leadCounts, chats }, null, 2));
     return;
   }
-  console.log(`Swarm: ${counts.total} agents in ${chats.length} chats | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled}`);
+  console.log(`Swarm: ${counts.total} agents in ${chats.length} chats | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled} | leads working ${leadCounts.working}`);
   for (const group of chats) {
     console.log('');
     console.log(`Chat ${group.chat}: ${group.label}`);
+    const lead = group.lead;
+    const leadDetail = lead.plainDoing ? (lead.status === 'working' ? lead.plainDoing : `last: ${lead.plainDoing}`) : '-';
+    const leadAge = lead.age ? ` (${lead.age})` : '';
+    console.log(`  ${'Lead'.padEnd(14)} ${lead.id.padEnd(14)} ${lead.status.padEnd(8)} ${leadDetail}${leadAge}`);
     for (const agent of group.agents) {
       const tag = agent.stalled ? 'STALLED' : agent.status;
       const detail = agent.doing || '-';
@@ -2305,10 +2374,13 @@ Usage:
   bun run board note [<task-id>] --agent <name> --note "<text>"
   bun run board now --agent <name> --note "<short line>" [--card <ID>]
   bun run board now --agent <name> --clear
+  bun run board now --lead <1-8> --note "<short line>" [--card <ID>]
+  bun run board now --lead <1-8> --clear
   bun run board now --chat <1-8> --note "<short line>"
   bun run board now --chat <1-8> --clear
   bun run board now [--json]
   bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]
+  bun run board heartbeat --lead <1-8> [--note "<short line>"] [--card <ID>]
   bun run board accept <task-id> --agent <name> --note "<evidence>"
   bun run board release <task-id> --agent <name> [--note <text>]
   bun run board reopen <task-id> --agent <name> --note "<why>"
@@ -2336,6 +2408,8 @@ line for work off the cards with the 'now' command: 80 characters, one line.
 Add --card <ID> to link the card; heartbeat refreshes the line without a new note.
 A live line expires after 15 minutes without a heartbeat. A lead registers all
 4 subagents of its chat at once with \`now --chat <n> --note "<plain task>"\`.
+A chat lead (lead-1..lead-8) shows its own work with \`now --lead <n> --note "..."\`,
+heartbeat \`--lead <n>\`; lead names cannot claim cards.
 Taskmasters handle integration, review, accept, commit and conflicts first; when
 that queue is empty they claim ready cards like workers.
 \`bun run board roster\` lists the 32 names. \`bun run board swarm\` shows what

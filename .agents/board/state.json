@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T22:30:13.567Z",
+  "updatedAt": "2026-12-18T22:48:03.108Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7059,6 +7059,81 @@
       ],
       "acceptedAt": "2026-12-18T22:30:13.567Z",
       "acceptedBy": "taskmaster-7"
+    },
+    "FND-023": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:37:43.948Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Add chat lead live lines to the board: lead-1..lead-8 and board now --lead"
+        },
+        {
+          "at": "2026-12-18T22:39:16.236Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-18T22:48:02.777Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: typecheck, build, board verify, 1761 pass, 0 fail, 2265520 expect() calls, 247 files. Focused: bun test tests/scripts/board.test.ts tests/scripts/board-activity.test.ts -> 47 pass, 0 fail, 3172 expects. Lead names lead-1..lead-8 in roster.ts; isKnownAgent accepts leads while isRosterAgent stays 32; board now/heartbeat --lead <1-8>; now --json, swarm and roster show leads; claim/next reject lead names; verify flags lead claims; stale lead line expires after 15 minutes."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:48:02.777Z",
+      "acceptedBy": "taskmaster-5"
+    },
+    "FND-024": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:37:44.517Z",
+          "event": "added",
+          "agent": "taskmaster-6",
+          "note": "Show chat lead activity on the live board page: lead row per chat"
+        },
+        {
+          "at": "2026-12-18T22:39:15.072Z",
+          "event": "claimed",
+          "agent": "taskmaster-6"
+        },
+        {
+          "at": "2026-12-18T22:48:03.027Z",
+          "event": "accepted",
+          "agent": "taskmaster-6",
+          "note": "bun run check PASS: typecheck, build, board verify, 1761 pass, 0 fail, 2265520 expect() calls, 247 files. Focused: bun test tests/scripts/board-page-activity.test.ts tests/scripts/board-page-presence-view.test.ts tests/scripts/board-page-redesign.test.ts -> 25 pass, 0 fail, 631 expects. chats[].lead for lead-1..lead-8, lead labels/colors, lead row with Lead badge first in each chat card, lead pip in the chip, active count out of 5, header N of 40 agents working now; stale lead line over 15 minutes shows idle with last seen; data.agents stays 32. Browser preview checked: Taskmaster 2 card showed 4/5 active with lead row 'Taskmaster 2 (lead) Doing now: Checking the live board lead row' and header '4 of 40 agents working now'; after clear the lead showed Idle with Last seen."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:48:03.027Z",
+      "acceptedBy": "taskmaster-6"
+    },
+    "FND-025": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:37:45.082Z",
+          "event": "added",
+          "agent": "taskmaster-7",
+          "note": "Document chat lead live lines: lead-1..lead-8, --lead command and the live page lead row"
+        },
+        {
+          "at": "2026-12-18T22:39:17.444Z",
+          "event": "claimed",
+          "agent": "taskmaster-7"
+        },
+        {
+          "at": "2026-12-18T22:48:03.108Z",
+          "event": "accepted",
+          "agent": "taskmaster-7",
+          "note": "bun run check PASS: typecheck, build, board verify, 1761 pass, 0 fail, 2265520 expect() calls, 247 files. Focused: bun test tests/scripts -> 81 pass, 0 fail, 3737 expects. Docs (AGENTS.md, README.md, agent-protocol.md, roles lead/taskmaster/worker/README, chat-1..8, swarm-lead.md, swarm-worker.md) explain lead-1..lead-8, the --lead commands, 15-minute expiry, no card claims, the lead row and 40-agent count; handoff/ROADMAP snapshots 261 cards, 252 accepted, 7 ready, 0 claimed, 2 blocked; test counts refreshed by lead to 1761 pass / 247 files."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:48:03.108Z",
+      "acceptedBy": "taskmaster-7"
     }
   },
   "notes": [
@@ -7693,30 +7768,35 @@
       "cardTitle": "Finish Sunday Drive feel profile and Boogie feel values"
     },
     "taskmaster-6": {
-      "at": "2026-12-18T22:24:30.303Z",
+      "at": "2026-12-18T22:48:03.027Z",
       "kind": "submitted",
-      "doing": "Finished FND-021",
-      "cardId": "FND-021",
-      "cardTitle": "Define spawn naming for leads: fixed subagent name in the spawn call and start prompt"
+      "doing": "Finished FND-024",
+      "cardId": "FND-024",
+      "cardTitle": "Show chat lead activity on the live board page: lead row per chat"
     },
     "taskmaster-7": {
-      "at": "2026-12-18T22:30:13.567Z",
+      "at": "2026-12-18T22:48:03.108Z",
       "kind": "submitted",
-      "doing": "Finished FND-022",
-      "cardId": "FND-022",
-      "cardTitle": "Reject unknown agent names in commit-card and fix the Chat 1 naming note"
+      "doing": "Finished FND-025",
+      "cardId": "FND-025",
+      "cardTitle": "Document chat lead live lines: lead-1..lead-8, --lead command and the live page lead row"
     },
     "taskmaster-8": {
-      "at": "2026-12-18T22:15:55.935Z",
+      "at": "2026-12-18T22:39:13.924Z",
       "kind": "live",
-      "doing": "Verifying board name checks and naming docs for gaps"
+      "doing": "Checking design risks for chat lead rows on the live board"
     },
     "taskmaster-5": {
-      "at": "2026-12-18T22:24:30.226Z",
+      "at": "2026-12-18T22:48:02.777Z",
       "kind": "submitted",
-      "doing": "Finished FND-020",
-      "cardId": "FND-020",
-      "cardTitle": "Reject unknown agent names on every board write and in verify"
+      "doing": "Finished FND-023",
+      "cardId": "FND-023",
+      "cardTitle": "Add chat lead live lines to the board: lead-1..lead-8 and board now --lead"
+    },
+    "lead-2": {
+      "at": "2026-12-18T22:47:22.733Z",
+      "kind": "live",
+      "doing": "Checking the live board lead row"
     }
   }
 }

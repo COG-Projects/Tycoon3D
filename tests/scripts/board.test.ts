@@ -8,10 +8,15 @@ import {
   ALL_HANDS_NOTE_MAX,
   CHAT_GROUPS,
   CLAIM_LEASE_MS,
+  LEAD_AGENTS,
+  LEAD_IDS,
   LEGACY_AGENT_IDS,
   LIVE_LEASE_MS,
   LIVE_NOTE_MAX,
   ROSTER_AGENTS,
+  isKnownAgent,
+  isLeadAgent,
+  isRosterAgent,
   loadCards,
   loadState,
   makeCtx,
@@ -1426,5 +1431,165 @@ describe('board v2 flow', () => {
     expect(liveAudio.working.map((card) => card.id)).toEqual(['AUD-090']);
     expect(liveAudio.recentNotes[0].note).toBe('First step done');
     expect(data.agents.find((agent) => agent.id === 'worker-1')!.recentNotes.some((note) => note.note.includes('waits for hot file'))).toBe(true);
+  });
+});
+
+describe('chat lead names', () => {
+  test('lead-1..lead-8 exist as live-line names only and never claim cards', () => {
+    expect(LEAD_IDS).toEqual(['lead-1', 'lead-2', 'lead-3', 'lead-4', 'lead-5', 'lead-6', 'lead-7', 'lead-8']);
+    expect(LEAD_AGENTS.map((lead) => lead.label)).toEqual([
+      'Taskmaster 1 (lead)',
+      'Taskmaster 2 (lead)',
+      'Worker Swarm 1 (lead)',
+      'Worker Swarm 2 (lead)',
+      'Worker Swarm 3 (lead)',
+      'Worker Swarm 4 (lead)',
+      'Worker Swarm 5 (lead)',
+      'Worker Swarm 6 (lead)',
+    ]);
+    expect(AGENT_IDS).toHaveLength(32);
+    expect(ROSTER_AGENTS).toHaveLength(32);
+    for (const lead of LEAD_AGENTS) {
+      expect(isLeadAgent(lead.id)).toBe(true);
+      expect(isKnownAgent(lead.id)).toBe(true);
+      expect(isRosterAgent(lead.id)).toBe(false);
+      expect(lead.chat).toBeGreaterThanOrEqual(1);
+      expect(lead.chat).toBeLessThanOrEqual(8);
+      expect(lead.color).toBe(CHAT_GROUPS.find((group) => group.chat === lead.chat)!.agents[0].color);
+      expect(agentLabel(lead.id)).toBe(lead.label);
+    }
+    expect(isLeadAgent('worker-1')).toBe(false);
+    expect(isKnownAgent('lead-9')).toBe(false);
+
+    const dir = tempBoard(testCards());
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const rosterText = captureConsole(() => run(dir, ['roster']));
+    expect(rosterText).toContain('32 agents in 8 chats');
+    expect(rosterText).toContain('Chat leads (live lines and activity only, no card claims)');
+    expect(rosterText).toContain('lead-1');
+    expect(rosterText).toContain('lead-8');
+    expect(rosterText).toContain('Taskmaster 2 (lead)');
+    const rosterJson = JSON.parse(captureConsole(() => run(dir, ['roster', '--json']))) as {
+      total: number;
+      leads: Array<{ id: string; label: string }>;
+    };
+    expect(rosterJson.total).toBe(32);
+    expect(rosterJson.leads.map((lead) => lead.id)).toEqual(LEAD_IDS);
+
+    // A lead name cannot claim a card or use next as if it could.
+    expect(() => quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'lead-2']))).toThrow(/chat lead name and cannot claim cards/);
+    expect(() => quiet(() => run(dir, ['next', '--agent', 'lead-2']))).toThrow(/chat lead name and cannot claim cards/);
+    expect(readState(dir).tasks['FND-090'].status).toBe('ready');
+  });
+
+  test('board now --lead sets and clears a lead live line and records activity', () => {
+    const dir = tempBoard(testCards());
+    const t0 = Date.now() - 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => t0 }))).toBe(0);
+
+    const out = captureConsole(() => {
+      run(dir, ['now', '--lead', '2', '--note', 'Talking to the user about the board'], { now: () => t0 });
+    });
+    expect(out).toContain('Live line set for lead-2: Talking to the user about the board');
+    expect(out).toContain('bun run board now --lead 2 --clear');
+    type ExtraState = StateView & { activity?: Record<string, { at: string; kind: string; doing: string; cardId?: string }> };
+    let state = readState(dir) as ExtraState;
+    expect(state.live?.['lead-2']).toMatchObject({ note: 'Talking to the user about the board' });
+    expect(state.activity?.['lead-2']).toMatchObject({ kind: 'live', doing: 'Talking to the user about the board' });
+
+    // --card links a card to the lead line.
+    expect(quiet(() => run(dir, ['now', '--lead', '2', '--note', 'Coordinating FND-090', '--card', 'FND-090'], { now: () => t0 + 1000 }))).toBe(0);
+    expect(readState(dir).live?.['lead-2']).toMatchObject({ note: 'Coordinating FND-090', cardId: 'FND-090' });
+
+    // The snapshot command and --json list lead lines too.
+    const listed = JSON.parse(captureConsole(() => run(dir, ['now', '--json'], { now: () => t0 + 2000 }))) as Array<{ agent: string; note: string; cardId?: string }>;
+    expect(listed.find((entry) => entry.agent === 'lead-2')).toMatchObject({ note: 'Coordinating FND-090', cardId: 'FND-090' });
+    const listedText = captureConsole(() => run(dir, ['now'], { now: () => t0 + 2000 }));
+    expect(listedText).toContain('lead-2');
+    expect(listedText).toContain('Coordinating FND-090');
+
+    // heartbeat --lead refreshes the line; --agent lead-3 works the same way.
+    expect(quiet(() => run(dir, ['heartbeat', '--lead', '2'], { now: () => t0 + 3000 }))).toBe(0);
+    state = readState(dir) as ExtraState;
+    expect(state.live?.['lead-2'].since).toBe(new Date(t0 + 3000).toISOString());
+    expect(state.activity?.['lead-2'].at).toBe(new Date(t0 + 3000).toISOString());
+    expect(quiet(() => run(dir, ['heartbeat', '--lead', '2', '--note', 'Reviewing the patch'], { now: () => t0 + 4000 }))).toBe(0);
+    expect(readState(dir).live?.['lead-2'].note).toBe('Reviewing the patch');
+    expect(quiet(() => run(dir, ['now', '--agent', 'lead-3', '--note', 'Adding cards'], { now: () => t0 + 5000 }))).toBe(0);
+    expect(readState(dir).live?.['lead-3'].note).toBe('Adding cards');
+
+    // --lead is exclusive with --agent and --chat, and the chat number must be 1..8.
+    expect(() => quiet(() => run(dir, ['now', '--lead', '2', '--agent', 'worker-1', '--note', 'x']))).toThrow(/not both/);
+    expect(() => quiet(() => run(dir, ['now', '--lead', '2', '--chat', '2', '--note', 'x']))).toThrow(/not both/);
+    expect(() => quiet(() => run(dir, ['now', '--lead', '9', '--note', 'x']))).toThrow(/Use a chat number from 1 to 8/);
+    expect(() => quiet(() => run(dir, ['now', '--lead', 'foo', '--note', 'x']))).toThrow(/Use a chat number from 1 to 8/);
+    expect(() => quiet(() => run(dir, ['now', '--lead', '2']))).toThrow(/Usage/);
+    expect(() => quiet(() => run(dir, ['heartbeat', '--lead', '2', '--agent', 'worker-1']))).toThrow(/not both/);
+
+    // Clear removes only that lead line.
+    const cleared = captureConsole(() => run(dir, ['now', '--lead', '2', '--clear'], { now: () => t0 + 6000 }));
+    expect(cleared).toContain('Live line cleared for lead-2.');
+    expect(readState(dir).live?.['lead-2']).toBeUndefined();
+    expect(readState(dir).live?.['lead-3'].note).toBe('Adding cards');
+    expect(captureConsole(() => run(dir, ['now', '--lead', '2', '--clear']))).toContain('No live line was set for lead-2.');
+    expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
+  });
+
+  test('lead live lines expire after 15 minutes, show in swarm, and verify flags a lead claim', () => {
+    const dir = tempBoard(testCards());
+    const t0 = Date.now() - 60 * 60 * 1000;
+    expect(quiet(() => run(dir, ['status'], { now: () => t0 }))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--lead', '2', '--note', 'Planning the cards'], { now: () => t0 }))).toBe(0);
+
+    type SwarmJson = {
+      counts: { total: number; working: number };
+      leads: { working: number; idle: number };
+      chats: Array<{
+        chat: number;
+        lead: { id: string; label: string; status: string; stalled: boolean; live: string | null; plainDoing: string | null; since: string | null; age: string | null; lastSeenAt: string | null };
+      }>;
+    };
+    const working = JSON.parse(captureConsole(() => run(dir, ['swarm', '--json'], { now: () => t0 + 5 * 60 * 1000 }))) as SwarmJson;
+    expect(working.chats[1].lead).toMatchObject({
+      id: 'lead-2',
+      label: 'Taskmaster 2 (lead)',
+      status: 'working',
+      stalled: false,
+      live: 'Planning the cards',
+      plainDoing: 'Planning the cards',
+      age: '5m',
+    });
+    expect(working.chats[1].lead.since).toBe(new Date(t0).toISOString());
+    expect(working.leads).toEqual({ working: 1, idle: 7 });
+    expect(working.counts.total).toBe(32);
+    expect(working.counts.working).toBe(0);
+    const workingText = captureConsole(() => run(dir, ['swarm'], { now: () => t0 + 5 * 60 * 1000 }));
+    expect(workingText).toContain('Swarm: 32 agents in 8 chats');
+    expect(workingText).toContain('leads working 1');
+    expect(workingText).toContain('Lead');
+    expect(workingText).toContain('lead-2');
+    expect(workingText).toContain('Planning the cards');
+
+    // After 15 minutes the line is stale: idle with last seen, and the next load drops it.
+    const stale = JSON.parse(captureConsole(() => run(dir, ['swarm', '--json'], { now: () => t0 + 16 * 60 * 1000 }))) as SwarmJson;
+    expect(stale.chats[1].lead.status).toBe('idle');
+    expect(stale.chats[1].lead.live).toBeNull();
+    expect(stale.chats[1].lead.plainDoing).toBe('Planning the cards');
+    expect(stale.chats[1].lead.lastSeenAt).toBe(new Date(t0).toISOString());
+    expect(stale.chats[1].lead.age).toBe('16m');
+    expect(stale.leads).toEqual({ working: 0, idle: 8 });
+    expect(readState(dir).live).toBeUndefined();
+    expect(quiet(() => run(dir, ['verify', '--json'], { now: () => t0 + 17 * 60 * 1000 }))).toBe(0);
+
+    // A claim owned by a lead name fails verify.
+    const statePath = path.join(dir, '.agents', 'board', 'state.json');
+    const rawState = JSON.parse(readFileSync(statePath, 'utf8')) as {
+      tasks: Record<string, { status: string; claim: { agent: string; at: string } | null }>;
+    };
+    rawState.tasks['FND-090'].status = 'claimed';
+    rawState.tasks['FND-090'].claim = { agent: 'lead-2', at: new Date().toISOString() };
+    writeFileSync(statePath, `${JSON.stringify(rawState, null, 2)}\n`);
+    const { errors } = validate(loadCards(makeCtx(dir)), loadState(makeCtx(dir)));
+    expect(errors.some((error) => error.includes('has chat lead name lead-2'))).toBe(true);
   });
 });
