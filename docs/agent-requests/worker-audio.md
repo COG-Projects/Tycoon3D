@@ -9,3 +9,11 @@ Requests from Agent 3 Sound (`worker-audio`) for the user to review after the ex
 - Why it matters: in live play, players do not yet see industry stock gauges or CRG-006 event markers (expanded, shrunk, closed, new recipes), nor town growth, density and demand markers. Towns also still rebuild from scratch through the existing `createTownMesh` path instead of adding new buildings through `TownStateLayer`.
 - Suggested scope and write paths: an integration card that owns `src/render/renderer.ts` (and its test file): mount one industry state overlay per industry in `rebuildStructures` / sync and update it from `sim.state.industries` + optional CRG-006 event data; replace town drawing with `TownStateLayer.sync(sim.state)` so growth adds only new building batches; mount company/town markers above the center tile. No changes are needed in the accepted state modules.
 - Blocking a current card: no
+
+## 2026-12-18 15:56 UTC — Wire VIS-012 bridge and tunnel meshes into the live renderer
+- Type: follow-up
+- Found while: VIS-012 (accepted)
+- Evidence: `src/render/models/road/bridgeTunnelMeshes.ts` (`createBridgeTunnelMeshes`, `BridgeTunnelMeshLayer`) is not imported anywhere in `src/` outside its tests (code search for `BridgeTunnelMeshLayer`, `createBridgeRoadMeshes` and `createTunnelRoadMeshes` returns 0 matches). `src/render/renderer.ts` draws roads with `createRoadsMesh(...)` only, so RD-003 bridges and RD-004 tunnels are invisible in live play.
+- Why it matters: players cannot see bridges or tunnels on the map, including their portals, spans and direction arrows, and the mesh layer never updates as bridges/tunnels/roads change.
+- Suggested scope and write paths: an integration card owning `src/render/renderer.ts`: create one `BridgeTunnelMeshLayer`, add its `group` to `worldGroup`, call `sync(sim.state)` during renderer sync, and dispose it on teardown; also drop the road-mesh draw calls from bridge/tunnel deck tiles if needed. Tests in `tests/render/VIS-012.test.ts` cover the layer itself.
+- Blocking a current card: no
