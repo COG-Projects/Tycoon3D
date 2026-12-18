@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T04:01:51.771Z",
+  "updatedAt": "2026-12-18T04:02:29.745Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -5239,11 +5239,8 @@
       "acceptedBy": "worker-audio"
     },
     "FLT-023": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-fleet",
-        "at": "2026-12-18T03:23:51.410Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:41:06.672Z",
@@ -5255,8 +5252,16 @@
           "at": "2026-12-18T03:23:51.410Z",
           "event": "claimed",
           "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T04:02:29.745Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "tests/fleet/FLT-023.test.ts: headless 10-year soak on 128 and 256 maps with 120 mixed vehicles (80 trucks, 14 trains, 13 planes, 13 boats) and one 4-kind multimodal hub using FLT-021 serveHubStop transfer/load/sell; checks no alerts/stuck vehicles, route/group totals match ledger, cash reconciliation, hub cargo conservation (source = sold + hub store + in transit), save v14 round-trip at year 10, tick p95 and memory; 300-vehicle run tick p95 under 4 ms; VEH-008 balance report checks every class/era payback, no dominant type and section 11 mode split. Focused bun test tests/fleet/FLT-023.test.ts -> 4 pass, 0 fail, 1188 expects. bun run check -> PASS typecheck, build, board verify, 1502 tests / 215 files, 0 fail."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T04:02:29.745Z",
+      "acceptedBy": "worker-fleet"
     },
     "FLT-024": {
       "status": "accepted",
