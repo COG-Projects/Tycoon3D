@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T16:11:12.919Z",
+  "updatedAt": "2026-12-18T16:17:59.548Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2880,13 +2880,25 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-18T16:06:38.777Z"
+        "at": "2026-12-18T16:14:36.528Z"
       },
       "history": [
         {
           "at": "2026-12-18T16:06:38.777Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T16:14:21.958Z",
+          "event": "note",
+          "agent": "worker-industry",
+          "note": "Code complete: saveUi.ts + UI-013 test 11 pass. typecheck blocked only by VIS-011 (worker-graphics, src/render/models/aircraft.ts untracked). Parking."
+        },
+        {
+          "at": "2026-12-18T16:14:36.528Z",
+          "event": "note",
+          "agent": "worker-industry",
+          "note": "Code complete: saveUi.ts + UI-013 test 11 pass. bun run check fails only in VIS-011 (worker-graphics, src/render/models/aircraft.ts). Waiting; cannot park while VIS-013 is parked."
         }
       ]
     },
@@ -3420,9 +3432,25 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-011": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T16:14:55.468Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-18T16:11:24.604Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T16:14:55.468Z",
+          "event": "parked",
+          "agent": "worker-graphics",
+          "note": "Code complete; focused tests 6 pass (1610 expects) and typecheck clean for VIS-011; check blocked by VIS-023 (src/render/models/aircraft.ts TS2724 AircraftClass missing in data/vehicles/types, owner worker-audio)."
+        }
+      ]
     },
     "VIS-012": {
       "status": "accepted",
@@ -5405,11 +5433,8 @@
       "acceptedBy": "worker-fleet"
     },
     "VIS-023": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T16:10:18.804Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-17T14:40:50.636Z",
@@ -5421,14 +5446,23 @@
           "at": "2026-12-18T16:10:18.804Z",
           "event": "claimed",
           "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T16:17:59.547Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "Low-poly airstrip, regional, international and hangar models from sim airport state; parametric aircraft models for all 16 types across 4 classes and 4 eras with livery colors and cargo fill; takeoff/cruise/landing/ground-dwell animation from sim progress with altitude, shadow and propeller spin; LOD near/mid/far plus hide culling holds with 50 aircraft. Focused tests 5 pass (921 expects). Full bun run check PASS: typecheck, build, board verify, tests 1658 pass 0 fail across 236 files."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T16:17:59.547Z",
+      "acceptedBy": "worker-audio"
     },
     "UI-018": {
       "status": "claimed",
       "claim": {
         "agent": "worker-systems",
-        "at": "2026-12-18T16:10:22.736Z"
+        "at": "2026-12-18T16:14:46.885Z",
+        "parked": true
       },
       "history": [
         {
@@ -5441,6 +5475,12 @@
           "at": "2026-12-18T16:10:22.736Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T16:14:46.885Z",
+          "event": "parked",
+          "agent": "worker-systems",
+          "note": "Code complete; focused UI-018 tests 14 pass; check blocked by VIS-011 (worker-graphics untracked src/render/models/aircraft.ts imports missing AircraftClass)"
         }
       ]
     },
@@ -7108,16 +7148,24 @@
   },
   "live": {
     "worker-industry": {
-      "note": "UI-013: reading save UI card and main.ts",
-      "since": "2026-12-18T16:06:46.134Z"
+      "note": "UI-013 code complete; waiting for VIS-011 typecheck fix",
+      "since": "2026-12-18T16:14:36.447Z"
     },
     "worker-audio": {
-      "note": "VIS-023: reading card and planning",
-      "since": "2026-12-18T16:10:18.884Z"
+      "note": "VIS-023: running bun run check",
+      "since": "2026-12-18T16:15:28.161Z"
     },
     "worker-systems": {
-      "note": "UI-018: reading card and planning",
-      "since": "2026-12-18T16:10:22.818Z"
+      "note": "Waiting for VIS-011 typecheck fix; UI-018 parked",
+      "since": "2026-12-18T16:14:50.635Z"
+    },
+    "advisor": {
+      "note": "Improving the live board page so every agent shows what it is doing",
+      "since": "2026-12-18T16:11:41.243Z"
+    },
+    "worker-graphics": {
+      "note": "VIS-011 parked on VIS-023 typecheck; monitoring board",
+      "since": "2026-12-18T16:14:55.530Z"
     }
   }
 }
