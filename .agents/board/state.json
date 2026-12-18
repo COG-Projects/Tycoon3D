@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:25:48.169Z",
+  "updatedAt": "2026-12-18T01:25:50.945Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1101,7 +1101,7 @@
       "acceptedBy": "worker-fleet"
     },
     "FLT-014": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -1120,8 +1120,21 @@
           "event": "note",
           "agent": "worker-fleet",
           "note": "Code complete: tests/fleet/FLT-014.test.ts focused 1 pass, 30 expects. Report: 120 trucks + 10 train consists (3 wagons each); buy p95 0.031 ms, list p95 0.032 ms max 0.119 ms, sell p95 0.030 ms, replace p95 1.253 ms, clone p95 0.120 ms, train unit replace p95 0.224 ms; all inside 16 ms frame budget. bun run check blocked only by active UI-024 worker-graphics src/ui/panels/industryInfo.ts lines 229-230 typecheck (Unterminated string literal); our files typecheck clean. Reclaim to submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:25:50.885Z",
+          "event": "claimed",
+          "agent": "worker-fleet"
+        },
+        {
+          "at": "2026-12-18T01:25:50.945Z",
+          "event": "accepted",
+          "agent": "worker-fleet",
+          "note": "bun run check pass (1387 tests, 200 files, 0 fail); focused FLT-014.test.ts 1 pass, 30 expects; report: 120 trucks + 10 train consists (3 wagons each), buy p95 0.031 ms, list p95 0.032 ms max 0.119 ms, sell p95 0.030 ms, replace p95 1.253 ms, clone p95 0.120 ms, train unit replace p95 0.224 ms; all inside 16 ms frame budget"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:25:50.945Z",
+      "acceptedBy": "worker-fleet"
     },
     "FND-001": {
       "status": "accepted",
