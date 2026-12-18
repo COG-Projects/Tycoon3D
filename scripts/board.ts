@@ -743,6 +743,15 @@ function requireAgent(ctx: Ctx, flags: Flags): string {
   return agent;
 }
 
+/** Like requireAgent, but rejects names that are not a roster or legacy agent name. */
+function requireKnownAgent(ctx: Ctx, flags: Flags): string {
+  const agent = requireAgent(ctx, flags);
+  if (!isKnownAgent(agent)) {
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+  }
+  return agent;
+}
+
 function liveEntries(state: BoardState): LiveEntry[] {
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return [];
@@ -1107,6 +1116,7 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     } else if (task.status === 'claimed') {
       if (!depsOk) errors.push(`State: claimed task ${card.id} has unmet dependencies`);
       if (!task.claim || !task.claim.agent) errors.push(`State: claimed task ${card.id} has no claim`);
+      else if (!isKnownAgent(task.claim.agent)) errors.push(`State: claim for ${card.id} has unknown agent ${task.claim.agent}`);
     } else if (task.status === 'ready') {
       if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
@@ -1400,7 +1410,7 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
 export function cmdPark(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board park <task-id> --agent <name> --note "<why>"');
-  const agent = requireAgent(ctx, flags);
+  const agent = requireKnownAgent(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1433,7 +1443,7 @@ export function cmdPark(ctx: Ctx, cards: TaskCard[], state: BoardState, position
 export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board submit <task-id> --agent <name> --note "<evidence>"');
-  const agent = requireAgent(ctx, flags);
+  const agent = requireKnownAgent(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1467,12 +1477,12 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   console.log(`Accepted ${id} by ${agent} (self-certified with evidence).`);
   console.log(`Evidence: ${note}`);
   if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
-  console.log('Taskmaster (Agent 1, board name `advisor`) may audit accepted work later; it will reopen the card if it finds a real gap.');
+  console.log('A taskmaster in Chat 1 or Chat 2 may audit accepted work later; it will reopen the card if it finds a real gap.');
 }
 
 export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
-  const agent = requireAgent(ctx, flags);
+  const agent = requireKnownAgent(ctx, flags);
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Usage: bun run board note [<task-id>] --agent <name> --note "<text>"');
   const at = nowIso(ctx);
@@ -1755,7 +1765,7 @@ export function cmdAllHands(ctx: Ctx, state: BoardState, positional: string[], f
 export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board accept <task-id> --agent <name> --note "<evidence>"');
-  const agent = requireAgent(ctx, flags);
+  const agent = requireKnownAgent(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1793,7 +1803,7 @@ export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
 export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board release <task-id> --agent <name> [--note <text>]');
-  const agent = requireAgent(ctx, flags);
+  const agent = requireKnownAgent(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1817,7 +1827,7 @@ export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
 export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board reopen <task-id> --agent <name> --note "<why>"');
-  const agent = requireAgent(ctx, flags);
+  const agent = requireKnownAgent(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1868,7 +1878,11 @@ export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Fl
   const rawAccept = flags.accept;
   const acceptance = Array.isArray(rawAccept) ? rawAccept.map(String) : typeof rawAccept === 'string' ? rawAccept.split('|').map((s) => s.trim()).filter(Boolean) : [];
   const integration = flags.integration === true || flags.integration === 'true';
-  const agent = typeof flags.agent === 'string' ? flags.agent : 'unknown';
+  const rawAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
+  if (rawAgent && !isKnownAgent(rawAgent)) {
+    throw new Error(`Unknown agent: ${rawAgent}. Use a roster name such as worker-1 or taskmaster-1.`);
+  }
+  const agent = rawAgent || 'unknown';
 
   const input = { id, title, stage, lane, size, deps, writePaths, acceptance, integration };
   const errors = validateCardInput(input);

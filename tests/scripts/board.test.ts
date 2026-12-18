@@ -539,6 +539,56 @@ describe('board v2 flow', () => {
     expect(readState(legacy).tasks['FND-090'].status).toBe('accepted');
   });
 
+  test('unknown agent names are rejected on board writes and unknown claim owners fail verify', () => {
+    const dir = tempBoard(testCards());
+    expect(quiet(() => run(dir, ['status']))).toBe(0);
+    const unknown = 'taskmaster-9';
+
+    // add rejects an unknown --agent name.
+    expect(() => quiet(() => run(dir, ['add', '--id', 'AUD-901', '--title', 'Agent name check', '--stage', '1', '--lane', 'audio', '--size', 'S', '--write', 'src/audio/agentNameCheck.ts', '--accept', 'Works', '--agent', unknown]))).toThrow(/Unknown agent/);
+
+    // note (check-in and task note), park, submit, accept and release reject it too.
+    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-1']))).toBe(0);
+    expect(() => quiet(() => run(dir, ['note', '--agent', unknown, '--note', 'typo name']))).toThrow(/Unknown agent/);
+    expect(() => quiet(() => run(dir, ['note', 'FND-090', '--agent', unknown, '--note', 'typo name']))).toThrow(/Unknown agent/);
+    expect(() => quiet(() => run(dir, ['park', 'FND-090', '--agent', unknown, '--note', 'typo name']))).toThrow(/Unknown agent/);
+    expect(() => quiet(() => run(dir, ['submit', 'FND-090', '--agent', unknown, '--note', 'pass']))).toThrow(/Unknown agent/);
+    expect(() => quiet(() => run(dir, ['accept', 'FND-090', '--agent', unknown, '--note', 'pass']))).toThrow(/Unknown agent/);
+    expect(() => quiet(() => run(dir, ['release', 'FND-090', '--agent', unknown]))).toThrow(/Unknown agent/);
+    expect(readState(dir).tasks['FND-090'].status).toBe('claimed');
+
+    // A known owner submits; reopen rejects the unknown name and the card stays accepted.
+    expect(quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-1', '--note', 'pass']))).toBe(0);
+    expect(() => quiet(() => run(dir, ['reopen', 'FND-090', '--agent', unknown, '--note', 'why']))).toThrow(/Unknown agent/);
+    expect(readState(dir).tasks['FND-090'].status).toBe('accepted');
+    expect(validate(loadCards(makeCtx(dir)), loadState(makeCtx(dir))).errors).toEqual([]);
+
+    // Legacy names still work for notes, accepts and submitting an existing legacy claim.
+    const legacy = miniBoard({ 'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts') });
+    expect(quiet(() => run(legacy, ['status']))).toBe(0);
+    const raw = readState(legacy) as unknown as {
+      tasks: Record<string, { status: string; claim: { agent: string; at: string } | null }>;
+    };
+    raw.tasks['FND-090'].status = 'claimed';
+    raw.tasks['FND-090'].claim = { agent: 'worker-industry', at: new Date().toISOString() };
+    writeFileSync(path.join(legacy, '.agents', 'board', 'state.json'), `${JSON.stringify(raw, null, 2)}\n`);
+    expect(quiet(() => run(legacy, ['note', 'FND-090', '--agent', 'worker-industry', '--note', 'legacy checkpoint']))).toBe(0);
+    expect(quiet(() => run(legacy, ['accept', 'FND-090', '--agent', 'advisor', '--note', 'legacy accept; check pass']))).toBe(0);
+    expect(readState(legacy).tasks['FND-090'].status).toBe('accepted');
+
+    // verify reports a claim owner that is not a known agent name.
+    const bad = tempBoard(testCards());
+    expect(quiet(() => run(bad, ['status']))).toBe(0);
+    const badRaw = readState(bad) as unknown as {
+      tasks: Record<string, { status: string; claim: { agent: string; at: string } | null }>;
+    };
+    badRaw.tasks['FND-090'].status = 'claimed';
+    badRaw.tasks['FND-090'].claim = { agent: unknown, at: new Date().toISOString() };
+    writeFileSync(path.join(bad, '.agents', 'board', 'state.json'), `${JSON.stringify(badRaw, null, 2)}\n`);
+    const { errors } = validate(loadCards(makeCtx(bad)), loadState(makeCtx(bad)));
+    expect(errors.some((error) => error.includes('claim for FND-090 has unknown agent taskmaster-9'))).toBe(true);
+  });
+
   test('roster and swarm commands list the 32-agent structure and live state', () => {
     const dir = miniBoard({
       'FND-090': cardText('FND-090', 'foundation', 'src/sim/a.ts'),

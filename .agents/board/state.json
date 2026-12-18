@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T22:08:10.590Z",
+  "updatedAt": "2026-12-18T22:24:30.304Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6984,6 +6984,56 @@
       ],
       "acceptedAt": "2026-12-18T21:42:13.427Z",
       "acceptedBy": "taskmaster-2"
+    },
+    "FND-020": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:14:43.569Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Reject unknown agent names on every board write and in verify"
+        },
+        {
+          "at": "2026-12-18T22:15:57.091Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-18T22:24:30.226Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: typecheck, build, board verify, 1752 pass, 0 fail, 2265265 expect() calls, 247 files. Focused: bun test tests/scripts/board.test.ts tests/scripts/board-activity.test.ts -> 44 pass, 0 fail, 3018 expects. requireKnownAgent rejects unknown names in note (both kinds), park, submit, accept, release, reopen and add with --agent; legacy names still work for notes, live lines, accepts and legacy claims; verify reports unknown claim owners; the submit message no longer names advisor."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:24:30.226Z",
+      "acceptedBy": "taskmaster-5"
+    },
+    "FND-021": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T22:14:43.656Z",
+          "event": "added",
+          "agent": "taskmaster-6",
+          "note": "Define spawn naming for leads: fixed subagent name in the spawn call and start prompt"
+        },
+        {
+          "at": "2026-12-18T22:15:55.314Z",
+          "event": "claimed",
+          "agent": "taskmaster-6"
+        },
+        {
+          "at": "2026-12-18T22:24:30.303Z",
+          "event": "accepted",
+          "agent": "taskmaster-6",
+          "note": "bun run check PASS: typecheck, build, board verify, 1752 pass, 0 fail, 2265265 expect() calls, 247 files. Focused: bun test tests/scripts -> 75 pass, 0 fail, 7 files. Docs (AGENTS.md, README.md, agent-protocol.md, roles lead/taskmaster/worker/README, chat-1..8, swarm-lead.md, swarm-worker.md) now say: set the spawn name to the fixed board name exactly; open each subagent prompt with 'You are <name> (Chat <n>, <lead name>). Your board name is <name>...'; no work labels, generic names or other chat names; chat name is not a board name. Handoff/ROADMAP snapshots and test counts refreshed (257 cards, 248 accepted, 7 ready, 0 claimed, 2 blocked; 1752 tests / 247 files)."
+        }
+      ],
+      "acceptedAt": "2026-12-18T22:24:30.303Z",
+      "acceptedBy": "taskmaster-6"
     }
   },
   "notes": [
@@ -7618,26 +7668,28 @@
       "cardTitle": "Finish Sunday Drive feel profile and Boogie feel values"
     },
     "taskmaster-6": {
-      "at": "2026-12-18T21:47:41.864Z",
-      "kind": "live",
-      "doing": "Checking live board panels"
+      "at": "2026-12-18T22:24:30.303Z",
+      "kind": "submitted",
+      "doing": "Finished FND-021",
+      "cardId": "FND-021",
+      "cardTitle": "Define spawn naming for leads: fixed subagent name in the spawn call and start prompt"
     },
     "taskmaster-7": {
-      "at": "2026-12-18T21:47:41.864Z",
+      "at": "2026-12-18T22:15:59.193Z",
       "kind": "live",
-      "doing": "Checking live board panels"
+      "doing": "Auditing subagent naming rules and drafting the Chat 1 update prompt"
     },
     "taskmaster-8": {
-      "at": "2026-12-18T21:47:41.864Z",
+      "at": "2026-12-18T22:15:55.935Z",
       "kind": "live",
-      "doing": "Checking live board panels"
+      "doing": "Verifying board name checks and naming docs for gaps"
     },
     "taskmaster-5": {
-      "at": "2026-12-18T21:48:17.598Z",
+      "at": "2026-12-18T22:24:30.226Z",
       "kind": "submitted",
-      "doing": "Finished FND-019",
-      "cardId": "FND-019",
-      "cardTitle": "Make live board activity accurate: short live-line lease and lead chat registration"
+      "doing": "Finished FND-020",
+      "cardId": "FND-020",
+      "cardTitle": "Reject unknown agent names on every board write and in verify"
     }
   }
 }
