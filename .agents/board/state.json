@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:46:49.381Z",
+  "updatedAt": "2026-12-18T00:48:37.601Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1917,18 +1917,23 @@
       "acceptedBy": "worker-systems"
     },
     "RD-012": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-systems",
-        "at": "2026-12-18T00:45:58.129Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:45:58.129Z",
           "event": "claimed",
           "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:48:37.601Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "RD-012 road build tools: src/sim/roads/buildTools.ts (road/ramp/bridge/tunnel modes, ghost cost and validity, clear invalid reasons, apply calls buildRoadLine/buildBridge/buildTunnel), src/ui/panels/roadTools.ts (mode buttons and ghost status panel), tests/sim/roads/buildTools.test.ts (8 tests, 126 expects). Focused test pass. bun run check PASS: 1294 pass, 0 fail, 184 files; typecheck, build, board verify PASS."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:48:37.601Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-013": {
       "status": "accepted",
@@ -2422,7 +2427,7 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-002": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
