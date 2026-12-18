@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T03:16:45.625Z",
+  "updatedAt": "2026-12-18T03:16:48.632Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -185,11 +185,8 @@
       "acceptedBy": "worker-audio"
     },
     "AUD-008": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-audio",
-        "at": "2026-12-18T02:56:18.463Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T02:39:47.545Z",
@@ -207,8 +204,16 @@
           "event": "note",
           "agent": "worker-audio",
           "note": "Code complete; AUD-008 4 pass, all audio 240 pass. Second park refused (AUD-029 parked). Waiting for check green; typecheck currently blocked by FLT-022 worker-fleet save v14 files (src/save.ts, src/sim/save/migrate.ts, src/sim/types.ts)."
+        },
+        {
+          "at": "2026-12-18T03:16:48.632Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "bun run check PASS: typecheck 341ms, build 594ms, board verify 114ms, tests 1472 pass/0 fail across 211 files (95.8s). AUD-008 focused tests 4 pass; all audio tests 240 pass. VoiceLimiter wired into live AudioEngine; 10-minute 120-vehicle soak with node cleanup; mixed-fleet transport bank and limiter caps; adaptive music calm/work/drive/alert stable under update bursts."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T03:16:48.632Z",
+      "acceptedBy": "worker-audio"
     },
     "CRG-001": {
       "status": "accepted",

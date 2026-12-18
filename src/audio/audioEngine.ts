@@ -9,6 +9,7 @@ import {
 import { DEFAULT_TRACK_MODE, isTrackMode, type MusicContextLike, type TrackMode } from './musicLayers';
 import { DEFAULT_MIX_STATE, MixDesk, isMixPreset, type MixPresetName } from './mixPresets';
 import { DEFAULT_TRACK_ID, isTrackId, type MusicTrackId } from './musicTracks';
+import { VoiceLimiter, type VoiceLimitStats } from './voiceLimits';
 
 // Sound settings live in their own key, apart from the game save.
 const STORAGE_KEY = 'tycoon3d.sound.v1';
@@ -24,7 +25,6 @@ const MUSIC_TRIM = 0.48;
 const SFX_TRIM = 0.85;
 const AMBIENCE_TRIM = 0.85;
 const ENGINE_GAIN = 0.018;
-const MAX_VOICES = 8;
 
 // Informational cues that lower the music briefly while they play. Stinger
 // ducking belongs to MusicEngine, so no cue played with a stinger (coin,
@@ -59,10 +59,6 @@ interface LoadedSoundSettings {
   ambience: number;
   track: MusicTrackId;
   trackMode: TrackMode;
-}
-
-interface VoiceEnd {
-  end: number;
 }
 
 function clamp01(v: number): number {
@@ -147,9 +143,9 @@ export class AudioEngine {
   private engineActive = false;
   private engineLoaded = false;
 
-  private voices: VoiceEnd[] = [];
-  private readonly soundVoices = new Map<SoundName, number[]>();
-  private readonly lastPlayed = new Map<SoundName, number>();
+  // Release-scale voice caps and cooldowns (AUD-008). All one-shot cues share
+  // this limiter; denied cues never create synth nodes.
+  private readonly limiter = new VoiceLimiter();
 
   constructor() {
     const loaded = loadSettings();
@@ -402,6 +398,11 @@ export class AudioEngine {
     this.engineOscB.frequency.setTargetAtTime(82.5 * mult, now, 0.2);
   }
 
+  // Live voice limiter stats for diagnostics and soak tests.
+  getVoiceStats(): VoiceLimitStats {
+    return this.limiter.stats();
+  }
+
   // Play a one-shot sound, respecting mute, voice caps and cooldowns.
   play(name: SoundName, opts: SoundPlayOptions = {}): void {
     const ctx = this.ctx;
@@ -418,33 +419,19 @@ export class AudioEngine {
     }
     const def = SOUNDS[name];
     const now = ctx.currentTime;
-
-    this.voices = this.voices.filter((v) => v.end > now);
-    let ends = this.soundVoices.get(name);
-    if (!ends) {
-      ends = [];
-      this.soundVoices.set(name, ends);
-    }
-    for (let i = ends.length - 1; i >= 0; i--) {
-      if (ends[i] <= now) ends.splice(i, 1);
-    }
-    if (this.voices.length >= MAX_VOICES || ends.length >= def.maxVoices) return;
-
-    const last = this.lastPlayed.get(name);
-    if (last !== undefined && now - last < def.cooldownMs / 1000) return;
-
     const when = now + 0.006 + (opts.delay ?? 0);
-    playSound(name, ctx, this.sfxBusNode, this.reverbInNode, this.noiseBuffer, when, opts);
+
+    // One shared limiter owns the global cap, per-sound cap and cooldown.
+    // A denied cue returns here before any Web Audio node is created.
+    const grant = this.limiter.tryPlay(name, def, opts, now, when);
+    if (!grant) return;
+
+    playSound(name, ctx, this.sfxBusNode, this.reverbInNode, this.noiseBuffer, grant.when, opts);
 
     // After the cooldown and voice guards: only a cue that really plays ducks
     // the music, and only through MixDesk (never for stinger cues).
     const duckHold = DUCK_HOLD_SECONDS[name];
     if (duckHold !== undefined && this.desk) this.desk.duck(now, duckHold);
-
-    const end = when + (def.durationFor ? def.durationFor(opts) : def.duration);
-    this.lastPlayed.set(name, now);
-    ends.push(end);
-    this.voices.push({ end });
   }
 
   setMuted(muted: boolean): void {
