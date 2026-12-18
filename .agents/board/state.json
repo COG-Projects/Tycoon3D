@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:04:16.050Z",
+  "updatedAt": "2026-12-18T00:04:23.690Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2010,7 +2010,7 @@
       "acceptedBy": "worker-industry"
     },
     "TWN-004": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -2029,8 +2029,21 @@
           "event": "released",
           "agent": "worker-industry",
           "note": "Code + focused tests complete (5 pass, 254 expects). Released to free a parked slot while the gate is blocked by UI-005."
+        },
+        {
+          "at": "2026-12-18T00:04:23.636Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:04:23.689Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "bun run check pass (typecheck, build, board verify, tests 1175 pass, 0 fail, 162 files); bun test tests/towns/TWN-004.test.ts -> 5 pass, 0 fail, 254 expects."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:04:23.689Z",
+      "acceptedBy": "worker-industry"
     },
     "TWN-005": {
       "status": "accepted",
@@ -2100,7 +2113,7 @@
       "acceptedBy": "worker-industry"
     },
     "TWN-008": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
