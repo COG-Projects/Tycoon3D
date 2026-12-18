@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T07:42:18.822Z",
+  "updatedAt": "2026-12-18T15:45:47.726Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -2620,9 +2620,25 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-002": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-graphics",
+        "at": "2026-12-18T15:39:44.704Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:37:08.532Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T15:39:44.704Z",
+          "event": "parked",
+          "agent": "worker-graphics",
+          "note": "Code complete; focused tests 10 pass; typecheck/build/check blocked only by active VIS-006 untracked src/render/models/industry/states.ts(452) TS2322"
+        }
+      ]
     },
     "UI-003": {
       "status": "accepted",
@@ -2729,9 +2745,23 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-007": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T15:39:48.254Z",
+          "event": "claimed",
+          "agent": "worker-graphics"
+        },
+        {
+          "at": "2026-12-18T15:45:47.725Z",
+          "event": "accepted",
+          "agent": "worker-graphics",
+          "note": "Finance panel shows cash, debt, income, expenses, profit and company value inputs (cash, resale, infrastructure, contracts, debt, total); charts use ECO-005 reports/reportsToGraph with downsampling for long ranges and readable DOM bars/aria labels; focused tests 6 pass (184 expects); full bun run check exit 0 (1531 pass)."
+        }
+      ],
+      "acceptedAt": "2026-12-18T15:45:47.725Z",
+      "acceptedBy": "worker-graphics"
     },
     "UI-008": {
       "status": "ready",
@@ -3196,14 +3226,57 @@
       "acceptedBy": "worker-graphics"
     },
     "VIS-006": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T15:39:58.464Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:34:48.475Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T15:37:09.748Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "VIS-006: implementing states module and tests"
+        },
+        {
+          "at": "2026-12-18T15:39:43.898Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Focused: 6 tests pass (873 expects). Running bun run check."
+        },
+        {
+          "at": "2026-12-18T15:39:58.464Z",
+          "event": "parked",
+          "agent": "worker-audio",
+          "note": "Code complete; focused VIS-006 6 pass; check blocked by VIS-025 (worker-industry: src/render/fleetVehicles.ts TS6133 unused getLiveryKey/transport/livery)"
+        }
+      ]
     },
     "VIS-007": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-audio",
+        "at": "2026-12-18T15:45:08.583Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T15:40:05.865Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T15:45:08.583Z",
+          "event": "note",
+          "agent": "worker-audio",
+          "note": "Focused: 6 tests pass (871 expects), typecheck clean. Running bun run check."
+        }
+      ]
     },
     "VIS-008": {
       "status": "accepted",
@@ -5778,8 +5851,11 @@
       "acceptedBy": "worker-graphics"
     },
     "UI-022": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-systems",
+        "at": "2026-12-18T15:34:26.672Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:30:06.917Z",
@@ -5797,18 +5873,31 @@
           "event": "released",
           "agent": "board",
           "note": "Auto-released: claim lease expired after 90 minutes without activity"
+        },
+        {
+          "at": "2026-12-18T15:34:26.672Z",
+          "event": "claimed",
+          "agent": "worker-systems"
         }
       ]
     },
     "VIS-025": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T15:34:38.697Z"
+      },
       "history": [
         {
           "at": "2026-12-17T23:30:06.990Z",
           "event": "added",
           "agent": "advisor",
           "note": "Render all live fleet vehicles"
+        },
+        {
+          "at": "2026-12-18T15:34:38.697Z",
+          "event": "claimed",
+          "agent": "worker-industry"
         }
       ]
     },
@@ -6793,5 +6882,23 @@
     "since": "2026-12-18T07:42:18.822Z",
     "by": "advisor",
     "note": "Final push: any worker may claim any ready card"
+  },
+  "live": {
+    "worker-systems": {
+      "note": "UI-022: reading card and planning",
+      "since": "2026-12-18T15:34:26.730Z"
+    },
+    "worker-industry": {
+      "note": "VIS-025: reading card and planning",
+      "since": "2026-12-18T15:34:38.779Z"
+    },
+    "worker-audio": {
+      "note": "VIS-007: running bun run check",
+      "since": "2026-12-18T15:45:08.535Z"
+    },
+    "worker-graphics": {
+      "note": "UI-007: tests pass; waiting for VIS-025 typecheck",
+      "since": "2026-12-18T15:42:22.108Z"
+    }
   }
 }
