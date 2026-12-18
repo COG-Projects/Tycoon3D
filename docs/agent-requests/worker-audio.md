@@ -25,3 +25,11 @@ Requests from Agent 3 Sound (`worker-audio`) for the user to review after the ex
 - Why it matters: in live play, rail tiles, bridges, tunnels, crossings, stations and depots are invisible, and trains use the generic fallback box instead of the parametric loco/wagon models, cargo fill, path-following wagons, wheel spin and sway.
 - Suggested scope and write paths: an integration card owning `src/render/renderer.ts` (plus `src/render/fleetVehicles.ts` if trains should be skipped there): add one `RailInfrastructureLayer` and one `TrainLayer` to `worldGroup`, call `railLayer.sync(sim.state)` and `trainLayer.sync(sim.state, camera.position)` during sync, call `trainLayer.advance(dt)` each frame, and dispose both on teardown. Skip `transport === 'train'` vehicles in `FleetVehicleRenderer.sync` so each train has one model.
 - Blocking a current card: no
+
+## 2026-12-18 17:10 UTC — Wire VIS-023 airport and aircraft models into the live renderer
+- Type: follow-up
+- Found while: VIS-023 (accepted)
+- Evidence: `src/render/airports.ts` (`AirportModelLayer`, `createAirportModels`) and `src/render/models/aircraft.ts` (`AircraftLayer`, `createAircraftModel`) are not imported outside their test (code search for `AirportModelLayer` and `AircraftLayer` finds 0 matches in `src/`). `src/render/renderer.ts` has no airport or aircraft drawing, and `src/render/fleetVehicles.ts` still draws planes with `createFallbackVehicleModel`.
+- Why it matters: in live play, RD-020 airstrips, regional/international airports and hangars are invisible, and planes show the generic fallback box with no takeoff/cruise/landing animation, altitude, shadow or cargo fill.
+- Suggested scope and write paths: an integration card owning `src/render/renderer.ts` (plus `src/render/fleetVehicles.ts` if planes should be skipped there): add one `AirportModelLayer` and one `AircraftLayer` to `worldGroup`, call `airportLayer.sync(sim.state)` and `aircraftLayer.sync(sim.state, camera.position)` during sync, call `aircraftLayer.advance(dt)` each frame, and dispose both on teardown. Skip `transport === 'plane'` vehicles in `FleetVehicleRenderer.sync` so each plane has one model.
+- Blocking a current card: no
