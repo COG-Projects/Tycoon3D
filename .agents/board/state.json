@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:09:17.107Z",
+  "updatedAt": "2026-12-18T00:14:05.250Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -140,9 +140,23 @@
       "history": []
     },
     "AUD-007": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
-      "history": []
+      "history": [
+        {
+          "at": "2026-12-18T00:09:25.300Z",
+          "event": "claimed",
+          "agent": "worker-audio"
+        },
+        {
+          "at": "2026-12-18T00:14:05.249Z",
+          "event": "accepted",
+          "agent": "worker-audio",
+          "note": "AUD-007 done. New src/audio/ambience.ts builds on AmbienceCues (no duplicated cue beds): cameraTileForPose, ambienceWorldWithCameraFocus, readCameraAmbience, and AmbienceBeds wrapper with camera-driven focus, mute/hidden/pause proxies and crossfade targets. src/app/wiring/audio.ts registers getAmbienceBeds/updateAmbienceBeds and builds AmbienceBeds only on real audio contexts using the live camera provider; light test doubles keep positional wiring only. New tests/audio/AUD-007.test.ts: 7 pass, 41 expects (camera tile mapping/clamp, town/industry/water focus, activity scaling, crossfade, mute/hidden/pause, wiring source). Audio suite: 204 pass, 0 fail, 17 files. Focused typecheck for audio files is clean. Full bun run check could not reach tests: typecheck fails only in src/sim/scenarios/five.ts (other worker lane, ScenarioDef not exported from ./framework); not in AUD-007 write paths, so not edited. Full check otherwise not run past typecheck."
+        }
+      ],
+      "acceptedAt": "2026-12-18T00:14:05.249Z",
+      "acceptedBy": "worker-audio"
     },
     "AUD-008": {
       "status": "blocked",
@@ -1921,9 +1935,18 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-008": {
-      "status": "ready",
-      "claim": null,
-      "history": []
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-industry",
+        "at": "2026-12-18T00:12:30.446Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-18T00:12:30.446Z",
+          "event": "claimed",
+          "agent": "worker-industry"
+        }
+      ]
     },
     "RIV-009": {
       "status": "accepted",
@@ -2132,13 +2155,20 @@
       "status": "claimed",
       "claim": {
         "agent": "worker-industry",
-        "at": "2026-12-18T00:04:41.988Z"
+        "at": "2026-12-18T00:12:30.397Z",
+        "parked": true
       },
       "history": [
         {
           "at": "2026-12-18T00:04:41.988Z",
           "event": "claimed",
           "agent": "worker-industry"
+        },
+        {
+          "at": "2026-12-18T00:12:30.397Z",
+          "event": "parked",
+          "agent": "worker-industry",
+          "note": "Code + focused tests complete: bun test tests/towns/TWN-008.test.ts -> 2 pass, 0 fail, 875 expects; balance report: village 1->8/7 target (5y blocks 1/2/4/6/8, cap37); town 1->16/16 target (1/4/8/12/16, cap97); city 1->33/32 target (1/9/17/25/33, cap221); news items 200 (cap200), dedupe keys430, growth news25. Own files typecheck clean; bun run check blocked only by active FLT-024 (worker-fleet) and RD-019 (worker-systems) in tests/sim/liveFleet and water/docks."
         }
       ]
     },
@@ -5580,8 +5610,8 @@
   ],
   "live": {
     "worker-audio": {
-      "note": "AUD-023: warm music bus and richer voices",
-      "since": "2026-12-18T00:03:07.661Z"
+      "note": "AUD-007: camera-driven ambience beds",
+      "since": "2026-12-18T00:09:25.364Z"
     }
   }
 }
