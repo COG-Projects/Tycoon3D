@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T00:16:39.495Z",
+  "updatedAt": "2026-12-18T00:16:54.597Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1601,7 +1601,7 @@
       "acceptedBy": "worker-systems"
     },
     "RD-004": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -1620,8 +1620,21 @@
           "event": "released",
           "agent": "worker-systems",
           "note": "Back to ready: RD-004 code and focused tests are done, parked for check. Will reclaim when check is green."
+        },
+        {
+          "at": "2026-12-18T00:16:47.781Z",
+          "event": "claimed",
+          "agent": "worker-systems"
+        },
+        {
+          "at": "2026-12-18T00:16:54.597Z",
+          "event": "accepted",
+          "agent": "worker-systems",
+          "note": "bun run check pass (1222 pass, 0 fail, 170 files); focused tests/sim/roads/tunnels.test.ts 6 pass 255 expects."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T00:16:54.597Z",
+      "acceptedBy": "worker-systems"
     },
     "RD-005": {
       "status": "accepted",
@@ -1768,7 +1781,7 @@
       "acceptedBy": "worker-systems"
     },
     "RD-012": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2852,7 +2865,7 @@
       "history": []
     },
     "VIS-012": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -4403,7 +4416,7 @@
       "acceptedBy": "worker-systems"
     },
     "RD-017": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
