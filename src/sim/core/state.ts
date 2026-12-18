@@ -8,7 +8,7 @@ import { generateHeights } from '../terrain';
 import { generateTowns } from '../townGen';
 import type { GameState, TileCoord } from '../types';
 
-export const SAVE_VERSION = 13;
+export const SAVE_VERSION = 14;
 
 export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -132,6 +132,7 @@ export function createNewGameState(seed?: number): GameState {
     ledger: [],
     recipes: runtime.recipes,
     consumerDemand: runtime.consumerDemand,
+    fleetViews: [],
   };
   attachFleet(state, fleet, nextId);
   return state;

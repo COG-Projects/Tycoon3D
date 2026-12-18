@@ -72,7 +72,9 @@ function advanceFleetVehicle(s: GameState, v: VehicleState, dayRolled: boolean):
   v.ticksActive++;
   for (const unit of v.units) unit.ageTicks++;
   if (dayRolled) {
-    const cost = fleetVehicleRunningCostPerDay(v);
+    // Paused vehicles keep their route slot and cargo and cost half the running cost.
+    const baseCost = fleetVehicleRunningCostPerDay(v);
+    const cost = v.status === 'paused' ? baseCost / 2 : baseCost;
     if (cost > 0) {
       s.money -= cost;
       v.runningCostTotal += cost;

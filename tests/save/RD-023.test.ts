@@ -16,7 +16,7 @@ import type { GameState, TileCoord } from '../../src/sim/types';
 import type { VehicleState } from '../../src/sim/fleet/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v13';
+const CURRENT_KEY = 'tycoon3d.save.v14';
 const OLD_KEY = 'tycoon3d.save.v12';
 
 interface MemoryStorage {
@@ -181,10 +181,10 @@ describe('RD-023 airports and aircraft in save v13', () => {
   test('new games start at save v13 and validate and round-trip through localStorage', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(13);
+      expect(SAVE_VERSION).toBe(14);
       const sim = Simulation.newGame(SEED);
       const state = sim.state;
-      expect(state.version).toBe(13);
+      expect(state.version).toBe(14);
       expect(state.airports).toBeUndefined();
       expect(validateGameState(state)).not.toBeNull();
       expect(validateGameState(cloneRaw(state))).not.toBeNull();
@@ -196,7 +196,7 @@ describe('RD-023 airports and aircraft in save v13', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(13);
+      expect(loaded.state.version).toBe(14);
       expect(loaded.state.seed).toBe(SEED);
       expect(loaded.state.airports).toBeUndefined();
     } finally {
@@ -232,7 +232,7 @@ describe('RD-023 airports and aircraft in save v13', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(13);
+      expect(loaded.state.version).toBe(14);
       expect(loaded.state.airports).toEqual(state.airports);
       expect(listAirports(loaded.state).map((airport) => airport.name)).toEqual(['North Field', 'Main Hangar']);
       expect(listAirports(loaded.state).map((airport) => airport.kind)).toEqual(['airstrip', 'hangar']);
@@ -261,14 +261,14 @@ describe('RD-023 airports and aircraft in save v13', () => {
 
       const raw = migrateSave(v12);
       expect(raw).not.toBeNull();
-      expect((raw as { version?: unknown }).version).toBe(13);
+      expect((raw as { version?: unknown }).version).toBe(14);
       const direct = migrateV12ToV13(v12);
-      expect(direct.version).toBe(13);
+      expect(direct.version).toBe(14);
 
       const migrated = validateGameState(v12);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(13);
+      expect(migrated.version).toBe(14);
       expect(migrated.airports).toBeUndefined();
       expect(migrated.roads).toEqual(state.roads);
       expect(migrated.industries).toEqual(state.industries);
@@ -281,13 +281,13 @@ describe('RD-023 airports and aircraft in save v13', () => {
       expect(migrated.consumerDemand).toEqual(state.consumerDemand);
       expect(validateV13GameState(migrated)).not.toBeNull();
 
-      // A v12 save under the old key loads and is stored under the v13 key.
+      // A v12 save under the old key loads and is stored under the v14 key.
       storage.store.set(OLD_KEY, JSON.stringify(v12));
       expect(hasSave()).toBe(true);
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(13);
+      expect(loaded.state.version).toBe(14);
       expect(loaded.state).toEqual(migrated);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
       expect(storage.store.has(OLD_KEY)).toBe(true);
@@ -304,12 +304,12 @@ describe('RD-023 airports and aircraft in save v13', () => {
 
     const raw = migrateSave(v5);
     expect(raw).not.toBeNull();
-    expect((raw as { version?: unknown }).version).toBe(13);
+    expect((raw as { version?: unknown }).version).toBe(14);
 
     const migrated = validateGameState(v5);
     expect(migrated).not.toBeNull();
     if (!migrated) return;
-    expect(migrated.version).toBe(13);
+    expect(migrated.version).toBe(14);
     expect(migrated.airports).toBeUndefined();
     expect(migrated.docks).toBeUndefined();
     expect(migrated.roads).toEqual(state.roads);

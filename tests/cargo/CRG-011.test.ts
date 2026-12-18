@@ -44,7 +44,7 @@ import {
 } from '../../src/sim/world/industryProduction';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v13';
+const CURRENT_KEY = 'tycoon3d.save.v14';
 const ALL_SEEDS = INDUSTRY_CATALOG.map((industry) => ({ typeId: industry.id }));
 
 function cloneRecord<T>(value: T): T {
@@ -925,7 +925,7 @@ describe('CRG-011 world production adapter', () => {
   test('production state and seeded RNG survive saveGame and loadGame and resume the same', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(13);
+      expect(SAVE_VERSION).toBe(14);
       expect(CURRENT_KEY).toBe(`tycoon3d.save.v${SAVE_VERSION}`);
       const sim = Simulation.newGame(SEED);
       advanceWorldProduction(sim.state, 30);
