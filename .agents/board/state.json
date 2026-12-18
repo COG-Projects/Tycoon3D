@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T01:25:53.516Z",
+  "updatedAt": "2026-12-18T01:26:22.309Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -1675,7 +1675,7 @@
       "acceptedBy": "worker-systems"
     },
     "QA-004": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": []
     },
@@ -2321,12 +2321,8 @@
       "acceptedBy": "worker-industry"
     },
     "RIV-010": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-industry",
-        "at": "2026-12-18T01:10:21.851Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T00:57:31.767Z",
@@ -2338,8 +2334,16 @@
           "event": "parked",
           "agent": "worker-industry",
           "note": "Code complete: tests/rivals/RIV-010.test.ts focused 2 pass, 0 fail, 269002 expects (20-year soak across truck/train/ship/plane rivals, ledger parity with player, values/market share report). bun run check passes typecheck/build/board verify and 1367/1368 tests; only failure is AUD-028 tests/audio/AUD-028.test.ts (worker-audio live claim AUD-028). Submit when gate is green."
+        },
+        {
+          "at": "2026-12-18T01:26:22.309Z",
+          "event": "accepted",
+          "agent": "worker-industry",
+          "note": "tests/rivals/RIV-010.test.ts focused 2 pass, 0 fail, 269002 expects; bun run check green: 1387 pass, 0 fail, 1738553 expects, typecheck/build/board verify PASS. 20-year soak (7300 days): truck/train/ship/plane rivals profit without crashes, deadlocks or runaway money; player truck mirrors North Haulage ledger flows; market share reported."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-18T01:26:22.309Z",
+      "acceptedBy": "worker-industry"
     },
     "TWN-001": {
       "status": "accepted",
