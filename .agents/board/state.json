@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T21:42:13.427Z",
+  "updatedAt": "2026-12-18T21:48:17.598Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6923,6 +6923,31 @@
       "acceptedAt": "2026-12-18T21:23:33.653Z",
       "acceptedBy": "worker-5"
     },
+    "FND-019": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-18T21:35:45.364Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Make live board activity accurate: short live-line lease and lead chat registration"
+        },
+        {
+          "at": "2026-12-18T21:36:17.111Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-18T21:48:17.598Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: typecheck, build, board verify 0 errors 0 warnings, 1751 pass, 0 fail, 2265229 expects across 247 files. Focused: bun test board-activity board board-page-activity board-page-presence-view board-page-redesign commit-card FND-002 -> 74 pass, 0 fail across 7 files. Live page checked: worker-1 and worker-4 (1 h old lines) now show Idle with Last seen 1 h ago, Worker Swarm 1 shows 0/4 active, stalled 0; board now --chat 2 --note set 4/4 active for Taskmaster 2 and --chat 2 --clear returned it to 0/4; live lines expire after 15 minutes; docs and prompts updated for the 15-minute lease and lead chat registration."
+        }
+      ],
+      "acceptedAt": "2026-12-18T21:48:17.598Z",
+      "acceptedBy": "taskmaster-5"
+    },
     "RD-024": {
       "status": "accepted",
       "claim": null,
@@ -7579,7 +7604,28 @@
       "doing": "Finished AUD-032",
       "cardId": "AUD-032",
       "cardTitle": "Finish Sunday Drive feel profile and Boogie feel values"
+    },
+    "taskmaster-6": {
+      "at": "2026-12-18T21:47:41.864Z",
+      "kind": "live",
+      "doing": "Checking live board panels"
+    },
+    "taskmaster-7": {
+      "at": "2026-12-18T21:47:41.864Z",
+      "kind": "live",
+      "doing": "Checking live board panels"
+    },
+    "taskmaster-8": {
+      "at": "2026-12-18T21:47:41.864Z",
+      "kind": "live",
+      "doing": "Checking live board panels"
+    },
+    "taskmaster-5": {
+      "at": "2026-12-18T21:48:17.598Z",
+      "kind": "submitted",
+      "doing": "Finished FND-019",
+      "cardId": "FND-019",
+      "cardTitle": "Make live board activity accurate: short live-line lease and lead chat registration"
     }
-  },
-  "live": {}
+  }
 }

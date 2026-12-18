@@ -35,6 +35,16 @@ describe('live board page: agent activity view', () => {
     expect(html).toContain('function activityFeedEl()');
   });
 
+  test('idle agents render last seen text from data and the view has no lease of its own', () => {
+    const html = BOARD_PAGE_HTML;
+    expect(html).not.toContain('LIVE_LEASE_MS');
+    expect(html).toContain("agent.status === 'working'");
+    expect(html).toContain("agent.status === 'idle'");
+    expect(html).toContain('agent.lastSeenAt');
+    expect(html).toContain('lastSeenDid');
+    expect(html).toContain('lastSeen');
+  });
+
   test('inline script still parses and stays text-only', () => {
     const html = BOARD_PAGE_HTML;
     expect(html).not.toContain('innerHTML');

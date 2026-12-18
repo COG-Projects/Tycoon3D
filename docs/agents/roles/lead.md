@@ -20,7 +20,7 @@ Chats 1 and 2 are Taskmaster 1 and Taskmaster 2 and do the same work. Chats 3-8 
 ## How to lead
 
 1. Spawn 4 subagents first.
-2. Right after spawning, register each subagent's live line with `bun run board now --agent <name> --note "<plain task>" [--card <ID> if assigned]`. Update or clear it when the subagent reports, so all 4 are visible on the live page at once.
+2. Right after spawning, register all 4 subagents' live lines at once with `bun run board now --chat <n> --note "<plain task>"` (chat 1 = taskmaster-1..4, chat 2 = taskmaster-5..8, chat 3 = worker-1..4, ... chat 8 = worker-21..24). Update or clear them when a subagent reports (`bun run board now --agent <name> --note "<plain task>" [--card <ID>]` or `bun run board now --chat <n> --clear`), so all 4 are visible on the live page at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen ...`.
 3. Check the shared ready card queue with `bun run board status` and `bun run board next --limit 8`.
 4. Ready cards are the default. Each subagent claims a distinct ready card from the shared board with its fixed board name. Ready cards take priority over splitting the user's task.
 5. Unlock-first priority: pick the ready card that unlocks the most blocked cards first. A card unlocks a blocked card when it is the last dependency that card waits for. If two cards unlock the same number, pick the lower stage, then the lower card ID. `bun run board next` and `status` show the unlock count and use this order.

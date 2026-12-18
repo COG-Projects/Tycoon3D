@@ -354,4 +354,74 @@ describe('board activity tracking', () => {
     expect(liveOnly.plainDoing).toBe('Checking the ready queue');
     expect(liveOnly.cardId).toBeNull();
   });
+
+  test('live lines expire after 15 minutes without a heartbeat', () => {
+    const dir = miniBoard(testCards());
+    const t0 = Date.now() - 60_000;
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Checking the live board panels'], { now: () => t0 }))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-3', '--note', 'Fixing the live board panels'], { now: () => t0 }))).toBe(0);
+
+    // 14 minutes later both lines are still fresh.
+    let swarm = JSON.parse(capture(() => { run(dir, ['swarm', '--json'], { now: () => t0 + 14 * 60 * 1000 }); })) as {
+      chats: Array<{ agents: Array<{ id: string; status: string; live: string | null }> }>;
+    };
+    let agents = swarm.chats.flatMap((group) => group.agents);
+    expect(agents.find((agent) => agent.id === 'worker-2')!.status).toBe('working');
+    expect(agents.find((agent) => agent.id === 'worker-3')!.status).toBe('working');
+
+    // After 16 minutes the lines are stale: the agents are idle and the lines are pruned.
+    swarm = JSON.parse(capture(() => { run(dir, ['swarm', '--json'], { now: () => t0 + 16 * 60 * 1000 }); })) as typeof swarm;
+    agents = swarm.chats.flatMap((group) => group.agents);
+    expect(agents.find((agent) => agent.id === 'worker-2')!.status).toBe('idle');
+    expect(agents.find((agent) => agent.id === 'worker-2')!.live).toBeNull();
+    expect(agents.find((agent) => agent.id === 'worker-3')!.status).toBe('idle');
+    expect(readState(dir).live).toBeUndefined();
+
+    // A heartbeat refreshes the line so long work stays visible.
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Checking the live board panels'], { now: () => t0 }))).toBe(0);
+    expect(quiet(() => run(dir, ['heartbeat', '--agent', 'worker-2'], { now: () => t0 + 10 * 60 * 1000 }))).toBe(0);
+    swarm = JSON.parse(capture(() => { run(dir, ['swarm', '--json'], { now: () => t0 + 20 * 60 * 1000 }); })) as typeof swarm;
+    agents = swarm.chats.flatMap((group) => group.agents);
+    expect(agents.find((agent) => agent.id === 'worker-2')!.status).toBe('working');
+    expect(agents.find((agent) => agent.id === 'worker-2')!.live).toBe('Checking the live board panels');
+  });
+
+  test('board now --chat sets and clears live lines for the 4 subagents of a chat', () => {
+    const dir = miniBoard(testCards());
+    const t0 = Date.now() - 60_000;
+    const out = capture(() => { run(dir, ['now', '--chat', '1', '--note', 'Checking the live board panels'], { now: () => t0 }); });
+    expect(out).toContain('Live lines set for Taskmaster 1');
+    let state = readState(dir);
+    for (const id of ['taskmaster-1', 'taskmaster-2', 'taskmaster-3', 'taskmaster-4']) {
+      expect(state.live?.[id]).toEqual({ note: 'Checking the live board panels', since: new Date(t0).toISOString() });
+      expect(state.activity?.[id]).toMatchObject({ kind: 'live', doing: 'Checking the live board panels' });
+    }
+    expect(state.live?.['taskmaster-5']).toBeUndefined();
+    expect(state.live?.['worker-1']).toBeUndefined();
+
+    // Chat 3 is Worker Swarm 1: worker-1..4.
+    expect(quiet(() => run(dir, ['now', '--chat', '3', '--note', 'Fixing the live board panels'], { now: () => t0 + 1000 }))).toBe(0);
+    state = readState(dir);
+    for (const id of ['worker-1', 'worker-2', 'worker-3', 'worker-4']) {
+      expect(state.live?.[id]).toMatchObject({ note: 'Fixing the live board panels' });
+    }
+    expect(state.live?.['taskmaster-1']).toMatchObject({ note: 'Checking the live board panels' });
+
+    // Clear chat 3 only; chat 1 stays.
+    expect(capture(() => { run(dir, ['now', '--chat', '3', '--clear'], { now: () => t0 + 2000 }); })).toContain('Live lines cleared for Worker Swarm 1');
+    state = readState(dir);
+    for (const id of ['worker-1', 'worker-2', 'worker-3', 'worker-4']) expect(state.live?.[id]).toBeUndefined();
+    expect(state.live?.['taskmaster-1']).toMatchObject({ note: 'Checking the live board panels' });
+
+    // Bad input writes nothing.
+    expect(() => quiet(() => run(dir, ['now', '--chat', '9', '--note', 'Hello']))).toThrow(/Unknown chat/);
+    expect(() => quiet(() => run(dir, ['now', '--chat', '0', '--note', 'Hello']))).toThrow(/Unknown chat/);
+    expect(() => quiet(() => run(dir, ['now', '--chat', 'abc', '--note', 'Hello']))).toThrow(/Unknown chat/);
+    expect(() => quiet(() => run(dir, ['now', '--chat', '1', '--agent', 'worker-1', '--note', 'Hello']))).toThrow(/not both/);
+    expect(() => quiet(() => run(dir, ['now', '--chat', '1', '--card', 'AUD-090', '--note', 'Hello']))).toThrow(/--card works with --agent/);
+    expect(() => quiet(() => run(dir, ['now', '--chat', '1']))).toThrow(/Usage/);
+    expect(() => quiet(() => run(dir, ['now', '--chat', '1', '--note', 'x'.repeat(81)]))).toThrow(/80 characters or fewer/);
+    expect(readState(dir).live?.['taskmaster-1']).toMatchObject({ note: 'Checking the live board panels' });
+    expect(quiet(() => run(dir, ['now', '--chat', '2', '--clear'], { now: () => t0 + 3000 }))).toBe(0);
+  });
 });

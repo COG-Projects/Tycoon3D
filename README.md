@@ -50,7 +50,7 @@ Eight chat leads work on the same project through a shared task board: Taskmaste
 - Roles and ownership: `docs/agents/ownership.md`, `docs/agents/roles/`
 - Git workflow and account handoff: `docs/GIT_WORKFLOW.md`
 - Board status: `bun run board status`
-- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 agents is doing now with a plain description and its card, and `Last seen ...` for idle agents
+- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 agents is doing now with a plain description and its card, and `Last seen ...` for idle agents. A live line expires after 15 minutes without a heartbeat, so stale work drops back to idle.
 
 Each card is a small checked change with one owner and exact write paths. Work is committed per accepted card to `main` with the card ID in the commit message. Every push runs `bun run check` in GitHub Actions.
 

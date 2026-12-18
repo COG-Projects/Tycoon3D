@@ -179,4 +179,95 @@ describe('live page agent activity and current card', () => {
     expect(worker.lastActionText).toBe('Paused: waiting on FLT-091');
     expect(worker.plainDoing).not.toContain('Paused');
   });
+
+  test('a live line older than 15 minutes is stale: the agent shows idle with last seen, not working', () => {
+    const dir = activityBoard();
+    const t0 = Date.now() - 16 * 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => t0 }))).toBe(0);
+    expect(
+      quiet(() =>
+        run(dir, ['now', '--agent', 'worker-1', '--note', 'Checking live board status display', '--card', 'FLT-090'], {
+          now: () => t0,
+        }),
+      ),
+    ).toBe(0);
+
+    const data = buildBoardPageData(dir);
+    const worker = data.agents.find((agent) => agent.id === 'worker-1')!;
+    expect(worker.status).toBe('idle');
+    expect(worker.special).toBe(false);
+    expect(worker.liveNote).toBeNull();
+    expect(worker.liveSince).toBeNull();
+    expect(worker.plainDoing).toBeNull();
+    expect(worker.currentCard).toBeNull();
+    expect(worker.stalled).toBe(false);
+    expect(worker.lastSeenAt).toBe(new Date(t0).toISOString());
+    expect(worker.lastActionKind).toBe('live');
+    expect(worker.lastActionText).toBe('Checking live board status display');
+    expect(data.chats[2].working).toBe(0);
+    expect(data.stalled).toEqual([]);
+  });
+
+  test('a live line within 15 minutes still shows the agent working with its card', () => {
+    const dir = activityBoard();
+    const t0 = Date.now() - 14 * 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => t0 }))).toBe(0);
+    expect(
+      quiet(() =>
+        run(dir, ['now', '--agent', 'worker-2', '--note', 'Building a simple button bar', '--card', 'UI-090'], {
+          now: () => t0,
+        }),
+      ),
+    ).toBe(0);
+
+    const data = buildBoardPageData(dir);
+    const worker = data.agents.find((agent) => agent.id === 'worker-2')!;
+    expect(worker.status).toBe('working');
+    expect(worker.special).toBe(true);
+    expect(worker.plainDoing).toBe('Building a simple button bar');
+    expect(worker.currentCard).toEqual({ id: 'UI-090', title: UI_TITLE });
+    expect(data.chats[2].working).toBe(1);
+  });
+
+  test('stale live lines do not count as active in the chat working count', () => {
+    const dir = activityBoard();
+    const stale = Date.now() - 16 * 60_000;
+    const fresh = Date.now() - 5 * 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => stale }))).toBe(0);
+    expect(
+      quiet(() =>
+        run(dir, ['now', '--agent', 'worker-1', '--note', 'Checking live board status display', '--card', 'FLT-090'], {
+          now: () => stale,
+        }),
+      ),
+    ).toBe(0);
+    expect(
+      quiet(() => run(dir, ['now', '--agent', 'worker-4', '--note', 'Finishing live status docs cleanup'], { now: () => stale })),
+    ).toBe(0);
+    expect(
+      quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Building a simple button bar'], { now: () => fresh })),
+    ).toBe(0);
+
+    const data = buildBoardPageData(dir);
+    const byId = new Map(data.agents.map((agent) => [agent.id, agent]));
+    expect(byId.get('worker-1')!.status).toBe('idle');
+    expect(byId.get('worker-4')!.status).toBe('idle');
+    expect(byId.get('worker-2')!.status).toBe('working');
+    expect(data.chats[2].working).toBe(1);
+    expect(data.stalled).toEqual([]);
+  });
+
+  test('a claimed card with no new step for 46 minutes still shows working and stalled', () => {
+    const dir = activityBoard();
+    const t0 = Date.now() - 46 * 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => t0 }))).toBe(0);
+    expect(quiet(() => run(dir, ['claim', 'FLT-090', '--agent', 'worker-1'], { now: () => t0 }))).toBe(0);
+
+    const data = buildBoardPageData(dir);
+    const worker = data.agents.find((agent) => agent.id === 'worker-1')!;
+    expect(worker.status).toBe('working');
+    expect(worker.stalled).toBe(true);
+    expect(worker.currentCard).toEqual({ id: 'FLT-090', title: FLEET_TITLE });
+    expect(data.stalled.map((item) => item.agent)).toEqual(['worker-1']);
+  });
 });

@@ -189,6 +189,22 @@ describe('live page redesign: chats and progress data', () => {
     expect(done.lane).toBe('ui');
     expect(done.laneLabel).toBe('UI and UX');
   });
+
+  test('chat working counts ignore stale live lines and count fresh ones', () => {
+    const dir = miniBoard({ 'FND-090': cardText('FND-090', 'foundation') });
+    const stale = Date.now() - 16 * 60_000;
+    const fresh = Date.now() - 5 * 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => stale }))).toBe(0);
+    expect(
+      quiet(() => run(dir, ['now', '--agent', 'worker-1', '--note', 'Old work', '--card', 'FND-090'], { now: () => stale })),
+    ).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Fresh work'], { now: () => fresh }))).toBe(0);
+
+    const data = buildBoardPageData(dir);
+    expect(data.chats[2].working).toBe(1);
+    expect(data.agents.find((agent) => agent.id === 'worker-1')!.status).toBe('idle');
+    expect(data.agents.find((agent) => agent.id === 'worker-2')!.status).toBe('working');
+  });
 });
 
 describe('live page redesign: view HTML', () => {

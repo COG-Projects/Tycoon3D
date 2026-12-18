@@ -9,6 +9,7 @@ import {
   CHAT_GROUPS,
   CLAIM_LEASE_MS,
   LEGACY_AGENT_IDS,
+  LIVE_LEASE_MS,
   LIVE_NOTE_MAX,
   ROSTER_AGENTS,
   loadCards,
@@ -1187,7 +1188,7 @@ describe('board v2 flow', () => {
     expect(quiet(() => run(dir, ['now', '--agent', 'advisor', '--note', 'Auditing']))).toBe(0);
     const statePath = path.join(dir, '.agents', 'board', 'state.json');
     const raw = JSON.parse(readFileSync(statePath, 'utf8')) as { live: Record<string, { note: string; since: string }> };
-    const old = new Date(Date.now() - CLAIM_LEASE_MS - 5000).toISOString();
+    const old = new Date(Date.now() - LIVE_LEASE_MS - 5000).toISOString();
     for (const line of Object.values(raw.live)) line.since = old;
     const rawText = `${JSON.stringify(raw, null, 2)}\n`;
     writeFileSync(statePath, rawText);

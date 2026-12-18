@@ -20,7 +20,10 @@ import { simplifyCardTitle, simplifyText, type AgentActivity } from './board-act
 export { BOARD_PAGE_HTML };
 
 const CLAIM_LEASE_MS = 90 * 60 * 1000;
-const LIVE_LEASE_MS = CLAIM_LEASE_MS;
+// A live line is "what I am doing now". It goes stale after 15 minutes without
+// a heartbeat, so old lines never keep an idle agent looking busy. Keep this in
+// sync with LIVE_LEASE_MS in scripts/board.ts.
+const LIVE_LEASE_MS = 15 * 60 * 1000;
 // A working agent with no new step for this long shows a stall alert on the page.
 const STALL_MS = 45 * 60 * 1000;
 const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

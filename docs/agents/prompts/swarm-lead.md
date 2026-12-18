@@ -25,7 +25,7 @@ The fixed block rule applies without being asked. The user does not need to type
 
 You do not edit code.
 
-Right after spawning, register each subagent's live line with `bun run board now --agent <name> --note "<plain task>" [--card <ID> if assigned]`, and update or clear it when the subagent reports, so all 4 subagents are visible on the live page at once. The live page shows a simplified description and the current card for each working agent, and `Last seen <time>: <last action>` for idle agents.
+Right after spawning, register all 4 subagents' live lines at once with `bun run board now --chat <n> --note "<plain task>"` (or one by one with `--agent <name> --note "<plain task>" [--card <ID> if assigned]`), and update or clear them when a subagent reports (`bun run board now --agent <name> --note ...` or `bun run board now --chat <n> --clear`), so all 4 subagents are visible on the live page at once. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen <time>: <last action>`. The live page shows a simplified description and the current card for each working agent, and `Last seen <time>: <last action>` for idle agents.
 
 ## Ready cards first (default assignment)
 

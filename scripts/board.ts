@@ -61,7 +61,9 @@ const BOARD_REL = path.join('.agents', 'board');
 export const LOCK_STALE_MS = 30_000;
 export const LOCK_WAIT_MS = 8_000;
 export const CLAIM_LEASE_MS = 90 * 60 * 1000;
-export const LIVE_LEASE_MS = CLAIM_LEASE_MS;
+// A live line means "what I am doing now". It expires after 15 minutes without
+// a heartbeat, so an old line never keeps an agent shown as working.
+export const LIVE_LEASE_MS = 15 * 60 * 1000;
 export const LIVE_NOTE_MAX = 80;
 export const ALL_HANDS_NOTE_MAX = 160;
 export const DEFAULT_REQUIRED_EVIDENCE = 'bun run check';
@@ -1504,7 +1506,7 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
 /**
  * Post, clear or list an agent's live line: a short status for work that is
  * not on a card (a special task). Stored in state.live[agent]; lasts
- * LIVE_LEASE_MS (same as the claim lease).
+ * LIVE_LEASE_MS (15 minutes without a heartbeat).
  */
 function validateLiveNote(raw: unknown): string {
   if (typeof raw !== 'string') {
@@ -1563,14 +1565,57 @@ function clearCardLiveLine(cards: TaskCard[], state: BoardState, agent: string, 
 /**
  * Post, clear or list an agent's live line: a short status for work that is
  * not on a card (a special task). Stored in state.live[agent]; lasts
- * LIVE_LEASE_MS (same as the claim lease). Optional --card links the card the
- * agent is working on.
+ * LIVE_LEASE_MS (15 minutes without a heartbeat). Optional --card links the
+ * card the agent is working on. `--chat <n>` sets or clears the live lines of
+ * all 4 subagents of that chat at once, so a lead can register its swarm right
+ * after spawning it.
  */
 export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCard[] = []): void {
   const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
+  const rawChat = flags.chat;
+  const hasChat = rawChat !== undefined;
   const hasNote = flags.note !== undefined;
   const wantClear = flags.clear !== undefined && flags.clear !== false;
   if (wantClear && hasNote) throw new Error('Use --note "<short line>" or --clear, not both.');
+  if (hasChat) {
+    if (explicitAgent) throw new Error('Use --chat <n> or --agent <name>, not both.');
+    if (flags.card !== undefined) {
+      throw new Error('--card works with --agent <name>, not with --chat <n>. Set the card on each agent with --agent.');
+    }
+    const chatText = typeof rawChat === 'string' ? rawChat.trim() : '';
+    const chat = Number(chatText);
+    if (!chatText || !Number.isInteger(chat) || chat < 1 || chat > 8) {
+      throw new Error(`Unknown chat: ${String(rawChat)}. Use a chat number from 1 to 8.`);
+    }
+    const group = CHAT_GROUPS.find((item) => item.chat === chat);
+    if (!group) throw new Error(`Unknown chat: ${chat}. Use a chat number from 1 to 8.`);
+    const agents = group.agents.map((agent) => agent.id);
+    if (wantClear) {
+      let cleared = 0;
+      for (const agent of agents) if (clearLiveLine(state, agent)) cleared += 1;
+      writeState(ctx, state);
+      console.log(
+        cleared > 0
+          ? `Live lines cleared for ${group.label}: ${agents.join(', ')} (${cleared} cleared).`
+          : `No live lines were set for ${group.label}: ${agents.join(', ')}.`,
+      );
+      return;
+    }
+    if (!hasNote) {
+      throw new Error('Usage: bun run board now --chat <1-8> --note "<short line>" | bun run board now --chat <1-8> --clear');
+    }
+    const note = validateLiveNote(flags.note);
+    const at = nowIso(ctx);
+    if (!state.live) state.live = {};
+    for (const agent of agents) {
+      state.live[agent] = { note, since: at };
+      recordActivity(state, agent, at, 'live', note);
+    }
+    writeState(ctx, state);
+    console.log(`Live lines set for ${group.label} (${agents.join(', ')}): ${note}`);
+    console.log(`The live page shows all ${agents.length} within 5 seconds. Clear them when done: bun run board now --chat ${chat} --clear`);
+    return;
+  }
   if (!explicitAgent && !hasNote && !wantClear) {
     const entries = liveEntries(state);
     if (flags.json) {
@@ -1599,7 +1644,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     return;
   }
   if (!hasNote) {
-    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now [--json]');
+    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now --chat <1-8> --note "<short line>" | bun run board now --chat <1-8> --clear | bun run board now [--json]');
   }
   const note = validateLiveNote(flags.note);
   let card = resolveCardFlag(ctx, cards, flags.card);
@@ -2246,6 +2291,8 @@ Usage:
   bun run board note [<task-id>] --agent <name> --note "<text>"
   bun run board now --agent <name> --note "<short line>" [--card <ID>]
   bun run board now --agent <name> --clear
+  bun run board now --chat <1-8> --note "<short line>"
+  bun run board now --chat <1-8> --clear
   bun run board now [--json]
   bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]
   bun run board accept <task-id> --agent <name> --note "<evidence>"
@@ -2273,6 +2320,8 @@ claim (\`park\`) and submit it when check is green. A claim with no note for
 90 minutes is released by the board. Any roster agent can post a short live
 line for work off the cards with the 'now' command: 80 characters, one line.
 Add --card <ID> to link the card; heartbeat refreshes the line without a new note.
+A live line expires after 15 minutes without a heartbeat. A lead registers all
+4 subagents of its chat at once with \`now --chat <n> --note "<plain task>"\`.
 Taskmasters handle integration, review, accept, commit and conflicts first; when
 that queue is empty they claim ready cards like workers.
 \`bun run board roster\` lists the 32 names. \`bun run board swarm\` shows what
