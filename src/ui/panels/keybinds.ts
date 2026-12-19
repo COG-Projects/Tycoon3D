@@ -5,6 +5,8 @@
 // canonical code the main input switch and the camera rig already use. The
 // settings panel owns persistence and the key capture UI.
 
+import type { TileCoord } from '../../sim/types';
+
 export type KeybindGroup = 'Tools' | 'Roads' | 'Game' | 'Camera';
 
 export const KEYBIND_GROUP_ORDER: readonly KeybindGroup[] = Object.freeze([
@@ -36,6 +38,8 @@ export const KEYBIND_ACTION_IDS = [
   'cancel',
   'rotateBuilding',
   'toggleIsometric',
+  'tileCursor',
+  'tileCursorApply',
   'cameraPanUp',
   'cameraPanDown',
   'cameraPanLeft',
@@ -65,6 +69,8 @@ export const KEYBIND_RESOLVED_CODE: Readonly<Record<KeybindActionId, string>> = 
   cancel: 'Escape',
   rotateBuilding: 'KeyR',
   toggleIsometric: 'KeyI',
+  tileCursor: 'KeyK',
+  tileCursorApply: 'Enter',
   cameraPanUp: 'KeyW',
   cameraPanDown: 'KeyS',
   cameraPanLeft: 'KeyA',
@@ -91,6 +97,8 @@ const DEFINITIONS: KeybindActionDefinition[] = [
   { id: 'cancel', label: 'Cancel tool or order', group: 'Game', defaultCode: 'Escape', description: 'Cancel a road line or return to the view tool.' },
   { id: 'rotateBuilding', label: 'Rotate building', group: 'Game', defaultCode: 'KeyR', description: 'Rotate a depot or truck stop before placing it.' },
   { id: 'toggleIsometric', label: 'Isometric camera', group: 'Game', defaultCode: 'KeyI', description: 'Toggle the isometric camera angle.' },
+  { id: 'tileCursor', label: 'Keyboard tile cursor', group: 'Game', defaultCode: 'KeyK', description: 'Turn the keyboard tile cursor for map placement on or off.' },
+  { id: 'tileCursorApply', label: 'Apply at tile cursor', group: 'Game', defaultCode: 'Enter', description: 'Apply the active tool at the keyboard tile cursor.' },
   { id: 'cameraPanUp', label: 'Pan camera up', group: 'Camera', defaultCode: 'KeyW', description: 'Pan the camera up.' },
   { id: 'cameraPanDown', label: 'Pan camera down', group: 'Camera', defaultCode: 'KeyS', description: 'Pan the camera down.' },
   { id: 'cameraPanLeft', label: 'Pan camera left', group: 'Camera', defaultCode: 'KeyA', description: 'Pan the camera left.' },
@@ -342,4 +350,71 @@ export class KeybindManager {
 
 export function createKeybindManager(initial?: unknown): KeybindManager {
   return new KeybindManager(initial);
+}
+
+// UI-030 keyboard tile cursor helpers. These functions are pure: they do not read the DOM
+// or the game state, so the cursor movement, terrain labels and live readout can be tested.
+export interface TileCursorStep {
+  readonly dx: number;
+  readonly dy: number;
+}
+
+const TILE_CURSOR_STEPS: Readonly<Record<string, TileCursorStep>> = Object.freeze({
+  ArrowUp: Object.freeze({ dx: 0, dy: -1 }),
+  ArrowDown: Object.freeze({ dx: 0, dy: 1 }),
+  ArrowLeft: Object.freeze({ dx: -1, dy: 0 }),
+  ArrowRight: Object.freeze({ dx: 1, dy: 0 }),
+});
+
+export function tileCursorStep(code: string): TileCursorStep | null {
+  return Object.prototype.hasOwnProperty.call(TILE_CURSOR_STEPS, code)
+    ? (TILE_CURSOR_STEPS[code] ?? null)
+    : null;
+}
+
+// Move one tile in the arrow direction and keep the cursor inside the map.
+export function moveTileCursorTile(tile: TileCoord, code: string, size: number): TileCoord {
+  const step = tileCursorStep(code);
+  if (!step || !Number.isFinite(size) || size <= 0) return { x: tile.x, y: tile.y };
+  const max = Math.floor(size) - 1;
+  return {
+    x: Math.max(0, Math.min(max, tile.x + step.dx)),
+    y: Math.max(0, Math.min(max, tile.y + step.dy)),
+  };
+}
+
+export type TileTerrain = 'water' | 'land' | 'hill';
+
+export function tileTerrainForHeight(height: number | undefined): TileTerrain {
+  if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0) return 'water';
+  return height >= 2 ? 'hill' : 'land';
+}
+
+export interface TileCursorReadout {
+  readonly tile: TileCoord;
+  readonly terrain: TileTerrain;
+  readonly tool: string;
+  readonly detail?: string;
+  readonly result?: string;
+}
+
+// The polite live readout announces the tile (one-based column and row), its terrain, any
+// tile detail, the active tool and the result of the last key press.
+export function formatTileCursorReadout(readout: TileCursorReadout): string {
+  const asSentence = (value: string): string => {
+    const text = value.trim();
+    if (!text) return '';
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  };
+  const parts = [
+    `Tile ${readout.tile.x + 1}, ${readout.tile.y + 1}.`,
+    `Terrain: ${readout.terrain}.`,
+  ];
+  const detail = asSentence(readout.detail ?? '');
+  if (detail) parts.push(detail);
+  const tool = asSentence(readout.tool);
+  if (tool) parts.push(`Tool: ${tool}`);
+  const result = asSentence(readout.result ?? '');
+  if (result) parts.push(result);
+  return parts.join(' ');
 }

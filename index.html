@@ -191,8 +191,7 @@
             loads output in one visit.
           </p>
           <p>
-            WASD / arrows: pan. Q / E: rotate. Z / X: tilt. Wheel: zoom. I: isometric. Space: pause.
-            1-7: tools. 8: rail. 9: dock. 0: airport. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Esc: cancel or close.
+            WASD / arrows: pan (arrows move the tile cursor when it is on). Q / E: rotate. Z / X: tilt. Wheel: zoom. I: isometric. Space: pause (places at the tile cursor when it is on). K: keyboard tile cursor. Enter: place at the tile cursor. 1-7: tools. 8: rail. 9: dock. 0: airport. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Esc: cancel or close.
           </p>
         </div>
       </aside>
@@ -207,6 +206,7 @@
 
       <div id="cursor-info" class="hidden"></div>
       <div id="toast" role="status"></div>
+      <div id="tile-cursor-readout" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
       <div id="save-panel" class="save-overlay hidden" role="dialog" aria-modal="false" aria-labelledby="save-panel-title">
         <div class="save-card">

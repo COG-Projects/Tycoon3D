@@ -212,6 +212,11 @@ describe('QA-009 accessibility audit: keyboard-only play', () => {
     expect(isBindableCode('Tab')).toBe(false);
     expect(keybindsSource).toContain('Tab is reserved for keyboard navigation.');
     expect(isBindableCode('NotAKey')).toBe(false);
+    // UI-030: the keyboard tile cursor and its apply action are remappable and never use Tab.
+    expect(DEFAULT_KEYBINDS.tileCursor).toBe('KeyK');
+    expect(DEFAULT_KEYBINDS.tileCursorApply).toBe('Enter');
+    expect(isBindableCode(DEFAULT_KEYBINDS.tileCursor)).toBe(true);
+    expect(isBindableCode(DEFAULT_KEYBINDS.tileCursorApply)).toBe(true);
   });
 
   test('main input handles tool, road, pause, cancel and selection shortcuts and blocks game keys in dialogs', () => {
@@ -230,16 +235,32 @@ describe('QA-009 accessibility audit: keyboard-only play', () => {
     for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyX']) {
       expect(cameraRigSource).toContain(`keys.has('${code}')`);
     }
-    // The canvas has an accessible name; keyboard tile placement remains the documented P2 gap.
+    // The canvas has an accessible name; UI-030 adds the keyboard tile cursor and polite readout.
     expect(html).toContain('<canvas id="scene" aria-label="Game world"></canvas>');
     expect(mainSource).toContain("canvas.addEventListener('pointerdown'");
+    expect(html).toContain(
+      'id="tile-cursor-readout" class="sr-only" role="status" aria-live="polite" aria-atomic="true"',
+    );
+    expect(keybindsSource).toContain("tileCursor: 'KeyK'");
+    expect(keybindsSource).toContain("tileCursorApply: 'Enter'");
+    expect(mainSource).toContain("case 'KeyK':");
+    expect(mainSource).toContain('tileCursorStep(code)');
+    expect(mainSource).toContain('moveKeyboardTileCursor(code)');
+    expect(mainSource).toContain('applyTileCursorAction()');
+    expect(mainSource).toContain('formatTileCursorReadout(');
+    expect(css).toContain('.sr-only');
+    expect(css).toContain('#scene.keyboard-cursor-active');
     expect(auditDoc).toContain('keyboard tile cursor');
   });
 
-  test('audit records the keyboard-only play finding with severity and a fix', () => {
+  test('audit records the keyboard-only play finding with severity and fix, fixed by UI-030', () => {
     expect(auditDoc).toMatch(/### P2-A11Y-03[^\n]*keyboard/i);
     expect(auditDoc).toContain('pointer');
     expect(auditDoc).toContain('Fix:');
+    expect(auditDoc).toContain('fixed by UI-030');
+    expect(auditDoc).toContain('Arrow keys move the cursor by one tile');
+    expect(auditDoc).toContain('aria-live="polite"');
+    expect(auditDoc).toContain('tileCursor');
   });
 });
 

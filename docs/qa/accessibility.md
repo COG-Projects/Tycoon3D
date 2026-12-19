@@ -1,12 +1,12 @@
 # Tycoon 3D — Accessibility audit (QA-009)
 
-Date: 2026-12-18
+Date: 2026-12-19 (UI-030 update)
 Card: QA-009 — Add accessibility audit
-Dependencies: UI-012 (settings, keybinds, accessibility), UI-014 (UI polish and responsive layout)
+Dependencies: UI-012 (settings, keybinds, accessibility), UI-014 (UI polish and responsive layout), UI-030 (keyboard tile cursor)
 
 ## Verdict
 
-No P0 or P1 accessibility issues remain. I found three P2 (moderate) issues and two P3 (low) issues; each one has a concrete fix below. They do not block keyboard navigation of menus, panels, dialogs, settings or keybinds, and they do not prevent a sighted keyboard user from reaching the game UI.
+No P0 or P1 accessibility issues remain. The audit found three P2 (moderate) issues and two P3 (low) issues; each one has a concrete fix below. UI-030 fixed P2-A11Y-03 with the keyboard tile cursor and its polite live readout. The other two P2 issues and two P3 issues stay open. They do not block keyboard navigation of menus, panels, dialogs, settings or keybinds, and they do not prevent a keyboard-only user from reaching the game UI or placing items on the map.
 
 The audit checks keyboard-only play, focus order, contrast, labels and reduced motion against the live `index.html`, `src/style.css`, `src/ui/panels/*`, `src/render/cameraRig.ts` and `src/main.ts`. Automated checks run in `tests/a11y/QA-009.test.ts`.
 
@@ -24,7 +24,7 @@ The audit checks keyboard-only play, focus order, contrast, labels and reduced m
   - `HudShell` opens panels in one host, closes on Escape and returns focus to the opener (`src/ui/panels/hudShell.ts`).
   - Onboarding review traps Tab across Skip/Back/Next, supports Left/Right arrows and closes on Escape (`src/ui/panels/polish.ts`).
 - Keybinds refuse `Tab` so keyboard navigation is never rebound (`Tab is reserved for keyboard navigation.`).
-- Gap: the 3D map itself has no keyboard tile cursor; placing roads and buildings on the map uses pointer events. See P2-A11Y-03.
+- Keyboard tile cursor (UI-030, fixed P2-A11Y-03): `K` (the remappable `tileCursor` action, default `KeyK`) turns the keyboard tile cursor on and off without using `Tab`. Arrow keys move the cursor by one tile inside the map bounds. The focused tile uses the map hover highlight, and `#scene.keyboard-cursor-active` adds a focus outline while the mode is on. `Enter` or `Space` applies the active tool at the cursor tile: road build/remove, depot, truck stop, bulldoze, rail, dock, airport, buy on tile and add order. `Escape` cancels the current road or rail line, then returns to the View tool, then leaves cursor mode. While the cursor is on, arrow keys do not pan the camera and `Space` applies instead of toggling pause. `#tile-cursor-readout` is an offscreen `aria-live="polite"` status line that announces the tile column and row, terrain, tile detail, active tool and result. Clicking the map with the pointer leaves cursor mode and keeps the pointer flow.
 
 ### Focus order
 
@@ -63,7 +63,7 @@ Measured with the WCAG relative-luminance formula. Panel background is the trans
 - Every `<input>`, `<select>` and `<textarea>` has an associated `<label for>`, a wrapping `<label>`, or `aria-label` (file import input).
 - `#scene` canvas has `aria-label="Game world"`; `#label-layer` is `aria-hidden="true"` so duplicate map labels are not announced.
 - `#panel-bar` is `<nav aria-label="Game panels">`; `#hud-host` is `role="region" aria-label="Panel host"`.
-- Live messages use `role="status"`: `#toast`, `#menu-status`, `#save-message`, `#menu-slots-message`, `#menu-settings-message`.
+- Live messages use `role="status"`: `#toast`, `#menu-status`, `#save-message`, `#menu-slots-message`, `#menu-settings-message`, and the UI-030 `#tile-cursor-readout` polite offscreen live region (`aria-live="polite"`, `aria-atomic="true"`, class `sr-only`).
 - `#btn-help-hide` uses `aria-controls="help-body"` and `aria-expanded`; panel buttons use `aria-controls="hud-host"` and `aria-expanded`.
 - Dialogs are named through `aria-labelledby`; sections inside Save and Settings use `aria-labelledby`.
 
@@ -90,12 +90,12 @@ Measured with the WCAG relative-luminance formula. Panel background is the trans
 - Why it matters: a screen reader user does not hear which tool or speed is currently selected, and cannot tell when Space/1–7/B/M changed it.
 - Fix: in the HUD update path set `aria-pressed="true"`/`"false"` on the seven tool buttons, speed buttons, panel buttons (alongside existing `aria-expanded` in `HudShell`) and the two road mode buttons whenever the active state changes; initialize them to `"false"` in `index.html`. Add assertions in UI-002/UI-019 tests.
 
-### P2-A11Y-03 — Keyboard-only play cannot target map tiles (no keyboard tile cursor)
-- Severity: P2 (moderate; keyboard works for all UI but core map placement requires a pointer)
-- Where: `src/main.ts` — `canvas.addEventListener('pointerdown', ...)` and `pointermove` are the only ways to pick a map tile, set a road line, place depots/stations or buy at a tile. The `keydown` handler covers tools, speed, camera, orders and cancel, but has no Enter/Space map action or keyboard cursor movement over the grid.
-- Evidence: main keyboard switch cases cover `Digit1`–`Digit7`, `Space`, `U`, `C`, `H`, `I`, `R`, `B`, `M` and `Escape`; `pointerdown` performs all tile selection. Camera pan keys exist (`cameraRig.ts`), but no focused-tile state or Enter action exists.
-- Why it matters: a player who cannot use a pointing device can open menus, change settings, switch tools and pan the camera, but cannot place roads, depots, stops or buy vehicles on the map, so cannot complete a game loop without a pointer. This is the main remaining WCAG 2.1.1 keyboard gap and is the next accessibility follow-up card.
-- Fix: add a keyboard tile cursor mode for the canvas: a visible focus ring/cursor anchored to a tile, arrow keys (or an explicit cursor toggle) move it tile by tile, Enter/Space applies the active tool/placement at the cursor, Escape cancels the current road line/tool, and an `aria-live="polite"` offscreen readout announces tile coordinates, terrain, active tool and action result. Expose it in the keybind settings (do not bind `Tab`).
+### P2-A11Y-03 — Keyboard-only play cannot target map tiles (no keyboard tile cursor) — fixed by UI-030
+- Severity: P2 (moderate; keyboard works for all UI but core map placement requires a pointer) — fixed in UI-030
+- Where: `src/main.ts` — originally only `canvas.addEventListener('pointerdown', ...)` and `pointermove` picked a map tile, set a road line, placed depots/stations or bought at a tile. UI-030 adds `tileCursorActive`, `tileCursorTile`, the `K` toggle (`tileCursor` keybind), arrow-key movement, `Enter`/`Space` apply and `Escape` cancel in `src/main.ts`; `src/ui/panels/keybinds.ts` holds the pure cursor movement, terrain and readout helpers; `index.html` holds `#tile-cursor-readout`.
+- Evidence: the original audit found that main keyboard switch cases covered `Digit1`–`Digit7`, `Space`, `U`, `C`, `H`, `I`, `R`, `B`, `M` and `Escape`, while `pointerdown` performed all tile selection and no focused-tile state or Enter action existed. UI-030 now exposes the keyboard tile cursor, applies every tool at the focused tile, keeps `Digit1`–`Digit7` shortcuts and `hud.setTool(tool)` wiring unchanged, and announces tile coordinates, terrain, tile detail, active tool and result through the polite live region.
+- Why it matters: a player who cannot use a pointing device could open menus, change settings, switch tools and pan the camera, but could not place roads, depots, stops or buy vehicles on the map, so could not complete a game loop without a pointer. This was the main WCAG 2.1.1 keyboard gap.
+- Fix: implemented in UI-030: `K` (`tileCursor`) toggles the keyboard tile cursor without binding `Tab`; arrow keys move it tile by tile with a visible tile highlight and canvas focus outline; `Enter`/`Space` apply the active tool/placement at the cursor; `Escape` cancels the current line/tool and then leaves cursor mode; the offscreen `aria-live="polite"` readout announces tile coordinates, terrain, active tool and action result. `tests/ui/UI-030.test.ts` covers the pure helpers and live wiring.
 
 ### P3-A11Y-01 — Danger token text contrast is 4.35:1, slightly below AA
 - Severity: P3 (low; alert boxes override to `#fecaca` which passes)
@@ -115,6 +115,6 @@ Measured with the WCAG relative-luminance formula. Panel background is the trans
 
 - P0 issues: 0
 - P1 issues: 0
-- P2 issues: 3 (tracked above with fixes)
-- P3 issues: 2 (tracked above with fixes)
+- P2 issues: 2 open (P2-A11Y-01, P2-A11Y-02); 1 fixed in UI-030 (P2-A11Y-03)
+- P3 issues: 2 open (P3-A11Y-01, P3-A11Y-02)
 - Automated audit: `tests/a11y/QA-009.test.ts` (all checks pass on current `main`; exceptions are asserted to match this document).

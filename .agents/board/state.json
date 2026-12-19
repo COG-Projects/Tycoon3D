@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T07:22:31.282Z",
+  "updatedAt": "2026-12-19T07:35:14.000Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6887,11 +6887,8 @@
       "acceptedBy": "taskmaster-7"
     },
     "UI-030": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-2",
-        "at": "2026-12-19T07:21:40.196Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T20:07:02.232Z",
@@ -6903,8 +6900,16 @@
           "at": "2026-12-19T07:21:40.196Z",
           "event": "claimed",
           "agent": "taskmaster-2"
+        },
+        {
+          "at": "2026-12-19T07:35:14.000Z",
+          "event": "accepted",
+          "agent": "taskmaster-2",
+          "note": "UI-030 ready: keyboard tile cursor (K toggle), arrows move by one tile with hover highlight + canvas focus outline, Enter/Space apply active tool, Escape cancels line/tool then leaves cursor mode, polite aria-live polite tile/terrain/tool/result readout. Focused: UI-030 (6 pass), QA-009, UI-001, UI-012, UI-029 all pass (40 pass, 0 fail). Full bun run check PASS: 1803 pass, 0 fail, 254 files; typecheck/build/board verify pass."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T07:35:14.000Z",
+      "acceptedBy": "taskmaster-2"
     },
     "UI-031": {
       "status": "ready",
@@ -8074,9 +8079,9 @@
       "doing": "Waiting for UI-030 before starting UI-031"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T07:21:40.247Z",
-      "kind": "live",
-      "doing": "Implementing UI-030 keyboard tile cursor",
+      "at": "2026-12-19T07:35:14.000Z",
+      "kind": "submitted",
+      "doing": "Finished UI-030",
       "cardId": "UI-030",
       "cardTitle": "Add a keyboard tile cursor for keyboard-only map placement"
     },
@@ -8091,21 +8096,19 @@
       "doing": "Checking ready queue for a non-P0 card"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T07:19:55.955Z",
+      "at": "2026-12-19T07:28:26.204Z",
       "kind": "live",
-      "doing": "Scanning tests for other flaky timing assertions"
+      "doing": "Auditing flaky timing assertions in six test files"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T07:19:53.270Z",
+      "at": "2026-12-19T07:30:29.807Z",
       "kind": "live",
-      "doing": "Read-only review of UI-029 before submit",
-      "cardId": "UI-029",
-      "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
+      "doing": "Awaiting QA-018 commit to verify the fix"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T01:21:00.558Z",
+      "at": "2026-12-19T07:28:26.770Z",
       "kind": "live",
-      "doing": "Final read-only review of FLT-027 and VIS-028"
+      "doing": "Scanning remaining tests for wall-clock timing risks"
     },
     "taskmaster-5": {
       "at": "2026-12-19T07:22:31.282Z",
@@ -8151,19 +8154,17 @@
     }
   },
   "live": {
-    "lead-2": {
-      "note": "Fixing flaky QA-006 perf assertion under QA-017 to unblock UI-029 gate",
-      "since": "2026-12-19T07:19:04.031Z"
+    "taskmaster-6": {
+      "note": "Auditing flaky timing assertions in six test files",
+      "since": "2026-12-19T07:28:26.204Z"
+    },
+    "taskmaster-8": {
+      "note": "Scanning remaining tests for wall-clock timing risks",
+      "since": "2026-12-19T07:28:26.770Z"
     },
     "taskmaster-7": {
-      "note": "Read-only review of UI-029 before submit",
-      "since": "2026-12-19T07:19:53.270Z",
-      "cardId": "UI-029"
-    },
-    "taskmaster-2": {
-      "note": "Implementing UI-030 keyboard tile cursor",
-      "since": "2026-12-19T07:21:40.247Z",
-      "cardId": "UI-030"
+      "note": "Awaiting QA-018 commit to verify the fix",
+      "since": "2026-12-19T07:30:29.807Z"
     }
   }
 }

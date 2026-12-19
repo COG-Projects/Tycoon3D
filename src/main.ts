@@ -26,6 +26,12 @@ import {
 } from './ui/hud';
 import { findAnyDepotAtTile } from './ui/panels/buyVehicle';
 import { KeybindManager } from './ui/panels/keybinds';
+import {
+  formatTileCursorReadout,
+  moveTileCursorTile,
+  tileCursorStep,
+  tileTerrainForHeight,
+} from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
 import { OnboardingGuide, PolishController, applyPolishToDocument } from './ui/panels/polish';
 import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';
@@ -75,6 +81,7 @@ import {
 const canvasEl = document.getElementById('scene');
 if (!(canvasEl instanceof HTMLCanvasElement)) throw new Error('Canvas #scene not found.');
 const canvas = canvasEl;
+const tileCursorReadoutEl = document.getElementById('tile-cursor-readout');
 
 const renderer = new Renderer(canvas);
 new PolishController();
@@ -161,6 +168,11 @@ let railTool: RailBuildTool | null = null;
 let dockTool: DockBuildTool | null = null;
 let airportTool: AirportBuildTool | null = null;
 let activeDealer: (LiveDealerPanelBundle & { readonly depotId: number }) | null = null;
+// UI-030 keyboard tile cursor. It does not use Tab; the arrows move it, Enter/Space apply
+// the active tool and the live readout element announces the tile, terrain, tool and result.
+let tileCursorActive = false;
+let tileCursorTile: TileCoord | null = null;
+let tileCursorTextToggle = false;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -184,6 +196,7 @@ function onBuyModelSelected(selection: NonNullable<ReturnType<typeof selectedBuy
     'info',
   );
   updateHoverVisual();
+  if (tileCursorActive) announceTileCursor();
 }
 let cameraSettings: CameraPreferences = { ...DEFAULT_GAME_SETTINGS.camera };
 
@@ -236,6 +249,11 @@ interface BuildToolPreview {
   tiles: TileCoord[];
   valid: boolean;
   message: string;
+}
+
+interface ToolResult {
+  readonly ok: boolean;
+  readonly message: string;
 }
 
 function createBuildToolsForState(): void {
@@ -332,6 +350,7 @@ function setRailMode(mode: RailBuildMode): void {
   syncBuildToolUi();
   updateHoverVisual();
   hud.toast(`${RAIL_BUILD_INFO[mode].label}: ${RAIL_BUILD_INFO[mode].hint}`, 'info');
+  if (tileCursorActive) announceTileCursor();
 }
 
 function setDockKind(kind: DockKind): void {
@@ -342,6 +361,7 @@ function setDockKind(kind: DockKind): void {
   syncBuildToolUi();
   updateHoverVisual();
   hud.toast(`${DOCK_KIND_DEFS[kind].label} selected.`, 'info');
+  if (tileCursorActive) announceTileCursor();
 }
 
 function setAirportKind(kind: AirportKind): void {
@@ -352,55 +372,87 @@ function setAirportKind(kind: AirportKind): void {
   syncBuildToolUi();
   updateHoverVisual();
   hud.toast(`${AIRPORT_BUILD_INFO[kind].label} selected.`, 'info');
+  if (tileCursorActive) announceTileCursor();
 }
 
-function commitRail(tile: TileCoord): void {
-  if (!railTool) return;
+function commitRail(tile: TileCoord): ToolResult {
+  if (!railTool) return { ok: false, message: 'Rail tool is not ready.' };
   railTool.setOrientation(orientation);
   const usesSpan = RAIL_BUILD_INFO[railMode].usesSpan;
   if (usesSpan && !railAnchor) {
     railAnchor = { x: tile.x, y: tile.y };
     railTool.setSpan(railAnchor, tile);
-    return;
+    updateHoverVisual();
+    return {
+      ok: true,
+      message: `Start tile set. Move the tile cursor and press Enter or Space to build the ${RAIL_BUILD_INFO[railMode].label.toLowerCase()}. Escape cancels.`,
+    };
   }
   if (usesSpan && railAnchor) railTool.setSpan(railAnchor, tile);
   else railTool.setTile(tile);
   const ghost = railTool.getGhost(sim.state);
   if (!ghost.valid) {
+    const message = ghost.reason ?? 'Cannot build rail here.';
     hud.toast(ghost.reason ?? 'Cannot build rail here.', 'error');
     railAnchor = null;
-    return;
+    updateHoverVisual();
+    return { ok: false, message };
   }
   const res = railTool.commit(sim.state);
-  if (!res.ok) hud.toast(res.error ?? 'Rail build failed.', 'error');
-  else hud.toast(`Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`, 'info');
   railAnchor = null;
+  updateHoverVisual();
+  if (!res.ok) {
+    const message = res.error ?? 'Rail build failed.';
+    hud.toast(message, 'error');
+    return { ok: false, message };
+  }
+  const message = `Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`;
+  hud.toast(message, 'info');
+  return { ok: true, message };
 }
 
-function commitDock(tile: TileCoord): void {
-  if (!dockTool) return;
+function commitDock(tile: TileCoord): ToolResult {
+  if (!dockTool) return { ok: false, message: 'Dock tool is not ready.' };
   dockTool.setTile(tile);
   const ghost = dockTool.getGhost(sim.state);
   if (!ghost.valid) {
+    const message = ghost.reason ?? 'Cannot build a dock here.';
     hud.toast(ghost.reason ?? 'Cannot build a dock here.', 'error');
-    return;
+    updateHoverVisual();
+    return { ok: false, message };
   }
   const res = dockTool.commit(sim.state);
-  if (!res.ok) hud.toast(res.error ?? 'Dock build failed.', 'error');
-  else hud.toast(`Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`, 'info');
+  updateHoverVisual();
+  if (!res.ok) {
+    const message = res.error ?? 'Dock build failed.';
+    hud.toast(message, 'error');
+    return { ok: false, message };
+  }
+  const message = `Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`;
+  hud.toast(message, 'info');
+  return { ok: true, message };
 }
 
-function commitAirport(tile: TileCoord): void {
-  if (!airportTool) return;
+function commitAirport(tile: TileCoord): ToolResult {
+  if (!airportTool) return { ok: false, message: 'Airport tool is not ready.' };
   airportTool.setTile(tile);
   const ghost = airportTool.getGhost(sim.state);
   if (!ghost.valid) {
+    const message = ghost.reason ?? 'Cannot build an airport here.';
     hud.toast(ghost.reason ?? 'Cannot build an airport here.', 'error');
-    return;
+    updateHoverVisual();
+    return { ok: false, message };
   }
   const res = airportTool.commit(sim.state);
-  if (!res.ok) hud.toast(res.error ?? 'Airport build failed.', 'error');
-  else hud.toast(`Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`, 'info');
+  updateHoverVisual();
+  if (!res.ok) {
+    const message = res.error ?? 'Airport build failed.';
+    hud.toast(message, 'error');
+    return { ok: false, message };
+  }
+  const message = `Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`;
+  hud.toast(message, 'info');
+  return { ok: true, message };
 }
 
 function bindBuildToolUi(): void {
@@ -578,6 +630,9 @@ function updateHoverVisual(): void {
         break;
     }
   }
+  // UI-030: the keyboard tile cursor uses the same hover quad as the pointer. Force a
+  // strong highlight for neutral tools so the focused tile is always visible.
+  if (tileCursorActive && kind === 'neutral') kind = 'good';
   renderer.setHover(hoverTile, kind, sim);
   updateCursorInfo(preview, buildPreview);
 }
@@ -602,12 +657,17 @@ function setTool(next: Tool): void {
       updateHoverVisual();
     }
     hudShell?.open('buy');
+    if (tileCursorActive) announceTileCursor();
     return;
   }
-  if (next === tool) return;
+  if (next === tool) {
+    if (tileCursorActive) announceTileCursor();
+    return;
+  }
   if (tool === 'buytruck') buyVehicle?.clearSelection();
   if (next === 'orders' && !sim.state.truck) {
     hud.toast('Buy a truck first.', 'error');
+    if (tileCursorActive) announceTileCursor('Buy a truck first.');
     return;
   }
   resetRoadLine();
@@ -627,33 +687,53 @@ function setTool(next: Tool): void {
     hud.toast(`${info.label} selected. ${info.role === 'depot' ? 'Sells and services ships.' : 'Ships stop here.'}`, 'info');
   }
   if (next === 'airport') hud.toast(`${AIRPORT_BUILD_INFO[airportKind].label} selected. ${AIRPORT_BUILD_INFO[airportKind].hint}`, 'info');
+  if (tileCursorActive) announceTileCursor();
 }
 
-function commitRoadLine(from: TileCoord, to: TileCoord): void {
+function commitRoadLine(from: TileCoord, to: TileCoord): ToolResult {
   const before = sim.state.money;
   const res = roadMode === 'build' ? actions.buildRoadLine(from, to) : actions.removeRoadLine(from, to);
   if (!res.ok) {
+    const message = res.error ?? (roadMode === 'build' ? 'Cannot build the road line.' : 'Nothing to remove.');
     if (res.error) hud.toast(res.error, 'error');
-  } else if (roadMode === 'build') {
+    updateHoverVisual();
+    return { ok: false, message };
+  }
+  let message: string;
+  if (roadMode === 'build') {
     const spent = before - sim.state.money;
     const n = Math.round(spent / COSTS.roadPerTile);
-    hud.toast(`Built ${n} road tile${n === 1 ? '' : 's'} for ${formatMoney(spent)}.`, 'info');
+    message = `Built ${n} road tile${n === 1 ? '' : 's'} for ${formatMoney(spent)}.`;
   } else {
-    hud.toast('Road removed.', 'info');
+    message = 'Road removed.';
   }
+  hud.toast(message, 'info');
   updateHoverVisual();
+  return { ok: true, message };
 }
 
-function applyBuildTool(tile: TileCoord): void {
+function applyBuildTool(tile: TileCoord): ToolResult {
   let res: ActionResult | null = null;
   if (tool === 'depot') res = actions.buildDepot(tile.x, tile.y, orientation);
   else if (tool === 'station') res = actions.buildStation(tile.x, tile.y, orientation);
   else if (tool === 'bulldoze') res = actions.bulldoze(tile.x, tile.y);
-  if (res && !res.ok && res.error) hud.toast(res.error, 'error');
+  if (res && !res.ok) {
+    const message = res.error ?? 'Cannot build here.';
+    if (res.error) hud.toast(res.error, 'error');
+    updateHoverVisual();
+    return { ok: false, message };
+  }
+  if (!res) {
+    updateHoverVisual();
+    return { ok: false, message: 'No map action for this tool.' };
+  }
+  const message =
+    tool === 'depot' ? 'Depot built.' : tool === 'station' ? 'Truck stop built.' : 'Tile bulldozed.';
   updateHoverVisual();
+  return { ok: true, message };
 }
 
-function doBuyTruck(tile: TileCoord): void {
+function doBuyTruck(tile: TileCoord): ToolResult {
   const selection = selectedBuy();
   const depot = dealerDepotAt(tile);
   if (depot) {
@@ -663,12 +743,14 @@ function doBuyTruck(tile: TileCoord): void {
       !!selection && !!buyVehicle && buyVehicle.checkAtTile(sim.state, tile).ok;
     if (!matchingSelection && openDealerPanel(depot)) {
       updateHoverVisual();
-      return;
+      const title = activeDealer ? activeDealer.title.toLowerCase() : 'dealer';
+      return { ok: true, message: `Opened the ${title} panel.` };
     }
   }
   if (!selection || !buyVehicle) {
     hudShell?.open('buy');
-    return;
+    updateHoverVisual();
+    return { ok: true, message: 'Opened the Buy vehicles panel. Choose a vehicle model first.' };
   }
   // Plain road tiles keep the legacy single-truck check; depots use the fleet rules.
   const legacyCheck =
@@ -676,36 +758,192 @@ function doBuyTruck(tile: TileCoord): void {
       ? actions.checkBuyTruck(tile.x, tile.y, selection.typeId)
       : null;
   if (legacyCheck && !legacyCheck.ok) {
+    const message = legacyCheck.error ?? 'Cannot buy a truck here.';
     hud.toast(legacyCheck.error ?? 'Cannot buy a truck here.', 'error');
     updateHoverVisual();
-    return;
+    return { ok: false, message };
   }
   const res = buyVehicle.buyAtTile(sim.state, tile, {
     buyLegacyTruck: (x, y, typeId) => actions.buyTruck(x, y, typeId),
   });
   if (!res.ok) {
+    const message = res.error ?? 'Cannot buy a vehicle here.';
     hud.toast(res.error ?? 'Cannot buy a vehicle here.', 'error');
     updateHoverVisual();
-    return;
+    return { ok: false, message };
   }
   const cost = res.cost ?? selection.cost;
   const fleetCount = res.fleetCount ?? wiring.fleet.vehicles.length;
   const name = res.vehicleName ?? selection.typeName;
-  hud.toast(
-    `Bought ${name} for ${formatMoney(cost)}. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`,
-    'info',
-  );
+  const message = `Bought ${name} for ${formatMoney(cost)}. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`;
+  hud.toast(message, 'info');
   updateHoverVisual();
+  return { ok: true, message };
 }
 
-function addOrderAtTile(tile: TileCoord): void {
+function addOrderAtTile(tile: TileCoord): ToolResult {
   const res = actions.addOrderAt(tile.x, tile.y);
   if (!res.ok) {
+    const message = res.error ?? 'Cannot add this order.';
     hud.toast(res.error ?? 'Cannot add this order.', 'error');
+    updateHoverVisual();
+    return { ok: false, message };
+  }
+  const message = 'Stop added to the orders.';
+  hud.toast(message, 'info');
+  updateHoverVisual();
+  return { ok: true, message };
+}
+
+const TILE_CURSOR_ARROW_CODES = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] as const;
+
+function tileTerrainAt(tile: TileCoord) {
+  const size = sim.state.mapSize;
+  return tileTerrainForHeight(sim.state.heights[tile.y * size + tile.x]);
+}
+
+function activeCursorToolLabel(): string {
+  if (tool === 'road') return `Road (${roadMode})`;
+  if (tool === 'rail') return `Rail (${RAIL_BUILD_INFO[railMode].label.toLowerCase()})`;
+  if (tool === 'dock') return `Dock (${DOCK_KIND_DEFS[dockKind].label})`;
+  if (tool === 'airport') return `Airport (${AIRPORT_BUILD_INFO[airportKind].label})`;
+  switch (tool) {
+    case 'view':
+      return 'View';
+    case 'bulldoze':
+      return 'Bulldoze';
+    case 'depot':
+      return `Build depot (facing ${getOrientation(orientation).label})`;
+    case 'station':
+      return `Build truck stop (facing ${getOrientation(orientation).label})`;
+    case 'buytruck': {
+      const selection = selectedBuy();
+      return selection ? `Buy ${selection.displayName}` : 'Buy vehicle';
+    }
+    case 'orders':
+      return 'Add order';
+    default:
+      return tool;
+  }
+}
+
+// UI-030 polite aria-live readout: tile, terrain, tile detail, active tool and result.
+function announceTileCursor(result?: string): void {
+  if (!tileCursorReadoutEl) return;
+  if (!tileCursorActive || !tileCursorTile) {
+    tileCursorReadoutEl.textContent = result ?? '';
     return;
   }
-  hud.toast('Stop added to the orders.', 'info');
+  const { x, y } = tileCursorTile;
+  const text = formatTileCursorReadout({
+    tile: tileCursorTile,
+    terrain: tileTerrainAt(tileCursorTile),
+    detail: sim.describeTile(x, y),
+    tool: activeCursorToolLabel(),
+    result,
+  });
+  // Toggle a zero-width space when the text is unchanged so repeat keys are announced again.
+  if (tileCursorReadoutEl.textContent === text) {
+    tileCursorTextToggle = !tileCursorTextToggle;
+    tileCursorReadoutEl.textContent = tileCursorTextToggle ? `${text}\u200b` : text;
+  } else {
+    tileCursorReadoutEl.textContent = text;
+    tileCursorTextToggle = false;
+  }
+}
+
+function resetTileCursor(): void {
+  tileCursorActive = false;
+  tileCursorTile = null;
+  canvas.classList.remove('keyboard-cursor-active');
+  if (tileCursorReadoutEl) tileCursorReadoutEl.textContent = '';
+}
+
+function setTileCursorActive(active: boolean): void {
+  if (active === tileCursorActive) return;
+  tileCursorActive = active;
+  canvas.classList.toggle('keyboard-cursor-active', active);
+  if (active) {
+    for (const arrow of TILE_CURSOR_ARROW_CODES) keys.delete(arrow);
+    lastPointer = null;
+    const base =
+      hoverTile && sim.inBounds(hoverTile.x, hoverTile.y)
+        ? hoverTile
+        : tileCursorTile && sim.inBounds(tileCursorTile.x, tileCursorTile.y)
+          ? tileCursorTile
+          : findLandNearCenter(sim.state.heights, sim.size);
+    tileCursorTile = { x: base.x, y: base.y };
+    hoverTile = { ...tileCursorTile };
+    updateHoverVisual();
+    announceTileCursor('Arrow keys move the cursor. Enter or Space applies. Escape cancels.');
+    return;
+  }
+  hoverTile = null;
+  lastPointer = null;
   updateHoverVisual();
+  if (tileCursorReadoutEl) tileCursorReadoutEl.textContent = 'Keyboard tile cursor off.';
+}
+
+function toggleTileCursor(): void {
+  setTileCursorActive(!tileCursorActive);
+}
+
+function moveKeyboardTileCursor(code: string): void {
+  if (!tileCursorActive || !tileCursorTile) return;
+  const next = moveTileCursorTile(tileCursorTile, code, sim.size);
+  if (isSameTile(next, tileCursorTile)) {
+    announceTileCursor('Edge of map.');
+    return;
+  }
+  tileCursorTile = next;
+  hoverTile = { ...next };
+  lastPointer = null;
+  updateHoverVisual();
+  announceTileCursor();
+}
+
+function applyTileCursorAction(): void {
+  if (!tileCursorActive || !tileCursorTile) return;
+  const tile = { x: tileCursorTile.x, y: tileCursorTile.y };
+  hoverTile = tile;
+  lastPointer = null;
+  let result: ToolResult;
+  if (tool === 'road') {
+    if (roadAnchor) {
+      const start = roadAnchor;
+      roadAnchor = null;
+      roadPressing = false;
+      roadPressStart = null;
+      roadDragging = false;
+      result = commitRoadLine(start, tile);
+    } else {
+      roadAnchor = { x: tile.x, y: tile.y };
+      roadPressStart = { x: tile.x, y: tile.y };
+      roadPressing = false;
+      roadDragging = false;
+      updateHoverVisual();
+      announceTileCursor(
+        `Start tile set. Move the tile cursor and press Enter or Space to ${roadMode === 'build' ? 'build' : 'remove'} the road. Escape cancels.`,
+      );
+      return;
+    }
+  } else if (tool === 'depot' || tool === 'station' || tool === 'bulldoze') {
+    result = applyBuildTool(tile);
+  } else if (tool === 'rail') {
+    result = commitRail(tile);
+  } else if (tool === 'dock') {
+    result = commitDock(tile);
+  } else if (tool === 'airport') {
+    result = commitAirport(tile);
+  } else if (tool === 'buytruck') {
+    result = doBuyTruck(tile);
+  } else if (tool === 'orders') {
+    result = addOrderAtTile(tile);
+  } else {
+    result = { ok: true, message: 'Pick a tool with 1 to 0 before you press Enter or Space.' };
+  }
+  updateHoverVisual();
+  announceTileCursor(result.message);
 }
 
 function resetInteraction(): void {
@@ -782,6 +1020,7 @@ canvas.addEventListener('pointerdown', (event) => {
   pointerDown = true;
   lastPointer = { x: event.clientX, y: event.clientY };
   const tile = renderer.pickTile(event.clientX, event.clientY);
+  if (tileCursorActive) setTileCursorActive(false);
   hoverTile = tile;
   if (tile) {
     if (tool === 'road') {
@@ -834,6 +1073,7 @@ canvas.addEventListener('pointermove', (event) => {
     else renderer.rig.orbitBy(dx, dy);
     return;
   }
+  if (tileCursorActive) return;
   lastPointer = { x: event.clientX, y: event.clientY };
   const tile = renderer.pickTile(event.clientX, event.clientY);
   const changed = !isSameTile(tile, hoverTile);
@@ -887,7 +1127,7 @@ canvas.addEventListener('pointercancel', (event) => {
   updateHoverVisual();
 });
 canvas.addEventListener('pointerleave', () => {
-  if (pointerDown || panDrag || orbitDrag || roadPressing) return;
+  if (tileCursorActive || pointerDown || panDrag || orbitDrag || roadPressing) return;
   hoverTile = null;
   lastPointer = null;
   updateHoverVisual();
@@ -915,12 +1155,31 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   const code = keybinds.resolveCode(event.code);
+  // UI-030: while the keyboard tile cursor is on, the arrow keys move the cursor tile
+  // instead of the camera. Tab stays free for normal focus navigation.
+  if (tileCursorActive && tileCursorStep(code)) {
+    event.preventDefault();
+    keys.delete(code);
+    moveKeyboardTileCursor(code);
+    return;
+  }
   keys.add(code);
   if (event.repeat) return;
   switch (code) {
     case 'Space':
       event.preventDefault();
-      togglePause();
+      if (tileCursorActive) applyTileCursorAction();
+      else togglePause();
+      break;
+    case 'Enter':
+    case 'NumpadEnter':
+      if (tileCursorActive) {
+        event.preventDefault();
+        applyTileCursorAction();
+      }
+      break;
+    case 'KeyK':
+      toggleTileCursor();
       break;
     case 'Digit1':
       setTool('view');
@@ -970,6 +1229,7 @@ window.addEventListener('keydown', (event) => {
         orientation = nextOrientation(orientation);
         railTool?.setOrientation(orientation);
         updateHoverVisual();
+        if (tileCursorActive) announceTileCursor(`Facing ${getOrientation(orientation).label}.`);
       }
       break;
     case 'KeyB':
@@ -977,6 +1237,7 @@ window.addEventListener('keydown', (event) => {
         roadMode = 'build';
         hud.setRoadMode(roadMode);
         updateHoverVisual();
+        if (tileCursorActive) announceTileCursor();
       }
       break;
     case 'KeyM':
@@ -984,6 +1245,7 @@ window.addEventListener('keydown', (event) => {
         roadMode = 'remove';
         hud.setRoadMode(roadMode);
         updateHoverVisual();
+        if (tileCursorActive) announceTileCursor();
       }
       break;
     case 'Escape':
@@ -994,13 +1256,17 @@ window.addEventListener('keydown', (event) => {
       if (roadAnchor) {
         resetRoadLine();
         updateHoverVisual();
+        if (tileCursorActive) announceTileCursor('Road line cancelled.');
       } else if (railAnchor) {
         clearBuildToolTransient();
         updateHoverVisual();
         renderer.setBuildPreview([], true, sim);
         hud.hideCursorInfo();
+        if (tileCursorActive) announceTileCursor('Rail line cancelled.');
       } else if (tool !== 'view') {
         setTool('view');
+      } else if (tileCursorActive) {
+        setTileCursorActive(false);
       }
       break;
     default:
@@ -1019,6 +1285,7 @@ function handleLoad(): void {
   }
   sim.loadState(res.state);
   resetInteraction();
+  resetTileCursor();
   roadAnchor = null;
   hoverTile = null;
   lastPointer = null;
@@ -1075,6 +1342,7 @@ const hud = new Hud({
     resetRoadLine();
     hud.setRoadMode(mode);
     updateHoverVisual();
+    if (tileCursorActive) announceTileCursor();
   },
   onOrderAdd: () => {
     if (!sim.state.truck) return;
@@ -1191,6 +1459,7 @@ function resetViewForState(state: GameState, message: string): void {
   selection?.reset();
   hudShell?.close();
   resetInteraction();
+  resetTileCursor();
   roadAnchor = null;
   hoverTile = null;
   lastPointer = null;
@@ -1252,6 +1521,7 @@ menu = new MenuController({
     selection?.reset();
     hudShell?.close();
     resetInteraction();
+    resetTileCursor();
     hoverTile = null;
     lastPointer = null;
     roadAnchor = null;
