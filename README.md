@@ -27,7 +27,7 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 | `bun run check:fast` | Fast PR gate: typecheck, build, board verify and tests except slow tests |
 | `bun run board <command>` | Task board commands (`status`, `next`, `claim`, `open`, `close`, `submit`, ...); forwards to the local broker |
 | `bun run board:server` or `live-board.cmd` | Start the local broker + live board (command API 5181, page 5180) |
-| `bun run card:start <ID> --agent <name>` | Create/switch to the card branch `card/<ID>-<agent>` from local `main` |
+| `bun run card:start <ID> --agent <name> [--fetch]` | Create/switch to the card branch `card/<ID>-<agent>` from `origin/main` with `--fetch` (or local `main`) |
 | `bun run commit-card <ID> --agent <name>` | Commit only the card's write paths on its branch and push |
 | `bun run card:submit <ID> --agent <name> --note "..."` | Push, open/reuse one PR, submit the card with its PR URL |
 | `bun run workspace add <agent>` | Create `.worktrees/<agent>` on `chat/<agent>` and link the broker |

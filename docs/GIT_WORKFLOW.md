@@ -8,7 +8,7 @@
 - `tycoon3dHM` is a dummy copy. Never work in it, commit from it or push from it.
 - Each chat works in its own checkout/worktree: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `.agents/board/client.json`. `bun run workspace add-account a|b` creates all 7 slot worktrees for one account. For an existing checkout, run `bun run workspace link --from <canonical-checkout>`.
 - Start the board broker once in the canonical checkout: `bun run board:server` (or `live-board.cmd`). CLI commands from every worktree forward to it over loopback (`http://127.0.0.1:5181/command`) and the live board is at `http://127.0.0.1:5180/`.
-- **Second PC (Account B):** start the PC 1 broker with `--lan [ip]` (or `start-cluster.cmd`). It prints a join code (`http://<PC1-IP>:5181#<token>`) and writes it to ignored `.agents/board/join.json`; the token persists in ignored `.agents/board/lan-token`. On PC 2 clone the public repo, run `bun install` once, then `bun run workspace join "<join code>" --account b` (or `join-cluster.cmd`). That verifies the broker, writes `client.json` with the token, and creates all 7 Account B worktrees. The LAN command API requires the bearer token; the LAN page is read-only. Use only a trusted local network and never forward the ports to the internet. Never start a broker on PC 2.
+- **Second PC (Account B):** start the PC 1 broker with `--lan [ip]` (or `start-cluster.cmd`). It prints a join code (`http://<PC1-IP>:5181#<token>`) and writes it to ignored `.agents/board/join.json`; the token persists in ignored `.agents/board/lan-token`. On PC 2 clone the public repo, run `bun install` once, log in with `gh auth login` + `gh auth setup-git`, and make sure a git author is set (`git config user.name` / `user.email`; `join-cluster.cmd` sets the repo-local default when missing). Then `bun run workspace join "<join code>" --account b` (or `join-cluster.cmd`) verifies the broker, writes `client.json` with the token, and creates all 7 Account B worktrees. `bun run workspace code` on PC 1 prints the current join code. The LAN command API requires the bearer token; the LAN page is read-only. Use only a trusted local network and never forward the ports to the internet. Never start a broker on PC 2.
 - Never create a second broker. One broker owns `.agents/board/state.json`; no chat edits state by hand.
 
 ## Roster and accounts
@@ -119,7 +119,7 @@ bun run board verify
 bun run board roster
 bun run board status
 bun run board next --agent agent-a1 --limit 8
-bun run card:start FND-006 --agent agent-a1
+bun run card:start FND-006 --agent agent-a1 --fetch
 bun run commit-card FND-006 --agent agent-a1
 bun run card:submit FND-006 --agent agent-a1 --note "bun test tests/sim passes"
 bun run workspace add agent-a1

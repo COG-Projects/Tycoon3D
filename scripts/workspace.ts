@@ -147,6 +147,37 @@ export function addAccountWorkspaces(
   return { account, results };
 }
 
+export interface JoinDetails {
+  code: string;
+  url: string;
+  pageUrl?: string;
+}
+
+/** Read the current LAN join code written by the PC 1 broker (.agents/board/join.json). */
+export function readJoinCode(root: string = BOARD_ROOT): JoinDetails {
+  const file = path.join(path.resolve(root), '.agents', 'board', 'join.json');
+  if (!existsSync(file)) {
+    throw new Error('No LAN join file found (.agents/board/join.json). Start the PC 1 broker with start-cluster.cmd or `bun run board:server --lan`, then try again.');
+  }
+  let parsed: Partial<{ code: string; url: string; pageUrl: string; token: string }>;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<{ code: string; url: string; pageUrl: string; token: string }>;
+  } catch {
+    throw new Error(`Join file ${file} is not valid JSON. Restart the broker with start-cluster.cmd or \`bun run board:server --lan\`.`);
+  }
+  const code = typeof parsed.code === 'string' && parsed.code.trim()
+    ? parsed.code.trim()
+    : typeof parsed.url === 'string' && typeof parsed.token === 'string' && parsed.url && parsed.token
+      ? `${parsed.url}#${parsed.token}`
+      : '';
+  if (!code) throw new Error(`Join file ${file} is incomplete. Restart the broker with start-cluster.cmd or \`bun run board:server --lan\`.`);
+  return {
+    code,
+    url: typeof parsed.url === 'string' ? parsed.url : code.split('#')[0],
+    pageUrl: typeof parsed.pageUrl === 'string' ? parsed.pageUrl : undefined,
+  };
+}
+
 export interface JoinClusterResult {
   url: string;
   pageUrl?: string;
@@ -220,6 +251,7 @@ Usage:
   bun run workspace join <url#token> [--account <a|b>] [--target <dir>]
                                                  link this checkout to another PC's LAN broker and
                                                  optionally create all worktrees for one account
+  bun run workspace code [--target <dir>]        show the LAN join code from .agents/board/join.json
   bun run workspace list                         list worktrees
   bun run workspace remove <agent> [--dir <path>] remove a clean worktree
   bun run workspace link [--from <main>] [--target <dir>] copy .agents/board/client.json
@@ -282,6 +314,13 @@ export async function main(argv: string[] = process.argv.slice(2), options: Work
       } else {
         console.log('No broker client.json yet. Start the broker on PC 1, then run `bun run workspace join "<join code>" --account <a|b>` here.');
       }
+      return 0;
+    }
+    if (command === 'code') {
+      const details = readJoinCode(target ?? options.root ?? process.cwd());
+      console.log(`Join code:     ${details.code}`);
+      console.log(`PC 2 setup:    bun run workspace join "${details.code}" --account b`);
+      if (details.pageUrl) console.log(`LAN live page: ${details.pageUrl}`);
       return 0;
     }
     if (command === 'join') {

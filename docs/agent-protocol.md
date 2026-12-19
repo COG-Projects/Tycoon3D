@@ -91,7 +91,7 @@ Run from any chat worktree (broker forwarding applies automatically) or the cano
 
 1. Open your slot if needed (`board open`), check `board status` and `board next --agent <name> --limit 8`.
 2. Claim the highest-unlock ready card (`board claim`). If the ready queue is empty, ask the user or pick direct work; taskmasters keep the pool full.
-3. `bun run card:start <ID> --agent <name>`.
+3. `bun run card:start <ID> --agent <name> --fetch` (fresh `origin/main`; drop `--fetch` only when offline).
 4. Edit only the card's `write_paths`. Run focused tests (`bun test tests/<area>/` or the specific files). Keep the live line current; heartbeat during long steps.
 5. `bun run commit-card <ID> --agent <name>` then `bun run card:submit <ID> --agent <name> --note "<checks and results>"`.
 6. Report, then take the next highest-unlock ready card. Stop only when the ready queue is empty and no blocked card can be unlocked. Close your slot when the chat ends.

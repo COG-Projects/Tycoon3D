@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { addAccountWorkspaces, joinCluster, parseJoinCode, removeWorkspace } from '../../scripts/workspace';
+import { addAccountWorkspaces, joinCluster, main, parseJoinCode, readJoinCode, removeWorkspace } from '../../scripts/workspace';
 import { startBoardBroker, type BoardBroker } from '../../packages/board/board-server';
 import { clientConfigPath, forwardCliToBroker, readClientConfig } from '../../packages/board/client';
 
@@ -78,6 +78,32 @@ describe('workspace add-account', () => {
     expect(second.results.every((item) => !item.created)).toBe(true);
     expect(() => addAccountWorkspaces('z', { root: dir })).toThrow(/Unknown account/);
     for (const item of first.results) expect(removeWorkspace(item.agent, { root: dir }).removed).toBe(true);
+  }, 30_000);
+});
+
+describe('workspace code command', () => {
+  test('reads join.json, prints a copy-ready code, and returns clean exit codes', async () => {
+    const dir = gitRepo();
+    expect(() => readJoinCode(dir)).toThrow(/No LAN join file/);
+    mkdirSync(path.join(dir, '.agents', 'board'), { recursive: true });
+    const joinFile = path.join(dir, '.agents', 'board', 'join.json');
+    writeFileSync(joinFile, JSON.stringify({ url: 'http://192.168.1.50:5181', pageUrl: 'http://192.168.1.50:5180/', token: 'abcdef0123456789', code: 'http://192.168.1.50:5181#abcdef0123456789' }), 'utf8');
+    expect(readJoinCode(dir)).toEqual({ code: 'http://192.168.1.50:5181#abcdef0123456789', url: 'http://192.168.1.50:5181', pageUrl: 'http://192.168.1.50:5180/' });
+    writeFileSync(joinFile, JSON.stringify({ url: 'http://192.168.1.50:5181', token: 'abcdef0123456789' }), 'utf8');
+    expect(readJoinCode(dir).code).toBe('http://192.168.1.50:5181#abcdef0123456789');
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      expect(await main(['code', '--target', dir], { quiet: true })).toBe(0);
+      expect(await main(['add-account', 'b'], { root: dir, quiet: true })).toBe(0);
+      expect(await main(['bogus'], { quiet: true })).toBe(1);
+      expect(await main(['join', 'http://192.168.1.50:5181'], { quiet: true })).toBe(1);
+    } finally {
+      console.log = originalLog;
+    }
+    const added = addAccountWorkspaces('b', { root: dir });
+    expect(added.results.length).toBe(7);
+    for (const item of added.results) removeWorkspace(item.agent, { root: dir });
   }, 30_000);
 });
 

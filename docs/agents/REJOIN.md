@@ -5,8 +5,8 @@ Use this when a chat resets, you switch accounts/chats, or you start fresh on an
 ## 0. Second PC and all 14 slots
 
 - 14 slots exist: Account A (`taskmaster-a1/a2`, `agent-a1..a5`) and Account B (`taskmaster-b1/b2`, `agent-b1..b5`). **Max 5 active chats per account** (10 at once). The other slots are reserves; open one when a chat closes.
-- PC 1 runs the one broker with LAN mode: `bun run board:server --lan` (or `start-cluster.cmd`). Keep its window open. Copy the `Join code:` line (`http://<PC1-IP>:5181#<token>`) or read `.agents/board/join.json` (ignored). The token persists in ignored `.agents/board/lan-token`.
-- PC 2 (Account B): clone the public repo, run `bun install` once, log in with `gh auth login` + `gh auth setup-git`, then run `join-cluster.cmd` (or `bun run workspace join "<join code>" --account b`). It writes `.agents/board/client.json` with the token and creates all 7 Account B worktrees. Never start a second broker on PC 2 and never edit `.agents/board/state.json`.
+- PC 1 runs the one broker with LAN mode: `bun run board:server --lan` (or `start-cluster.cmd`; if a broker is already running, `start-cluster.cmd` reuses it and prints the join code). Keep its window open. Copy the `Join code:` line (`http://<PC1-IP>:5181#<token>`), run `bun run workspace code`, or read `.agents/board/join.json` (ignored). The token persists in ignored `.agents/board/lan-token`.
+- PC 2 (Account B): clone the public repo, run `bun install` once, log in with `gh auth login` + `gh auth setup-git`, then run `join-cluster.cmd` (or `bun run workspace join "<join code>" --account b`). It checks `gh` (also in `C:\Program Files\GitHub CLI`), sets a repo-local git author if missing, writes `.agents/board/client.json` with the token, and creates all 7 Account B worktrees. Never start a second broker on PC 2 and never edit `.agents/board/state.json`.
 - PC 1: create all 7 Account A worktrees with `bun run workspace add-account a` (or `bun run workspace add <slot>` one by one).
 - On PC 2 run `git fetch origin main` before a work session and start cards with `bun run card:start <ID> --agent <slot> --fetch`.
 - Open chats in the worktree folders (`.worktrees\<slot>`). A chat's first message can be copied from `docs/agents/prompts/first-message.md`. If the ready queue is empty, a taskmaster adds cards first.
@@ -46,7 +46,7 @@ bun run board open --agent <slot> --note "rejoin: <plain task>"
 
 ## 4. Continue work
 
-- **Open card claim of yours:** check `git branch --show-current`. If it is not `card/<ID>-<slot>`, run `bun run card:start <ID> --agent <slot>` (safe on an existing branch). Continue edits in `write_paths`, run focused tests, `bun run commit-card`, `bun run card:submit`. If the PR exists, `card:submit` reuses it.
+- **Open card claim of yours:** check `git branch --show-current`. If it is not `card/<ID>-<slot>`, run `bun run card:start <ID> --agent <slot> --fetch` (safe on an existing branch). Continue edits in `write_paths`, run focused tests, `bun run commit-card`, `bun run card:submit`. If the PR exists, `card:submit` reuses it.
 - **Open PR already submitted:** check `gh pr view <n>` and CI. If the taskmaster reopened it with a gap, fix the gap on the branch and push with `commit-card`; `card:submit` updates the board/PR. If green and waiting, take the next ready card.
 - **No claim:** `bun run board next --agent <slot> --limit 8`, claim the highest-unlock ready card and follow the agent loop. Taskmasters clear the taskmaster queue and PR queue first.
 - If your previous chat left dirty files in the shared checkout, do not commit or revert them blindly; check which card/chat owns them and work in your own worktree.

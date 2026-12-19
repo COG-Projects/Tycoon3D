@@ -362,4 +362,40 @@ describe('board broker end to end (real child CLI, loopback HTTP)', () => {
     brokers.pop();
     expect(existsSync(lan.joinFile)).toBe(false);
   }, 30_000);
+
+  test('keeps the LAN token across broker restarts and writes a fresh join file', () => {
+    const root = miniBoard();
+    const first = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', lan: '127.0.0.1', githubSync: false, writeClientFile: false });
+    brokers.push(first);
+    const token = first.lan!.token;
+    expect(token.length).toBeGreaterThanOrEqual(16);
+    const joinFile = first.lan!.joinFile;
+    first.stop();
+    brokers.pop();
+    expect(existsSync(joinFile)).toBe(false);
+    const second = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', lan: '127.0.0.1', githubSync: false, writeClientFile: false });
+    brokers.push(second);
+    expect(second.lan!.token).toBe(token);
+    expect(second.lan!.code.endsWith(`#${token}`)).toBe(true);
+    expect(existsSync(joinFile)).toBe(true);
+  });
+
+  test('a LAN bind failure stops the loopback servers and leaves no half-written files', () => {
+    const root = miniBoard();
+    const probe = (port = 0) => Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('ok') });
+    const commandProbe = probe();
+    const commandPort = commandProbe.port ?? 0;
+    commandProbe.stop(true);
+    const pageProbe = probe();
+    const pagePort = pageProbe.port ?? 0;
+    pageProbe.stop(true);
+    // With lan set to the loopback host, the LAN page bind collides with the loopback page port.
+    expect(() => startBoardBroker({ root, port: commandPort, pagePort, hostname: '127.0.0.1', lan: '127.0.0.1', githubSync: false, writeClientFile: true })).toThrow();
+    const cmdCheck = probe(commandPort);
+    const pageCheck = probe(pagePort);
+    cmdCheck.stop(true);
+    pageCheck.stop(true);
+    expect(existsSync(clientConfigPath(root))).toBe(false);
+    expect(existsSync(path.join(root, '.agents', 'board', 'join.json'))).toBe(false);
+  });
 });

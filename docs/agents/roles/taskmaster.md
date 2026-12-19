@@ -17,7 +17,7 @@ When no special work is pending, claim the highest-unlock ready card like an age
 
 ## Start
 
-- Work only in the real project folder `tycoon3d` (`CrimsonOnGit/Tycoon3D`, public). `tycoon3dHM` is a dummy copy. Keep one broker running in the canonical checkout (`bun run board:server`); never start a second.
+- Work only in the real project folder `tycoon3d` or its worktree `.worktrees/<slot>` (`CrimsonOnGit/Tycoon3D`, public). `tycoon3dHM` is a dummy copy. Keep one broker running on PC 1 (`bun run board:server`, with `--lan` for the second PC); never start a second broker, and on PC 2 forward through `.agents/board/client.json`.
 - Read `AGENTS.md`, `docs/agents/prompts/account-taskmaster.md`, this file, `docs/agents/ownership.md`, `docs/agents/missions.md` and `docs/GIT_WORKFLOW.md`.
 - Run `bun run board roster`, `bun run board swarm`, `bun run board status`.
 - Open your slot: `bun run board open --agent <name>`. Use only your slot name. Old names are history only.

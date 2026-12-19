@@ -31,12 +31,30 @@ if not exist "node_modules" (
     exit /b 1
   )
 )
+set "GH_EXE="
 where gh >nul 2>nul
-if errorlevel 1 (
-  echo WARNING: GitHub CLI was not found. Install it, then run: gh auth login
+if not errorlevel 1 set "GH_EXE=gh"
+if not defined GH_EXE if exist "%ProgramFiles%\GitHub CLI\gh.exe" set "GH_EXE=%ProgramFiles%\GitHub CLI\gh.exe"
+if not defined GH_EXE if exist "%LOCALAPPDATA%\GitHubCLI\bin\gh.exe" set "GH_EXE=%LOCALAPPDATA%\GitHubCLI\bin\gh.exe"
+if not defined GH_EXE (
+  echo WARNING: GitHub CLI was not found. Install it from https://cli.github.com, then run: gh auth login
 ) else (
-  gh auth status >nul 2>nul
-  if errorlevel 1 echo WARNING: GitHub CLI is not logged in. Run: gh auth login and gh auth setup-git
+  "%GH_EXE%" auth status >nul 2>nul
+  if errorlevel 1 (
+    echo WARNING: GitHub CLI is not logged in. Run:
+    echo   "%GH_EXE%" auth login
+    echo   "%GH_EXE%" auth setup-git
+  )
+)
+for /f "delims=" %%i in ('git config user.name 2^>nul') do set "GIT_NAME=%%i"
+for /f "delims=" %%i in ('git config user.email 2^>nul') do set "GIT_EMAIL=%%i"
+if not defined GIT_EMAIL (
+  git config user.email "tycoon3d@users.noreply.github.com"
+  echo Set a local git author for this clone: tycoon3d@users.noreply.github.com
+)
+if not defined GIT_NAME (
+  git config user.name "Tycoon 3D Team"
+  echo Set a local git author for this clone: Tycoon 3D Team
 )
 "%BUN_EXE%" "%~dp0scripts\workspace.ts" join "%CODE%" --account %ACCOUNT%
 if errorlevel 1 (
@@ -45,6 +63,6 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo Account %ACCOUNT% is ready. Worktrees are under %~dp0.worktrees
+echo Worktrees are under %~dp0.worktrees
 echo Open chats in those folders. Paste the slot first message from docs\agents\prompts\first-message.md
 pause

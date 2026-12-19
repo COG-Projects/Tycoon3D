@@ -30,7 +30,7 @@ The user can ask for anything at any time. The user's prompt overrides role, slo
 ### Baseline rules for every slot
 
 - Open your slot, keep it fresh with `bun run board heartbeat --agent <name>` during long steps, close it when done. Live line: `bun run board now --agent <name> --note "<short line>" [--card <ID>]`; 80 chars, one line, 15-minute lease. Slot lease: 30 minutes.
-- Claim a ready card with `bun run board claim <id> --agent <name>`, start the card branch with `bun run card:start <id> --agent <name>`, edit only `write_paths`, meet acceptance checks, run focused tests. Commit with `bun run commit-card <id> --agent <name>`; open/reuse the PR and submit with `bun run card:submit <id> --agent <name> --note "<evidence>"`. Taskmasters merge PRs.
+- Claim a ready card with `bun run board claim <id> --agent <name>`, start the card branch with `bun run card:start <id> --agent <name> --fetch`, edit only `write_paths`, meet acceptance checks, run focused tests. Commit with `bun run commit-card <id> --agent <name>`; open/reuse the PR and submit with `bun run card:submit <id> --agent <name> --note "<evidence>"`. Taskmasters merge PRs.
 - Do not edit `docs/backlog/`, `.agents/board/state.json` or the main docs. Do not touch files under another active/parked claim unless the user says so.
 - Shared areas `src/contracts/**`, `src/app/**` and shared files (`src/main.ts`, `src/save.ts`, `src/data/settings.ts`, `index.html`, `src/style.css`) need an `integration: true` card and taskmaster review. `src/generated/**` is read-only.
 - Parked claim: if a card is code-complete but the full check fails only in another active card, `bun run board park <id> --agent <name> --note "<why + blocker>"`. Submit when green. One active + one parked claim max.

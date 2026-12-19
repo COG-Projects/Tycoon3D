@@ -23,18 +23,19 @@ If you want all 10 agents working: a taskmaster opens first and adds the cards (
 
 ### PC 1 (Account A + broker)
 
-1. Start the one broker with LAN mode: `bun run board:server --lan` (or double-click `start-cluster.cmd`). Keep its window open.
-2. Copy the join code from the broker window (`Join code: http://<PC1-IP>:5181#<token>`) or from ignored `.agents/board/join.json`.
+1. Start the one broker with LAN mode: `bun run board:server --lan` (or double-click `start-cluster.cmd`). Keep its window open. If a broker is already running, `start-cluster.cmd` reuses it and prints the join code instead of starting a second one.
+2. Copy the join code from the broker window (`Join code: http://<PC1-IP>:5181#<token>`), run `bun run workspace code`, or read ignored `.agents/board/join.json`. If `workspace code` says there is no join file, the running broker has no LAN mode: close it and start it with `start-cluster.cmd`.
 3. Create all 7 Account A worktrees: `bun run workspace add-account a`.
 
 ### PC 2 (Account B) — one time
 
-1. Install Git, Bun (bun.sh) and GitHub CLI (cli.github.com). Log in: `gh auth login`, then `gh auth setup-git`.
+1. Install Git, Bun (bun.sh) and GitHub CLI (cli.github.com). Open a new terminal, then log in: `gh auth login`, `gh auth setup-git`. If `gh` is not found, use the full path in PowerShell: `& "C:\Program Files\GitHub CLI\gh.exe" auth login` (the same for `auth setup-git`).
 2. Clone and enter the public repo:
    ```powershell
    git clone https://github.com/CrimsonOnGit/Tycoon3D.git tycoon3d
    cd tycoon3d
    ```
+   If Git has no author on this PC, set one once: `git config user.name "Your Name"` and `git config user.email "you@example.com"` (`join-cluster.cmd` sets a repo-local default when missing).
 3. Join the PC 1 broker and create the 7 Account B worktrees: double-click `join-cluster.cmd` and paste the join code (account `b` by default), or run:
    ```bash
    bun run workspace join "http://<PC1-IP>:5181#<token>" --account b
@@ -46,7 +47,8 @@ If you want all 10 agents working: a taskmaster opens first and adds the cards (
 - [ ] PC 1 broker is running (`bun run board:server --lan` or `start-cluster.cmd`); `http://127.0.0.1:5180/` (PC 1) or `http://<PC1-IP>:5180/` (PC 2) shows the live board.
 - [ ] My checkout is linked to the broker (`.agents/board/client.json` exists; on PC 2 it contains the LAN token) and `bun run board status` works.
 - [ ] I work in my worktree `.worktrees/<slot>` (PC 1: `bun run workspace add-account a`; PC 2: `join-cluster.cmd` / `workspace join ... --account b`).
-- [ ] `gh auth status` is OK on this PC.
+- [ ] `gh auth status` is OK on this PC (if `gh` is not on PATH, use `C:\Program Files\GitHub CLI\gh.exe`).
+- [ ] A git author is set on this PC (`git config user.name` and `git config user.email`).
 - [ ] My slot is open: `bun run board open --agent <slot>`. Account has <= 5 open slots.
 - [ ] My live line is set and my work report `docs/agents/work/<slot>.md` exists.
 - [ ] I know the current ready queue (`bun run board next --agent <slot>`) and PR queue (`gh pr list --base main`). If ready is 0, a taskmaster adds cards first.

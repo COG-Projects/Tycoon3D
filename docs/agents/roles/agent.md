@@ -13,7 +13,7 @@ You are an agent slot on Tycoon 3D: `agent-a1`..`agent-a5` (Account A) or `agent
 ## Work
 
 - Claim the highest-unlock ready card: `bun run board claim <ID> --agent <name>`. Unlock-first: a card unlocks a blocked card when it is the last dependency it waits for; ties go to lower stage, then lower ID.
-- `bun run card:start <ID> --agent <name>` to create/switch to `card/<ID>-<agent>` from local `main`.
+- `bun run card:start <ID> --agent <name> --fetch` to create/switch to `card/<ID>-<agent>` from fresh `origin/main` (important on the second PC).
 - Edit only the card's `write_paths`. Run focused tests (`bun test tests/<area>/` or the card's test files). Do not run full `bun run check` unless the user asks.
 - `bun run board now --agent <name> --note "<short line>" [--card <ID>]` keeps your live line current (80 chars, 15-min lease). `board heartbeat` during long steps. `board note` at checkpoints and when blocked.
 - Commit and push only your card branch: `bun run commit-card <ID> --agent <name>`. It refuses on `main` and commits only card write paths.

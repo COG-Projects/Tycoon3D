@@ -462,6 +462,17 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       } catch {
         // Ignore partial-start cleanup errors.
       }
+      try {
+        commandServer.stop(true);
+      } catch {
+        // Ignore partial-start cleanup errors.
+      }
+      try {
+        pageServer.stop(true);
+      } catch {
+        // Ignore partial-start cleanup errors.
+      }
+      scheduler.stop();
       throw error;
     }
   } else {

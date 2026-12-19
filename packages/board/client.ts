@@ -99,7 +99,7 @@ export async function forwardCliToBroker(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `Board broker at ${config.url} is not reachable (${reason}). Start it with \`bun run board:server\`, or remove .agents/board/client.json to use local state.`,
+      `Board broker at ${config.url} is not reachable (${reason}). On the second PC, start the broker on PC 1 with \`bun run board:server --lan\` (or \`start-cluster.cmd\`). Otherwise start it with \`bun run board:server\`. Remove .agents/board/client.json only if you really mean to use local state.`,
     );
   } finally {
     clearTimeout(timeout);
