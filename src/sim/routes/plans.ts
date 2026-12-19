@@ -1,5 +1,11 @@
 import { isTransportKind } from '../fleet/types';
 import type { GroupId, RouteId, RouteOrderId, StopId, TransportKind } from '../fleet/types';
+import { readSavedConditionalProgram } from '../fleet/conditionalOrders';
+import type {
+  ConditionalOrderProgram,
+  ConditionalOrderRule,
+  ConditionalTarget,
+} from '../fleet/conditionalOrders';
 import type { OrderStatus } from '../types';
 import { isOrderLoadRule } from './types';
 import type { OrderLoadRule, Route, RouteGroup, RouteOrder } from './types';
@@ -447,6 +453,103 @@ export function advanceGhostTimers(orders: RouteOrder[], ticks = 1): number {
     }
   }
   return expired;
+}
+
+// --- Route conditional orders (FLT-030) ---
+
+// The conditional-order program attached to a live route, or null when none is set or the
+// stored value is not a valid program. The program is runtime data on the route object;
+// FLT-030 resolves it in the live order flow (state machine) when a vehicle advances order.
+export function getRouteConditionalOrders(route: Route): ConditionalOrderProgram | null {
+  if (!isRecord(route)) return null;
+  const raw = (route as unknown as Record<string, unknown>).conditionalOrders;
+  if (raw === undefined || raw === null) return null;
+  const parsed = readSavedConditionalProgram(raw);
+  return parsed.ok ? parsed.program : null;
+}
+
+export type RouteConditionalResult =
+  | { ok: true; program: ConditionalOrderProgram | null }
+  | { ok: false; errors: string[] };
+
+// Validate and attach a conditional-order program to a live route. `orders` is the route's own
+// order list and the program orderCount always mirrors its length. A null program, or a valid
+// program with no rules, clears the route's conditional orders.
+export function setRouteConditionalOrders(
+  route: Route,
+  orders: readonly RouteOrder[],
+  rawProgram: unknown,
+): RouteConditionalResult {
+  if (!isRecord(route)) return { ok: false, errors: ['Route must be an object.'] };
+  const target = route as unknown as Record<string, unknown>;
+  if (!Array.isArray(orders)) return { ok: false, errors: ['Route orders must be a list.'] };
+  if (rawProgram === null || rawProgram === undefined) {
+    delete target.conditionalOrders;
+    return { ok: true, program: null };
+  }
+  const raw = isRecord(rawProgram) ? { ...rawProgram, orderCount: orders.length } : rawProgram;
+  const parsed = readSavedConditionalProgram(raw);
+  if (!parsed.ok) return { ok: false, errors: parsed.errors };
+  if (parsed.program.rules.length === 0) {
+    delete target.conditionalOrders;
+    return { ok: true, program: null };
+  }
+  target.conditionalOrders = parsed.program;
+  return { ok: true, program: parsed.program };
+}
+
+// Keep a route's conditional rules aligned after its order list changed. A rule follows the
+// order it was attached to (matched by order id); rules whose order was removed are dropped.
+// Numeric targets follow their order too and fall back to 'next' when that order was removed.
+// Returns null when no rule survives or the rebuilt program is not valid.
+export function reconcileRouteConditionalOrders(
+  program: ConditionalOrderProgram | null,
+  previousOrders: readonly RouteOrder[],
+  nextOrders: readonly RouteOrder[],
+): ConditionalOrderProgram | null {
+  if (program === null || !Array.isArray(previousOrders) || !Array.isArray(nextOrders)) return null;
+  if (nextOrders.length === 0) return null;
+  const nextIndexById = new Map<number, number>();
+  nextOrders.forEach((order, index) => nextIndexById.set(order.id, index));
+  const rules: ConditionalOrderRule[] = [];
+  const used = new Set<number>();
+  for (const rule of program.rules) {
+    const previousOrder = previousOrders[rule.orderIndex];
+    const nextIndex = previousOrder ? nextIndexById.get(previousOrder.id) : undefined;
+    if (nextIndex === undefined || used.has(nextIndex)) continue;
+    used.add(nextIndex);
+    rules.push({
+      id: rule.id,
+      orderIndex: nextIndex,
+      branches: rule.branches.map((branch) => ({
+        when: branch.when.map((condition) => ({ ...condition })),
+        target: remapConditionalTarget(branch.target, previousOrders, nextIndexById),
+      })),
+      otherwise:
+        rule.otherwise === null
+          ? null
+          : remapConditionalTarget(rule.otherwise, previousOrders, nextIndexById),
+    });
+  }
+  if (rules.length === 0) return null;
+  const parsed = readSavedConditionalProgram({
+    version: 1,
+    orderCount: nextOrders.length,
+    rules,
+    maxHopGuard: program.maxHopGuard,
+  });
+  return parsed.ok ? parsed.program : null;
+}
+
+function remapConditionalTarget(
+  target: ConditionalTarget,
+  previousOrders: readonly RouteOrder[],
+  nextIndexById: ReadonlyMap<number, number>,
+): ConditionalTarget {
+  if (target === 'next' || target === 'end') return target;
+  const previousOrder = previousOrders[target];
+  const nextIndex = previousOrder ? nextIndexById.get(previousOrder.id) : undefined;
+  return nextIndex === undefined ? 'next' : nextIndex;
 }
 
 // --- Internal helpers ---
