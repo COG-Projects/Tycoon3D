@@ -297,6 +297,21 @@
   display: none;
 }
 
+/* UI-033: Firefox 114-120 ignores :has(). main.ts sets the root class `tutorial-visible`
+   while the tutorial panel is shown. Keep these rules separate from the :has() rules:
+   a selector list that contains :has() is dropped as a whole on that browser. */
+:root.tutorial-visible #ui #help {
+  display: none;
+}
+
+:root.ui-compact.tutorial-visible #ui #left-column {
+  max-height: calc(100vh - 340px);
+}
+
+:root.tutorial-visible #ui #chains-panel {
+  display: none;
+}
+
 :root.ui-compact .onboarding-card {
   padding: 16px;
   gap: 8px;

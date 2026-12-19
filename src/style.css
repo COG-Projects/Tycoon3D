@@ -615,6 +615,12 @@ button:disabled {
   #left-column:has(#road-panel:not(.hidden)) ~ #help {
     display: none;
   }
+
+  /* UI-033: class fallback for Firefox 114-120, where :has() is ignored. main.ts sets
+     `road-tool-open` on the root while the Road tool panel is open. */
+  :root.road-tool-open #left-column ~ #help {
+    display: none;
+  }
 }
 
 @media (max-height: 560px) {
@@ -625,6 +631,10 @@ button:disabled {
 
 @media (max-height: 690px) {
   #left-column:has(#road-panel:not(.hidden)) #chains-panel {
+    display: none;
+  }
+
+  :root.road-tool-open #left-column #chains-panel {
     display: none;
   }
 }
