@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
-// Single worker gate for Tycoon 3D (FND-002).
+// Single worker gate for Tycoon 3D (FND-002, FND-030).
 // Runs: typecheck, build, board verify, tests. Any failure exits non-zero.
+// `--fast` keeps the same steps but skips the slow test files in SLOW_TESTS.
 
 import { spawnSync } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,38 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHECK_LOCK_PATH = path.join(ROOT, '.agents', 'board', 'check.lock');
 export const CHECK_LOCK_STALE_MS = 30 * 60 * 1000;
 export const CHECK_LOCK_WAIT_MS = 15 * 60 * 1000;
+
+/** Slow test files skipped by `bun run check:fast` (from the newest full check log). */
+export const SLOW_TESTS: readonly string[] = Object.freeze([
+  'tests/save/RD-022.test.ts',
+  'tests/fleet/FLT-013.test.ts',
+  'tests/fleet/QA-003.test.ts',
+  'tests/fleet/FLT-023.test.ts',
+  'tests/headless/FND-011.test.ts',
+  'tests/cargo/CRG-023.test.ts',
+  'tests/sim/roads/trafficSoak.test.ts',
+  'tests/audio/AUD-008.test.ts',
+  'tests/world/mapPicker.test.ts',
+  'tests/world/starts.test.ts',
+  'tests/world/generators.test.ts',
+  'tests/world/features.test.ts',
+  'tests/world/regression.test.ts',
+  'tests/cargo/CRG-013.test.ts',
+  'tests/cargo/CRG-018.test.ts',
+]);
+
+export type CheckMode = 'full' | 'fast';
+
+export function buildTestCommand(mode: CheckMode = 'full'): string[] {
+  if (mode === 'fast') {
+    return ['bun', 'test', ...SLOW_TESTS.flatMap((file) => ['--path-ignore-patterns', file])];
+  }
+  return ['bun', 'test'];
+}
+
+export function parseCheckMode(argv: readonly string[]): CheckMode {
+  return argv.includes('--fast') ? 'fast' : 'full';
+}
 
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -87,7 +120,7 @@ export function releaseCheckLock(lockPath: string, fd: number): void {
   }
 }
 
-interface Step {
+export interface Step {
   name: string;
   cmd: string[];
 }
@@ -98,6 +131,15 @@ const STEPS: Step[] = [
   { name: 'board verify', cmd: ['bun', 'scripts/board.ts', 'verify'] },
   { name: 'tests', cmd: ['bun', 'test'] },
 ];
+
+export const FAST_STEPS: Step[] = [
+  ...STEPS.slice(0, 3),
+  { name: 'tests', cmd: buildTestCommand('fast') },
+];
+
+export function stepsForMode(mode: CheckMode): Step[] {
+  return mode === 'fast' ? FAST_STEPS : STEPS;
+}
 
 function runSteps(steps: Step[]): number {
   const results: Array<{ name: string; status: number; ms: number }> = [];
@@ -123,7 +165,9 @@ if (isCli) {
   let lockFd: number | null = null;
   try {
     lockFd = acquireCheckLock();
-    const code = runSteps(STEPS);
+    const mode = parseCheckMode(process.argv.slice(2));
+    if (mode === 'fast') console.log(`Fast mode: skipping ${SLOW_TESTS.length} slow test file(s).`);
+    const code = runSteps(stepsForMode(mode));
     process.exit(code);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

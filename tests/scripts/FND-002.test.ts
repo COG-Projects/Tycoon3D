@@ -10,6 +10,7 @@ describe('FND-002 bun run check', () => {
   test('package.json keeps existing scripts and adds check', () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts.check).toBe('bun scripts/check.ts');
+    expect(pkg.scripts['check:fast']).toBe('bun scripts/check.ts --fast');
     for (const name of ['dev', 'build', 'typecheck', 'preview', 'board']) {
       expect(typeof pkg.scripts[name]).toBe('string');
     }
@@ -19,6 +20,7 @@ describe('FND-002 bun run check', () => {
     expect(existsSync(path.join(ROOT, 'scripts', 'check.ts'))).toBe(true);
     const names = STEPS.map((step) => step.name);
     expect(names).toEqual(['typecheck', 'build', 'board verify', 'tests']);
+    expect(STEPS[3]?.cmd).toEqual(['bun', 'test']);
   });
 
   test('check stops on the first failing step and exits non-zero', () => {

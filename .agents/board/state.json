@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T10:29:12.856Z",
+  "updatedAt": "2026-12-19T11:30:24.451Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7727,7 +7727,7 @@
       "status": "claimed",
       "claim": {
         "agent": "taskmaster-5",
-        "at": "2026-12-19T10:28:43.558Z"
+        "at": "2026-12-19T11:15:45.370Z"
       },
       "history": [
         {
@@ -7740,8 +7740,39 @@
           "at": "2026-12-19T10:28:43.558Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T11:15:45.370Z",
+          "event": "note",
+          "agent": "taskmaster-5",
+          "note": "Docs for fast-gate rule written in working tree (AGENTS.md, docs/agent-protocol.md, docs/GIT_WORKFLOW.md, docs/handoff.md). Blocked on Taskmaster 1's check:fast commit (FND-030) before full check and commit-card, per user rule."
         }
       ]
+    },
+    "FND-030": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T10:54:13.373Z",
+          "event": "added",
+          "agent": "unknown",
+          "note": "Add fast check gate: bun run check:fast with shared SLOW_TESTS list"
+        },
+        {
+          "at": "2026-12-19T10:58:43.092Z",
+          "event": "claimed",
+          "agent": "taskmaster-2"
+        },
+        {
+          "at": "2026-12-19T11:30:24.450Z",
+          "event": "accepted",
+          "agent": "taskmaster-2",
+          "note": "Focused tests 8 pass (FND-002 + check-modes); bun run check:fast PASS 1755 pass/0 fail in 30.7s; bun run check PASS 1830 pass/0 fail across 258 files (128.6s); SLOW_TESTS 15 existing test files; check full mode and CI unchanged"
+        }
+      ],
+      "acceptedAt": "2026-12-19T11:30:24.450Z",
+      "acceptedBy": "taskmaster-2"
     }
   },
   "notes": [
@@ -8361,9 +8392,11 @@
       "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T09:52:57.077Z",
-      "kind": "live",
-      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
+      "at": "2026-12-19T11:30:24.450Z",
+      "kind": "submitted",
+      "doing": "Finished FND-030",
+      "cardId": "FND-030",
+      "cardTitle": "Add fast check gate: bun run check:fast with shared SLOW_TESTS list"
     },
     "taskmaster-4": {
       "at": "2026-12-19T09:52:57.077Z",
@@ -8378,31 +8411,31 @@
       "cardTitle": "Test the Recently finished board page: lane chips, lane colors, tight rows and finish animation"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T10:24:31.584Z",
+      "at": "2026-12-19T10:54:23.289Z",
       "kind": "live",
-      "doing": "Surveying check rules in docs"
+      "doing": "Updating taskmaster workflow docs for fast gate (QA-024)"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T10:24:30.060Z",
+      "at": "2026-12-19T10:54:23.289Z",
       "kind": "live",
-      "doing": "Finding doc tests that check workflow docs"
+      "doing": "Updating taskmaster workflow docs for fast gate (QA-024)"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T10:24:27.589Z",
+      "at": "2026-12-19T10:54:23.289Z",
       "kind": "live",
-      "doing": "Checking check:fast and SLOW_TESTS status"
+      "doing": "Updating taskmaster workflow docs for fast gate (QA-024)"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T10:28:43.618Z",
-      "kind": "live",
-      "doing": "Writing fast-gate taskmaster workflow docs (QA-025)",
+      "at": "2026-12-19T11:15:45.370Z",
+      "kind": "note",
+      "doing": "Docs for fast-gate rule written in working tree (AGENTS.md…",
       "cardId": "QA-025",
       "cardTitle": "Use fast gate and per-area test runs in the taskmaster workflow"
     },
     "lead-2": {
-      "at": "2026-12-19T09:57:14.753Z",
+      "at": "2026-12-19T10:54:23.352Z",
       "kind": "live",
-      "doing": "Adding QA-023 to finish timeout fixes"
+      "doing": "QA-024: fast gate docs for taskmasters"
     },
     "lead-1": {
       "at": "2026-12-19T09:52:57.134Z",
@@ -8425,9 +8458,9 @@
       "doing": "Writing tests for Recently finished board features"
     },
     "lead-4": {
-      "at": "2026-12-19T10:03:47.684Z",
+      "at": "2026-12-19T10:56:05.924Z",
       "kind": "live",
-      "doing": "Adding QA-024 card for the Recently finished board page work"
+      "doing": "Waiting: Taskmaster 1 idle, ready FND-030 not claimed"
     },
     "lead-5": {
       "at": "2026-12-18T23:31:31.294Z",
@@ -8438,20 +8471,6 @@
       "at": "2026-12-19T09:14:45.734Z",
       "kind": "live",
       "doing": "Quick plan-vs-built gap analysis (read-only)"
-    }
-  },
-  "live": {
-    "taskmaster-1": {
-      "note": "Running full check for QA-024",
-      "since": "2026-12-19T10:29:12.856Z",
-      "at": "2026-12-19T10:29:12.856Z",
-      "cardId": "QA-024"
-    },
-    "taskmaster-5": {
-      "note": "Writing fast-gate taskmaster workflow docs (QA-025)",
-      "since": "2026-12-19T10:28:43.618Z",
-      "at": "2026-12-19T10:28:43.618Z",
-      "cardId": "QA-025"
     }
   }
 }

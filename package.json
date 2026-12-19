@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "board": "bun scripts/board.ts",
     "commit-card": "bun scripts/commit-card.ts",
-    "check": "bun scripts/check.ts"
+    "check": "bun scripts/check.ts",
+    "check:fast": "bun scripts/check.ts --fast"
   },
   "dependencies": {
     "three": "^0.187.0"
