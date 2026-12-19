@@ -243,23 +243,26 @@ describe('QA-037 hardened money, seed and loan validation', () => {
   const baseState = () => JSON.parse(JSON.stringify(buildPlayedGame(SEED).state)) as GameState;
   const withField = (patch: Record<string, unknown>) => ({ ...baseState(), ...patch });
 
-  test('money and company.cash must be finite safe integers', () => {
+  test('money and company.cash must be finite cent-precision numbers', () => {
     expect(validateV14GameState(baseState())).not.toBeNull();
-    // Negative whole dollars are legal (costs can take cash below zero).
+    // Negative dollars and fractional cents from running costs are legal.
     expect(validateV14GameState(withField({ money: -250 }))).not.toBeNull();
+    expect(validateV14GameState(withField({ money: 9791.5 }))).not.toBeNull();
+    expect(validateV14GameState(withField({ money: -0.01 }))).not.toBeNull();
 
-    for (const bad of [12.5, -0.01, Number.NaN, Infinity, -Infinity, 1e20, Number.MAX_SAFE_INTEGER + 1, '100', null]) {
+    for (const bad of [Number.NaN, Infinity, -Infinity, 1e20, Number.MAX_SAFE_INTEGER + 1, '100', null]) {
       expect(validateV14GameState(withField({ money: bad }))).toBeNull();
       expect(validateGameState(withField({ money: bad }))).toBeNull();
     }
 
     const base = baseState();
-    for (const bad of [12.5, -0.25, 1e20, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Infinity]) {
+    for (const bad of [1e20, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Infinity, -Infinity]) {
       const company = { ...base.company, cash: bad };
       expect(validateV14GameState({ ...base, company })).toBeNull();
       expect(validateGameState({ ...base, company })).toBeNull();
     }
     expect(validateV14GameState({ ...base, company: { ...base.company, cash: -500 } })).not.toBeNull();
+    expect(validateV14GameState({ ...base, company: { ...base.company, cash: 123.45 } })).not.toBeNull();
   });
 
   test('seed must be a non-negative safe integer', () => {
