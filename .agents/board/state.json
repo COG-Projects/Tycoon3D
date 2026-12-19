@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T00:19:26.936Z",
+  "updatedAt": "2026-12-19T00:26:44.364Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6927,11 +6927,8 @@
       "acceptedBy": "taskmaster-6"
     },
     "FLT-026": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-19T00:17:07.666Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T20:07:02.534Z",
@@ -6943,8 +6940,16 @@
           "at": "2026-12-19T00:17:07.666Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T00:26:44.364Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS (typecheck, build, board verify; 1785 pass, 0 fail, 251 files); FLT-026 5 pass, tests/fleet + UI-021/022/026 40 pass; recovery now uses DEFAULT_MOVEMENT_HANDLERS with live stops and state for truck, train, boat and plane."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T00:26:44.364Z",
+      "acceptedBy": "taskmaster-5"
     },
     "FND-018": {
       "status": "accepted",
@@ -7948,9 +7953,9 @@
       "doing": "Read-only acceptance review of FLT-025 and CRG-023"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T00:17:07.725Z",
-      "kind": "live",
-      "doing": "Implementing FLT-026 fleet recovery handlers",
+      "at": "2026-12-19T00:26:44.364Z",
+      "kind": "submitted",
+      "doing": "Finished FLT-026",
       "cardId": "FLT-026",
       "cardTitle": "Use full default movement handlers in fleet recovery"
     },
@@ -7995,26 +8000,9 @@
       "note": "Waiting for UI-029 commit to review",
       "since": "2026-12-19T00:15:21.678Z"
     },
-    "taskmaster-2": {
-      "note": "Waiting for UI-029 commit, planning UI-030",
-      "since": "2026-12-19T00:06:01.043Z"
-    },
     "lead-2": {
       "note": "Checking batch results; starting FLT-026 and VIS-027",
       "since": "2026-12-19T00:15:50.011Z"
-    },
-    "taskmaster-8": {
-      "note": "Read-only acceptance review of FLT-025 and CRG-023",
-      "since": "2026-12-19T00:17:00.014Z"
-    },
-    "taskmaster-6": {
-      "note": "Read-only pre-commit review of VIS-027 renderer wiring",
-      "since": "2026-12-19T00:17:05.730Z"
-    },
-    "taskmaster-5": {
-      "note": "Implementing FLT-026 fleet recovery handlers",
-      "since": "2026-12-19T00:17:07.725Z",
-      "cardId": "FLT-026"
     }
   }
 }
