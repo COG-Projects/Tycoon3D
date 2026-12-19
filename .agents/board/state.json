@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T07:19:55.955Z",
+  "updatedAt": "2026-12-19T07:21:03.096Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6785,7 +6785,7 @@
       "acceptedBy": "taskmaster-5"
     },
     "UI-029": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -6833,8 +6833,21 @@
           "event": "released",
           "agent": "board",
           "note": "Auto-released: claim lease expired after 90 minutes without activity"
+        },
+        {
+          "at": "2026-12-19T07:21:03.035Z",
+          "event": "claimed",
+          "agent": "taskmaster-1"
+        },
+        {
+          "at": "2026-12-19T07:21:03.096Z",
+          "event": "accepted",
+          "agent": "taskmaster-1",
+          "note": "bun run check PASS: 1797 pass, 0 fail, 253 files; typecheck, build, board verify, tests all PASS. Focused tests/ui/UI-029.test.ts 6 pass. Committed bc7a2a1 and pushed."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T07:21:03.096Z",
+      "acceptedBy": "taskmaster-1"
     },
     "VIS-027": {
       "status": "accepted",
@@ -6898,7 +6911,7 @@
       ]
     },
     "UI-032": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -6910,7 +6923,7 @@
       ]
     },
     "UI-033": {
-      "status": "blocked",
+      "status": "ready",
       "claim": null,
       "history": [
         {
@@ -8036,9 +8049,9 @@
       "doing": "Finishing live status docs cleanup"
     },
     "taskmaster-1": {
-      "at": "2026-12-19T07:17:56.776Z",
-      "kind": "live",
-      "doing": "Running full check for UI-029",
+      "at": "2026-12-19T07:21:03.096Z",
+      "kind": "submitted",
+      "doing": "Finished UI-029",
       "cardId": "UI-029",
       "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
     },
@@ -8123,11 +8136,6 @@
     }
   },
   "live": {
-    "taskmaster-1": {
-      "note": "Running full check for UI-029",
-      "since": "2026-12-19T07:17:56.776Z",
-      "cardId": "UI-029"
-    },
     "lead-2": {
       "note": "Fixing flaky QA-006 perf assertion under QA-017 to unblock UI-029 gate",
       "since": "2026-12-19T07:19:04.031Z"
