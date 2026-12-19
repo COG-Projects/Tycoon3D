@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { CONTRACT_DEFINITIONS, getContractDefinition } from '../../src/data/economy/contracts';
+import { COSTS } from '../../src/data/costs';
 import { SETTINGS } from '../../src/data/settings';
 import { AIRCRAFT_VEHICLE_TYPES } from '../../src/data/vehicles/aircraft';
 import { SHIP_VEHICLE_TYPES } from '../../src/data/vehicles/ships';
@@ -10,11 +11,13 @@ import { companyValueBreakdown } from '../../src/sim/economy/companyValue';
 import {
   ledgerTotals,
   reconcileCash,
+  recordBuildExpense,
   recordDeliveryIncome,
   recordLedgerEntry,
   recordRunningCost,
   validateLedger,
 } from '../../src/sim/economy/ledger';
+import { accrueDailyInterest, borrowLoan } from '../../src/sim/economy/loans';
 import { buyVehicle, FLEET_VEHICLE_REGISTRY } from '../../src/sim/fleet/actions';
 import { getRunningCostPerDay } from '../../src/sim/fleet/stats';
 import {
@@ -23,10 +26,15 @@ import {
   buyRivalVehicle,
   createRivalCompany,
   recordRivalDelivery,
+  repayRivalLoan,
   validateRivalCompany,
   type RivalCompanyState,
 } from '../../src/sim/rivals/company';
-import { assignRivalVehicle, replaceWornRivalVehicles } from '../../src/sim/rivals/fleet';
+import {
+  assignRivalVehicle,
+  growRivalFleet,
+  replaceWornRivalVehicles,
+} from '../../src/sim/rivals/fleet';
 import { rankLeaderboard, type LeaderboardCompanyInput } from '../../src/sim/rivals/leaderboard';
 import {
   competeForContract,
@@ -167,6 +175,50 @@ function makePlayerState(): GameState {
     groups: [],
     unlocks: createUnlockState(),
     ledger: [],
+  };
+}
+
+// Truck lane world for the RIV-013 infrastructure fairness check: land with one road
+// row at y=10 and a farm to mill lane, matching the QA-004 soak world.
+function makeRivalBuildWorld(): GameState {
+  const size = 30;
+  const heights = new Array<number>(size * size).fill(1);
+  const roads = new Array<boolean>(size * size).fill(false);
+  for (let x = 0; x < size; x++) roads[10 * size + x] = true;
+  const rect = (x: number, y: number): TileCoord[] => [
+    { x, y },
+    { x: x + 1, y },
+    { x, y: y + 1 },
+    { x: x + 1, y: y + 1 },
+  ];
+  const money = SETTINGS.startingMoney;
+  return {
+    version: 12,
+    seed: 1,
+    mapSize: size,
+    heights,
+    roads,
+    money,
+    buildSpend: 0,
+    day: 0,
+    tickInDay: 0,
+    nextId: 100,
+    industries: [
+      { id: 1, typeId: 'farm', tile: { x: 2, y: 5 }, rotation: 0, tiles: rect(2, 5), stock: 0, inputStock: 0 },
+      { id: 2, typeId: 'mill', tile: { x: 21, y: 5 }, rotation: 0, tiles: rect(21, 5), stock: 0, inputStock: 0 },
+    ],
+    towns: [],
+    depots: [],
+    stations: [],
+    truck: null,
+    company: { id: 1, name: 'Tycoon Transport', cash: money, debt: 0, stats: {} },
+    vehicles: [],
+    routes: [],
+    groups: [],
+    unlocks: createUnlockState(),
+    ledger: [],
+    recipes: {},
+    consumerDemand: {},
   };
 }
 
@@ -934,5 +986,103 @@ describe('RIV-010 AI soak and fairness', () => {
       expect(lastYear).toBeLessThan(firstYear * 2 + 25_000);
       expect(lastYear).toBeGreaterThan(firstYear * 0.5 - 25_000);
     }
+  });
+
+  test('rivals pay the same infrastructure build costs and debt interest as the player', () => {
+    // --- Part 1: infrastructure. Rival truck stops cost the shared player price, are
+    // charged through the rival ledger and become real world stops.
+    const world = makeRivalBuildWorld();
+    const playerBefore = { money: world.money, buildSpend: world.buildSpend };
+    const startingCash = 50_000;
+    const rival = createRivalCompany({ id: 2, name: 'Fair Builder', startingCash });
+    const report = growRivalFleet(world, rival, { modes: ['truck'] });
+    expect(report.routesAdded).toBe(1);
+    expect(report.stopsBuilt).toBe(2);
+    expect(report.infrastructureSpent).toBe(COSTS.stationBuild * 2);
+    // The player cash and buildSpend are not charged for rival infrastructure.
+    expect(world.money).toBe(playerBefore.money);
+    expect(world.buildSpend).toBe(playerBefore.buildSpend);
+    expect(world.stations).toHaveLength(2);
+    const route = rival.routes[0]!;
+
+    // The shared player ledger helper maps kind 'station' to category station_build with
+    // a negative amount equal to the shared COSTS.stationBuild price.
+    const player = makePlayerState();
+    const playerEntry = recordBuildExpense(player, {
+      kind: 'station',
+      amount: COSTS.stationBuild,
+      refId: 9,
+    });
+    expect(playerEntry.category).toBe('station_build');
+    expect(playerEntry.amount).toBe(-COSTS.stationBuild);
+    const stationEntries = rival.ledger.filter((entry) => entry.category === 'station_build');
+    expect(stationEntries).toHaveLength(2);
+    for (const entry of stationEntries) {
+      expect(entry.category).toBe(playerEntry.category);
+      expect(entry.amount).toBe(playerEntry.amount);
+      const order = route.orders.find((item) => item.stopId === entry.refId);
+      expect(order).toBeDefined();
+      const station = world.stations.find((stop) => stop.id === entry.refId);
+      expect(station).toBeDefined();
+      expect(station!.tile).toEqual(order!.tile);
+      expect(station!.waiting).toBe(0);
+    }
+    const purchaseCost =
+      report.actions.find((action) => action.kind === 'buy_vehicle' && action.ok)?.cost ?? 0;
+    expect(rival.cash).toBe(startingCash - COSTS.stationBuild * 2 - purchaseCost);
+    expect(reconcileCash(rival.ledger, startingCash, rival.cash).balanced).toBe(true);
+    expect(validateLedger(rival.ledger, rival.nextId)).toEqual([]);
+    expect(validateRivalCompany(rival)).toEqual([]);
+
+    // --- Part 2: debt interest. A rival with debt pays the same daily interest as a
+    // player loan of the same balance, recorded as loan_interest, and stops after repayment.
+    const playerState = makePlayerState();
+    playerState.day = 0;
+    const borrowed = borrowLoan(playerState, { amount: 4_000 });
+    expect(borrowed.ok).toBe(true);
+    playerState.day = 1;
+    const playerInterest = accrueDailyInterest(playerState);
+    expect(playerInterest.totalInterest).toBeGreaterThan(0);
+    const playerInterestEntry = playerInterest.entries[0]!;
+    expect(playerInterestEntry.category).toBe('loan_interest');
+
+    const debtor = createRivalCompany({
+      id: 2,
+      name: 'Fair Debtor',
+      startingCash: 50_000,
+      startingDebt: 4_000,
+    });
+    const day = advanceRivalDay(debtor, { registry: ALL_TRANSPORT_REGISTRY });
+    expect(day.ok).toBe(true);
+    if (!day.ok) return;
+    expect(day.interestCost).toBe(playerInterest.totalInterest);
+    expect(day.entries).toHaveLength(1);
+    const rivalInterest = day.entries[0]!;
+    expect(rivalInterest.category).toBe('loan_interest');
+    expect(rivalInterest.amount).toBe(playerInterestEntry.amount);
+    expect(rivalInterest.day).toBe(playerInterestEntry.day);
+    expect(rivalInterest.note).toBe(playerInterestEntry.note);
+    // Rival debt is one aggregate balance, so the entry references the company id.
+    expect(rivalInterest.refId).toBe(debtor.id);
+    expect(debtor.debt).toBe(4_000);
+    expect(debtor.cash).toBe(50_000 - playerInterest.totalInterest);
+    expect(reconcileCash(debtor.ledger, 50_000, debtor.cash).balanced).toBe(true);
+    expect(validateRivalCompany(debtor)).toEqual([]);
+
+    // No debt, no interest charge; debt repaid, interest stops.
+    const debtFree = createRivalCompany({ id: 3, name: 'No Debt', startingCash: 1_000 });
+    const freeDay = advanceRivalDay(debtFree);
+    expect(freeDay.ok).toBe(true);
+    if (!freeDay.ok) return;
+    expect(freeDay.interestCost).toBe(0);
+    expect(freeDay.entries).toHaveLength(0);
+
+    const repaid = repayRivalLoan(debtor, { amount: 4_000 });
+    expect(repaid.ok).toBe(true);
+    const afterRepay = advanceRivalDay(debtor, { registry: ALL_TRANSPORT_REGISTRY });
+    expect(afterRepay.ok).toBe(true);
+    if (!afterRepay.ok) return;
+    expect(afterRepay.interestCost).toBe(0);
+    expect(afterRepay.entries.some((entry) => entry.category === 'loan_interest')).toBe(false);
   });
 });
