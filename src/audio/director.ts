@@ -2,7 +2,8 @@ import { SETTINGS } from '../data/settings';
 import { getTruckType } from '../data/truckTypes';
 import { dateFromDay } from '../sim/date';
 import type { Simulation } from '../sim/simulation';
-import type { DwellReason, LoadCondition, OrderStatus, TruckStatus } from '../sim/types';
+import { unitTypeCapacity } from '../sim/fleet/liveMovement';
+import type { DwellReason, OrderStatus, TruckStatus } from '../sim/types';
 import type { AudioEngine } from './audioEngine';
 import {
   CargoCuePlayer,
@@ -52,8 +53,24 @@ import type { SoundName } from './synth';
 
 interface OrderSnap {
   id: number;
-  load: LoadCondition;
+  load: string;
   status: OrderStatus;
+}
+
+// One non-mirror fleet vehicle, read from state.vehicles each frame (AUD-038).
+interface FleetVehicleSnap {
+  id: number;
+  transport: string;
+  typeId: string;
+  status: string;
+  alert: string | null;
+  dwellReason: DwellReason;
+  cargoAmount: number;
+  cargoType: string | null;
+  capacity: number;
+  trips: number;
+  routeId: number | null;
+  orders: OrderSnap[];
 }
 
 interface Snapshot {
@@ -72,7 +89,12 @@ interface Snapshot {
   paidBack: boolean;
   year: number;
   clock: number;
+  fleet: FleetVehicleSnap[];
+  fleetAlert: boolean;
+  fleetDriving: boolean;
 }
+
+const MOVING_STATUSES = new Set(['driving', 'moving', 'sailing', 'flying', 'departing']);
 
 // Short hold so a normal stop at a station does not flicker the music layers.
 const MUSIC_STATE_HOLD_MS = 500;
@@ -104,6 +126,13 @@ export class Director {
   private transportLoops: EngineLoopVoice[] = [];
   private prevVehicleStatuses = new Map<number, string>();
 
+  // Fleet cargo tracking (AUD-038): one tracker and one snapshot per live vehicle.
+  private readonly fleetTrackers = new Map<number, CargoCueTracker>();
+  private readonly fleetPrev = new Map<number, FleetVehicleSnap>();
+  // Fleet vehicle ids that mirror the legacy single truck. They are skipped so the
+  // legacy truck and its mirror never play the same cue twice.
+  private readonly legacyMirrorIds = new Set<number>();
+
   private roadCache = new Uint8Array(0);
   private roadCacheVersion = -1;
   private depotIds: number[] = [];
@@ -126,6 +155,7 @@ export class Director {
     this.resetCaches();
     this.music.setState(this.musicState);
     this.knownOrderIds = this.prev.orders.map((o) => o.id);
+    this.resetFleetTracking(this.prev.fleet);
     this.attachEventSource(resolveSimEventSource(sim));
     this.transportVoices.update(this.simSeconds());
     for (const vehicle of this.vehicleList()) {
@@ -158,6 +188,7 @@ export class Director {
     const sim = this.sim;
     const s = sim.state;
     const t = s.truck;
+    const fleet = this.captureFleet(t);
     return {
       roadVersion: sim.roadVersion,
       structureVersion: sim.structureVersion,
@@ -174,7 +205,120 @@ export class Director {
       paidBack: t ? sim.getTruckProfit(t).paidBack : false,
       year: dateFromDay(s.day, SETTINGS.startYear).year,
       clock: simClockTick(s),
+      fleet,
+      fleetAlert: fleet.some((v) => v.status === 'waitingForRoute'),
+      fleetDriving: fleet.some((v) => MOVING_STATUSES.has(v.status)),
     };
+  }
+
+  // Snapshot every non-mirror, non-sold vehicle in state.vehicles plus its route orders.
+  private captureFleet(truck: Simulation['state']['truck']): FleetVehicleSnap[] {
+    const raw = this.vehicleList();
+    const present = new Set<number>();
+    for (const vehicle of raw) {
+      const id = this.num(vehicle.id);
+      if (id !== null) present.add(id);
+      if (
+        truck &&
+        id !== null &&
+        vehicle.transport === 'truck' &&
+        vehicle.name === truck.name &&
+        vehicle.typeId === truck.typeId
+      ) {
+        this.legacyMirrorIds.add(id);
+      }
+    }
+    // A removed mirror stays excluded so dropping the legacy truck returns to calm.
+    for (const id of [...this.legacyMirrorIds]) {
+      if (!present.has(id)) this.legacyMirrorIds.delete(id);
+    }
+
+    const routes = this.routeList();
+    const fleet: FleetVehicleSnap[] = [];
+    for (const vehicle of raw) {
+      const id = this.num(vehicle.id);
+      if (id === null || this.legacyMirrorIds.has(id)) continue;
+      const status = this.text(vehicle.status) ?? '';
+      if (status === 'sold') continue;
+      const routeId = this.num(vehicle.routeId);
+      const route = routeId === null ? null : routes.get(routeId) ?? null;
+      const orders: OrderSnap[] = route
+        ? route.orders
+            .filter((order) => order && typeof order === 'object')
+            .map((order) => {
+              const record = order as Record<string, unknown>;
+              return {
+                id: this.num(record.id) ?? 0,
+                load: this.text(record.load) ?? 'load',
+                status: (this.text(record.status) ?? 'active') as OrderStatus,
+              };
+            })
+        : [];
+      const cargo = this.vehicleCargo(vehicle);
+      fleet.push({
+        id,
+        transport: this.text(vehicle.transport) ?? '',
+        typeId: this.text(vehicle.typeId) ?? '',
+        status,
+        alert: this.text(vehicle.alert),
+        dwellReason: (vehicle.dwellReason as DwellReason) ?? null,
+        cargoAmount: cargo.amount,
+        cargoType: cargo.typeId,
+        capacity: this.vehicleCapacity(vehicle),
+        trips: this.num(vehicle.trips) ?? 0,
+        routeId,
+        orders,
+      });
+    }
+    return fleet;
+  }
+
+  private routeList(): Map<number, { orders: unknown[] }> {
+    const raw = (this.sim.state as unknown as { routes?: unknown })?.routes;
+    const map = new Map<number, { orders: unknown[] }>();
+    if (!Array.isArray(raw)) return map;
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      const id = this.num(record.id);
+      if (id === null) continue;
+      map.set(id, { orders: Array.isArray(record.orders) ? record.orders : [] });
+    }
+    return map;
+  }
+
+  private vehicleCargo(vehicle: Record<string, unknown>): { typeId: string | null; amount: number } {
+    const units = vehicle.units;
+    if (!Array.isArray(units)) return { typeId: null, amount: 0 };
+    let typeId: string | null = null;
+    let amount = 0;
+    for (const unit of units) {
+      if (!unit || typeof unit !== 'object') continue;
+      const cargo = (unit as Record<string, unknown>).cargo;
+      if (!cargo || typeof cargo !== 'object') continue;
+      const record = cargo as Record<string, unknown>;
+      const cargoType = this.text(record.typeId);
+      const cargoAmount = this.num(record.amount) ?? 0;
+      if (cargoType === null || cargoAmount <= 0) continue;
+      if (typeId === null) typeId = cargoType;
+      if (typeId === cargoType) amount += Math.floor(cargoAmount + 1e-6);
+    }
+    return { typeId, amount };
+  }
+
+  private vehicleCapacity(vehicle: Record<string, unknown>): number {
+    const units = vehicle.units;
+    let total = 0;
+    if (Array.isArray(units)) {
+      for (const unit of units) {
+        if (!unit || typeof unit !== 'object') continue;
+        const unitType = this.text((unit as Record<string, unknown>).typeId);
+        if (unitType !== null) total += unitTypeCapacity(unitType);
+      }
+    }
+    if (total > 0) return total;
+    if (vehicle.transport === 'truck') return this.capacityForType(vehicle.typeId);
+    return 0;
   }
 
   private cargoSnapshot(snap: Snapshot): CargoCueSnapshot {
@@ -184,6 +328,24 @@ export class Director {
       capacity: snap.capacity,
       trips: snap.trips,
     };
+  }
+
+  private cargoSnapshotForVehicle(vehicle: FleetVehicleSnap): CargoCueSnapshot {
+    return {
+      cargoTypeId: vehicle.cargoType,
+      cargoAmount: vehicle.cargoAmount,
+      capacity: vehicle.capacity,
+      trips: vehicle.trips,
+    };
+  }
+
+  private resetFleetTracking(fleet: readonly FleetVehicleSnap[]): void {
+    this.fleetTrackers.clear();
+    this.fleetPrev.clear();
+    for (const vehicle of fleet) {
+      this.fleetTrackers.set(vehicle.id, new CargoCueTracker(this.cargoSnapshotForVehicle(vehicle)));
+      this.fleetPrev.set(vehicle.id, vehicle);
+    }
   }
 
   private resetCaches(): void {
@@ -196,10 +358,17 @@ export class Director {
   }
 
   private computeMusicState(snap: Snapshot): MusicState {
-    if (!snap.truck) return 'calm';
-    if (snap.status === 'waitingForRoute') return 'alert';
-    if (snap.status === 'driving') return 'drive';
-    return 'work';
+    let state: MusicState = 'calm';
+    if (snap.truck) {
+      if (snap.status === 'waitingForRoute') state = 'alert';
+      else if (snap.status === 'driving') state = 'drive';
+      else state = 'work';
+    }
+    // Fleet activity follows the same priority: alert, then drive, then work.
+    if (snap.fleetAlert) return 'alert';
+    if (snap.fleetDriving && state !== 'alert') return 'drive';
+    if (snap.fleet.length > 0 && state === 'calm') return 'work';
+    return state;
   }
 
   // Called by the toast watcher when an error toast shows.
@@ -243,6 +412,7 @@ export class Director {
     this.knownOrderIds = snap.orders.map((o) => o.id);
     this.firstCelebrated = snap.trips >= 1;
     this.paybackCelebrated = snap.paidBack;
+    this.resetFleetTracking(snap.fleet);
     this.resetCaches();
     this.musicState = this.computeMusicState(snap);
     this.candidate = this.musicState;
@@ -418,6 +588,9 @@ export class Director {
       }
     }
 
+    // Every fleet vehicle gets its own cargo, full-load, movement, alert and order cues.
+    this.updateFleet(prev, snap, paused);
+
     // New Year bell.
     if (snap.year > prev.year) {
       this.engine.play('yearBell');
@@ -442,6 +615,132 @@ export class Director {
 
     this.knownOrderIds = snap.orders.map((o) => o.id);
     this.prev = snap;
+  }
+
+  // --- Fleet vehicles (AUD-038) -------------------------------------------
+
+  // Diff state.vehicles frame to frame: cargo pickups and deliveries, full-load
+  // chimes, truck start/arrive and waiting alerts, plus route and order changes.
+  private updateFleet(prev: Snapshot, snap: Snapshot, paused: boolean): void {
+    const prevFleet = new Map(prev.fleet.map((vehicle) => [vehicle.id, vehicle]));
+    const seen = new Set<number>();
+
+    for (const vehicle of snap.fleet) {
+      seen.add(vehicle.id);
+      const before = prevFleet.get(vehicle.id);
+      if (!before) {
+        // A newly seen vehicle starts a fresh tracker without replaying old cargo.
+        this.fleetTrackers.set(
+          vehicle.id,
+          new CargoCueTracker(this.cargoSnapshotForVehicle(vehicle)),
+        );
+        this.fleetPrev.set(vehicle.id, vehicle);
+        continue;
+      }
+      const tracker = this.fleetTrackers.get(vehicle.id);
+      const events = tracker
+        ? tracker.update(this.cargoSnapshotForVehicle(vehicle))
+        : [];
+      if (!tracker) {
+        this.fleetTrackers.set(
+          vehicle.id,
+          new CargoCueTracker(this.cargoSnapshotForVehicle(vehicle)),
+        );
+      }
+
+      // Shared delivery claim: a delivery event path and the frame path agree once.
+      const deliveryFresh =
+        vehicle.trips > before.trips
+          ? this.ledger.claim(cueKeys.delivery(vehicle.id, vehicle.trips), snap.clock)
+          : true;
+      const playable = deliveryFresh
+        ? events
+        : events.filter((event) => event.kind !== 'delivery');
+      const perVehicle = playable.map((event) => ({ ...event, vehicleId: vehicle.id }));
+      this.cargoCues.play(perVehicle, paused);
+
+      // Full load complete: chime when a full-load wait finishes, or on arrival
+      // with a full load waiting. Trains use the summed unit capacity.
+      const pickupEvent = playable.find((event) => event.kind === 'pickup');
+      const cargoAdded = pickupEvent?.amount ?? 0;
+      const isFull = vehicle.capacity > 0 && vehicle.cargoAmount >= vehicle.capacity;
+      if (isFull && !paused) {
+        const wasFull =
+          before.capacity > 0 &&
+          before.cargoAmount >= before.capacity &&
+          before.cargoType === vehicle.cargoType;
+        const waitFinished =
+          before.dwellReason === 'fullLoad' && vehicle.dwellReason !== 'fullLoad';
+        const arrivedFull =
+          MOVING_STATUSES.has(before.status) &&
+          vehicle.status === 'dwelling' &&
+          !wasFull;
+        if (waitFinished || arrivedFull) {
+          const delay = Math.min(0.6, cargoAdded * 0.06);
+          this.engine.play('fullLoaded', { delay });
+        }
+      }
+
+      // Road vehicles share the legacy truck start/arrive/alert cues, keyed per vehicle.
+      if (vehicle.transport === 'truck') {
+        if (vehicle.status !== before.status && !paused) {
+          if (vehicle.status === 'driving') {
+            const prefix = cueKeys.move(vehicle.id, before.status, 'driving');
+            if (this.ledger.claimWindow(prefix, snap.clock, 'frame', prev.clock)) {
+              if (before.status === 'waitingForRoute') {
+                this.engine.play('routeRecovered');
+                this.engine.play('truckStart', { delay: 0.14 });
+              } else {
+                this.engine.play('truckStart');
+              }
+            }
+          } else if (vehicle.status === 'dwelling' && before.status === 'driving') {
+            const prefix = cueKeys.move(vehicle.id, before.status, 'dwelling');
+            if (this.ledger.claimWindow(prefix, snap.clock, 'frame', prev.clock)) {
+              this.engine.play('truckArrive');
+            }
+          }
+        }
+        if (vehicle.status === 'waitingForRoute' && !paused) {
+          if (
+            this.ledger.claimAlert(
+              vehicle.id,
+              vehicle.alert ?? 'waitingForRoute',
+              snap.clock,
+            )
+          ) {
+            this.engine.play('alert');
+          }
+        }
+      }
+
+      // Route and order changes: route assignment plays orderMove, clearing plays
+      // ordersClear, and order edits on the same route use the shared order claims.
+      if (vehicle.routeId !== before.routeId) {
+        if (vehicle.routeId !== null) {
+          if (this.ledger.claim(cueKeys.routeSet(vehicle.id, String(vehicle.routeId), snap.clock), snap.clock)) {
+            this.engine.play('orderMove');
+          }
+        } else {
+          const routeKey = cueKeys.routeClear(vehicle.id, String(before.routeId ?? '-'), snap.clock);
+          if (this.ledger.claim(routeKey, snap.clock)) {
+            this.engine.play('ordersClear');
+          }
+        }
+      } else {
+        this.checkOrders(before.orders, vehicle.orders, vehicle.id, prev.clock, snap.clock);
+      }
+
+      this.fleetPrev.set(vehicle.id, vehicle);
+    }
+
+    // A vehicle that disappeared drops its tracker and snapshot.
+    for (const id of [...this.fleetPrev.keys()]) {
+      if (!seen.has(id)) {
+        this.fleetPrev.delete(id);
+        this.fleetTrackers.delete(id);
+      }
+    }
   }
 
   // --- Simulation events (AUD-003) ----------------------------------------
@@ -767,6 +1066,7 @@ export class Director {
       capacity,
       startUnit: 1,
       full: capacity > 0 && amount >= capacity,
+      ...(isTruckVehicle ? {} : { vehicleId }),
     };
     // Cargo layers respect pause, mute, hidden tab and the cargo cooldown.
     this.cargoCues.play([cue], this.lastPaused);

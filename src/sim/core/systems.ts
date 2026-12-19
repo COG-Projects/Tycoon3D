@@ -501,12 +501,24 @@ export function roadLineTiles(from: TileCoord, to: TileCoord): TileCoord[] {
   return tiles;
 }
 
+function validTile(a: TileCoord): boolean {
+  return (
+    a !== null &&
+    typeof a === 'object' &&
+    Number.isInteger(a.x) &&
+    Number.isInteger(a.y)
+  );
+}
+
 export function checkRoadLine(
   ctx: SimContext,
   from: TileCoord,
   to: TileCoord,
   mode: RoadLineMode,
 ): RoadLinePlan {
+  if (!validTile(from) || !validTile(to)) {
+    return { ok: false, error: 'Invalid tile coordinates.', tiles: [], cost: 0 };
+  }
   const line = roadLineTiles(from, to);
   if (mode === 'build') {
     let cost = 0;
@@ -708,8 +720,11 @@ export function checkBuyTruck(
   y: number,
   typeId: string = SETTINGS.defaultTruckTypeId,
 ): ActionResult {
-  if (ctx.state.truck) return { ok: false, error: 'You already have a truck. One truck for now.' };
+  if (!Number.isInteger(x) || !Number.isInteger(y)) {
+    return { ok: false, error: 'Invalid tile coordinates.' };
+  }
   if (!inBounds(ctx, x, y)) return { ok: false, error: 'Outside the map.' };
+  if (ctx.state.truck) return { ok: false, error: 'You already have a truck. One truck for now.' };
   const type = getTruckType(typeId);
   if (ctx.state.money < type.purchaseCost) {
     return { ok: false, error: 'Not enough money for a truck.' };
@@ -767,6 +782,9 @@ export function buyTruck(
 // --- Orders screen actions ---
 
 export function addOrderAt(ctx: SimContext, x: number, y: number): ActionResult {
+  if (!Number.isInteger(x) || !Number.isInteger(y) || !inBounds(ctx, x, y)) {
+    return { ok: false, error: 'Invalid tile coordinates.' };
+  }
   const t = ctx.state.truck;
   if (!t) return { ok: false, error: 'Buy a truck first.' };
   const st = stationForOrderClick(ctx, x, y);
