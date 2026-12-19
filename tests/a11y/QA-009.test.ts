@@ -18,6 +18,8 @@ const html = read('index.html');
 const css = read('src/style.css');
 const polishCss = read('src/ui/panels/polish.css');
 const mainSource = read('src/main.ts');
+const toolbarSource = read('src/ui/panels/toolbar.ts');
+const topBarSource = read('src/ui/panels/topBar.ts');
 const settingsSource = read('src/ui/panels/settings.ts');
 const keybindsSource = read('src/ui/panels/keybinds.ts');
 const hudShellSource = read('src/ui/panels/hudShell.ts');
@@ -122,6 +124,7 @@ describe('QA-009 accessibility audit: labels, roles and focus order', () => {
     const fileInput = html.match(/<input[^>]*id="save-import-file"[^>]*>/)?.[0] ?? '';
     expect(fileInput).toContain('aria-label="Choose a save file to import"');
     expect(html).toContain('aria-label="Game world"');
+    expect(html).toContain('aria-describedby="controls-summary"');
     expect(html).toContain('<div id="label-layer" aria-hidden="true"></div>');
     expect(html).toContain('<nav id="panel-bar" class="panel" aria-label="Game panels">');
     expect(html).toContain('id="menu-status" class="menu-status" role="status"');
@@ -235,8 +238,10 @@ describe('QA-009 accessibility audit: keyboard-only play', () => {
     for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyX']) {
       expect(cameraRigSource).toContain(`keys.has('${code}')`);
     }
-    // The canvas has an accessible name; UI-030 adds the keyboard tile cursor and polite readout.
-    expect(html).toContain('<canvas id="scene" aria-label="Game world"></canvas>');
+    // The canvas has an accessible name and description; UI-030 adds the keyboard tile cursor and polite readout.
+    expect(html).toContain(
+      '<canvas id="scene" aria-label="Game world" aria-describedby="controls-summary"></canvas>',
+    );
     expect(mainSource).toContain("canvas.addEventListener('pointerdown'");
     expect(html).toContain(
       'id="tile-cursor-readout" class="sr-only" role="status" aria-live="polite" aria-atomic="true"',
@@ -270,7 +275,8 @@ describe('QA-009 accessibility audit: contrast', () => {
       '--text: #eaf1f7',
       '--muted: #9fb0c0',
       '--accent: #3b82f6',
-      '--danger: #f87171',
+      '--active-bg: #1d4ed8',
+      '--danger: #fca5a5',
       '--focus-ring: #fde047',
       'background: #243140',
       'background: #1f7a5a',
@@ -292,6 +298,8 @@ describe('QA-009 accessibility audit: contrast', () => {
       ['hint on menu primary button', '#e0efff', '#1f6fb4', 4.5],
       ['focus ring on panel', '#fde047', '#0b1118', 7],
       ['focus ring on HUD button', '#fde047', '#243140', 7],
+      ['active button text on active background', '#eaf1f7', '#1d4ed8', 4.5],
+      ['danger token on panel', '#fca5a5', panel, 4.5],
     ];
     for (const [name, foreground, background, minimum] of checks) {
       const ratio = contrastRatio(foreground, background);
@@ -306,32 +314,65 @@ describe('QA-009 accessibility audit: contrast', () => {
     expect(contrastRatio('#ffffff', '#1d4ed8')).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('documented moderate and low contrast exceptions are measured and tracked, not hidden', () => {
+  test('default active button and danger token reach AA and match the fixed token values', () => {
     const panel = composite('#0f1720', 0.84, '#bfe3f2');
-    const activeRatio = contrastRatio('#eaf1f7', '#3b82f6');
-    expect(activeRatio).toBeGreaterThan(3);
-    expect(activeRatio).toBeLessThan(4.5);
-    const dangerRatio = contrastRatio('#f87171', panel);
-    expect(dangerRatio).toBeGreaterThan(4);
-    expect(dangerRatio).toBeLessThan(4.5);
-    expect(css).toContain('.panel button.active');
-    expect(css).toContain('background: var(--accent);');
-    expect(auditDoc).toContain('3.23:1');
-    expect(auditDoc).toContain('4.35:1');
-    expect(auditDoc).toMatch(/### P2-A11Y-01/);
-    expect(auditDoc).toMatch(/### P3-A11Y-01/);
+    const activeBg = css.match(/--active-bg:\s*(#[0-9a-fA-F]{6})/)?.[1] ?? '';
+    const danger = css.match(/--danger:\s*(#[0-9a-fA-F]{6})/)?.[1] ?? '';
+    expect(activeBg).toBe('#1d4ed8');
+    expect(danger).toBe('#fca5a5');
+    expect(contrastRatio('#eaf1f7', activeBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(danger, panel)).toBeGreaterThanOrEqual(4.5);
+    expect(css).toMatch(
+      /#top-bar button\.active,\s*\.panel button\.active\s*\{[^}]*background:\s*var\(--active-bg\);/, 
+    );
+    expect(css).not.toContain('background: var(--accent);');
+    expect(css).not.toContain('--danger: #f87171');
+    expect(auditDoc).toContain('5.88:1');
+    expect(auditDoc).toContain('6.33:1');
+    expect(auditDoc).toMatch(/### P2-A11Y-01[^\n]*fixed by UI-031/i);
+    expect(auditDoc).toMatch(/### P3-A11Y-01[^\n]*fixed by UI-031/i);
     expect(auditDoc).toContain('#1d4ed8');
     expect(auditDoc).toContain('#fca5a5');
   });
 
-  test('selected-state ARIA gap is recorded with a fix', () => {
-    // Sub-panels set aria-pressed, but the main toolbar, speed and road mode buttons only toggle
-    // the visual active class; this is the documented P2 gap.
-    expect(mainSource).not.toContain('aria-pressed');
-    expect(html).not.toContain('aria-pressed');
-    expect(auditDoc).toMatch(/### P2-A11Y-02/);
+  test('selected-state ARIA is wired for tools, speed, panels and road modes, and the canvas points to a controls summary', () => {
+    // Markup defaults match the startup state before script runs.
+    for (const token of [
+      'data-tool="view" aria-pressed="true"',
+      'data-tool="road" aria-pressed="false"',
+      'data-tool="rail" aria-pressed="false"',
+      'data-speed="1" aria-pressed="true"',
+      'data-speed="0" aria-pressed="false"',
+      'data-panel="fleet" aria-pressed="false"',
+      'data-panel="view" aria-pressed="false"',
+      'id="road-mode-build" aria-pressed="true"',
+      'id="road-mode-remove" aria-pressed="false"',
+    ]) {
+      expect(html).toContain(token);
+    }
+    // Panel modules sync aria-pressed with the active class.
+    expect(toolbarSource).toContain('aria-pressed');
+    expect(toolbarSource).toContain("button.setAttribute('aria-pressed', pressed ? 'true' : 'false')");
+    expect(toolbarSource).toMatch(/setTool\(tool: Tool\): void \{[\s\S]*?setButtonPressed\(btn, active\);/);
+    expect(toolbarSource).toMatch(
+      /setRoadMode\(mode: RoadMode\): void \{[\s\S]*?setButtonPressed\(this\.roadBuildBtn, buildActive\);[\s\S]*?setButtonPressed\(this\.roadRemoveBtn, removeActive\);/, 
+    );
+    expect(topBarSource).toContain('setButtonPressed(btn, active);');
+    expect(hudShellSource).toContain("button.setAttribute('aria-pressed', isActive ? 'true' : 'false')");
+    expect(mainSource).toContain('setButtonPressed(btn, active);');
+    // Short controls summary for the canvas.
+    const canvasTag = html.match(/<canvas\b[^>]*>/)?.[0] ?? '';
+    expect(attr(canvasTag, 'aria-label')).toBe('Game world');
+    expect(attr(canvasTag, 'aria-describedby')).toBe('controls-summary');
+    const summary = html.match(/<p id="controls-summary"[^>]*>([\s\S]*?)<\/p>/)?.[0] ?? '';
+    expect(summary).toContain('class="sr-only"');
+    for (const hint of ['Game controls:', 'Space pauses', 'keyboard tile cursor', 'Escape cancels']) {
+      expect(summary).toContain(hint);
+    }
+    expect(auditDoc).toMatch(/### P2-A11Y-02[^\n]*fixed by UI-031/i);
     expect(auditDoc).toContain('aria-pressed');
-    expect(auditDoc).toContain('Fix:');
+    expect(auditDoc).toMatch(/### P3-A11Y-02[^\n]*fixed by UI-031/i);
+    expect(auditDoc).toContain('aria-describedby');
   });
 });
 

@@ -2,6 +2,7 @@ import { SETTINGS } from '../../data/settings';
 import { formatDate } from '../../sim/date';
 import type { HudPanel, HudSnapshot } from '../core/panels';
 import { byId, formatMoney } from '../core/widgets';
+import { setButtonPressed } from './toolbar';
 
 export interface TopBarCallbacks {
   onSpeed: (speed: number) => void;
@@ -42,7 +43,9 @@ export class TopBarPanel implements HudPanel {
 
   setSpeed(speed: number): void {
     for (const btn of this.speedButtons) {
-      btn.classList.toggle('active', Number(btn.dataset.speed) === speed);
+      const active = Number(btn.dataset.speed) === speed;
+      btn.classList.toggle('active', active);
+      setButtonPressed(btn, active);
     }
   }
 

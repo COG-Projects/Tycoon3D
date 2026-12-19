@@ -4,7 +4,8 @@
   --text: #eaf1f7;
   --muted: #9fb0c0;
   --accent: #3b82f6;
-  --danger: #f87171;
+  --active-bg: #1d4ed8;
+  --danger: #fca5a5;
 }
 
 * {
@@ -134,7 +135,7 @@ body {
 
 #top-bar button.active,
 .panel button.active {
-  background: var(--accent);
+  background: var(--active-bg);
   border-color: #93c5fd;
 }
 
@@ -1309,6 +1310,7 @@ a:focus-visible,
   --text: #ffffff;
   --muted: #e2e8f0;
   --accent: #60a5fa;
+  --active-bg: #1d4ed8;
   --danger: #fecaca;
   --focus-ring: #fde047;
 }

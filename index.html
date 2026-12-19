@@ -6,7 +6,8 @@
     <title>Tycoon 3D — Trucks, trains, planes and boats</title>
   </head>
   <body>
-    <canvas id="scene" aria-label="Game world"></canvas>
+    <canvas id="scene" aria-label="Game world" aria-describedby="controls-summary"></canvas>
+    <p id="controls-summary" class="sr-only">Game controls: 1 to 7 choose tools, 8 rail, 9 dock, 0 airport. Space pauses. K turns on the keyboard tile cursor: arrow keys move it and Enter places. WASD or arrows pan the camera, Q and E rotate, Z and X tilt. F, L, V, N and O open panels. Escape cancels or closes.</p>
     <div id="label-layer" aria-hidden="true"></div>
     <div id="ui">
       <header id="top-bar">
@@ -19,14 +20,14 @@
           <span id="date" class="value">1 Jan 2000</span>
         </div>
         <div id="speed-controls" class="group">
-          <button type="button" data-speed="0" title="Pause (Space)">Pause</button>
-          <button type="button" data-speed="1" title="Normal speed">1x</button>
-          <button type="button" data-speed="2" title="Double speed">2x</button>
-          <button type="button" data-speed="4" title="Quadruple speed">4x</button>
+          <button type="button" data-speed="0" aria-pressed="false" title="Pause (Space)">Pause</button>
+          <button type="button" data-speed="1" aria-pressed="true" title="Normal speed">1x</button>
+          <button type="button" data-speed="2" aria-pressed="false" title="Double speed">2x</button>
+          <button type="button" data-speed="4" aria-pressed="false" title="Quadruple speed">4x</button>
         </div>
         <div class="spacer"></div>
         <div class="group">
-          <button type="button" id="btn-panels" data-panel="view" title="Open the overview panel (O)">Panels</button>
+          <button type="button" id="btn-panels" data-panel="view" aria-pressed="false" title="Open the overview panel (O)">Panels</button>
           <button type="button" id="btn-menu" title="Quit to menu">Menu</button>
           <button type="button" id="btn-save" title="Save the game in this browser">Save</button>
           <button type="button" id="btn-load" title="Load the saved game">Load</button>
@@ -38,25 +39,25 @@
       <div id="left-column">
         <nav id="toolbar" class="panel">
           <h2>Tools</h2>
-          <button type="button" data-tool="view" title="Shortcut: 1">
+          <button type="button" data-tool="view" aria-pressed="true" title="Shortcut: 1">
             <span class="key">1</span> View
           </button>
-          <button type="button" data-tool="road" title="Shortcut: 2 — builds or removes a straight road line">
+          <button type="button" data-tool="road" aria-pressed="false" title="Shortcut: 2 — builds or removes a straight road line">
             <span class="key">2</span> Road <span class="cost" id="road-cost"></span>
           </button>
-          <button type="button" data-tool="bulldoze" title="Shortcut: 3 — removes a road, depot or truck stop">
+          <button type="button" data-tool="bulldoze" aria-pressed="false" title="Shortcut: 3 — removes a road, depot or truck stop">
             <span class="key">3</span> Bulldoze
           </button>
-          <button type="button" data-tool="depot" title="Shortcut: 4 — R rotates before you place it">
+          <button type="button" data-tool="depot" aria-pressed="false" title="Shortcut: 4 — R rotates before you place it">
             <span class="key">4</span> Build depot <span class="cost" id="depot-cost"></span>
           </button>
-          <button type="button" data-tool="station" title="Shortcut: 5 — R rotates before you place it">
+          <button type="button" data-tool="station" aria-pressed="false" title="Shortcut: 5 — R rotates before you place it">
             <span class="key">5</span> Build truck stop <span class="cost" id="station-cost"></span>
           </button>
-          <button type="button" data-tool="buytruck" title="Shortcut: 6 — click a road tile or a matching depot (road depot, rail depot, boatyard or hangar)">
+          <button type="button" data-tool="buytruck" aria-pressed="false" title="Shortcut: 6 — click a road tile or a matching depot (road depot, rail depot, boatyard or hangar)">
             <span class="key">6</span> Buy truck <span class="cost" id="truck-cost"></span>
           </button>
-          <button type="button" data-tool="orders" title="Shortcut: 7 — click a truck stop to add it to the orders">
+          <button type="button" data-tool="orders" aria-pressed="false" title="Shortcut: 7 — click a truck stop to add it to the orders">
             <span class="key">7</span> Add order
           </button>
         </nav>
@@ -64,13 +65,13 @@
         <nav id="transport-toolbar" class="panel" aria-label="Rail, dock and airport tools">
           <h2>Rail, dock, airport</h2>
           <div class="transport-tool-grid">
-            <button type="button" data-tool="rail" title="Shortcut: 8 — build rail track, bridges, tunnels, stations and depots">
+            <button type="button" data-tool="rail" aria-pressed="false" title="Shortcut: 8 — build rail track, bridges, tunnels, stations and depots">
               <span class="key">8</span> Rail
             </button>
-            <button type="button" data-tool="dock" title="Shortcut: 9 — build docks and boatyards on the shore">
+            <button type="button" data-tool="dock" aria-pressed="false" title="Shortcut: 9 — build docks and boatyards on the shore">
               <span class="key">9</span> Dock
             </button>
-            <button type="button" data-tool="airport" title="Shortcut: 0 — build airports and hangars on flat land">
+            <button type="button" data-tool="airport" aria-pressed="false" title="Shortcut: 0 — build airports and hangars on flat land">
               <span class="key">0</span> Airport
             </button>
           </div>
@@ -79,19 +80,19 @@
         <nav id="panel-bar" class="panel" aria-label="Game panels">
           <h2>Panels</h2>
           <div class="panel-bar-grid">
-            <button type="button" class="panel-button" data-panel="fleet" title="Fleet manager (F)"><span class="key">F</span> Fleet</button>
-            <button type="button" class="panel-button" data-panel="routes" title="Route manager (L)"><span class="key">L</span> Routes</button>
-            <button type="button" class="panel-button" data-panel="buy" title="Buy vehicles (V)"><span class="key">V</span> Buy</button>
-            <button type="button" class="panel-button" data-panel="alerts" title="Alerts (N)"><span class="key">N</span> Alerts</button>
-            <button type="button" class="panel-button" data-panel="view" title="Overview (O)"><span class="key">O</span> Overview</button>
+            <button type="button" class="panel-button" data-panel="fleet" aria-pressed="false" title="Fleet manager (F)"><span class="key">F</span> Fleet</button>
+            <button type="button" class="panel-button" data-panel="routes" aria-pressed="false" title="Route manager (L)"><span class="key">L</span> Routes</button>
+            <button type="button" class="panel-button" data-panel="buy" aria-pressed="false" title="Buy vehicles (V)"><span class="key">V</span> Buy</button>
+            <button type="button" class="panel-button" data-panel="alerts" aria-pressed="false" title="Alerts (N)"><span class="key">N</span> Alerts</button>
+            <button type="button" class="panel-button" data-panel="view" aria-pressed="false" title="Overview (O)"><span class="key">O</span> Overview</button>
           </div>
         </nav>
 
         <section id="road-panel" class="panel hidden">
           <h2>Road tool</h2>
           <div class="row mode-row">
-            <button type="button" id="road-mode-build" title="Shortcut: B">Build</button>
-            <button type="button" id="road-mode-remove" title="Shortcut: M">Remove</button>
+            <button type="button" id="road-mode-build" aria-pressed="true" title="Shortcut: B">Build</button>
+            <button type="button" id="road-mode-remove" aria-pressed="false" title="Shortcut: M">Remove</button>
           </div>
           <p id="road-hint"></p>
         </section>
@@ -99,11 +100,11 @@
         <section id="rail-panel" class="panel hidden">
           <h2>Rail tool</h2>
           <div class="row mode-row tool-mode-row">
-            <button type="button" data-rail-mode="track" title="Build a straight rail track line">Track</button>
-            <button type="button" data-rail-mode="bridge" title="Build a rail bridge across a gap">Bridge</button>
-            <button type="button" data-rail-mode="tunnel" title="Build a rail tunnel through a hill">Tunnel</button>
-            <button type="button" data-rail-mode="station" title="Place a rail station beside track">Station</button>
-            <button type="button" data-rail-mode="depot" title="Place a rail depot beside track">Depot</button>
+            <button type="button" data-rail-mode="track" aria-pressed="true" title="Build a straight rail track line">Track</button>
+            <button type="button" data-rail-mode="bridge" aria-pressed="false" title="Build a rail bridge across a gap">Bridge</button>
+            <button type="button" data-rail-mode="tunnel" aria-pressed="false" title="Build a rail tunnel through a hill">Tunnel</button>
+            <button type="button" data-rail-mode="station" aria-pressed="false" title="Place a rail station beside track">Station</button>
+            <button type="button" data-rail-mode="depot" aria-pressed="false" title="Place a rail depot beside track">Depot</button>
           </div>
           <p id="rail-hint"></p>
         </section>
@@ -111,10 +112,10 @@
         <section id="dock-panel" class="panel hidden">
           <h2>Dock tool</h2>
           <div class="row mode-row tool-mode-row">
-            <button type="button" data-dock-kind="river_dock" title="A 1x1 dock for shallow ships">River dock</button>
-            <button type="button" data-dock-kind="cargo_harbour" title="A 2x2 cargo harbour">Cargo harbour</button>
-            <button type="button" data-dock-kind="deep_port" title="A 3x3 deep-water port">Deep port</button>
-            <button type="button" data-dock-kind="boatyard" title="A 2x2 boatyard that sells ships">Boatyard</button>
+            <button type="button" data-dock-kind="river_dock" aria-pressed="true" title="A 1x1 dock for shallow ships">River dock</button>
+            <button type="button" data-dock-kind="cargo_harbour" aria-pressed="false" title="A 2x2 cargo harbour">Cargo harbour</button>
+            <button type="button" data-dock-kind="deep_port" aria-pressed="false" title="A 3x3 deep-water port">Deep port</button>
+            <button type="button" data-dock-kind="boatyard" aria-pressed="false" title="A 2x2 boatyard that sells ships">Boatyard</button>
           </div>
           <p id="dock-hint"></p>
         </section>
@@ -122,10 +123,10 @@
         <section id="airport-panel" class="panel hidden">
           <h2>Airport tool</h2>
           <div class="row mode-row tool-mode-row">
-            <button type="button" data-airport-kind="airstrip" title="A 3x3 airstrip for feeder aircraft">Airstrip</button>
-            <button type="button" data-airport-kind="regional" title="A 5x5 regional airport">Regional</button>
-            <button type="button" data-airport-kind="international" title="A 7x7 international airport">International</button>
-            <button type="button" data-airport-kind="hangar" title="A 2x2 hangar that sells aircraft">Hangar</button>
+            <button type="button" data-airport-kind="airstrip" aria-pressed="true" title="A 3x3 airstrip for feeder aircraft">Airstrip</button>
+            <button type="button" data-airport-kind="regional" aria-pressed="false" title="A 5x5 regional airport">Regional</button>
+            <button type="button" data-airport-kind="international" aria-pressed="false" title="A 7x7 international airport">International</button>
+            <button type="button" data-airport-kind="hangar" aria-pressed="false" title="A 2x2 hangar that sells aircraft">Hangar</button>
           </div>
           <p id="airport-hint"></p>
         </section>

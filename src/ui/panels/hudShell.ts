@@ -258,6 +258,7 @@ export class HudShell {
       button.classList?.toggle('active', isActive);
       if (typeof button.setAttribute === 'function') {
         button.setAttribute('aria-expanded', isActive ? 'true' : 'false');
+        button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       }
     }
   }

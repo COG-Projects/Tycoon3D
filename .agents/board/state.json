@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T07:35:14.000Z",
+  "updatedAt": "2026-12-19T07:43:07.587Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6912,7 +6912,7 @@
       "acceptedBy": "taskmaster-2"
     },
     "UI-031": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -6920,8 +6920,21 @@
           "event": "added",
           "agent": "taskmaster-1",
           "note": "Fix accessibility contrast and selected-state ARIA gaps"
+        },
+        {
+          "at": "2026-12-19T07:35:36.932Z",
+          "event": "claimed",
+          "agent": "taskmaster-3"
+        },
+        {
+          "at": "2026-12-19T07:43:07.587Z",
+          "event": "accepted",
+          "agent": "taskmaster-3",
+          "note": "bun run check PASS: 1803 pass, 0 fail, 254 files (typecheck, build, board verify, tests). Focused: QA-009 + tests/ui 284 pass, 0 fail, 32 files. Fixed --active-bg #1d4ed8 (5.88:1), --danger #fca5a5 (6.33:1), aria-pressed sync on tool/speed/panel/road/build-mode buttons, canvas aria-describedby=controls-summary."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T07:43:07.587Z",
+      "acceptedBy": "taskmaster-3"
     },
     "UI-032": {
       "status": "ready",
@@ -7458,6 +7471,26 @@
       ],
       "acceptedAt": "2026-12-19T07:22:31.282Z",
       "acceptedBy": "taskmaster-5"
+    },
+    "QA-018": {
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-5",
+        "at": "2026-12-19T07:35:34.434Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-19T07:35:34.186Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Stabilize remaining flaky wall-clock timing assertions in perf tests"
+        },
+        {
+          "at": "2026-12-19T07:35:34.434Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        }
+      ]
     }
   },
   "notes": [
@@ -8074,9 +8107,11 @@
       "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
     },
     "taskmaster-3": {
-      "at": "2026-12-19T01:14:08.068Z",
-      "kind": "live",
-      "doing": "Waiting for UI-030 before starting UI-031"
+      "at": "2026-12-19T07:43:07.587Z",
+      "kind": "submitted",
+      "doing": "Finished UI-031",
+      "cardId": "UI-031",
+      "cardTitle": "Fix accessibility contrast and selected-state ARIA gaps"
     },
     "taskmaster-2": {
       "at": "2026-12-19T07:35:14.000Z",
@@ -8091,9 +8126,9 @@
       "doing": "Reviewing Chat 1 UI cards against acceptance"
     },
     "worker-5": {
-      "at": "2026-12-18T23:30:22.026Z",
+      "at": "2026-12-19T07:40:20.504Z",
       "kind": "live",
-      "doing": "Checking ready queue for a non-P0 card"
+      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
     },
     "taskmaster-6": {
       "at": "2026-12-19T07:28:26.204Z",
@@ -8111,11 +8146,11 @@
       "doing": "Scanning remaining tests for wall-clock timing risks"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T07:22:31.282Z",
-      "kind": "submitted",
-      "doing": "Finished QA-017",
-      "cardId": "QA-017",
-      "cardTitle": "Stabilize the flaky QA-006 mean/median perf assertion"
+      "at": "2026-12-19T07:35:34.509Z",
+      "kind": "live",
+      "doing": "Fixing flaky timing assertions in six test files",
+      "cardId": "QA-018",
+      "cardTitle": "Stabilize remaining flaky wall-clock timing assertions in perf tests"
     },
     "lead-2": {
       "at": "2026-12-19T07:19:04.031Z",
@@ -8128,24 +8163,24 @@
       "doing": "Writing handoff prompts for all chats"
     },
     "worker-6": {
-      "at": "2026-12-18T23:30:19.032Z",
+      "at": "2026-12-19T07:40:20.504Z",
       "kind": "live",
-      "doing": "Checking ready queue for a non-P0 card"
+      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
     },
     "worker-7": {
-      "at": "2026-12-18T23:30:22.736Z",
+      "at": "2026-12-19T07:40:20.504Z",
       "kind": "live",
-      "doing": "Checking ready queue for a non-P0 card"
+      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
     },
     "worker-8": {
-      "at": "2026-12-18T23:30:24.598Z",
+      "at": "2026-12-19T07:40:20.504Z",
       "kind": "live",
-      "doing": "Checking ready queue for a non-P0 card"
+      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
     },
     "lead-4": {
-      "at": "2026-12-18T23:30:35.912Z",
+      "at": "2026-12-19T07:40:20.565Z",
       "kind": "live",
-      "doing": "Wrapping up music tracks direct task; watching P0 queue"
+      "doing": "Coordinating Chat 4 on UI-032 and UI-033"
     },
     "lead-5": {
       "at": "2026-12-18T23:31:31.294Z",
@@ -8165,6 +8200,31 @@
     "taskmaster-7": {
       "note": "Awaiting QA-018 commit to verify the fix",
       "since": "2026-12-19T07:30:29.807Z"
+    },
+    "taskmaster-5": {
+      "note": "Fixing flaky timing assertions in six test files",
+      "since": "2026-12-19T07:35:34.509Z",
+      "cardId": "QA-018"
+    },
+    "worker-5": {
+      "note": "Taking UI-032 and UI-033 to clear the ready queue",
+      "since": "2026-12-19T07:40:20.504Z"
+    },
+    "worker-6": {
+      "note": "Taking UI-032 and UI-033 to clear the ready queue",
+      "since": "2026-12-19T07:40:20.504Z"
+    },
+    "worker-7": {
+      "note": "Taking UI-032 and UI-033 to clear the ready queue",
+      "since": "2026-12-19T07:40:20.504Z"
+    },
+    "worker-8": {
+      "note": "Taking UI-032 and UI-033 to clear the ready queue",
+      "since": "2026-12-19T07:40:20.504Z"
+    },
+    "lead-4": {
+      "note": "Coordinating Chat 4 on UI-032 and UI-033",
+      "since": "2026-12-19T07:40:20.565Z"
     }
   }
 }

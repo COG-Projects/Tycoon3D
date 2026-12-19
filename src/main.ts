@@ -38,6 +38,7 @@ import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';
 import { SaveUiController } from './ui/panels/saveUi';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
+import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
 import type { AirportKind } from './sim/air/airports';
 import {
@@ -494,16 +495,24 @@ function syncBuildToolUi(): void {
   const airportPanel = document.getElementById('airport-panel');
   if (airportPanel) airportPanel.classList.toggle('hidden', tool !== 'airport');
   for (const btn of document.querySelectorAll<HTMLButtonElement>('#transport-toolbar button[data-tool]')) {
-    btn.classList.toggle('active', btn.dataset.tool === tool);
+    const active = btn.dataset.tool === tool;
+    btn.classList.toggle('active', active);
+    setButtonPressed(btn, active);
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-rail-mode]')) {
-    btn.classList.toggle('active', btn.dataset.railMode === railMode);
+    const active = btn.dataset.railMode === railMode;
+    btn.classList.toggle('active', active);
+    setButtonPressed(btn, active);
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-dock-kind]')) {
-    btn.classList.toggle('active', btn.dataset.dockKind === dockKind);
+    const active = btn.dataset.dockKind === dockKind;
+    btn.classList.toggle('active', active);
+    setButtonPressed(btn, active);
   }
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-airport-kind]')) {
-    btn.classList.toggle('active', btn.dataset.airportKind === airportKind);
+    const active = btn.dataset.airportKind === airportKind;
+    btn.classList.toggle('active', active);
+    setButtonPressed(btn, active);
   }
   const railHint = document.getElementById('rail-hint');
   if (railHint) {

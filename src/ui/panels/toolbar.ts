@@ -11,6 +11,14 @@ export interface ToolbarCallbacks {
   onRoadMode: (mode: RoadMode) => void;
 }
 
+// UI-031: keep the selected-state ARIA attribute in sync with the visual active class.
+// The guard lets lightweight test DOM doubles work without setAttribute.
+export function setButtonPressed(button: HTMLButtonElement, pressed: boolean): void {
+  if (typeof button.setAttribute === 'function') {
+    button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+  }
+}
+
 export class ToolbarPanel implements HudPanel {
   readonly id = 'toolbar';
 
@@ -90,7 +98,9 @@ export class ToolbarPanel implements HudPanel {
 
   setTool(tool: Tool): void {
     for (const btn of this.toolButtons) {
-      btn.classList.toggle('active', btn.dataset.tool === tool);
+      const active = btn.dataset.tool === tool;
+      btn.classList.toggle('active', active);
+      setButtonPressed(btn, active);
     }
   }
 
@@ -99,8 +109,12 @@ export class ToolbarPanel implements HudPanel {
   }
 
   setRoadMode(mode: RoadMode): void {
-    this.roadBuildBtn.classList.toggle('active', mode === 'build');
-    this.roadRemoveBtn.classList.toggle('active', mode === 'remove');
+    const buildActive = mode === 'build';
+    const removeActive = mode === 'remove';
+    this.roadBuildBtn.classList.toggle('active', buildActive);
+    this.roadRemoveBtn.classList.toggle('active', removeActive);
+    setButtonPressed(this.roadBuildBtn, buildActive);
+    setButtonPressed(this.roadRemoveBtn, removeActive);
     this.roadHint.textContent =
       mode === 'build'
         ? 'Click a start tile, then click an end tile. The line is straight and locked to one axis. You can also drag from start to end. Esc cancels the start tile.'
