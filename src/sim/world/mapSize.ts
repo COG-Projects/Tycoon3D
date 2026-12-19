@@ -3,27 +3,23 @@ import {
   MAP_SIZE_LARGE,
   MAP_SIZE_SMALL,
   MAP_SIZES,
-  SETTINGS,
   type MapSizeSetting,
 } from '../../data/settings';
-import { loadGame, saveGame, validateGameState } from '../../save';
 import { createIndustryRuntimeMaps } from '../cargo/runtime';
-import { createNewGameState, SAVE_VERSION } from '../core/state';
+import { createNewGameState } from '../core/state';
 import { generateIndustries } from '../industryGen';
 import { createRngState, normalizeSeed } from '../rng';
-import { SAVE_KEY_PREFIX } from '../save/schema';
 import { Simulation } from '../simulation';
 import { generateHeights } from '../terrain';
 import { generateTowns } from '../townGen';
 import type { GameState, IndustryState, TileCoord, TownState } from '../types';
 
-// FND-009 map size support for 128x128 and 256x256 games.
+// FND-009 map size support for 128x128 and 256x256 games (FND-035 save paths).
 //
 // World generation (heights, industries, towns), indexing helpers and renderer seams all use
 // the mapSize carried by the state instead of a hard-coded constant. New games can choose
-// either size. Saves store mapSize. The current v8/v9 validator (outside this card's write
-// paths) compares mapSize with SETTINGS.mapSize, so the save/load helpers below temporarily
-// adopt the stored size while validating and then restore SETTINGS.mapSize.
+// either size. Saves store mapSize, and the normal save API (src/save.ts) validates both
+// supported sizes directly; no SETTINGS.mapSize mutation is needed.
 
 export type { MapSizeSetting as MapSize } from '../../data/settings';
 export {
@@ -34,7 +30,6 @@ export {
 } from '../../data/settings';
 
 export const MAP_SIZE_OPTIONS = MAP_SIZES;
-export const SAVE_KEY = `${SAVE_KEY_PREFIX}${SAVE_VERSION}`;
 
 export function isSupportedMapSize(value: unknown): value is MapSizeSetting {
   return value === MAP_SIZE_SMALL || value === MAP_SIZE_LARGE;
@@ -172,54 +167,3 @@ export function createNewGameWithMapSize(
   return sim;
 }
 
-// --- Saves for both sizes ---
-
-function withMapSizeSettings<T>(size: MapSizeSetting, run: () => T): T {
-  const mutableSettings = SETTINGS as unknown as { mapSize: number };
-  const previous = mutableSettings.mapSize;
-  if (previous === size) return run();
-  mutableSettings.mapSize = size;
-  try {
-    return run();
-  } finally {
-    mutableSettings.mapSize = previous;
-  }
-}
-
-// Validate a save whose stored mapSize may be 128 or 256. Temporarily points the legacy
-// SETTINGS.mapSize check at the stored size, then restores it. All tile bounds use mapSize.
-export function validateGameStateWithMapSize(data: unknown): GameState | null {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return validateGameState(data);
-  const storedSize = (data as { mapSize?: unknown }).mapSize;
-  if (!isSupportedMapSize(storedSize)) return validateGameState(data);
-  return withMapSizeSettings(storedSize, () => validateGameState(data));
-}
-
-export function saveGameWithMapSize(
-  state: GameState,
-): { ok: true } | { ok: false; error: string } {
-  // JSON.stringify stores state.mapSize and the full mapSize * mapSize arrays as they are.
-  return saveGame(state);
-}
-
-// Read the stored mapSize from the current save, adopt it while loadGame validates, then
-// restore SETTINGS.mapSize. Falls back to the normal loader for legacy/missing saves.
-export function loadGameWithMapSize(): { ok: true; state: GameState } | { ok: false; error: string } {
-  let storedSize: MapSizeSetting | null = null;
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (raw !== null) {
-        const parsed: unknown = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const size = (parsed as { mapSize?: unknown }).mapSize;
-          if (isSupportedMapSize(size)) storedSize = size;
-        }
-      }
-    }
-  } catch {
-    // Fall through to loadGame so it reports the normal invalid-save error.
-  }
-  if (storedSize === null) return loadGame();
-  return withMapSizeSettings(storedSize, () => loadGame());
-}
