@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T09:47:29.801Z",
+  "updatedAt": "2026-12-19T09:50:45.598Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7649,11 +7649,8 @@
       "acceptedBy": "taskmaster-5"
     },
     "UI-035": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-2",
-        "at": "2026-12-19T09:46:49.121Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T09:46:49.056Z",
@@ -7665,6 +7662,34 @@
           "at": "2026-12-19T09:46:49.121Z",
           "event": "claimed",
           "agent": "taskmaster-2"
+        },
+        {
+          "at": "2026-12-19T09:50:45.598Z",
+          "event": "accepted",
+          "agent": "taskmaster-2",
+          "note": "bun run check PASS: 1818 pass, 0 fail, 256 files; focused UI-030/QA-009/UI tests 297 pass, typecheck pass. Guard returns early for editable targets and native keys on interactive controls before tile cursor handling."
+        }
+      ],
+      "acceptedAt": "2026-12-19T09:50:45.598Z",
+      "acceptedBy": "taskmaster-2"
+    },
+    "QA-023": {
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-5",
+        "at": "2026-12-19T09:50:27.701Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-19T09:50:27.613Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Add explicit timeout to slow QA-008 browser smoke tests"
+        },
+        {
+          "at": "2026-12-19T09:50:27.701Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
         }
       ]
     }
@@ -8286,9 +8311,9 @@
       "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T09:46:49.174Z",
-      "kind": "live",
-      "doing": "Fixing tile cursor keyboard capture (UI-035)",
+      "at": "2026-12-19T09:50:45.598Z",
+      "kind": "submitted",
+      "doing": "Finished UI-035",
       "cardId": "UI-035",
       "cardTitle": "Fix keyboard focus capture while tile cursor mode is on"
     },
@@ -8300,36 +8325,36 @@
       "cardTitle": "Stabilize the flaky QA-006 mean/median perf assertion"
     },
     "worker-5": {
-      "at": "2026-12-19T09:17:59.070Z",
+      "at": "2026-12-19T09:48:13.543Z",
       "kind": "live",
-      "doing": "Scanning docs vs backlog vs tests gaps (read-only)"
+      "doing": "Building Recently finished chips and party animation"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T09:40:10.056Z",
+      "at": "2026-12-19T09:49:10.058Z",
       "kind": "live",
-      "doing": "Checking timeout status of two remaining slow tests"
+      "doing": "Final check of newest gate log for slow tests"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T09:40:06.628Z",
+      "at": "2026-12-19T09:49:06.726Z",
       "kind": "live",
-      "doing": "Listing slow board tests that need timeouts"
+      "doing": "Reviewing QA-022 timeout diff"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T09:40:09.364Z",
+      "at": "2026-12-19T09:49:09.450Z",
       "kind": "live",
-      "doing": "Reviewing QA-017..QA-019 diffs for weakened checks"
+      "doing": "Checking browser tests for missing timeouts"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T09:47:29.801Z",
-      "kind": "submitted",
-      "doing": "Finished QA-022",
-      "cardId": "QA-022",
-      "cardTitle": "Add explicit timeouts to slow board script tests"
+      "at": "2026-12-19T09:50:27.776Z",
+      "kind": "live",
+      "doing": "Adding timeouts to slow QA-008 browser tests",
+      "cardId": "QA-023",
+      "cardTitle": "Add explicit timeout to slow QA-008 browser smoke tests"
     },
     "lead-2": {
-      "at": "2026-12-19T09:22:11.320Z",
+      "at": "2026-12-19T09:47:44.505Z",
       "kind": "live",
-      "doing": "Added QA-021 for last slow-test timeout gap"
+      "doing": "Adding QA-022 and finishing timeout fixes"
     },
     "lead-1": {
       "at": "2026-12-19T07:44:50.272Z",
@@ -8337,21 +8362,19 @@
       "doing": "Lead: Chat 1 UI lane UI-029 -> UI-030 -> UI-031; QA-006 perf flake review"
     },
     "worker-6": {
-      "at": "2026-12-19T08:11:35.623Z",
-      "kind": "submitted",
-      "doing": "Finished UI-033",
-      "cardId": "UI-033",
-      "cardTitle": "Add CSS class fallbacks for :has() on Firefox 114-120"
+      "at": "2026-12-19T09:48:15.945Z",
+      "kind": "live",
+      "doing": "Checking board page test guards"
     },
     "worker-7": {
-      "at": "2026-12-19T07:40:20.504Z",
+      "at": "2026-12-19T09:48:19.610Z",
       "kind": "live",
-      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
+      "doing": "Reviewing board page re-render pitfalls"
     },
     "worker-8": {
-      "at": "2026-12-19T07:40:20.504Z",
+      "at": "2026-12-19T09:48:16.991Z",
       "kind": "live",
-      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
+      "doing": "Writing tests for Recently finished board features"
     },
     "lead-4": {
       "at": "2026-12-19T08:36:32.018Z",
@@ -8370,11 +8393,21 @@
     }
   },
   "live": {
-    "taskmaster-2": {
-      "note": "Fixing tile cursor keyboard capture (UI-035)",
-      "since": "2026-12-19T09:46:49.174Z",
-      "at": "2026-12-19T09:46:49.174Z",
-      "cardId": "UI-035"
+    "lead-2": {
+      "note": "Adding QA-022 and finishing timeout fixes",
+      "since": "2026-12-19T09:47:44.505Z",
+      "at": "2026-12-19T09:47:44.505Z"
+    },
+    "worker-5": {
+      "note": "Building Recently finished chips and party animation",
+      "since": "2026-12-19T09:48:13.543Z",
+      "at": "2026-12-19T09:48:13.543Z"
+    },
+    "taskmaster-5": {
+      "note": "Adding timeouts to slow QA-008 browser tests",
+      "since": "2026-12-19T09:50:27.776Z",
+      "at": "2026-12-19T09:50:27.776Z",
+      "cardId": "QA-023"
     }
   }
 }

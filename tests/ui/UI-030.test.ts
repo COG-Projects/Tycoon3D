@@ -248,4 +248,38 @@ describe('UI-030 markup, styles and live wiring', () => {
     // Load, new game, menu quit and pointer handlers reset or leave cursor mode.
     expect((main.match(/resetTileCursor\(\);/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
+
+  test('cursor mode leaves focused form fields and controls their native keys (UI-035)', () => {
+    expect(main).toContain("const EDITABLE_TARGET_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);");
+    expect(main).toContain('function isEditableEventTarget(target: EventTarget | null): boolean {');
+    expect(main).toContain('return target.isContentEditable || EDITABLE_TARGET_TAGS.has(target.tagName);');
+    expect(main).toContain(
+      "const NATIVE_CONTROL_KEYS = new Set(['Enter', 'NumpadEnter', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);",
+    );
+    expect(main).toContain(
+      "const INTERACTIVE_CONTROL_SELECTOR =\n  'button, a[href], summary, [role=\"button\"], [role=\"tab\"], [role=\"menuitem\"], [role=\"combobox\"]';",
+    );
+    expect(main).toContain('function isInteractiveControlEventTarget(target: EventTarget | null): boolean {');
+    expect(main).toContain('return target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null;');
+
+    // The guard returns before global shortcuts and cursor movement, and it runs first.
+    expect(main).toContain('if (isEditableEventTarget(event.target)) return;');
+    expect(main).toContain(
+      'if (isInteractiveControlEventTarget(event.target) && NATIVE_CONTROL_KEYS.has(event.code)) return;',
+    );
+    const keydown = main.slice(main.indexOf("window.addEventListener('keydown', (event) => {"));
+    const editableGuard = keydown.indexOf('if (isEditableEventTarget(event.target)) return;');
+    const interactiveGuard = keydown.indexOf('if (isInteractiveControlEventTarget(event.target) && NATIVE_CONTROL_KEYS.has(event.code)) return;');
+    const resolvedCode = keydown.indexOf('const code = keybinds.resolveCode(event.code);');
+    const cursorArrows = keydown.indexOf('if (tileCursorActive && tileCursorStep(code)) {');
+    const spaceCase = keydown.indexOf("case 'Space':");
+    expect(editableGuard).toBeGreaterThan(-1);
+    expect(interactiveGuard).toBeGreaterThan(editableGuard);
+    expect(resolvedCode).toBeGreaterThan(interactiveGuard);
+    expect(cursorArrows).toBeGreaterThan(resolvedCode);
+    expect(spaceCase).toBeGreaterThan(cursorArrows);
+    // The earlier save/menu Escape handling stays before the guard.
+    expect(keydown.indexOf("if (saveUi?.isOpen && event.code === 'Escape')")).toBeLessThan(editableGuard);
+    expect(keydown.indexOf('if (menu.isOpen) {')).toBeLessThan(editableGuard);
+  });
 });

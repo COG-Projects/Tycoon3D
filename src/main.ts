@@ -1167,6 +1167,22 @@ canvas.addEventListener(
   { passive: false },
 );
 
+const EDITABLE_TARGET_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
+const NATIVE_CONTROL_KEYS = new Set(['Enter', 'NumpadEnter', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const INTERACTIVE_CONTROL_SELECTOR =
+  'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="combobox"]';
+
+// UI-035: focused form fields and controls keep their own keys while the tile cursor is on.
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || EDITABLE_TARGET_TAGS.has(target.tagName);
+}
+
+function isInteractiveControlEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null;
+}
+
 window.addEventListener('keydown', (event) => {
   if (settingsController?.isOpen) return;
   if (saveUi?.isOpen && event.code === 'Escape') {
@@ -1177,6 +1193,8 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Escape' && menu.currentView !== 'main') menu.backToMain();
     return;
   }
+  if (isEditableEventTarget(event.target)) return;
+  if (isInteractiveControlEventTarget(event.target) && NATIVE_CONTROL_KEYS.has(event.code)) return;
   const code = keybinds.resolveCode(event.code);
   // UI-030: while the keyboard tile cursor is on, the arrow keys move the cursor tile
   // instead of the camera. Tab stays free for normal focus navigation.
