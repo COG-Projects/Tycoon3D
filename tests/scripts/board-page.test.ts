@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { DEFAULT_BOARD_PAGE_HEARTBEAT_MS, pageServerIdleTimeoutSeconds } from '../../packages/board/board-page';
 import { BOARD_PAGE_HTML } from '../../packages/board/board-page-view';
 
 describe('live board HTML (account model redesign)', () => {
@@ -113,5 +114,15 @@ describe('live board HTML (account model redesign)', () => {
     expect(html).not.toContain('lead-1');
     expect(html).toContain('agentLabels');
     expect(html).toContain('shortLabel');
+  });
+});
+
+describe('board page server SSE idle timeout', () => {
+  test('keeps the idle timeout above the keepalive interval and inside Bun limits', () => {
+    expect(DEFAULT_BOARD_PAGE_HEARTBEAT_MS).toBe(25_000);
+    expect(pageServerIdleTimeoutSeconds(DEFAULT_BOARD_PAGE_HEARTBEAT_MS)).toBe(50);
+    expect(pageServerIdleTimeoutSeconds(25_000)).toBeGreaterThan(25_000 / 1000);
+    expect(pageServerIdleTimeoutSeconds(50)).toBe(30);
+    expect(pageServerIdleTimeoutSeconds(600_000)).toBe(255);
   });
 });

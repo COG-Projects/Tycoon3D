@@ -669,8 +669,21 @@ export interface BoardPageServerOptions {
   subscribe?: (notify: () => void) => void;
 }
 
+/** Default SSE keepalive interval, in ms. */
+export const DEFAULT_BOARD_PAGE_HEARTBEAT_MS = 25_000;
+
+/**
+ * Bun closes idle connections after 10 s by default, which drops SSE streams
+ * between keepalives. Keep the idle window at least twice the heartbeat so the
+ * live page stays connected; Bun's maximum is 255 s.
+ */
+export function pageServerIdleTimeoutSeconds(heartbeatMs: number): number {
+  return Math.min(255, Math.max(30, Math.ceil((heartbeatMs * 2) / 1000)));
+}
+
 export function startBoardPageServer(options: BoardPageServerOptions): ReturnType<typeof Bun.serve> {
   const hostname = options.hostname ?? '127.0.0.1';
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_BOARD_PAGE_HEARTBEAT_MS;
   const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
   const send = (controller: ReadableStreamDefaultController<Uint8Array>, chunk: string): void => {
@@ -687,13 +700,14 @@ export function startBoardPageServer(options: BoardPageServerOptions): ReturnTyp
   options.subscribe?.(broadcast);
   const heartbeat = setInterval(() => {
     for (const controller of clients) send(controller, ': keepalive\n\n');
-  }, options.heartbeatMs ?? 25_000);
+  }, heartbeatMs);
   // Do not keep a short-lived test process alive only for the SSE keepalive.
   if (typeof (heartbeat as { unref?: () => void }).unref === 'function') (heartbeat as { unref: () => void }).unref();
 
   const server = Bun.serve({
     hostname,
     port: options.port,
+    idleTimeout: pageServerIdleTimeoutSeconds(heartbeatMs),
     fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === '/api/events') {
