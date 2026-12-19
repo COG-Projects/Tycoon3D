@@ -1,4 +1,5 @@
 import { SAVE_VERSION } from '../simulation';
+import { validateLoans } from '../economy/loans';
 import { validateFleetViews } from '../fleet/state';
 import type { GameState } from '../types';
 import { isRecord, type SaveRecord } from './schema';
@@ -21,12 +22,24 @@ export function migrateV13ToV14(data: unknown): SaveRecord {
   };
 }
 
-// Validation of the current v14 save shape: all v13 fields plus optional valid fleet views.
+function isSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value);
+}
+
+// Validation of the current v14 save shape: all v13 fields plus optional valid fleet views,
+// and hardened money, seed and loan rules (QA-037).
+// - money and company.cash must be finite safe integers (negative cash is still allowed);
+// - seed must be a non-negative safe integer;
+// - the optional loans root field must pass the ECO-002 validateLoans checks.
 export function validateV14GameState(data: unknown): GameState | null {
   const base = validateV13GameState(data);
   if (!base || !isRecord(data)) return null;
   if (data.fleetViews !== undefined && validateFleetViews(data.fleetViews).length > 0) {
     return null;
   }
+  if (!isSafeInteger(data.money)) return null;
+  if (!isSafeInteger(data.seed) || data.seed < 0) return null;
+  if (!isRecord(data.company) || !isSafeInteger(data.company.cash)) return null;
+  if (validateLoans(data).length > 0) return null;
   return base;
 }
