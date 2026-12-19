@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T09:21:41.510Z",
+  "updatedAt": "2026-12-19T09:43:01.504Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7622,6 +7622,26 @@
       ],
       "acceptedAt": "2026-12-19T09:21:41.510Z",
       "acceptedBy": "taskmaster-5"
+    },
+    "QA-022": {
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-5",
+        "at": "2026-12-19T09:42:20.991Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-19T09:42:20.933Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Add explicit timeouts to slow board script tests"
+        },
+        {
+          "at": "2026-12-19T09:42:20.991Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        }
+      ]
     }
   },
   "notes": [
@@ -8229,9 +8249,11 @@
       "doing": "Scanning visuals + audio gaps (read-only)"
     },
     "taskmaster-1": {
-      "at": "2026-12-19T07:44:50.213Z",
+      "at": "2026-12-19T09:43:01.504Z",
       "kind": "live",
-      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
+      "doing": "Checking and committing UI-032 and UI-033",
+      "cardId": "UI-032",
+      "cardTitle": "Sync fleet panel and follow selection to the live vehicle marker"
     },
     "taskmaster-3": {
       "at": "2026-12-19T07:44:50.213Z",
@@ -8244,9 +8266,11 @@
       "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "taskmaster-4": {
-      "at": "2026-12-19T07:44:50.213Z",
+      "at": "2026-12-19T09:36:53.396Z",
       "kind": "live",
-      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
+      "doing": "Verifying UI-029, UI-030, UI-031 and QA-017 commits",
+      "cardId": "QA-017",
+      "cardTitle": "Stabilize the flaky QA-006 mean/median perf assertion"
     },
     "worker-5": {
       "at": "2026-12-19T09:17:59.070Z",
@@ -8254,31 +8278,31 @@
       "doing": "Scanning docs vs backlog vs tests gaps (read-only)"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T08:57:15.628Z",
+      "at": "2026-12-19T09:40:10.056Z",
       "kind": "live",
-      "doing": "Running focused tests for QA-020 timeout files"
+      "doing": "Checking timeout status of two remaining slow tests"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T09:19:10.308Z",
+      "at": "2026-12-19T09:40:06.628Z",
       "kind": "live",
-      "doing": "QA-021 edit landed; waiting for commit to review"
+      "doing": "Listing slow board tests that need timeouts"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T08:57:19.685Z",
+      "at": "2026-12-19T09:40:09.364Z",
       "kind": "live",
-      "doing": "Checking newest gate log for slow tests without timeouts"
+      "doing": "Reviewing QA-017..QA-019 diffs for weakened checks"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T09:21:41.510Z",
-      "kind": "submitted",
-      "doing": "Finished QA-021",
-      "cardId": "QA-021",
-      "cardTitle": "Add explicit timeouts to the slow commit-card script tests"
+      "at": "2026-12-19T09:42:21.056Z",
+      "kind": "live",
+      "doing": "Adding timeouts to slow board script tests",
+      "cardId": "QA-022",
+      "cardTitle": "Add explicit timeouts to slow board script tests"
     },
     "lead-2": {
-      "at": "2026-12-19T08:56:12.296Z",
+      "at": "2026-12-19T09:22:11.320Z",
       "kind": "live",
-      "doing": "Added QA-020 for remaining slow-test timeouts"
+      "doing": "Added QA-021 for last slow-test timeout gap"
     },
     "lead-1": {
       "at": "2026-12-19T07:44:50.272Z",
@@ -8319,25 +8343,17 @@
     }
   },
   "live": {
-    "lead-3": {
-      "note": "Quick plan-vs-built gap analysis (read-only)",
-      "since": "2026-12-19T09:14:45.734Z",
-      "at": "2026-12-19T09:14:45.734Z"
+    "taskmaster-5": {
+      "note": "Adding timeouts to slow board script tests",
+      "since": "2026-12-19T09:42:21.056Z",
+      "at": "2026-12-19T09:42:21.056Z",
+      "cardId": "QA-022"
     },
-    "worker-1": {
-      "note": "Scanning UI + accessibility gaps (read-only)",
-      "since": "2026-12-19T09:15:25.441Z",
-      "at": "2026-12-19T09:15:25.441Z"
-    },
-    "worker-2": {
-      "note": "Sim + fleet + cargo gap scan (read-only)",
-      "since": "2026-12-19T09:17:01.441Z",
-      "at": "2026-12-19T09:17:01.441Z"
-    },
-    "taskmaster-7": {
-      "note": "QA-021 edit landed; waiting for commit to review",
-      "since": "2026-12-19T09:19:10.308Z",
-      "at": "2026-12-19T09:19:10.308Z"
+    "taskmaster-1": {
+      "note": "Checking and committing UI-032 and UI-033",
+      "since": "2026-12-19T09:43:01.504Z",
+      "at": "2026-12-19T09:43:01.504Z",
+      "cardId": "UI-032"
     }
   }
 }

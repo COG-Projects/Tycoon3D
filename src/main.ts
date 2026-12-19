@@ -175,6 +175,17 @@ let tileCursorActive = false;
 let tileCursorTile: TileCoord | null = null;
 let tileCursorTextToggle = false;
 
+// UI-033: Firefox 114-120 ignores :has(). Mirror the tutorial panel and Road tool panel
+// visibility as classes on <html>; polish.css and style.css use these class selectors
+// beside the :has() rules so the help, chains panel and left column collapse the same way.
+function syncRootStateClasses(): void {
+  const root = document.documentElement;
+  const roadPanel = document.getElementById('road-panel');
+  const tutorialEl = document.querySelector('.tutorial-panel');
+  root.classList.toggle('road-tool-open', !!roadPanel && !roadPanel.classList.contains('hidden'));
+  root.classList.toggle('tutorial-visible', !!tutorialEl && !tutorialEl.classList.contains('hidden'));
+}
+
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
 }
@@ -186,6 +197,7 @@ function onBuyModelSelected(selection: NonNullable<ReturnType<typeof selectedBuy
   tool = 'buytruck';
   hud.setTool(tool);
   hud.setRoadPanel(false);
+  syncRootStateClasses();
   syncBuildToolUi();
   if (hudShell?.getActivePanel() === 'buy') hudShell.close();
   const actionText =
@@ -662,6 +674,7 @@ function setTool(next: Tool): void {
       tool = 'buytruck';
       hud.setTool(tool);
       hud.setRoadPanel(false);
+      syncRootStateClasses();
       syncBuildToolUi();
       updateHoverVisual();
     }
@@ -684,6 +697,7 @@ function setTool(next: Tool): void {
   tool = next;
   hud.setTool(tool);
   hud.setRoadPanel(tool === 'road');
+  syncRootStateClasses();
   syncBuildToolUi();
   updateHoverVisual();
   if (next === 'orders') hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
@@ -1309,12 +1323,14 @@ function handleLoad(): void {
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
   renderer.setHover(null, 'neutral', sim);
+  renderer.setSelectedVehicle(null);
   renderer.setPlacementGhost(null, null, orientation, sim);
   renderer.setBuildPreview([], true, sim);
   hud.hideCursorInfo();
   hud.setTool('view');
   hud.setRoadMode('build');
   hud.setRoadPanel(false);
+  syncRootStateClasses();
   syncBuildToolUi();
   const fleetCount = wiring.fleet.vehicles.length;
   hud.toast(`Game loaded. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`, 'info');
@@ -1323,6 +1339,7 @@ function handleLoad(): void {
   saveUi?.refresh();
   tutorialPanel?.reset();
   tutorialPanel?.update(sim.state);
+  syncRootStateClasses();
   applyPolishToDocument(document);
   menu.setInGame(true);
   menu.close();
@@ -1396,6 +1413,8 @@ fleetWiring = new FleetWiringController({
   notify: (text, kind) => hud.toast(text, kind ?? 'info'),
   focusVehicle: (vehicle) => {
     liveView?.stopFollow();
+    // UI-032: a fleet panel focus shows the selection marker on that vehicle.
+    renderer.setSelectedVehicle(vehicle.id);
     renderer.rig.setTarget(
       tileCenterX(vehicle.tile.x, sim.size),
       tileCenterZ(vehicle.tile.y, sim.size),
@@ -1483,12 +1502,14 @@ function resetViewForState(state: GameState, message: string): void {
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
   renderer.setHover(null, 'neutral', sim);
+  renderer.setSelectedVehicle(null);
   renderer.setPlacementGhost(null, null, orientation, sim);
   renderer.setBuildPreview([], true, sim);
   hud.hideCursorInfo();
   hud.setTool('view');
   hud.setRoadMode('build');
   hud.setRoadPanel(false);
+  syncRootStateClasses();
   syncBuildToolUi();
   setSpeed(1);
   hud.setLoadAvailable(hasSave());
@@ -1496,6 +1517,7 @@ function resetViewForState(state: GameState, message: string): void {
   saveUi?.refresh();
   tutorialPanel?.reset();
   tutorialPanel?.update(sim.state);
+  syncRootStateClasses();
   applyPolishToDocument(document);
   menu.setInGame(true);
   menu.close();
@@ -1539,6 +1561,7 @@ menu = new MenuController({
     keys.clear();
     hud.hideCursorInfo();
     renderer.setHover(null, 'neutral', sim);
+    renderer.setSelectedVehicle(null);
     renderer.setPlacementGhost(null, null, orientation, sim);
     renderer.setBuildPreview([], true, sim);
   },
@@ -1564,9 +1587,12 @@ onboarding = new OnboardingGuide({
   if (tutorialRootEl) {
     tutorialPanel = createTutorialPanel({
       onNotify: (text, kind) => hud.toast(text, kind ?? 'info'),
+      // UI-033: skipping hides the panel inside TutorialPanel, so sync the root class here.
+      onSkip: () => syncRootStateClasses(),
     });
     tutorialPanel.mount(tutorialRootEl);
     tutorialPanel.update(sim.state);
+    syncRootStateClasses();
   }
 }
 
@@ -1773,6 +1799,7 @@ function frame(now: number): void {
   if (tutorialPanel && !menu.isOpen && now - lastTutorialUpdate > 500) {
     lastTutorialUpdate = now;
     tutorialPanel.update(sim.state);
+    syncRootStateClasses();
   }
 
   renderer.sync(sim);

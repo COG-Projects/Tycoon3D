@@ -48,6 +48,8 @@ export interface LiveViewRenderer {
   setOverlayMode(mode: OverlayMode): OverlayMode;
   getOverlayMode(): OverlayMode;
   refreshOverlays(sim: Simulation, flow?: FlowOverlayInput): NetworkOverlayData | null;
+  // VIS-025 selection marker. Optional so lightweight test renderers keep working.
+  setSelectedVehicle?(vehicleId: number | null): void;
 }
 
 export interface LiveViewOptions {
@@ -143,11 +145,7 @@ export class LiveViewController {
   }
 
   panByPixels(dx: number, dy: number, viewportHeight: number): boolean {
-    if (this.followController.following) {
-      this.followController.stopFollow();
-      this.notify('Follow stopped.');
-      this.renderPanel();
-    }
+    if (this.followController.following) this.stopFollow();
     return this.followController.panByPixels(dx, dy, viewportHeight);
   }
 
@@ -200,6 +198,8 @@ export class LiveViewController {
       return false;
     }
     this.followController.followVehicle(vehicleId);
+    // UI-032: follow shows the map selection marker on the followed fleet vehicle.
+    this.setSelectionMarker(vehicleId);
     this.notify(`Following ${target.name}. Right-drag orbits around it; H stops follow.`);
     this.renderPanel();
     return true;
@@ -218,13 +218,20 @@ export class LiveViewController {
   stopFollow(): void {
     const wasFollowing = this.followController.following;
     this.followController.stopFollow();
+    this.setSelectionMarker(null);
     if (wasFollowing) this.notify('Follow stopped.');
     this.renderPanel();
+  }
+
+  // UI-032: one place that drives the renderer selection marker.
+  private setSelectionMarker(vehicleId: number | null): void {
+    this.renderer.setSelectedVehicle?.(vehicleId);
   }
 
   // Stop following and leave top-down when a new game starts or a save loads.
   handleWorldReset(): void {
     this.followController.stopFollow();
+    this.setSelectionMarker(null);
     if (this.followController.isTopDown) this.followController.enterOrbit();
     this.selectedKey = null;
     this.renderPanel();
@@ -232,7 +239,13 @@ export class LiveViewController {
 
   // Advance follow and camera input for one frame, then refresh visible overlays.
   update(dt: number, keys?: ReadonlySet<string>): void {
+    const wasFollowing = this.followController.following;
     this.followController.update(this.sim, dt, keys);
+    if (wasFollowing && !this.followController.following) {
+      // The followed vehicle is gone (sold or unloaded): clear its map marker too.
+      this.setSelectionMarker(null);
+      this.renderPanel();
+    }
     this.renderer.refreshOverlays(this.sim);
   }
 
