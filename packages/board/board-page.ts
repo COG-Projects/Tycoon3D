@@ -99,6 +99,7 @@ export interface BoardPageCard {
   acceptedBy: string | null;
   acceptedByLabel: string | null;
   prUrl: string | null;
+  issueUrl: string | null;
   parkedReason: string | null;
   deps: string[];
   blockedBy: string[];
@@ -106,6 +107,7 @@ export interface BoardPageCard {
   writePaths: string[];
   acceptance: string[];
   latestNote: string | null;
+  history: Array<{ at: string; event: string; agent: string; agentLabel: string; note: string }>;
   file: string;
 }
 
@@ -175,6 +177,7 @@ export interface BoardPageData {
   events: BoardPageEvent[];
   notes: Array<{ at: string; agent: string; agentLabel: string; note: string }>;
   stalled: Array<{ agent: string; agentLabel: string; doing: string; since: string | null; updatedAt: string | null; ageMs: number }>;
+  github: { repoUrl: string | null };
   requests: BoardPageRequest[];
   agentLabels: Record<string, string>;
   agentColors: Record<string, string>;
@@ -357,6 +360,24 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     unlocks.set(card.id, count);
   }
 
+  // GitHub links come from the ignored local mirror map; no API calls and no writes.
+  let githubRepoUrl: string | null = null;
+  const issueUrls = new Map<string, string>();
+  try {
+    const mapFile = path.join(root, '.agents', 'board', 'github-map.json');
+    if (existsSync(mapFile)) {
+      const raw = JSON.parse(readFileSync(mapFile, 'utf8')) as { repo?: unknown; cards?: Record<string, { issueUrl?: unknown }> };
+      if (typeof raw.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(raw.repo)) githubRepoUrl = `https://github.com/${raw.repo}`;
+      if (raw.cards && typeof raw.cards === 'object') {
+        for (const [id, entry] of Object.entries(raw.cards)) {
+          if (entry && typeof entry.issueUrl === 'string' && entry.issueUrl.startsWith('https://github.com/')) issueUrls.set(id, entry.issueUrl);
+        }
+      }
+    }
+  } catch {
+    // A missing or broken mirror map is not an error for the live page.
+  }
+
   const pageCards: BoardPageCard[] = effective.map(({ card, task, status, claimAgent, parked }) => {
     let summary = card.title;
     const file = path.join(root, 'docs', 'backlog', card.file);
@@ -388,6 +409,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       acceptedBy: task?.acceptedBy ?? null,
       acceptedByLabel: task?.acceptedBy ? agentLabel(task.acceptedBy) : null,
       prUrl,
+      issueUrl: issueUrls.get(card.id) ?? null,
       parkedReason: parkedEntry?.note ?? null,
       deps: [...card.deps],
       blockedBy: card.deps.filter((dep) => tasks[dep]?.status !== 'accepted'),
@@ -395,6 +417,13 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       writePaths: [...card.writePaths],
       acceptance: [...card.acceptance],
       latestNote: latestNoteEntry?.note ?? null,
+      history: history.slice(-24).map((entry) => ({
+        at: entry.at,
+        event: entry.event,
+        agent: entry.agent ?? '',
+        agentLabel: entry.agent ? agentLabel(entry.agent) : '',
+        note: typeof entry.note === 'string' ? simplifyText(entry.note).slice(0, 200) : '',
+      })),
       file: `docs/backlog/${card.file}`,
     };
   });
@@ -634,6 +663,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     events: events.slice(0, 16),
     notes,
     stalled,
+    github: { repoUrl: githubRepoUrl },
     requests: readAgentRequests(root),
     agentLabels: agentLabelsMap(),
     agentColors: agentColorsMap(),
