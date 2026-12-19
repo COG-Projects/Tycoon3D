@@ -1,4 +1,5 @@
 import { SAVE_VERSION } from '../simulation';
+import { validateLoans } from '../economy/loans';
 import { validateFleetViews } from '../fleet/state';
 import type { GameState } from '../types';
 import { isRecord, type SaveRecord } from './schema';
@@ -22,11 +23,18 @@ export function migrateV13ToV14(data: unknown): SaveRecord {
 }
 
 // Validation of the current v14 save shape: all v13 fields plus optional valid fleet views.
+// Money and company cash must be finite safe integers. Negative whole dollars stay valid
+// because running costs can drive a live game below zero. The seed must be a non-negative
+// safe integer. Saved loans, when present, must pass validateLoans.
 export function validateV14GameState(data: unknown): GameState | null {
   const base = validateV13GameState(data);
   if (!base || !isRecord(data)) return null;
+  if (!Number.isSafeInteger(base.money)) return null;
+  if (!isRecord(base.company) || !Number.isSafeInteger(base.company.cash)) return null;
+  if (!Number.isSafeInteger(base.seed) || base.seed < 0) return null;
   if (data.fleetViews !== undefined && validateFleetViews(data.fleetViews).length > 0) {
     return null;
   }
+  if (validateLoans(base).length > 0) return null;
   return base;
 }

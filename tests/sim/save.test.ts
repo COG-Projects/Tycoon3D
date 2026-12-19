@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { SETTINGS } from '../../src/data/settings';
+import { validateLoans } from '../../src/sim/economy/loans';
 import { hasSave, loadGame, saveGame, validateGameState } from '../../src/save';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type { TileCoord } from '../../src/sim/types';
@@ -234,5 +235,126 @@ describe('save and load', () => {
       badCargo.truck.cargo = { typeId: 'grain', amount: 1e6 };
       expect(validateGameState(badCargo)).toBeNull();
     }
+  });
+
+  test('validateV14 requires safe integer money and cash and a non-negative safe seed', () => {
+    const base = buildPlayedGame(SEED).state;
+    const clone = () => JSON.parse(JSON.stringify(base)) as typeof base;
+
+    // Fractional money is rejected.
+    expect(validateGameState({ ...clone(), money: 0.5 })).toBeNull();
+    expect(validateGameState({ ...clone(), money: 10.5 })).toBeNull();
+    // Huge money beyond the safe integer range is rejected.
+    expect(validateGameState({ ...clone(), money: Number.MAX_SAFE_INTEGER + 1 })).toBeNull();
+    expect(validateGameState({ ...clone(), money: 1e308 })).toBeNull();
+    expect(validateGameState({ ...clone(), money: -1e308 })).toBeNull();
+    expect(validateGameState({ ...clone(), money: Number.POSITIVE_INFINITY })).toBeNull();
+    expect(validateGameState({ ...clone(), money: Number.NaN })).toBeNull();
+    // Negative whole dollars are reachable in play through running costs and stay valid.
+    expect(validateGameState({ ...clone(), money: -1 })).not.toBeNull();
+    expect(validateGameState({ ...clone(), money: -1_000_000_000 })).not.toBeNull();
+    expect(validateGameState({ ...clone(), money: Number.MAX_SAFE_INTEGER })).not.toBeNull();
+
+    // company.cash follows the same safe integer rule.
+    const fractionalCash = clone();
+    fractionalCash.company.cash = 0.5;
+    expect(validateGameState(fractionalCash)).toBeNull();
+    const hugeCash = clone();
+    hugeCash.company.cash = 1e308;
+    expect(validateGameState(hugeCash)).toBeNull();
+    const unsafeCash = clone();
+    unsafeCash.company.cash = Number.MAX_SAFE_INTEGER + 1;
+    expect(validateGameState(unsafeCash)).toBeNull();
+    const nanCash = clone();
+    nanCash.company.cash = Number.NaN;
+    expect(validateGameState(nanCash)).toBeNull();
+    const negativeCash = clone();
+    negativeCash.company.cash = -999;
+    expect(validateGameState(negativeCash)).not.toBeNull();
+    const maxCash = clone();
+    maxCash.company.cash = Number.MAX_SAFE_INTEGER;
+    expect(validateGameState(maxCash)).not.toBeNull();
+
+    // The seed must be a non-negative safe integer.
+    expect(validateGameState({ ...clone(), seed: 1.5 })).toBeNull();
+    expect(validateGameState({ ...clone(), seed: -1 })).toBeNull();
+    expect(validateGameState({ ...clone(), seed: -1.5 })).toBeNull();
+    expect(validateGameState({ ...clone(), seed: Number.MAX_SAFE_INTEGER + 1 })).toBeNull();
+    expect(validateGameState({ ...clone(), seed: Number.NaN })).toBeNull();
+    expect(validateGameState({ ...clone(), seed: Number.POSITIVE_INFINITY })).toBeNull();
+    expect(validateGameState({ ...clone(), seed: 0 })).not.toBeNull();
+    expect(validateGameState({ ...clone(), seed: SEED })).not.toBeNull();
+  });
+
+  test('validateV14 rejects corrupt loan books and keeps valid loans through v13 to v14 migration', () => {
+    const base = buildPlayedGame(SEED).state;
+    const raw = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+    const loanId = raw.nextId as number;
+    raw.nextId = loanId + 1;
+    raw.loans = [
+      {
+        id: loanId,
+        principal: 1_000,
+        balance: 1_000,
+        dailyRate: 0.001,
+        takenDay: 0,
+        lastInterestDay: 0,
+        interestPaid: 0,
+        principalRepaid: 0,
+        closedDay: null,
+        status: 'active',
+      },
+    ];
+    (raw.company as Record<string, unknown>).debt = 1_000;
+
+    const current = validateGameState(raw);
+    expect(current).not.toBeNull();
+    expect(validateLoans(current)).toEqual([]);
+    expect((current as unknown as { loans: unknown[] }).loans).toEqual(raw.loans);
+
+    // Garbage loan books and debt mismatches are rejected by validateV14GameState.
+    expect(validateGameState({ ...raw, loans: 'garbage' })).toBeNull();
+    expect(validateGameState({ ...raw, loans: [null] })).toBeNull();
+    expect(
+      validateGameState({
+        ...raw,
+        loans: [{ id: loanId, status: 'active', balance: -50, principal: 'x' }],
+      }),
+    ).toBeNull();
+    expect(
+      validateGameState({ ...raw, company: { ...(raw.company as object), debt: 0 } }),
+    ).toBeNull();
+    // Valid loans without the array but with debt must also fail.
+    expect(
+      validateGameState({ ...raw, loans: undefined, company: { ...(raw.company as object), debt: 1_000 } }),
+    ).toBeNull();
+
+    // A v13 save with loans migrates to v14 and keeps the loan book valid.
+    const v13 = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+    v13.version = 13;
+    delete v13.fleetViews;
+    const migrated = validateGameState(v13);
+    expect(migrated).not.toBeNull();
+    expect(migrated?.version).toBe(SAVE_VERSION);
+    expect(validateLoans(migrated)).toEqual([]);
+    expect((migrated as unknown as { loans: unknown[] }).loans).toEqual(raw.loans);
+    expect(migrated?.company.debt).toBe(1_000);
+
+    // A v13 save with garbage loans is rejected after migration.
+    expect(validateGameState({ ...v13, loans: 'garbage' })).toBeNull();
+    expect(validateGameState({ ...v13, loans: [null] })).toBeNull();
+    // A v13 save without loans but with company debt is rejected after migration.
+    const v13Debt = JSON.parse(JSON.stringify(v13)) as Record<string, unknown>;
+    delete v13Debt.loans;
+    (v13Debt.company as Record<string, unknown>).debt = 1_000;
+    expect(validateGameState(v13Debt)).toBeNull();
+    // A plain v13 save with no debt still migrates cleanly.
+    const plainV13 = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+    plainV13.version = 13;
+    delete plainV13.fleetViews;
+    const plainMigrated = validateGameState(plainV13);
+    expect(plainMigrated).not.toBeNull();
+    expect(plainMigrated?.version).toBe(SAVE_VERSION);
+    expect(validateLoans(plainMigrated)).toEqual([]);
   });
 });
