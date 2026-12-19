@@ -1,9 +1,32 @@
+import type { DepotKind } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
 import type { DwellReason } from '../../sim/types';
 import { readUiState, type UiStateSnapshot } from '../seams';
 
-export type Tool = 'view' | 'road' | 'bulldoze' | 'depot' | 'station' | 'buytruck' | 'orders';
+export const TOOL_IDS = [
+  'view',
+  'road',
+  'bulldoze',
+  'depot',
+  'station',
+  'buytruck',
+  'orders',
+  'rail',
+  'dock',
+  'airport',
+] as const;
+export type Tool = (typeof TOOL_IDS)[number];
 export type RoadMode = 'build' | 'remove';
+
+// Dedicated dealer panels for rail depots, boatyards and hangars.
+export type DealerPanelKind = 'train' | 'ship' | 'aircraft';
+
+export function dealerPanelKindForDepot(kind: DepotKind | null | undefined): DealerPanelKind | null {
+  if (kind === 'rail_depot') return 'train';
+  if (kind === 'boatyard') return 'ship';
+  if (kind === 'hangar') return 'aircraft';
+  return null;
+}
 
 // HUD panels read one frozen snapshot per frame. The extra dwell reason keeps the
 // truck status text exact without reaching into simulation state from a panel.

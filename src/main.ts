@@ -13,11 +13,18 @@ import { Renderer, type HoverColor } from './render/renderer';
 import { LiveViewController } from './render/liveView';
 import { hasSave, loadGame, saveGame } from './save';
 import { Simulation } from './sim/simulation';
+import type { Depot } from './sim/fleet/types';
 import { findLandNearCenter } from './sim/terrain';
 import type { ActionResult, GameState, TileCoord } from './sim/types';
 import { Vector3 } from 'three';
 import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
+import {
+  createLiveDealerPanelForDepot,
+  dealerPanelKindForDepot,
+  type LiveDealerPanelBundle,
+} from './ui/hud';
+import { findAnyDepotAtTile } from './ui/panels/buyVehicle';
 import { KeybindManager } from './ui/panels/keybinds';
 import { MenuController } from './ui/panels/menu';
 import { OnboardingGuide, PolishController, applyPolishToDocument } from './ui/panels/polish';
@@ -26,6 +33,30 @@ import { SaveUiController } from './ui/panels/saveUi';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { FleetWiringController } from './ui/panels/fleetWiring';
+import type { AirportKind } from './sim/air/airports';
+import {
+  AIRPORT_BUILD_INFO,
+  createAirportBuildActions,
+  createAirportBuildTool,
+  isAirportBuildMode,
+  type AirportBuildTool,
+} from './ui/tools/airportBuild';
+import {
+  DOCK_KINDS,
+  DOCK_KIND_DEFS,
+  createDockBuildActions,
+  createDockBuildTool,
+  type DockBuildTool,
+  type DockKind,
+} from './ui/tools/dockBuild';
+import {
+  RAIL_BUILD_INFO,
+  createRailBuildActions,
+  createRailBuildTool,
+  isRailBuildMode,
+  type RailBuildMode,
+  type RailBuildTool,
+} from './ui/tools/railBuild';
 import { OrderWiringController } from './ui/panels/orderWiring';
 import { SelectionController } from './ui/panels/selection';
 import {
@@ -122,6 +153,14 @@ let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
 let onboarding: OnboardingGuide | null = null;
 let tutorialPanel: TutorialPanel | null = null;
+let railMode: RailBuildMode = 'track';
+let dockKind: DockKind = 'river_dock';
+let airportKind: AirportKind = 'airstrip';
+let railAnchor: TileCoord | null = null;
+let railTool: RailBuildTool | null = null;
+let dockTool: DockBuildTool | null = null;
+let airportTool: AirportBuildTool | null = null;
+let activeDealer: (LiveDealerPanelBundle & { readonly depotId: number }) | null = null;
 
 function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
@@ -130,12 +169,18 @@ function selectedBuy() {
 // Selecting a model in the buy panel switches to the buy tool; the next valid map click buys it.
 function onBuyModelSelected(selection: NonNullable<ReturnType<typeof selectedBuy>>): void {
   resetRoadLine();
+  clearBuildToolTransient();
   tool = 'buytruck';
   hud.setTool(tool);
   hud.setRoadPanel(false);
+  syncBuildToolUi();
   if (hudShell?.getActivePanel() === 'buy') hudShell.close();
+  const actionText =
+    selection.transport === 'truck'
+      ? `Click a road tile or matching ${selection.depotLabel} to buy it.`
+      : `Click a matching ${selection.depotLabel} to open its dealer panel.`;
   hud.toast(
-    `Selected ${selection.displayName} for ${formatMoney(selection.cost)}. Click a road tile or matching ${selection.depotLabel} to buy it.`,
+    `Selected ${selection.displayName} for ${formatMoney(selection.cost)}. ${actionText}`,
     'info',
   );
   updateHoverVisual();
@@ -187,14 +232,252 @@ function roadPreview(): RoadPreview | null {
   return { tiles, valid: false, message };
 }
 
-function updateCursorInfo(preview: RoadPreview | null = null): void {
+interface BuildToolPreview {
+  tiles: TileCoord[];
+  valid: boolean;
+  message: string;
+}
+
+function createBuildToolsForState(): void {
+  railTool = createRailBuildTool(createRailBuildActions(sim.state), { mode: railMode, orientation });
+  dockTool = createDockBuildTool(createDockBuildActions(sim.state), dockKind);
+  airportTool = createAirportBuildTool(createAirportBuildActions(sim.state), { kind: airportKind });
+}
+
+function clearBuildToolTransient(): void {
+  railAnchor = null;
+  railTool?.setTile(null);
+  dockTool?.setTile(null);
+  airportTool?.setTile(null);
+}
+
+// UI-029 ghost previews: the existing build preview overlay shows the footprint, green for a
+// valid placement and red for an invalid one. Outside the map, on water or without a hovered
+// tile the overlay is cleared so nothing is drawn.
+function buildToolPreview(): BuildToolPreview | null {
+  if (tool !== 'rail' && tool !== 'dock' && tool !== 'airport') return null;
+  if (!hoverTile) return null;
+  const { x, y } = hoverTile;
+  if (!sim.inBounds(x, y)) return null;
+  const size = sim.state.mapSize;
+  const height = sim.state.heights[y * size + x];
+  if (!(typeof height === 'number' && height > 0)) {
+    return { tiles: [], valid: false, message: 'Cannot build on water.' };
+  }
+  if (tool === 'rail') {
+    if (!railTool) return null;
+    railTool.setOrientation(orientation);
+    if (RAIL_BUILD_INFO[railMode].usesSpan && railAnchor) railTool.setSpan(railAnchor, hoverTile);
+    else railTool.setTile(hoverTile);
+    const ghost = railTool.getGhost(sim.state);
+    const tiles = ghost.footprint.map((tile) => ({ x: tile.x, y: tile.y }));
+    return {
+      tiles,
+      valid: ghost.valid,
+      message: ghost.valid
+        ? `${ghost.label} ready: ${ghost.costLabel}`
+        : ghost.reason ?? 'Cannot build rail here.',
+    };
+  }
+  if (tool === 'dock') {
+    if (!dockTool) return null;
+    dockTool.setTile(hoverTile);
+    const ghost = dockTool.getGhost(sim.state);
+    const tiles = ghost.footprint.map((tile) => ({ x: tile.x, y: tile.y }));
+    return {
+      tiles,
+      valid: ghost.valid,
+      message: ghost.valid
+        ? `${ghost.label} ready: ${ghost.costLabel}`
+        : ghost.reason ?? 'Cannot build a dock here.',
+    };
+  }
+  if (!airportTool) return null;
+  airportTool.setTile(hoverTile);
+  const ghost = airportTool.getGhost(sim.state);
+  const tiles = ghost.footprint.map((tile) => ({ x: tile.x, y: tile.y }));
+  return {
+    tiles,
+    valid: ghost.valid,
+    message: ghost.valid
+      ? `${ghost.label} ready: ${ghost.costLabel}`
+      : ghost.reason ?? 'Cannot build an airport here.',
+  };
+}
+
+function dealerDepotAt(tile: TileCoord): Depot | null {
+  const depot = findAnyDepotAtTile(sim.state, tile);
+  if (!depot) return null;
+  return dealerPanelKindForDepot(depot.kind) ? depot : null;
+}
+
+function openDealerPanel(depot: Depot): boolean {
+  const bundle = createLiveDealerPanelForDepot(sim.state, depot);
+  if (!bundle) return false;
+  activeDealer = { ...bundle, depotId: depot.id };
+  buyVehicle?.clearSelection();
+  const opened = hudShell?.open('buy') ?? false;
+  if (opened) {
+    hud.toast(`${bundle.title} opened. Choose a vehicle and buy it.`, 'info');
+  }
+  return opened;
+}
+
+function setRailMode(mode: RailBuildMode): void {
+  if (mode === railMode) return;
+  railMode = mode;
+  railAnchor = null;
+  railTool?.setMode(mode);
+  railTool?.setTile(null);
+  syncBuildToolUi();
+  updateHoverVisual();
+  hud.toast(`${RAIL_BUILD_INFO[mode].label}: ${RAIL_BUILD_INFO[mode].hint}`, 'info');
+}
+
+function setDockKind(kind: DockKind): void {
+  if (kind === dockKind || !(DOCK_KINDS as readonly string[]).includes(kind)) return;
+  dockKind = kind;
+  dockTool?.setKind(kind);
+  dockTool?.setTile(null);
+  syncBuildToolUi();
+  updateHoverVisual();
+  hud.toast(`${DOCK_KIND_DEFS[kind].label} selected.`, 'info');
+}
+
+function setAirportKind(kind: AirportKind): void {
+  if (kind === airportKind || !isAirportBuildMode(kind)) return;
+  airportKind = kind;
+  airportTool?.setKind(kind);
+  airportTool?.setTile(null);
+  syncBuildToolUi();
+  updateHoverVisual();
+  hud.toast(`${AIRPORT_BUILD_INFO[kind].label} selected.`, 'info');
+}
+
+function commitRail(tile: TileCoord): void {
+  if (!railTool) return;
+  railTool.setOrientation(orientation);
+  const usesSpan = RAIL_BUILD_INFO[railMode].usesSpan;
+  if (usesSpan && !railAnchor) {
+    railAnchor = { x: tile.x, y: tile.y };
+    railTool.setSpan(railAnchor, tile);
+    return;
+  }
+  if (usesSpan && railAnchor) railTool.setSpan(railAnchor, tile);
+  else railTool.setTile(tile);
+  const ghost = railTool.getGhost(sim.state);
+  if (!ghost.valid) {
+    hud.toast(ghost.reason ?? 'Cannot build rail here.', 'error');
+    railAnchor = null;
+    return;
+  }
+  const res = railTool.commit(sim.state);
+  if (!res.ok) hud.toast(res.error ?? 'Rail build failed.', 'error');
+  else hud.toast(`Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`, 'info');
+  railAnchor = null;
+}
+
+function commitDock(tile: TileCoord): void {
+  if (!dockTool) return;
+  dockTool.setTile(tile);
+  const ghost = dockTool.getGhost(sim.state);
+  if (!ghost.valid) {
+    hud.toast(ghost.reason ?? 'Cannot build a dock here.', 'error');
+    return;
+  }
+  const res = dockTool.commit(sim.state);
+  if (!res.ok) hud.toast(res.error ?? 'Dock build failed.', 'error');
+  else hud.toast(`Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`, 'info');
+}
+
+function commitAirport(tile: TileCoord): void {
+  if (!airportTool) return;
+  airportTool.setTile(tile);
+  const ghost = airportTool.getGhost(sim.state);
+  if (!ghost.valid) {
+    hud.toast(ghost.reason ?? 'Cannot build an airport here.', 'error');
+    return;
+  }
+  const res = airportTool.commit(sim.state);
+  if (!res.ok) hud.toast(res.error ?? 'Airport build failed.', 'error');
+  else hud.toast(`Built ${ghost.label} for ${formatMoney(res.cost ?? ghost.cost)}.`, 'info');
+}
+
+function bindBuildToolUi(): void {
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('#transport-toolbar button[data-tool]')) {
+    btn.addEventListener('click', () => {
+      btn.blur();
+      const next = btn.dataset.tool;
+      if (next === 'rail' || next === 'dock' || next === 'airport') setTool(next);
+    });
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-rail-mode]')) {
+    btn.addEventListener('click', () => {
+      btn.blur();
+      const mode = btn.dataset.railMode;
+      if (isRailBuildMode(mode)) setRailMode(mode);
+    });
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-dock-kind]')) {
+    btn.addEventListener('click', () => {
+      btn.blur();
+      const kind = btn.dataset.dockKind;
+      if (kind && (DOCK_KINDS as readonly string[]).includes(kind)) setDockKind(kind as DockKind);
+    });
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-airport-kind]')) {
+    btn.addEventListener('click', () => {
+      btn.blur();
+      const kind = btn.dataset.airportKind;
+      if (isAirportBuildMode(kind)) setAirportKind(kind);
+    });
+  }
+}
+
+function syncBuildToolUi(): void {
+  const railPanel = document.getElementById('rail-panel');
+  if (railPanel) railPanel.classList.toggle('hidden', tool !== 'rail');
+  const dockPanel = document.getElementById('dock-panel');
+  if (dockPanel) dockPanel.classList.toggle('hidden', tool !== 'dock');
+  const airportPanel = document.getElementById('airport-panel');
+  if (airportPanel) airportPanel.classList.toggle('hidden', tool !== 'airport');
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('#transport-toolbar button[data-tool]')) {
+    btn.classList.toggle('active', btn.dataset.tool === tool);
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-rail-mode]')) {
+    btn.classList.toggle('active', btn.dataset.railMode === railMode);
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-dock-kind]')) {
+    btn.classList.toggle('active', btn.dataset.dockKind === dockKind);
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-airport-kind]')) {
+    btn.classList.toggle('active', btn.dataset.airportKind === airportKind);
+  }
+  const railHint = document.getElementById('rail-hint');
+  if (railHint) {
+    railHint.textContent = `${RAIL_BUILD_INFO[railMode].hint} R rotates a station. Esc cancels.`;
+  }
+  const dockHint = document.getElementById('dock-hint');
+  if (dockHint) {
+    const info = DOCK_KIND_DEFS[dockKind];
+    dockHint.textContent = `${info.label}: place on the shore next to water. ${info.role === 'depot' ? 'Sells and services ships.' : 'Ships stop here.'}`;
+  }
+  const airportHint = document.getElementById('airport-hint');
+  if (airportHint) {
+    airportHint.textContent = `${AIRPORT_BUILD_INFO[airportKind].label}: ${AIRPORT_BUILD_INFO[airportKind].hint}`;
+  }
+}
+
+function updateCursorInfo(preview: RoadPreview | null = null, buildPreview: BuildToolPreview | null = null): void {
   if (!hoverTile || !lastPointer) {
     hud.hideCursorInfo();
     return;
   }
   const { x, y } = hoverTile;
   let text = '';
-  if (preview) {
+  if (buildPreview) {
+    text = buildPreview.message;
+  } else if (preview) {
     text = preview.message;
   } else if (tool === 'depot' || tool === 'station') {
     const isDepot = tool === 'depot';
@@ -223,8 +506,15 @@ function updateCursorInfo(preview: RoadPreview | null = null): void {
       ? `Click to add order: ${sim.stationName(st)}. ${sim.describeTile(st.tile.x, st.tile.y)}`
       : 'Click a truck stop or its road entry tile to add an order.';
   } else if (tool === 'buytruck') {
+    const dealerDepot = dealerDepotAt(hoverTile);
     const selection = selectedBuy();
-    if (!selection || !buyVehicle) {
+    const matchingSelection =
+      !!dealerDepot && !!selection && !!buyVehicle && buyVehicle.checkAtTile(sim.state, hoverTile).ok;
+    if (dealerDepot && !matchingSelection) {
+      const dealerKind = dealerPanelKindForDepot(dealerDepot.kind);
+      const label = dealerKind === 'train' ? 'train depot' : dealerKind === 'ship' ? 'boatyard' : 'hangar';
+      text = `Click to open the ${label} and buy vehicles.`;
+    } else if (!selection || !buyVehicle) {
       text = 'Choose a vehicle model in the buy panel (press 6 or click Buy).';
     } else {
       const chk = buyVehicle.checkAtTile(sim.state, hoverTile);
@@ -241,8 +531,13 @@ function updateCursorInfo(preview: RoadPreview | null = null): void {
 function updateHoverVisual(): void {
   const ghostKind = tool === 'depot' || tool === 'station' ? tool : null;
   renderer.setPlacementGhost(ghostKind, ghostKind ? hoverTile : null, orientation, sim);
-  const preview = roadPreview();
-  renderer.setBuildPreview(preview ? preview.tiles : [], preview ? preview.valid : true, sim);
+  const buildPreview = buildToolPreview();
+  const preview = buildPreview ? null : roadPreview();
+  renderer.setBuildPreview(
+    buildPreview ? buildPreview.tiles : preview ? preview.tiles : [],
+    buildPreview ? buildPreview.valid : preview ? preview.valid : true,
+    sim,
+  );
   if (!hoverTile) {
     renderer.setHover(null, 'neutral', sim);
     hud.hideCursorInfo();
@@ -250,33 +545,41 @@ function updateHoverVisual(): void {
   }
   let kind: HoverColor = 'neutral';
   const { x, y } = hoverTile;
-  switch (tool) {
-    case 'road':
-      if (roadAnchor) kind = preview?.valid ? 'good' : 'bad';
-      else kind = (roadMode === 'build' ? actions.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
-      break;
-    case 'bulldoze':
-      kind = sim.hasRoad(x, y) || !!sim.depotAt(x, y) || !!sim.stationAt(x, y) ? 'good' : 'bad';
-      break;
-    case 'depot':
-      kind = actions.checkDepot(x, y).ok ? 'good' : 'bad';
-      break;
-    case 'station':
-      kind = actions.checkStation(x, y).ok ? 'good' : 'bad';
-      break;
-    case 'buytruck': {
-      const selection = selectedBuy();
-      kind = selection && buyVehicle?.checkAtTile(sim.state, hoverTile).ok ? 'good' : 'bad';
-      break;
+  if (buildPreview) {
+    kind = buildPreview.valid ? 'good' : 'bad';
+  } else {
+    switch (tool) {
+      case 'road':
+        if (roadAnchor) kind = preview?.valid ? 'good' : 'bad';
+        else kind = (roadMode === 'build' ? actions.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
+        break;
+      case 'bulldoze':
+        kind = sim.hasRoad(x, y) || !!sim.depotAt(x, y) || !!sim.stationAt(x, y) ? 'good' : 'bad';
+        break;
+      case 'depot':
+        kind = actions.checkDepot(x, y).ok ? 'good' : 'bad';
+        break;
+      case 'station':
+        kind = actions.checkStation(x, y).ok ? 'good' : 'bad';
+        break;
+      case 'buytruck': {
+        if (dealerDepotAt(hoverTile)) {
+          kind = 'good';
+        } else {
+          const selection = selectedBuy();
+          kind = selection && buyVehicle?.checkAtTile(sim.state, hoverTile).ok ? 'good' : 'bad';
+        }
+        break;
+      }
+      case 'orders':
+        kind = sim.stationForOrderClick(x, y) ? 'good' : 'bad';
+        break;
+      default:
+        break;
     }
-    case 'orders':
-      kind = sim.stationForOrderClick(x, y) ? 'good' : 'bad';
-      break;
-    default:
-      break;
   }
   renderer.setHover(hoverTile, kind, sim);
-  updateCursorInfo(preview);
+  updateCursorInfo(preview, buildPreview);
 }
 
 function resetRoadLine(): void {
@@ -288,11 +591,14 @@ function resetRoadLine(): void {
 
 function setTool(next: Tool): void {
   if (next === 'buytruck') {
+    activeDealer = null;
     if (tool !== 'buytruck') {
       resetRoadLine();
+      clearBuildToolTransient();
       tool = 'buytruck';
       hud.setTool(tool);
       hud.setRoadPanel(false);
+      syncBuildToolUi();
       updateHoverVisual();
     }
     hudShell?.open('buy');
@@ -305,14 +611,22 @@ function setTool(next: Tool): void {
     return;
   }
   resetRoadLine();
+  clearBuildToolTransient();
   tool = next;
   hud.setTool(tool);
   hud.setRoadPanel(tool === 'road');
+  syncBuildToolUi();
   updateHoverVisual();
   if (next === 'orders') hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
   if (next === 'depot' || next === 'station') {
     hud.toast(`Facing ${getOrientation(orientation).label}. Press R to rotate before you place it.`, 'info');
   }
+  if (next === 'rail') hud.toast(`${RAIL_BUILD_INFO[railMode].label}: ${RAIL_BUILD_INFO[railMode].hint}`, 'info');
+  if (next === 'dock') {
+    const info = DOCK_KIND_DEFS[dockKind];
+    hud.toast(`${info.label} selected. ${info.role === 'depot' ? 'Sells and services ships.' : 'Ships stop here.'}`, 'info');
+  }
+  if (next === 'airport') hud.toast(`${AIRPORT_BUILD_INFO[airportKind].label} selected. ${AIRPORT_BUILD_INFO[airportKind].hint}`, 'info');
 }
 
 function commitRoadLine(from: TileCoord, to: TileCoord): void {
@@ -341,6 +655,17 @@ function applyBuildTool(tile: TileCoord): void {
 
 function doBuyTruck(tile: TileCoord): void {
   const selection = selectedBuy();
+  const depot = dealerDepotAt(tile);
+  if (depot) {
+    // A picked model that matches this depot keeps the direct picker purchase flow. Clicking
+    // the matching depot without a matching picker choice opens its dedicated dealer panel.
+    const matchingSelection =
+      !!selection && !!buyVehicle && buyVehicle.checkAtTile(sim.state, tile).ok;
+    if (!matchingSelection && openDealerPanel(depot)) {
+      updateHoverVisual();
+      return;
+    }
+  }
   if (!selection || !buyVehicle) {
     hudShell?.open('buy');
     return;
@@ -474,6 +799,12 @@ canvas.addEventListener('pointerdown', (event) => {
       }
     } else if (tool === 'depot' || tool === 'station' || tool === 'bulldoze') {
       applyBuildTool(tile);
+    } else if (tool === 'rail') {
+      commitRail(tile);
+    } else if (tool === 'dock') {
+      commitDock(tile);
+    } else if (tool === 'airport') {
+      commitAirport(tile);
     } else if (tool === 'buytruck') {
       doBuyTruck(tile);
     } else if (tool === 'orders') {
@@ -511,7 +842,10 @@ canvas.addEventListener('pointermove', (event) => {
     roadDragging = true;
   }
   if (changed) updateHoverVisual();
-  else updateCursorInfo(roadPreview());
+  else {
+    const buildPreview = buildToolPreview();
+    updateCursorInfo(roadPreview(), buildPreview);
+  }
 });
 
 function finishRoadPointer(): void {
@@ -609,6 +943,15 @@ window.addEventListener('keydown', (event) => {
     case 'Digit7':
       setTool('orders');
       break;
+    case 'Digit8':
+      setTool('rail');
+      break;
+    case 'Digit9':
+      setTool('dock');
+      break;
+    case 'Digit0':
+      setTool('airport');
+      break;
     case 'KeyU':
       liveView?.cycleOverlay();
       break;
@@ -623,8 +966,9 @@ window.addEventListener('keydown', (event) => {
       else renderer.rig.toggleIsometric();
       break;
     case 'KeyR':
-      if (tool === 'depot' || tool === 'station') {
+      if (tool === 'depot' || tool === 'station' || (tool === 'rail' && railMode === 'station')) {
         orientation = nextOrientation(orientation);
+        railTool?.setOrientation(orientation);
         updateHoverVisual();
       }
       break;
@@ -650,6 +994,11 @@ window.addEventListener('keydown', (event) => {
       if (roadAnchor) {
         resetRoadLine();
         updateHoverVisual();
+      } else if (railAnchor) {
+        clearBuildToolTransient();
+        updateHoverVisual();
+        renderer.setBuildPreview([], true, sim);
+        hud.hideCursorInfo();
       } else if (tool !== 'view') {
         setTool('view');
       }
@@ -676,6 +1025,10 @@ function handleLoad(): void {
   roadMode = 'build';
   orientation = 0;
   tool = 'view';
+  activeDealer = null;
+  railAnchor = null;
+  createBuildToolsForState();
+  if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -686,6 +1039,7 @@ function handleLoad(): void {
   hud.setTool('view');
   hud.setRoadMode('build');
   hud.setRoadPanel(false);
+  syncBuildToolUi();
   const fleetCount = wiring.fleet.vehicles.length;
   hud.toast(`Game loaded. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`, 'info');
   updateHoverVisual();
@@ -843,6 +1197,9 @@ function resetViewForState(state: GameState, message: string): void {
   roadMode = 'build';
   orientation = 0;
   tool = 'view';
+  activeDealer = null;
+  railAnchor = null;
+  createBuildToolsForState();
   keys.clear();
   rebuildWorldForState(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
@@ -854,6 +1211,7 @@ function resetViewForState(state: GameState, message: string): void {
   hud.setTool('view');
   hud.setRoadMode('build');
   hud.setRoadPanel(false);
+  syncBuildToolUi();
   setSpeed(1);
   hud.setLoadAvailable(hasSave());
   saveUi?.resetAutosaveClock();
@@ -897,6 +1255,8 @@ menu = new MenuController({
     hoverTile = null;
     lastPointer = null;
     roadAnchor = null;
+    activeDealer = null;
+    clearBuildToolTransient();
     keys.clear();
     hud.hideCursorInfo();
     renderer.setHover(null, 'neutral', sim);
@@ -1050,14 +1410,25 @@ hudShell = new HudShell({
   onOpen: (panelId) => {
     orderWiring?.setActivePanel(panelId);
   },
-  onClose: () => {
+  onClose: (panelId) => {
     orderWiring?.setActivePanel(null);
+    if (panelId === 'buy') activeDealer = null;
   },
 });
 registerShellPanels(hudShell);
 hudShell.registerPanel('buy', (body) => {
+  const titleEl = document.getElementById('hud-host-title');
+  if (activeDealer) {
+    const dealer = activeDealer;
+    dealer.panel.mount(body);
+    if (titleEl) titleEl.textContent = dealer.title;
+    return () => {
+      dealer.panel.unmount?.();
+    };
+  }
   if (buyVehicle) buyVehicle.mountPicker(body, sim.state);
   else renderShellPanel(body, 'buy');
+  if (titleEl) titleEl.textContent = 'Buy vehicles';
 });
 hudShell.registerPanel('view', (body) => {
   renderShellPanel(body, 'view');
@@ -1073,6 +1444,8 @@ hudShell.registerPanel('alerts', (body) => {
   fleetWiring?.mountAlerts(body);
 });
 
+createBuildToolsForState();
+bindBuildToolUi();
 renderer.rebuildWorld(sim);
 const startSpot = findLandNearCenter(sim.state.heights, sim.size);
 renderer.rig.setTarget(tileCenterX(startSpot.x, sim.size), tileCenterZ(startSpot.y, sim.size));
@@ -1080,6 +1453,7 @@ hud.setLoadAvailable(hasSave());
 hud.setSpeed(speed);
 hud.setTool(tool);
 hud.setRoadMode(roadMode);
+syncBuildToolUi();
 hud.update(sim);
 
 settingsController = new SettingsController({

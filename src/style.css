@@ -269,6 +269,156 @@ button:disabled {
   padding: 6px 4px;
 }
 
+/* UI-029 rail, dock and airport tools. Kept in a second compact toolbar so the main
+   seven-button toolbar and its keyboard layout stay unchanged. */
+#transport-toolbar {
+  padding: 7px 8px;
+}
+
+#transport-toolbar h2 {
+  margin: 0 0 5px;
+}
+
+.transport-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.transport-tool-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.transport-tool-grid .key {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+#rail-panel p,
+#dock-panel p,
+#airport-panel p {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.tool-mode-row {
+  flex-wrap: wrap;
+}
+
+.tool-mode-row button {
+  flex: 1 1 42%;
+  padding: 5px 4px;
+  font-size: 11.5px;
+}
+
+/* UI-029 dealer panels mounted in the HUD shell. */
+.train-depot-panel,
+.ship-dealer-panel,
+.aircraft-dealer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.train-depot-title,
+.ship-dealer-title,
+.aircraft-dealer-title {
+  margin: 0;
+  font-size: 13px;
+}
+
+.train-depot-field,
+.ship-dealer-field,
+.aircraft-dealer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.train-depot-panel select,
+.ship-dealer-panel select,
+.aircraft-dealer-panel select {
+  background: #243140;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.train-depot-stats,
+.ship-dealer-stats,
+.aircraft-dealer-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.train-depot-stat,
+.ship-dealer-stat,
+.aircraft-dealer-stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.train-depot-stat dd,
+.ship-dealer-stat dd,
+.aircraft-dealer-stat dd {
+  margin: 0;
+}
+
+.train-depot-message,
+.ship-dealer-message,
+.aircraft-dealer-message {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.train-depot-error,
+.ship-dealer-error,
+.aircraft-dealer-error,
+.aircraft-dealer-warning {
+  color: #fecaca;
+}
+
+.train-depot-wagon-list,
+.train-depot-add-row,
+.ship-dealer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.train-depot-wagon-list {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+
+.train-depot-wagon-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font-size: 11.5px;
+}
+
 .order-buttons {
   margin-top: 8px;
   justify-content: stretch;

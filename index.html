@@ -53,12 +53,27 @@
           <button type="button" data-tool="station" title="Shortcut: 5 — R rotates before you place it">
             <span class="key">5</span> Build truck stop <span class="cost" id="station-cost"></span>
           </button>
-          <button type="button" data-tool="buytruck" title="Shortcut: 6 — click a road tile or a connected depot">
+          <button type="button" data-tool="buytruck" title="Shortcut: 6 — click a road tile or a matching depot (road depot, rail depot, boatyard or hangar)">
             <span class="key">6</span> Buy truck <span class="cost" id="truck-cost"></span>
           </button>
           <button type="button" data-tool="orders" title="Shortcut: 7 — click a truck stop to add it to the orders">
             <span class="key">7</span> Add order
           </button>
+        </nav>
+
+        <nav id="transport-toolbar" class="panel" aria-label="Rail, dock and airport tools">
+          <h2>Rail, dock, airport</h2>
+          <div class="transport-tool-grid">
+            <button type="button" data-tool="rail" title="Shortcut: 8 — build rail track, bridges, tunnels, stations and depots">
+              <span class="key">8</span> Rail
+            </button>
+            <button type="button" data-tool="dock" title="Shortcut: 9 — build docks and boatyards on the shore">
+              <span class="key">9</span> Dock
+            </button>
+            <button type="button" data-tool="airport" title="Shortcut: 0 — build airports and hangars on flat land">
+              <span class="key">0</span> Airport
+            </button>
+          </div>
         </nav>
 
         <nav id="panel-bar" class="panel" aria-label="Game panels">
@@ -79,6 +94,40 @@
             <button type="button" id="road-mode-remove" title="Shortcut: M">Remove</button>
           </div>
           <p id="road-hint"></p>
+        </section>
+
+        <section id="rail-panel" class="panel hidden">
+          <h2>Rail tool</h2>
+          <div class="row mode-row tool-mode-row">
+            <button type="button" data-rail-mode="track" title="Build a straight rail track line">Track</button>
+            <button type="button" data-rail-mode="bridge" title="Build a rail bridge across a gap">Bridge</button>
+            <button type="button" data-rail-mode="tunnel" title="Build a rail tunnel through a hill">Tunnel</button>
+            <button type="button" data-rail-mode="station" title="Place a rail station beside track">Station</button>
+            <button type="button" data-rail-mode="depot" title="Place a rail depot beside track">Depot</button>
+          </div>
+          <p id="rail-hint"></p>
+        </section>
+
+        <section id="dock-panel" class="panel hidden">
+          <h2>Dock tool</h2>
+          <div class="row mode-row tool-mode-row">
+            <button type="button" data-dock-kind="river_dock" title="A 1x1 dock for shallow ships">River dock</button>
+            <button type="button" data-dock-kind="cargo_harbour" title="A 2x2 cargo harbour">Cargo harbour</button>
+            <button type="button" data-dock-kind="deep_port" title="A 3x3 deep-water port">Deep port</button>
+            <button type="button" data-dock-kind="boatyard" title="A 2x2 boatyard that sells ships">Boatyard</button>
+          </div>
+          <p id="dock-hint"></p>
+        </section>
+
+        <section id="airport-panel" class="panel hidden">
+          <h2>Airport tool</h2>
+          <div class="row mode-row tool-mode-row">
+            <button type="button" data-airport-kind="airstrip" title="A 3x3 airstrip for feeder aircraft">Airstrip</button>
+            <button type="button" data-airport-kind="regional" title="A 5x5 regional airport">Regional</button>
+            <button type="button" data-airport-kind="international" title="A 7x7 international airport">International</button>
+            <button type="button" data-airport-kind="hangar" title="A 2x2 hangar that sells aircraft">Hangar</button>
+          </div>
+          <p id="airport-hint"></p>
         </section>
 
         <section id="chains-panel" class="panel">
@@ -143,7 +192,7 @@
           </p>
           <p>
             WASD / arrows: pan. Q / E: rotate. Z / X: tilt. Wheel: zoom. I: isometric. Space: pause.
-            1-7: tools. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Esc: cancel or close.
+            1-7: tools. 8: rail. 9: dock. 0: airport. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Esc: cancel or close.
           </p>
         </div>
       </aside>
