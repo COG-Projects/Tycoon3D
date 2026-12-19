@@ -8,7 +8,6 @@ import type { ScenarioDef } from '../../src/data/scenarios/framework';
 import { createActions } from '../../src/sim/core/actions';
 import type { GameEvent } from '../../src/sim/core/events';
 import { ledgerTotals, validateLedger } from '../../src/sim/economy/ledger';
-import { MilestoneUnlockHooks } from '../../src/sim/fleet/milestoneHooks';
 import { addVehicle } from '../../src/sim/fleet/state';
 import { refreshScenarioState, setupScenario } from '../../src/sim/scenarios/framework';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
@@ -396,43 +395,48 @@ describe('QA-032 live-loop progression and save regression', () => {
   test('milestone unlocks follow live-tick deliveries and announce each vehicle type once', () => {
     const sim = Simulation.newGame(SEED);
     const loop = startLiveLoop(sim);
-    const hooks = new MilestoneUnlockHooks();
     const startYear = SETTINGS.startYear;
     const cityVan = MILESTONE_VEHICLE_REGISTRY.byId.get('city_van');
     if (!cityVan) throw new Error('Missing city_van vehicle type.');
 
     // No deliveries yet: the milestone-unlocked city van stays locked.
-    const before = hooks.apply(sim.state);
-    expect(before.stats.deliveries).toBe(0);
-    expect(before.unlockedTypeIds).not.toContain('city_van');
+    expect(sim.state.unlocks.milestones.deliveries ?? 0).toBe(0);
     expect(evaluateUnlock(cityVan, sim.state.unlocks, startYear).unlocked).toBe(false);
+
+    // The live tick applies the session milestone hooks on delivery (FND-034).
+    const hooks = sim.liveFleetRuntime.milestones;
+    const announced: string[] = [];
+    hooks.onUnlock((event) => announced.push(event.typeId));
 
     let ticks = 0;
     while (ticks < MAX_LOOP_TICKS && liveDeliveryEntries(sim.state, loop.liveTruckIds).length === 0) {
-      loop.actions.tick();
+      // Tick the simulation facade directly so it uses the same live runtime hooks.
+      sim.tick();
       ticks += 1;
     }
     expect(ticks).toBeLessThan(MAX_LOOP_TICKS);
     expect(liveDeliveryEntries(sim.state, loop.liveTruckIds).length).toBeGreaterThan(0);
 
-    // Sync milestones from the live state: the delivery counter and the city van unlock.
-    const afterFirst = hooks.apply(sim.state);
-    expect(afterFirst.stats.deliveries).toBeGreaterThanOrEqual(1);
-    expect(afterFirst.counters.deliveries).toBeGreaterThanOrEqual(1);
+    // Right after the delivery tick, before any manual milestone sync, the live
+    // state already holds the delivery counter and the unlocked city van.
     expect(sim.state.unlocks.milestones.deliveries).toBeGreaterThanOrEqual(1);
-    expect(evaluateUnlock(cityVan, sim.state.unlocks, startYear).unlocked).toBe(true);
-    expect(evaluateUnlock(cityVan, sim.state.unlocks, startYear).via).toBe('requirements');
-    expect(afterFirst.unlockedTypeIds).toContain('city_van');
-    const announced = hooks.events.map((event) => event.typeId);
+    const progress = evaluateUnlock(cityVan, sim.state.unlocks, startYear);
+    expect(progress.unlocked).toBe(true);
+    expect(progress.via).toBe('requirements');
     expect(announced.filter((id) => id === 'city_van')).toHaveLength(1);
+    expect(hooks.events.map((event) => event.typeId).filter((id) => id === 'city_van')).toHaveLength(
+      1,
+    );
+    const deliveriesAfterFirst = sim.state.unlocks.milestones.deliveries ?? 0;
 
-    // A second sync announces no type twice, even after more deliveries.
-    for (let i = 0; i < 60; i++) loop.actions.tick();
-    const afterMore = hooks.apply(sim.state);
-    expect(afterMore.stats.deliveries).toBeGreaterThanOrEqual(afterFirst.stats.deliveries);
+    // More live ticks add deliveries but never announce a type twice.
+    for (let i = 0; i < 60; i++) sim.tick();
+    expect(sim.state.unlocks.milestones.deliveries).toBeGreaterThanOrEqual(deliveriesAfterFirst);
     const announcedAgain = hooks.events.map((event) => event.typeId);
     expect(new Set(announcedAgain).size).toBe(announcedAgain.length);
     expect(announcedAgain.filter((id) => id === 'city_van')).toHaveLength(1);
+    expect(new Set(announced).size).toBe(announced.length);
+    expect(announced.filter((id) => id === 'city_van')).toHaveLength(1);
     expect(evaluateUnlock(cityVan, sim.state.unlocks, startYear).unlocked).toBe(true);
   });
 
