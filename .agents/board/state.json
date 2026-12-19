@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T08:21:09.916Z",
+  "updatedAt": "2026-12-19T08:36:32.018Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7547,6 +7547,31 @@
       ],
       "acceptedAt": "2026-12-19T08:21:09.916Z",
       "acceptedBy": "taskmaster-5"
+    },
+    "AUD-033": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T08:33:03.604Z",
+          "event": "added",
+          "agent": "lead-4",
+          "note": "Keep the sound popover inside short windows so the footer note is not clipped"
+        },
+        {
+          "at": "2026-12-19T08:35:53.896Z",
+          "event": "claimed",
+          "agent": "worker-5"
+        },
+        {
+          "at": "2026-12-19T08:36:18.841Z",
+          "event": "accepted",
+          "agent": "worker-5",
+          "note": "Focused tests: bun test tests/ui/UI-015.test.ts tests/audio/AUD-022.test.ts tests/audio/ -> 252 pass, 0 fail (27 files); bun run typecheck exit 0. CSS matches acceptance in src/audio/audio.css: #sound-panel max-height calc(100vh - 96px) + overflow-y auto; .sound-track-blurb margin-bottom 10px; #sound-panel > .sound-note margin 0. Lead to run full bun run check before commit."
+        }
+      ],
+      "acceptedAt": "2026-12-19T08:36:18.841Z",
+      "acceptedBy": "worker-5"
     }
   },
   "notes": [
@@ -8176,38 +8201,36 @@
       "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "worker-5": {
-      "at": "2026-12-19T08:08:09.375Z",
+      "at": "2026-12-19T08:36:18.841Z",
       "kind": "submitted",
-      "doing": "Finished UI-032",
-      "cardId": "UI-032",
-      "cardTitle": "Sync fleet panel and follow selection to the live vehicle marker"
+      "doing": "Finished AUD-033",
+      "cardId": "AUD-033",
+      "cardTitle": "Keep the sound popover inside short windows so the footer note is not clipped"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T07:57:58.470Z",
+      "at": "2026-12-19T08:23:46.470Z",
       "kind": "live",
-      "doing": "Verifying QA-018 fixes with focused tests"
+      "doing": "Awaiting QA-020 commit to review timeout changes"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T07:57:52.993Z",
+      "at": "2026-12-19T08:33:43.708Z",
       "kind": "live",
-      "doing": "Awaiting QA-019 commit to verify fixes"
+      "doing": "Awaiting QA-020 commit to run focused tests"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T07:57:56.276Z",
+      "at": "2026-12-19T08:23:49.360Z",
       "kind": "live",
-      "doing": "Finding remaining long tests near the 5 s default timeout"
+      "doing": "Final audit for remaining load-sensitive gate tests"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T08:21:09.916Z",
-      "kind": "submitted",
-      "doing": "Finished QA-019",
-      "cardId": "QA-019",
-      "cardTitle": "Stabilize remaining gate timing risks: live benchmark, slow test timeouts, world and visual timing"
+      "at": "2026-12-19T08:22:26.779Z",
+      "kind": "live",
+      "doing": "Fixing remaining gate timing risks under QA-019"
     },
     "lead-2": {
-      "at": "2026-12-19T07:54:16.508Z",
+      "at": "2026-12-19T08:22:26.853Z",
       "kind": "live",
-      "doing": "Added QA-018 to fix remaining flaky timing assertions"
+      "doing": "Added QA-019 for remaining gate timing risks"
     },
     "lead-1": {
       "at": "2026-12-19T07:44:50.272Z",
@@ -8232,14 +8255,40 @@
       "doing": "Taking UI-032 and UI-033 to clear the ready queue"
     },
     "lead-4": {
-      "at": "2026-12-19T08:12:12.799Z",
+      "at": "2026-12-19T08:36:32.018Z",
       "kind": "live",
-      "doing": "Waiting for taskmaster commits of UI-032 and UI-033"
+      "doing": "Running full check for AUD-033"
     },
     "lead-5": {
       "at": "2026-12-18T23:31:31.294Z",
       "kind": "live",
       "doing": "Checking board for ready cards"
+    }
+  },
+  "live": {
+    "taskmaster-5": {
+      "note": "Fixing remaining gate timing risks under QA-019",
+      "since": "2026-12-19T08:22:26.779Z"
+    },
+    "taskmaster-6": {
+      "note": "Awaiting QA-020 commit to review timeout changes",
+      "since": "2026-12-19T08:23:46.470Z"
+    },
+    "taskmaster-7": {
+      "note": "Awaiting QA-020 commit to run focused tests",
+      "since": "2026-12-19T08:33:43.708Z"
+    },
+    "taskmaster-8": {
+      "note": "Final audit for remaining load-sensitive gate tests",
+      "since": "2026-12-19T08:23:49.360Z"
+    },
+    "lead-2": {
+      "note": "Added QA-019 for remaining gate timing risks",
+      "since": "2026-12-19T08:22:26.853Z"
+    },
+    "lead-4": {
+      "note": "Running full check for AUD-033",
+      "since": "2026-12-19T08:36:32.018Z"
     }
   }
 }

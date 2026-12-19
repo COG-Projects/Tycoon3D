@@ -25,6 +25,10 @@
   width: 216px;
   max-width: calc(100vw - 16px);
   box-sizing: border-box;
+  /* Keep the popover inside short windows; scroll it when the track blurb and
+     rows are taller than the space under the top bar. */
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
   padding: 12px 14px 10px;
   background: var(--panel-bg, rgba(20, 27, 36, 0.92));
   border: 1px solid var(--panel-border, rgba(255, 255, 255, 0.14));
@@ -121,7 +125,11 @@
 
 #sound-panel .sound-track-blurb {
   margin-top: 4px;
-  margin-bottom: 0;
+  margin-bottom: 10px;
+}
+
+#sound-panel > .sound-note {
+  margin: 0;
 }
 
 #sound-panel .sound-radio-blurb {
