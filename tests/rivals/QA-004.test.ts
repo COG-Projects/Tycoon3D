@@ -14,6 +14,7 @@
 
 import { describe, expect, test } from 'bun:test';
 
+import { COSTS } from '../../src/data/costs';
 import { SETTINGS } from '../../src/data/settings';
 import { calculatePayment } from '../../src/sim/cargo/payments';
 import { quoteVehicleResale } from '../../src/sim/economy/resale';
@@ -22,6 +23,7 @@ import { buyVehicle, FLEET_VEHICLE_REGISTRY } from '../../src/sim/fleet/actions'
 import { getRunningCostPerDay } from '../../src/sim/fleet/stats';
 import type { VehicleState } from '../../src/sim/fleet/types';
 import {
+  addRivalRoute,
   advanceRivalDay,
   buyRivalVehicle,
   createRivalCompany,
@@ -56,6 +58,8 @@ const ALLOWED_CATEGORIES = new Set([
   'delivery',
   'loan_received',
   'loan_repayment',
+  'station_build',
+  'infrastructure_build',
 ]);
 
 function makeWorld(): GameState {
@@ -131,6 +135,7 @@ function auditCompany(
   openingCash: number,
   expectedDeliveryPayments: ReadonlyMap<number, number>,
   expectedSaleProceeds: ReadonlyMap<number, number>,
+  world?: GameState,
 ): string[] {
   const errors: string[] = [];
 
@@ -179,6 +184,34 @@ function auditCompany(
       } else if (entry.amount !== expected) {
         errors.push(`Delivery entry ${entry.id} pays ${entry.amount}, shared payment engine says ${expected}.`);
       }
+    } else if (entry.category === 'station_build') {
+      // RIV-013 fairness: a rival truck stop costs the same as a player truck stop and
+      // its ledger entry must reference a real world stop.
+      if (entry.amount >= 0) errors.push(`Station build entry ${entry.id} must be an expense.`);
+      if (entry.amount !== -COSTS.stationBuild) {
+        errors.push(
+          `Station build entry ${entry.id} pays ${-entry.amount}, shared station cost is ${COSTS.stationBuild}.`,
+        );
+      }
+      const refId = entry.refId;
+      if (refId === null || !(world?.stations ?? []).some((stop) => stop.id === refId)) {
+        errors.push(`Station build entry ${entry.id} has no real world stop ${String(refId)}.`);
+      }
+    } else if (entry.category === 'infrastructure_build') {
+      // RIV-013 fairness: rail stations, track, docks and airports are real world records.
+      if (entry.amount >= 0) errors.push(`Infrastructure build entry ${entry.id} must be an expense.`);
+      const refId = entry.refId;
+      const placed =
+        refId !== null &&
+        ((world?.stations ?? []).some((stop) => stop.id === refId) ||
+          (world?.railStations?.stations ?? []).some((stop) => stop.id === refId) ||
+          (world?.docks?.docks ?? []).some((stop) => stop.id === refId) ||
+          (world?.airports?.airports ?? []).some((stop) => stop.id === refId));
+      if (!placed) {
+        errors.push(
+          `Infrastructure build entry ${entry.id} has no real world stop or track ${String(refId)}.`,
+        );
+      }
     }
   }
 
@@ -214,6 +247,22 @@ function auditCompany(
     }
   }
 
+  // Every route order must point at a real stop that exists in the world.
+  if (world) {
+    const realStopIds = new Set<number>();
+    for (const stop of world.stations ?? []) realStopIds.add(stop.id);
+    for (const stop of world.railStations?.stations ?? []) realStopIds.add(stop.id);
+    for (const stop of world.docks?.docks ?? []) realStopIds.add(stop.id);
+    for (const stop of world.airports?.airports ?? []) realStopIds.add(stop.id);
+    for (const route of company.routes) {
+      for (const order of route.orders) {
+        if (!realStopIds.has(order.stopId)) {
+          errors.push(`Route ${route.id} order references missing stop ${order.stopId}.`);
+        }
+      }
+    }
+  }
+
   for (const error of validateRivalCompany(company)) errors.push(`Company: ${error}`);
   return errors;
 }
@@ -238,10 +287,19 @@ interface CompanyLedger {
   cargoUnits: number;
   purchaseSpend: number;
   runningSpend: number;
+  infrastructureSpend: number;
 }
 
 function emptyLedger(): CompanyLedger {
-  return { revenue: 0, costs: 0, deliveries: 0, cargoUnits: 0, purchaseSpend: 0, runningSpend: 0 };
+  return {
+    revenue: 0,
+    costs: 0,
+    deliveries: 0,
+    cargoUnits: 0,
+    purchaseSpend: 0,
+    runningSpend: 0,
+    infrastructureSpend: 0,
+  };
 }
 
 function money(value: number): string {
@@ -417,6 +475,17 @@ describe('QA-004 AI soak tests', () => {
           totals.get(config.id)!.purchaseSpend = purchases;
           totals.get(config.id)!.costs += year.purchaseSpend;
 
+          // RIV-013: yearly infrastructure spending (stops, track, docks, airports) is a
+          // real cost of the rival, charged through the ledger.
+          const infraSpend = company.ledger
+            .filter((entry) => entry.category === 'station_build' || entry.category === 'infrastructure_build')
+            .reduce((sum, entry) => sum + -entry.amount, 0);
+          const previousInfra = totals.get(config.id)!.infrastructureSpend;
+          year.infrastructureSpend = infraSpend - previousInfra;
+          year.costs += year.infrastructureSpend;
+          totals.get(config.id)!.infrastructureSpend = infraSpend;
+          totals.get(config.id)!.costs += year.infrastructureSpend;
+
           expect(company.vehicles.length).toBeGreaterThan(0);
           expect(company.routes.length).toBeGreaterThan(0);
           expect(validateRivalCompany(company)).toEqual([]);
@@ -425,6 +494,7 @@ describe('QA-004 AI soak tests', () => {
             openingCash.get(config.id)!,
             expectedDeliveryPayments.get(config.id)!,
             expectedSaleProceeds.get(config.id)!,
+            world,
           );
           expect(errors).toEqual([]);
         }
@@ -440,7 +510,19 @@ describe('QA-004 AI soak tests', () => {
         openingCash.get(config.id)!,
         expectedDeliveryPayments.get(config.id)!,
         expectedSaleProceeds.get(config.id)!,
+        world,
       )).toEqual([]);
+    }
+
+    // RIV-013 fairness: rivals paid for real truck stops and every route uses those stops.
+    expect(world.stations.length).toBeGreaterThan(0);
+    const realStopIds = new Set(world.stations.map((stop) => stop.id));
+    for (const config of RIVALS) {
+      const company = rivals.get(config.id)!;
+      expect(company.ledger.some((entry) => entry.category === 'station_build')).toBe(true);
+      for (const route of company.routes) {
+        for (const order of route.orders) expect(realStopIds.has(order.stopId)).toBe(true);
+      }
     }
 
     const view = marketShareView(market);
@@ -452,7 +534,7 @@ describe('QA-004 AI soak tests', () => {
       const total = totals.get(config.id)!;
       const profit = total.revenue - total.costs;
       lines.push(
-        `  ${config.name}: cash ${money(company.cash)}, debt ${money(company.debt)}, revenue ${money(total.revenue)}, costs ${money(total.costs)} (purchase ${money(total.purchaseSpend)}, running ${money(total.runningSpend)}), profit ${money(profit)}, deliveries ${total.deliveries}, cargo ${total.cargoUnits} units, routes ${company.routes.length}, vehicles ${company.vehicles.length}`,
+        `  ${config.name}: cash ${money(company.cash)}, debt ${money(company.debt)}, revenue ${money(total.revenue)}, costs ${money(total.costs)} (purchase ${money(total.purchaseSpend)}, running ${money(total.runningSpend)}, infrastructure ${money(total.infrastructureSpend)}), profit ${money(profit)}, deliveries ${total.deliveries}, cargo ${total.cargoUnits} units, routes ${company.routes.length}, vehicles ${company.vehicles.length}`,
       );
     }
     lines.push('Market share by cargo and region:');
@@ -478,8 +560,10 @@ describe('QA-004 AI soak tests', () => {
       // Fair profit: every rival earns more than it spends over 20 years.
       expect(profit).toBeGreaterThan(0);
       expect(total.revenue).toBeGreaterThan(total.runningSpend);
-      expect(total.deliveries).toBeGreaterThan(3000);
-      expect(total.cargoUnits).toBeGreaterThan(3000 * TRIP_AMOUNT);
+      // RIV-013: rivals now pay for their stops and share the map with real rival
+      // stations, so growth is a little slower than the old free-infrastructure soak.
+      expect(total.deliveries).toBeGreaterThan(2000);
+      expect(total.cargoUnits).toBeGreaterThan(2000 * TRIP_AMOUNT);
       // No hidden bonuses: cash equals opening cash plus the ledger sum.
       expect(reconcileCash(company.ledger, openingCash.get(config.id)!, company.cash).balanced).toBe(true);
       expect(company.debt).toBe(0);
@@ -682,5 +766,48 @@ describe('QA-004 AI soak tests', () => {
     hidden.company.cash += fake.amount;
     const hiddenErrors = auditCompany(hidden.company, hidden.opening, hidden.expectedDelivery, hidden.expectedSales);
     expect(hiddenErrors.join(' ')).toContain('hidden bonus');
+
+    // 6. Rival truck stops are underpaid against the shared station cost and have no
+    // real world stop record.
+    const cheapStop = makeClean();
+    const stopEntryId = cheapStop.company.nextId++;
+    cheapStop.company.ledger.push({
+      id: stopEntryId,
+      day: cheapStop.company.day,
+      category: 'station_build',
+      amount: -1,
+      refId: 777,
+      note: 'Built rival truck stop',
+    });
+    cheapStop.company.cash -= 1;
+    const stopErrors = auditCompany(
+      cheapStop.company,
+      cheapStop.opening,
+      cheapStop.expectedDelivery,
+      cheapStop.expectedSales,
+      makeWorld(),
+    );
+    expect(stopErrors.join(' ')).toContain('shared station cost');
+    expect(stopErrors.join(' ')).toContain('no real world stop');
+
+    // 7. A route order that points at a stop with no world record.
+    const missing = makeClean();
+    const ghostRoute = addRivalRoute(missing.company, {
+      name: 'Ghost line',
+      transport: 'truck',
+      orders: [
+        { stopId: 4242, tile: { x: 2, y: 2 }, load: 'load', cargoId: 'grain' },
+        { stopId: 4243, tile: { x: 2, y: 8 }, load: 'noLoad' },
+      ],
+    });
+    expect(ghostRoute.ok).toBe(true);
+    const missingErrors = auditCompany(
+      missing.company,
+      missing.opening,
+      missing.expectedDelivery,
+      missing.expectedSales,
+      makeWorld(),
+    );
+    expect(missingErrors.join(' ')).toContain('missing stop');
   });
 });

@@ -17,7 +17,7 @@ import {
   getTruckMeshColors,
   readCompanyLivery,
 } from '../../src/render/truck';
-import { validateGameState } from '../../src/sim/save/validate';
+import { validateGameState } from '../../src/save';
 import { Simulation } from '../../src/sim/simulation';
 import type { TileCoord } from '../../src/sim/types';
 

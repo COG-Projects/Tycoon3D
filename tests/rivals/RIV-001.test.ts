@@ -8,10 +8,12 @@ import {
   recordDeliveryIncome,
   recordLedgerEntry,
   recordLoanBorrowed,
+  recordLoanInterest,
   recordLoanRepayment,
   recordRunningCost,
   validateLedger,
 } from '../../src/sim/economy/ledger';
+import { LOAN_RULES } from '../../src/sim/economy/loans';
 import { quoteVehicleResale, sellVehicleWithResale } from '../../src/sim/economy/resale';
 import { FLEET_VEHICLE_REGISTRY, buyVehicle } from '../../src/sim/fleet/actions';
 import { getRunningCostPerDay } from '../../src/sim/fleet/stats';
@@ -521,13 +523,26 @@ describe('RIV-001 rival company state and same-rules economy', () => {
       amount: daily,
       refId: player.vehicles[0].id,
     });
+    // RIV-013: debt pays daily interest at the player loan rule. Rival debt is one
+    // aggregate balance, so the entry references the company id; the player copy uses the
+    // same reference for parity.
+    const dailyInterest = Math.max(1, Math.round(2_000 * LOAN_RULES.dailyInterestRate));
+    const playerInterest = recordLoanInterest(player, {
+      amount: dailyInterest,
+      refId: rival.id,
+      note: 'Daily loan interest',
+    });
     const day = advanceRivalDay(rival);
     expect(day.ok).toBe(true);
     if (!day.ok) return;
     expect(day.day).toBe(1);
     expect(day.totalCost).toBe(daily);
-    expect(day.entries.length).toBe(1);
+    expect(day.interestCost).toBe(dailyInterest);
+    expect(day.entries.length).toBe(2);
     expect(day.entries[0]).toEqual(playerRunning);
+    expect(day.entries[1]).toEqual(playerInterest);
+    expect(day.entries[1].category).toBe('loan_interest');
+    expect(day.entries[1].refId).toBe(rival.id);
     expect(rival.vehicles[0].runningCostTotal).toBe(daily);
     expect(rival.ledger).toEqual(player.ledger);
     expect(rival.cash).toBe(player.money);
@@ -572,6 +587,7 @@ describe('RIV-001 rival company state and same-rules economy', () => {
       'delivery',
       'loan_received',
       'running_cost',
+      'loan_interest',
       'loan_repayment',
       'loan_repayment',
       'vehicle_sale',

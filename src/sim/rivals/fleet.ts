@@ -21,15 +21,21 @@
 // The manager is stateless: it reads the company state and changes it through the rival
 // company actions. Options are validated before a call changes anything it can avoid.
 
+import { COSTS } from '../../data/costs';
 import { SETTINGS } from '../../data/settings';
+import { buildAirport, type AirportKind } from '../air/airports';
 import { quoteVehicleResale } from '../economy/resale';
 import { FLEET_VEHICLE_REGISTRY } from '../fleet/actions';
 import type { TransportKind, VehicleState } from '../fleet/types';
-import type { GameState } from '../types';
+import { buildRailTile } from '../rail/graph';
+import { buildRailStation, getRailTrackTiles } from '../rail/stations';
+import type { GameState, TileCoord } from '../types';
 import type { VehicleRegistry } from '../unlocks/registry';
+import { buildDock, type DockKind } from '../water/docks';
 import {
   addRivalRoute,
   buyRivalVehicle,
+  recordRivalBuildExpense,
   sellRivalVehicle,
   type RivalCompanyState,
   type RivalRouteOrderInput,
@@ -68,8 +74,9 @@ export interface RivalFleetOptions {
   minProfitPerDay?: number;
   // Transport kinds growth can plan. Default: all four planner modes.
   modes?: readonly TransportKind[];
-  // Stop IDs for a planned route: [pickup stop ID, delivery stop ID]. Default: a
-  // deterministic ID from the stop tile.
+  // Optional override of the route stop IDs: [pickup stop ID, delivery stop ID]. When it
+  // is set, growth uses these IDs and does not build world stops or charge infrastructure.
+  // Default: build real world stops for the plan (RIV-013) and use their world IDs.
   stopIds?: (plan: PlannedRoute, index: number) => readonly [number, number];
   // Prefix for new route names. Default: the company name.
   routeNamePrefix?: string;
@@ -112,6 +119,10 @@ export interface RivalFleetReport {
   sold: number;
   replaced: number;
   recovered: number;
+  // Growth infrastructure built through the rival ledger (RIV-013).
+  stopsBuilt: number;
+  trackTilesBuilt: number;
+  infrastructureSpent: number;
 }
 
 export type RivalAssignVehicleResult =
@@ -137,6 +148,9 @@ function emptyReport(): RivalFleetReport {
     sold: 0,
     replaced: 0,
     recovered: 0,
+    stopsBuilt: 0,
+    trackTilesBuilt: 0,
+    infrastructureSpent: 0,
   };
 }
 
@@ -148,6 +162,9 @@ function mergeReport(target: RivalFleetReport, source: RivalFleetReport): void {
   target.sold += source.sold;
   target.replaced += source.replaced;
   target.recovered += source.recovered;
+  target.stopsBuilt += source.stopsBuilt;
+  target.trackTilesBuilt += source.trackTilesBuilt;
+  target.infrastructureSpent += source.infrastructureSpent;
 }
 
 function readNumberOption(
@@ -233,12 +250,372 @@ export function assignRivalVehicle(
   return { ok: true, vehicle, previousRouteId };
 }
 
+// --- Infrastructure (RIV-013) ------------------------------------------------
+
+// Rival stops are real world stops built with the same placement rules, records and prices
+// as the player: truck stops in state.stations, rail stations in state.railStations plus
+// real rail track tiles in state.rail, docks in state.docks and airports in state.airports.
+// The rival pays every build cost through the shared ledger (station_build or
+// infrastructure_build expense entries). Player cash and buildSpend are never charged.
+
+const RIVAL_DOCK_KINDS: readonly DockKind[] = ['river_dock', 'cargo_harbour', 'deep_port'];
+const RIVAL_AIRPORT_KINDS: readonly AirportKind[] = ['airstrip', 'regional', 'international'];
+
+export interface RivalBuiltStop {
+  id: number;
+  kind: PlannedStop['kind'];
+  name: string;
+  tile: TileCoord;
+  // World build cost charged to the rival for this stop, in dollars.
+  cost: number;
+}
+
+export interface RivalInfrastructure {
+  stops: [RivalBuiltStop, RivalBuiltStop];
+  // New rail track tiles built for this route. Zero for other transports.
+  trackTiles: number;
+  // Total charged to the company through the ledger (stops plus rail track).
+  cost: number;
+  // Undo the world records and the company charges. Used when a later growth step fails.
+  rollback(): void;
+}
+
+export type RivalInfrastructureResult =
+  | { ok: true; infrastructure: RivalInfrastructure }
+  | { ok: false; error: string };
+
+function cloneWorldPart<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function clampTransportTier(value: number | null | undefined): 0 | 1 | 2 {
+  const tier = Math.floor(typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  if (tier <= 0) return 0;
+  if (tier === 1) return 1;
+  return 2;
+}
+
+function stopNameForWorld(stop: PlannedStop): string {
+  const name =
+    typeof stop.name === 'string' && stop.name.trim().length > 0 ? stop.name.trim() : 'Rival stop';
+  return name.length > 80 ? name.slice(0, 80) : name;
+}
+
+// World build functions charge state.money (the player). Rivals pay through their own
+// ledger, so the build calls run with temporary funds and the player cash and buildSpend
+// are restored afterwards.
+function withWorldBuildFunds<T>(state: GameState, run: () => T): T {
+  const money = state.money;
+  const buildSpend = state.buildSpend;
+  state.money = Math.max(
+    typeof money === 'number' && Number.isFinite(money) ? money : 0,
+    1_000_000_000,
+  );
+  try {
+    return run();
+  } finally {
+    state.money = money;
+    state.buildSpend = buildSpend;
+  }
+}
+
+function nextWorldStopId(state: GameState): number {
+  const taken = new Set<number>();
+  for (const stop of state.stations ?? []) taken.add(stop.id);
+  for (const stop of state.railStations?.stations ?? []) taken.add(stop.id);
+  for (const stop of state.docks?.docks ?? []) taken.add(stop.id);
+  for (const stop of state.airports?.airports ?? []) taken.add(stop.id);
+  let id = Number.isInteger(state.nextId) && state.nextId > 0 ? state.nextId : 1;
+  while (taken.has(id)) id += 1;
+  state.nextId = id + 1;
+  return id;
+}
+
+// Rail station records are anchored on the centre platform tile. Planner data lists the
+// 3 platform tiles, so the world anchor is the middle tile of that row or column.
+function railStationAnchor(stop: PlannedStop): TileCoord {
+  if (stop.tiles.length !== 3) return { x: stop.tile.x, y: stop.tile.y };
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const tile of stop.tiles) {
+    minX = Math.min(minX, tile.x);
+    maxX = Math.max(maxX, tile.x);
+    minY = Math.min(minY, tile.y);
+    maxY = Math.max(maxY, tile.y);
+  }
+  return { x: Math.round((minX + maxX) / 2), y: Math.round((minY + maxY) / 2) };
+}
+
+type PlacedRivalStop = { ok: true; stop: RivalBuiltStop } | { ok: false; error: string };
+
+function placeRivalStop(state: GameState, plan: PlannedRoute, stop: PlannedStop): PlacedRivalStop {
+  const name = stopNameForWorld(stop);
+  if (stop.kind === 'truck_stop') {
+    if (!Array.isArray(state.stations)) {
+      return { ok: false, error: 'Game state has no truck stop list.' };
+    }
+    const taken = state.stations.some(
+      (item) => item.tile.x === stop.tile.x && item.tile.y === stop.tile.y,
+    );
+    if (taken) {
+      return { ok: false, error: `A truck stop already stands at ${stop.tile.x},${stop.tile.y}.` };
+    }
+    const id = nextWorldStopId(state);
+    state.stations.push({
+      id,
+      tile: { x: stop.tile.x, y: stop.tile.y },
+      orientation: stop.orientation,
+      industryId: stop.industryId,
+      waiting: 0,
+    });
+    return {
+      ok: true,
+      stop: { id, kind: stop.kind, name, tile: { ...stop.tile }, cost: COSTS.stationBuild },
+    };
+  }
+  if (stop.kind === 'dock') {
+    const kind = RIVAL_DOCK_KINDS[clampTransportTier(plan.vehicle.draft)] ?? 'river_dock';
+    const built = withWorldBuildFunds(state, () => buildDock(state, kind, stop.tile, { name }));
+    if (!built.ok || !built.dock) {
+      return { ok: false, error: built.error ?? 'Cannot build the rival dock.' };
+    }
+    return {
+      ok: true,
+      stop: {
+        id: built.dock.id,
+        kind: stop.kind,
+        name,
+        tile: { ...stop.tile },
+        cost: built.quote?.cost ?? 0,
+      },
+    };
+  }
+  if (stop.kind === 'airport') {
+    const kind = RIVAL_AIRPORT_KINDS[clampTransportTier(plan.vehicle.minStopTier)] ?? 'airstrip';
+    const built = withWorldBuildFunds(state, () => buildAirport(state, kind, stop.tile, { name }));
+    if (!built.ok || !built.airport) {
+      return { ok: false, error: built.error ?? 'Cannot build the rival airport.' };
+    }
+    return {
+      ok: true,
+      stop: {
+        id: built.airport.id,
+        kind: stop.kind,
+        name,
+        tile: { ...stop.tile },
+        cost: built.quote?.cost ?? 0,
+      },
+    };
+  }
+  // Rail stations are placed together with their track in buildRivalRail.
+  return { ok: false, error: `Unsupported rival stop kind: ${String(stop.kind)}.` };
+}
+
+function placeRivalRailStation(state: GameState, stop: PlannedStop): PlacedRivalStop {
+  const name = stopNameForWorld(stop);
+  const anchor = railStationAnchor(stop);
+  const built = withWorldBuildFunds(state, () =>
+    buildRailStation(state, {
+      tile: anchor,
+      orientation: stop.orientation,
+      bays: stop.bays,
+      name,
+    }),
+  );
+  if (!built.ok || !built.station) {
+    return { ok: false, error: built.error ?? 'Cannot build the rival rail station.' };
+  }
+  return {
+    ok: true,
+    stop: {
+      id: built.station.id,
+      kind: 'rail_station',
+      name,
+      tile: { ...stop.tile },
+      cost: built.quote?.cost ?? 0,
+    },
+  };
+}
+
+function buildRivalRail(
+  state: GameState,
+  plan: PlannedRoute,
+):
+  | { ok: true; stops: [RivalBuiltStop, RivalBuiltStop]; trackTiles: number; trackCost: number }
+  | { ok: false; error: string } {
+  // 1. Build real rail track along the planned route, one tile at a time. Skip station
+  // footprints and tiles that already carry rail (player or earlier rival lines).
+  const skip = new Set<string>();
+  for (const stop of plan.stops) {
+    for (const tile of stop.tiles) skip.add(`${tile.x},${tile.y}`);
+  }
+  const existing = new Set<string>();
+  for (const tile of getRailTrackTiles(state)) existing.add(`${tile.x},${tile.y}`);
+  let trackTiles = 0;
+  let trackCost = 0;
+  for (const tile of plan.path) {
+    const key = `${tile.x},${tile.y}`;
+    if (skip.has(key) || existing.has(key)) continue;
+    existing.add(key);
+    const built = withWorldBuildFunds(state, () => buildRailTile(state, tile.x, tile.y));
+    if (!built.ok) return { ok: false, error: built.error ?? 'Cannot build rival rail track.' };
+    trackTiles += 1;
+    trackCost += built.cost ?? 0;
+  }
+  // 2. Build both stations next to the fresh track.
+  const pickup = placeRivalRailStation(state, plan.stops[0]);
+  if (!pickup.ok) return pickup;
+  const delivery = placeRivalRailStation(state, plan.stops[1]);
+  if (!delivery.ok) return delivery;
+  return {
+    ok: true,
+    stops: [pickup.stop, delivery.stop],
+    trackTiles,
+    trackCost,
+  };
+}
+
+/**
+ * Build the real world stops (and rail track for trains) for one planned rival route and
+ * charge every build cost to the rival company through the shared ledger. All or nothing:
+ * on failure the world records and the company ledger are restored. The returned rollback
+ * handle undoes the whole build if a later growth step (route or vehicle) fails.
+ */
+export function buildRivalInfrastructure(
+  state: GameState,
+  company: RivalCompanyState,
+  plan: PlannedRoute,
+): RivalInfrastructureResult {
+  if (!state || typeof state !== 'object') return { ok: false, error: 'Game state must be an object.' };
+  if (!company || typeof company !== 'object') {
+    return { ok: false, error: 'Rival company must be an object.' };
+  }
+  if (!plan || typeof plan !== 'object' || !Array.isArray(plan.stops) || plan.stops.length !== 2) {
+    return { ok: false, error: 'Planned route must have two stops.' };
+  }
+  const world = {
+    nextId: state.nextId,
+    money: state.money,
+    buildSpend: state.buildSpend,
+    stations: Array.isArray(state.stations) ? state.stations.slice() : [],
+    railStations: state.railStations === undefined ? undefined : cloneWorldPart(state.railStations),
+    rail: state.rail === undefined ? undefined : cloneWorldPart(state.rail),
+    docks: state.docks === undefined ? undefined : cloneWorldPart(state.docks),
+    airports: state.airports === undefined ? undefined : cloneWorldPart(state.airports),
+  };
+  const companyBefore = {
+    cash: company.cash,
+    nextId: company.nextId,
+    ledgerLength: company.ledger.length,
+  };
+  const rollback = (): void => {
+    state.nextId = world.nextId;
+    state.money = world.money;
+    state.buildSpend = world.buildSpend;
+    state.stations = world.stations;
+    if (world.railStations === undefined) delete state.railStations;
+    else state.railStations = cloneWorldPart(world.railStations);
+    if (world.rail === undefined) delete state.rail;
+    else state.rail = cloneWorldPart(world.rail);
+    if (world.docks === undefined) delete state.docks;
+    else state.docks = cloneWorldPart(world.docks);
+    if (world.airports === undefined) delete state.airports;
+    else state.airports = cloneWorldPart(world.airports);
+    company.cash = companyBefore.cash;
+    company.nextId = companyBefore.nextId;
+    company.ledger.length = companyBefore.ledgerLength;
+  };
+
+  let placed: [RivalBuiltStop, RivalBuiltStop];
+  let trackTiles = 0;
+  let trackCost = 0;
+  if (plan.transport === 'train') {
+    const rail = buildRivalRail(state, plan);
+    if (!rail.ok) {
+      rollback();
+      return rail;
+    }
+    placed = rail.stops;
+    trackTiles = rail.trackTiles;
+    trackCost = rail.trackCost;
+  } else {
+    const pickup = placeRivalStop(state, plan, plan.stops[0]);
+    if (!pickup.ok) {
+      rollback();
+      return pickup;
+    }
+    const delivery = placeRivalStop(state, plan, plan.stops[1]);
+    if (!delivery.ok) {
+      rollback();
+      return delivery;
+    }
+    placed = [pickup.stop, delivery.stop];
+  }
+
+  let totalCost = 0;
+  const charge = (
+    kind: 'station' | 'infrastructure',
+    amount: number,
+    refId: number,
+    note: string,
+  ): string | null => {
+    if (!(amount > 0)) return null;
+    const charged = recordRivalBuildExpense(company, { kind, amount, refId, note });
+    if (!charged.ok) return charged.error;
+    totalCost += amount;
+    return null;
+  };
+  for (const stop of placed) {
+    const label = stop.kind === 'truck_stop' ? 'truck stop' : stop.kind.replace(/_/g, ' ');
+    const error = charge(
+      stop.kind === 'truck_stop' ? 'station' : 'infrastructure',
+      stop.cost,
+      stop.id,
+      `Built rival ${label}`,
+    );
+    if (error) {
+      rollback();
+      return { ok: false, error };
+    }
+  }
+  if (trackTiles > 0 && trackCost > 0) {
+    const error = charge(
+      'infrastructure',
+      trackCost,
+      placed[0].id,
+      `Built ${trackTiles} rival rail track tile${trackTiles === 1 ? '' : 's'}`,
+    );
+    if (error) {
+      rollback();
+      return { ok: false, error };
+    }
+  }
+
+  let undone = false;
+  return {
+    ok: true,
+    infrastructure: {
+      stops: placed,
+      trackTiles,
+      cost: totalCost,
+      rollback: () => {
+        if (undone) return;
+        undone = true;
+        rollback();
+      },
+    },
+  };
+}
+
 // --- Growth ---
 
 /**
  * Plan new trade routes with RIV-002 and open one vehicle for each route with the same
- * route and buy actions as the player. Stops in the planner output are plans; their IDs
- * come from options.stopIds or from the deterministic tile formula.
+ * route and buy actions as the player. Each route builds real world stops and rail track
+ * through buildRivalInfrastructure and charges them to the rival ledger (RIV-013), unless
+ * a caller passes options.stopIds; then those IDs are used with no world build.
  */
 export function growRivalFleet(
   state: GameState,
@@ -343,9 +720,26 @@ export function growRivalFleet(
       continue;
     }
 
-    const ids = options.stopIds
-      ? options.stopIds(plan, report.routesAdded)
-      : [defaultRivalStopId(plan.stops[0]), defaultRivalStopId(plan.stops[1])];
+    // Build the real world stops and rail track and charge them to the rival ledger.
+    let ids: readonly [number, number];
+    let infrastructure: RivalInfrastructure | null = null;
+    if (options.stopIds) {
+      ids = options.stopIds(plan, report.routesAdded);
+    } else {
+      const built = buildRivalInfrastructure(state, company, plan);
+      if (!built.ok) {
+        report.actions.push({
+          kind: 'add_route',
+          reason: 'growth',
+          ok: false,
+          transport: plan.transport,
+          error: built.error,
+        });
+        continue;
+      }
+      infrastructure = built.infrastructure;
+      ids = [infrastructure.stops[0].id, infrastructure.stops[1].id];
+    }
     const orders: RivalRouteOrderInput[] = [
       {
         stopId: ids[0],
@@ -366,6 +760,7 @@ export function growRivalFleet(
       orders,
     });
     if (!routeResult.ok) {
+      infrastructure?.rollback();
       report.actions.push({
         kind: 'add_route',
         reason: 'growth',
@@ -390,6 +785,7 @@ export function growRivalFleet(
     if (!buyResult.ok) {
       const index = company.routes.findIndex((item) => item.id === route.id);
       if (index !== -1) company.routes.splice(index, 1);
+      infrastructure?.rollback();
       report.actions.push({
         kind: 'add_route',
         reason: 'growth',
@@ -416,6 +812,7 @@ export function growRivalFleet(
       ok: true,
       transport: plan.transport,
       routeId: route.id,
+      cost: infrastructure?.cost ?? 0,
     });
     report.actions.push({
       kind: 'buy_vehicle',
@@ -428,6 +825,11 @@ export function growRivalFleet(
     });
     report.routesAdded += 1;
     report.bought += 1;
+    if (infrastructure) {
+      report.stopsBuilt += infrastructure.stops.length;
+      report.trackTilesBuilt += infrastructure.trackTiles;
+      report.infrastructureSpent += infrastructure.cost;
+    }
   }
 
   return report;
