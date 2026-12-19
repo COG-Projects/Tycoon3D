@@ -32,12 +32,13 @@ The user can ask for anything at any time. The user's prompt overrides role, slo
   - `POST http://127.0.0.1:5181/command` — serialized board commands; all chats share this one writer.
   - `GET http://127.0.0.1:5180/` — live board page with SSE (`/api/events`) and JSON (`/api/board`).
   - `GET http://127.0.0.1:5181/health` — health, sync status.
+- **Second PC (LAN mode):** start the PC 1 broker with `--lan [ip]` (or `start-cluster.cmd`). It also listens on this PC's LAN IPv4: the LAN live page is read-only, and the LAN command API requires `Authorization: Bearer <token>`. The token lives in ignored `.agents/board/lan-token`; the join code `http://<PC1-IP>:5181#<token>` is printed and saved in ignored `.agents/board/join.json`. On PC 2 run `bun run workspace join "<join code>" --account b` (or `join-cluster.cmd`): it verifies the broker, writes `client.json` with the token, and creates the 7 Account B worktrees. Never start a second broker on PC 2, never commit `lan-token`/`join.json`, and never forward these ports to the internet.
 - The broker writes `.agents/board/client.json` (ignored). With it present, `bun run board ...` from any chat worktree forwards to the broker automatically. If the broker is unreachable, the CLI stops with a clear error instead of writing local state. Never commit `client.json`.
 - **Board state:** `.agents/board/state.json` on the canonical checkout. Do not edit it by hand. `docs/backlog/*.md` is read-only for agents.
 - **Live board page:** dark-glass dashboard with Account A/B zones, 7 slot tiles per account, 5-chat meter, flow board (Blocked / Ready / Claimed / Accepted), taskmaster queue, live activity, check-ins, stalled alerts, search, lane chips, detail drawer, EN/DE toggle, reduced-motion support and keyboard access (`/` search, `L` language, `Esc` close drawer). It connects with `EventSource('/api/events')` and refreshes immediately after every broker command; a 5 s poll covers reconnects.
 - **Standalone page:** `bun packages/board/board-page.ts [--port <n>] [--no-open]` serves the same page read-only without the broker (no SSE push; poll fallback).
 - **GitHub mirror:** the broker mirrors only changed/new cards to GitHub Issues lazily. No bulk backfill, no polling; per-card Issue create/edit, close on accepted, reopen on reopened; debounced 4 s, min 15 s between runs, max 2 cards per run, exponential backoff (1, 2, 4 … 30 min) on failure. Mapping lives in ignored `.agents/board/github-map.json`. Local broker state is the operational source of truth.
-- **Worktrees:** `bun run workspace add <agent>` creates `.worktrees/<agent>` on `chat/<agent>` and copies `client.json`. `bun run workspace link --from <canonical>` copies `client.json` into an existing checkout.
+- **Worktrees:** `bun run workspace add <agent>` creates `.worktrees/<agent>` on `chat/<agent>` and copies `client.json`. `bun run workspace add-account a|b` creates all 7 slot worktrees for one account. `bun run workspace join "<url#token>" [--account a|b]` links a second-PC checkout to the LAN broker and optionally creates that account's worktrees. `bun run workspace link --from <canonical>` copies `client.json` into an existing checkout.
 
 ## 4. Card format
 
@@ -82,7 +83,7 @@ Run from any chat worktree (broker forwarding applies automatically) or the cano
 - `bun run card:start <ID> --agent <name> [--base main] [--fetch]`
 - `bun run commit-card <ID> --agent <name> [--type <type>] [--no-push]` — commits only card write paths on the current card branch and pushes that branch; refuses on `main`.
 - `bun run card:submit <ID> --agent <name> --note "<evidence>" [--title <text>] [--no-board]` — pushes branch, reuses/creates one PR via `gh`, submits with `--pr`.
-- `bun run workspace add|list|remove|link`
+- `bun run workspace add|add-account|join|list|remove|link` — worktrees; `add-account a|b` creates all 7 slots of one account; `join "<url#token>" [--account a|b]` links a second PC to the LAN broker.
 
 ## 8. Work loop
 
@@ -90,7 +91,7 @@ Run from any chat worktree (broker forwarding applies automatically) or the cano
 
 1. Open your slot if needed (`board open`), check `board status` and `board next --agent <name> --limit 8`.
 2. Claim the highest-unlock ready card (`board claim`). If the ready queue is empty, ask the user or pick direct work; taskmasters keep the pool full.
-3. `bun run card:start <ID> --agent <name>`.
+3. `bun run card:start <ID> --agent <name> --fetch` (fresh `origin/main`; drop `--fetch` only when offline).
 4. Edit only the card's `write_paths`. Run focused tests (`bun test tests/<area>/` or the specific files). Keep the live line current; heartbeat during long steps.
 5. `bun run commit-card <ID> --agent <name>` then `bun run card:submit <ID> --agent <name> --note "<checks and results>"`.
 6. Report, then take the next highest-unlock ready card. Stop only when the ready queue is empty and no blocked card can be unlocked. Close your slot when the chat ends.

@@ -3,8 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import {
+  isAuthorizedRequest,
+  isIPv4,
+  loadOrCreateLanToken,
   parseBrokerArgs,
   readStateSnapshot,
+  resolveLanHost,
   startBoardBroker,
   validateCommandRequest,
   type BoardBroker,
@@ -68,11 +72,33 @@ describe('broker request validation and CLI args', () => {
   });
 
   test('parses broker CLI arguments', () => {
-    expect(parseBrokerArgs([])).toEqual({ help: false, open: true, githubSync: true });
-    expect(parseBrokerArgs(['--port', '6000', '--page-port', '6001', '--no-open', '--no-github'])).toEqual({ help: false, port: 6000, pagePort: 6001, open: false, githubSync: false });
+    expect(parseBrokerArgs([])).toEqual({ help: false, open: true, githubSync: true, lan: undefined });
+    expect(parseBrokerArgs(['--port', '6000', '--page-port', '6001', '--no-open', '--no-github'])).toEqual({ help: false, port: 6000, pagePort: 6001, open: false, githubSync: false, lan: undefined });
+    expect(parseBrokerArgs(['--lan'])).toMatchObject({ lan: true });
+    expect(parseBrokerArgs(['--lan', '--no-open'])).toMatchObject({ lan: true, open: false });
+    expect(parseBrokerArgs(['--lan', '192.168.1.50'])).toMatchObject({ lan: '192.168.1.50' });
+    expect(parseBrokerArgs(['--lan=10.0.0.7'])).toMatchObject({ lan: '10.0.0.7' });
     expect(parseBrokerArgs(['--help']).help).toBe(true);
     expect(() => parseBrokerArgs(['--port', 'abc'])).toThrow(/Invalid --port/);
+    expect(() => parseBrokerArgs(['--lan', 'not-an-ip'])).toThrow(/Invalid --lan/);
+    expect(() => parseBrokerArgs(['--lan=999.1.1.1'])).toThrow(/Invalid --lan/);
     expect(() => parseBrokerArgs(['--bogus'])).toThrow(/Unknown option/);
+  });
+
+  test('LAN helpers validate addresses, persist the token and check bearer auth', () => {
+    expect(isIPv4('192.168.178.101')).toBe(true);
+    expect(isIPv4('999.0.0.1')).toBe(false);
+    expect(isIPv4('example.com')).toBe(false);
+    expect(resolveLanHost('127.0.0.1')).toBe('127.0.0.1');
+    expect(() => resolveLanHost('not-an-ip')).toThrow(/Invalid --lan/);
+    const dir = miniBoard();
+    const first = loadOrCreateLanToken(dir);
+    expect(first.length).toBeGreaterThanOrEqual(16);
+    expect(loadOrCreateLanToken(dir)).toBe(first);
+    expect(readFileSync(path.join(dir, '.agents', 'board', 'lan-token'), 'utf8').trim()).toBe(first);
+    expect(isAuthorizedRequest(new Request('http://x/', { headers: { authorization: `Bearer ${first}` } }), first)).toBe(true);
+    expect(isAuthorizedRequest(new Request('http://x/', { headers: { authorization: 'Bearer nope' } }), first)).toBe(false);
+    expect(isAuthorizedRequest(new Request('http://x/'), first)).toBe(false);
   });
 
   test('readStateSnapshot tolerates missing and corrupt state', () => {
@@ -242,18 +268,134 @@ describe('board broker end to end (real child CLI, loopback HTTP)', () => {
     mkdirSync(path.join(root, '.agents', 'board'), { recursive: true });
     writeFileSync(clientConfigPath(root), JSON.stringify({ url: 'http://127.0.0.1:9' }), 'utf8');
     process.env.TYCOON_BOARD_URL = 'http://127.0.0.1:8';
+    process.env.TYCOON_BOARD_TOKEN = 'env-token-0123456789';
     const prevInternal = process.env.TYCOON_BOARD_INTERNAL;
     delete process.env.TYCOON_BOARD_INTERNAL;
     try {
-      expect(readClientConfig(root)?.url).toBe('http://127.0.0.1:8');
+      expect(readClientConfig(root)).toEqual({ url: 'http://127.0.0.1:8', token: 'env-token-0123456789' });
       process.env.TYCOON_BOARD_INTERNAL = '1';
       expect(await forwardCliToBroker(root, ['open', '--agent', 'agent-a1'])).toBeNull();
       delete process.env.TYCOON_BOARD_INTERNAL;
       await expect(forwardCliToBroker(root, ['open', '--agent', 'agent-a1'], { timeoutMs: 400 })).rejects.toThrow(/not reachable/);
     } finally {
       delete process.env.TYCOON_BOARD_URL;
+      delete process.env.TYCOON_BOARD_TOKEN;
       if (prevInternal === undefined) delete process.env.TYCOON_BOARD_INTERNAL;
       else process.env.TYCOON_BOARD_INTERNAL = prevInternal;
     }
+  });
+
+  test('LAN mode protects commands with the join token, broadcasts SSE and writes join.json', async () => {
+    const root = miniBoard();
+    const token = 'lan-test-token-0123456789';
+    const broker = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', lan: '127.0.0.1', lanToken: token, githubSync: false, writeClientFile: false });
+    brokers.push(broker);
+    const lan = broker.lan!;
+    expect(lan).toBeDefined();
+    expect(lan.token).toBe(token);
+    expect(lan.code).toBe(`${lan.commandUrl}#${token}`);
+    expect(existsSync(lan.joinFile)).toBe(true);
+    const join = JSON.parse(readFileSync(lan.joinFile, 'utf8'));
+    expect(join).toMatchObject({ url: lan.commandUrl, pageUrl: lan.pageUrl, token, code: `${lan.commandUrl}#${token}` });
+
+    // LAN health and commands require the bearer token.
+    expect((await fetch(`${lan.commandUrl}/health`)).status).toBe(401);
+    expect((await fetch(`${lan.commandUrl}/health`, { headers: { authorization: 'Bearer wrong-token-000000000' } })).status).toBe(401);
+    const health = await fetch(`${lan.commandUrl}/health`, { headers: { authorization: `Bearer ${token}` } });
+    expect(health.status).toBe(200);
+    const healthBody = (await health.json()) as { ok: boolean; commandUrl: string; pageUrl: string };
+    expect(healthBody.ok).toBe(true);
+    expect(healthBody.commandUrl).toBe(lan.commandUrl);
+    expect(healthBody.pageUrl).toBe(lan.pageUrl);
+
+    // LAN page is read-only, sends SSE updates, and commands from the LAN update the canonical state.
+    const html = await (await fetch(lan.pageUrl)).text();
+    expect(html).toContain('Tycoon 3D · Live Board');
+    const sse = await fetch(`${lan.pageUrl}api/events`);
+    const reader = sse.body!.getReader();
+    const decoder = new TextDecoder();
+    expect(decoder.decode((await reader.read()).value)).toContain('event: hello');
+    const refused = await fetch(`${lan.commandUrl}/command`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ argv: ['open', '--agent', 'agent-b1'] }),
+    });
+    expect(refused.status).toBe(401);
+    const accepted = await fetch(`${lan.commandUrl}/command`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ argv: ['open', '--agent', 'agent-b1', '--note', 'From PC 2'] }),
+    });
+    expect(accepted.status).toBe(200);
+    const body = (await accepted.json()) as { code: number; stdout: string };
+    expect(body.code).toBe(0);
+    expect(body.stdout).toContain('Opened agent-b1 on Account B');
+    expect(readState(root).activeSlots['agent-b1']).toBeTruthy();
+    const updateChunk = await Promise.race([
+      reader.read().then((chunk) => decoder.decode(chunk.value)),
+      new Promise<string>((resolve) => setTimeout(() => resolve('TIMEOUT'), 3000)),
+    ]);
+    expect(updateChunk).toContain('event: update');
+    await reader.cancel();
+
+    // A second checkout links with client.json (URL + token) and forwards through the LAN API.
+    const checkout = mkdtempSync(path.join(os.tmpdir(), 'tycoon3d-pc2-checkout-'));
+    temps.push(checkout);
+    mkdirSync(path.join(checkout, '.agents', 'board'), { recursive: true });
+    writeFileSync(clientConfigPath(checkout), JSON.stringify({ url: lan.commandUrl, token, pageUrl: lan.pageUrl }), 'utf8');
+    const prevInternal = process.env.TYCOON_BOARD_INTERNAL;
+    delete process.env.TYCOON_BOARD_INTERNAL;
+    try {
+      expect(readClientConfig(checkout)?.token).toBe(token);
+      const status = await forwardCliToBroker(checkout, ['status', '--json']);
+      expect(status?.code).toBe(0);
+      expect(JSON.parse(status!.stdout).total).toBe(3);
+      writeFileSync(clientConfigPath(checkout), JSON.stringify({ url: lan.commandUrl }), 'utf8');
+      const denied = await forwardCliToBroker(checkout, ['status', '--json']);
+      expect(denied?.code).toBe(1);
+      expect(denied?.stderr).toContain('join code');
+    } finally {
+      if (prevInternal === undefined) delete process.env.TYCOON_BOARD_INTERNAL;
+      else process.env.TYCOON_BOARD_INTERNAL = prevInternal;
+    }
+    broker.stop();
+    brokers.pop();
+    expect(existsSync(lan.joinFile)).toBe(false);
+  }, 30_000);
+
+  test('keeps the LAN token across broker restarts and writes a fresh join file', () => {
+    const root = miniBoard();
+    const first = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', lan: '127.0.0.1', githubSync: false, writeClientFile: false });
+    brokers.push(first);
+    const token = first.lan!.token;
+    expect(token.length).toBeGreaterThanOrEqual(16);
+    const joinFile = first.lan!.joinFile;
+    first.stop();
+    brokers.pop();
+    expect(existsSync(joinFile)).toBe(false);
+    const second = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', lan: '127.0.0.1', githubSync: false, writeClientFile: false });
+    brokers.push(second);
+    expect(second.lan!.token).toBe(token);
+    expect(second.lan!.code.endsWith(`#${token}`)).toBe(true);
+    expect(existsSync(joinFile)).toBe(true);
+  });
+
+  test('a LAN bind failure stops the loopback servers and leaves no half-written files', () => {
+    const root = miniBoard();
+    const probe = (port = 0) => Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('ok') });
+    const commandProbe = probe();
+    const commandPort = commandProbe.port ?? 0;
+    commandProbe.stop(true);
+    const pageProbe = probe();
+    const pagePort = pageProbe.port ?? 0;
+    pageProbe.stop(true);
+    // With lan set to the loopback host, the LAN page bind collides with the loopback page port.
+    expect(() => startBoardBroker({ root, port: commandPort, pagePort, hostname: '127.0.0.1', lan: '127.0.0.1', githubSync: false, writeClientFile: true })).toThrow();
+    const cmdCheck = probe(commandPort);
+    const pageCheck = probe(pagePort);
+    cmdCheck.stop(true);
+    pageCheck.stop(true);
+    expect(existsSync(clientConfigPath(root))).toBe(false);
+    expect(existsSync(path.join(root, '.agents', 'board', 'join.json'))).toBe(false);
   });
 });

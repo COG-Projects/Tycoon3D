@@ -11,6 +11,8 @@ export interface BoardClientConfig {
   pid?: number;
   root?: string;
   startedAt?: string;
+  /** Bearer token for a broker reached over the LAN (second PC). Never commit client.json. */
+  token?: string;
 }
 
 export interface ForwardResult {
@@ -25,13 +27,17 @@ export function clientConfigPath(root: string): string {
 
 export function readClientConfig(root: string): BoardClientConfig | null {
   const envUrl = (process.env.TYCOON_BOARD_URL ?? '').trim();
-  if (envUrl) return { url: envUrl.replace(/\/+$/, '') };
+  if (envUrl) {
+    const envToken = (process.env.TYCOON_BOARD_TOKEN ?? '').trim();
+    return { url: envUrl.replace(/\/+$/, ''), ...(envToken ? { token: envToken } : {}) };
+  }
   const file = clientConfigPath(root);
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<BoardClientConfig>;
     if (typeof parsed.url !== 'string' || !/^https?:\/\//.test(parsed.url)) return null;
-    return { ...parsed, url: parsed.url.replace(/\/+$/, '') };
+    const token = typeof parsed.token === 'string' && parsed.token.trim() ? parsed.token.trim() : undefined;
+    return { ...parsed, url: parsed.url.replace(/\/+$/, ''), ...(token ? { token } : {}) };
   } catch {
     return null;
   }
@@ -58,9 +64,11 @@ export async function forwardCliToBroker(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30000);
   try {
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (config.token) headers.authorization = `Bearer ${config.token}`;
     const response = await fetch(`${config.url}/command`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify({
         argv,
         agent: options.agent ?? process.env.BOARD_AGENT ?? undefined,
@@ -91,7 +99,7 @@ export async function forwardCliToBroker(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `Board broker at ${config.url} is not reachable (${reason}). Start it with \`bun run board:server\`, or remove .agents/board/client.json to use local state.`,
+      `Board broker at ${config.url} is not reachable (${reason}). On the second PC, start the broker on PC 1 with \`bun run board:server --lan\` (or \`start-cluster.cmd\`). Otherwise start it with \`bun run board:server\`. Remove .agents/board/client.json only if you really mean to use local state.`,
     );
   } finally {
     clearTimeout(timeout);

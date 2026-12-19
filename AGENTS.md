@@ -38,10 +38,11 @@ The project moved from the old 8-chat × 4-subagent swarm to **2 accounts with 7
   - command API `http://127.0.0.1:5181/command` (serialized board commands)
   - live page `http://127.0.0.1:5180/` (account dashboard, SSE instant updates)
   - `.agents/board/client.json` tells every chat checkout where the broker is.
+- **Second PC (LAN mode):** `bun run board:server --lan [ip]` (or `start-cluster.cmd`) also serves this PC's LAN IPv4. The LAN page is read-only; the LAN command API needs the join token from ignored `.agents/board/lan-token`, and the join code `http://<PC1-IP>:5181#<token>` is saved in ignored `.agents/board/join.json`. Use trusted local networks only; never forward these ports to the internet. Loopback stays token-free.
 - With the broker running, `bun run board ...` from any chat worktree forwards to the broker automatically. If the broker is down and `client.json` exists, the CLI stops with a clear error instead of writing a divergent local state. Start the broker or remove `client.json` only if you really mean to work locally.
 - `.agents/board/state.json` on the canonical checkout is shared board state. Never edit it by hand. `docs/backlog/*.md` cards are read-only for agents.
 - `.agents/board/github-map.json` (ignored) maps card IDs to GitHub Issue numbers and stores sync backoff. GitHub Issues are a durable mirror, not the command path.
-- Worktrees: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `client.json`. For an existing checkout, `bun run workspace link --from <canonical-checkout>` copies `client.json`. One chat per worktree; one card branch per claimed card.
+- Worktrees: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `client.json`. `bun run workspace add-account a|b` creates all 7 slot worktrees for one account. On a second PC, `bun run workspace join "<url#token>" --account b` (or `join-cluster.cmd`) links the checkout to the PC 1 LAN broker and creates the worktrees. For an existing checkout, `bun run workspace link --from <canonical-checkout>` copies `client.json`. One chat per worktree; one card branch per claimed card.
 
 ## Commands
 
@@ -50,12 +51,12 @@ The project moved from the old 8-chat × 4-subagent swarm to **2 accounts with 7
 - `bun run build`: registry generator, typecheck and production build into `dist/`
 - `bun run check:fast`: fast gate for normal card PRs. Typecheck, build, board verify, all tests except `SLOW_TESTS` (~25-40 s). Stops at first failure.
 - `bun run check`: full gate. Typecheck, build, board verify, all `bun test`. Locked so full checks run one at a time. Required for shared/hot files, integration cards, the broker/board tooling, docs/rules and when unsure. CI runs it on main and for shared/hot PRs.
-- `bun run board:server [--port 5181] [--page-port 5180] [--no-open] [--no-github]`: board broker + live page + lazy GitHub mirror. `bun run board server` is the same.
+- `bun run board:server [--port 5181] [--page-port 5180] [--lan [ip]] [--no-open] [--no-github]`: board broker + live page + lazy GitHub mirror. `--lan` (or `start-cluster.cmd`) adds the token-protected LAN listener and prints the PC 2 join code. `bun run board server` is the same.
 - `bun run board <command>`: board CLI. Main commands: `open`, `close`, `roster`, `swarm`, `status`, `next`, `claim`, `park`, `submit --pr <url>`, `note`, `now`, `heartbeat`, `accept`, `release`, `reopen`, `add`, `verify`. Run `bun run board help` for usage. `accept`, `reopen` and `add` are taskmaster-only for current taskmaster slots (`taskmaster-a1/a2`, `taskmaster-b1/b2`); legacy names are rejected.
-- `bun run card:start <ID> --agent <name>`: create or switch to card branch `card/<ID>-<agent>` (local, no API call). Optional `--fetch`.
+- `bun run card:start <ID> --agent <name> [--fetch]`: create or switch to card branch `card/<ID>-<agent>` (local, no API call). Use `--fetch` for a fresh `origin/main`; important on the second PC.
 - `bun run commit-card <ID> --agent <name> [--type <type>] [--no-push]`: commit only the card's `write_paths` on the current card branch, then push that branch. Refuses to commit on `main`. Shared board state and missions never ride along.
 - `bun run card:submit <ID> --agent <name> --note "<evidence>"`: push the card branch, reuse or create one PR via `gh`, then submit the card on the board with the PR URL. Idempotent; cached per card branch.
-- `bun run workspace add|list|remove|link`: chat worktrees and broker client config.
+- `bun run workspace add|add-account|join|list|remove|link`: chat worktrees and broker client config. `add-account a|b` creates all 7 slot worktrees for one account. `join "<url#token>" [--account a|b]` links a second-PC checkout to the LAN broker and optionally creates its worktrees (`join-cluster.cmd` is the Windows launcher).
 - `bun run board now --agent <name> --note "<short line>" [--card <ID>]`: live line (80 characters, one line). `--clear` clears it. `heartbeat` refreshes without changing the note. A live line expires after 15 minutes without a heartbeat; an open slot expires after 30 minutes without an `open` or `now`/`heartbeat` refresh while open (heartbeat during long steps; if it expired, run `board open` again).
 - `bun test`: run tests (focused folder for card work).
 
@@ -66,7 +67,7 @@ The project moved from the old 8-chat × 4-subagent swarm to **2 accounts with 7
 1. **Open slot:** `bun run board open --agent <name> --note "Checking the board"` (once per chat; heartbeat during long work).
 2. **Pick work:** `bun run board status`, `bun run board next --agent <name> --limit 8`. Ready cards first, highest unlocks first.
 3. **Claim:** `bun run board claim <ID> --agent <name>`. If waiting on another active card for the full check, `bun run board park <ID> --agent <name> --note "<why> + blocker>"`.
-4. **Branch:** `bun run card:start <ID> --agent <name>`.
+4. **Branch:** `bun run card:start <ID> --agent <name> --fetch` (starts from fresh `origin/main`; important on the second PC).
 5. **Work:** edit only the card's `write_paths` in your worktree; run focused tests; keep the live line current (`bun run board now ...`).
 6. **Commit and PR:** `bun run commit-card <ID> --agent <name>`, then `bun run card:submit <ID> --agent <name> --note "<checks run and results>"`. Submit self-certifies the card, unblocks dependents and stores the PR URL.
 7. **Review and merge:** a taskmaster checks the PR diff and evidence, runs the taskmaster gate, merges the PR (squash) and updates/closes the mirrored Issue. If there is a real gap, `bun run board reopen <ID> --agent taskmaster-... --note "<gap>"`.

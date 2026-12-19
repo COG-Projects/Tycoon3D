@@ -2,14 +2,19 @@
 // Local board broker:
 // - Command API on 127.0.0.1:5181 (POST /command, GET /health), serialized.
 // - Live page on 127.0.0.1:5180 with SSE (/api/events).
+// - Optional LAN mode (`--lan [ip]`) for a second PC: token-protected command API
+//   and read-only live page on this PC's LAN IPv4; join details go to ignored
+//   .agents/board/join.json (token persists in ignored .agents/board/lan-token).
 // - Lazy, debounced GitHub Issues mirror for changed cards (no polling/backfill).
 // All board writes run through this process, so separate chat checkouts share
 // one atomic board state in the canonical main checkout.
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOARD_ROOT } from './root';
-import { buildBoardPageData, boardPageUrl, openInBrowser, startBoardPageServer, DEFAULT_BOARD_PAGE_PORT } from './board-page';
+import { buildBoardPageData, openInBrowser, startBoardPageServer, DEFAULT_BOARD_PAGE_PORT } from './board-page';
 import { loadCards, makeCtx, type BoardState, type TaskCard, type TaskState } from './board';
 import { clientConfigPath, type BoardClientConfig } from './client';
 import { GitHubSyncScheduler, ensureGitHubMap, runGitHubSync, type GitHubSyncResult } from './github-sync';
@@ -19,6 +24,57 @@ export const DEFAULT_BOARD_SERVER_PORT = DEFAULT_BOARD_PAGE_PORT;
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BOARD_SCRIPT = path.join(MODULE_DIR, 'board.ts');
+
+/** Ignored file with the persistent LAN join token. */
+export const LAN_TOKEN_FILE = 'lan-token';
+/** Ignored file with the current LAN join URL, page URL and token. */
+export const JOIN_FILE = 'join.json';
+
+/** True for a dotted IPv4 address such as 192.168.1.20. */
+export function isIPv4(value: string): boolean {
+  return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) && value.split('.').every((part) => Number(part) <= 255);
+}
+
+/** Pick the LAN IPv4 address for LAN mode: an explicit address or the first non-internal IPv4. */
+export function resolveLanHost(option: boolean | string): string {
+  if (typeof option === 'string') {
+    const host = option.trim();
+    if (!isIPv4(host)) throw new Error(`Invalid --lan address "${host}". Use an IPv4 address such as 192.168.1.20.`);
+    return host;
+  }
+  const candidates: string[] = [];
+  for (const nets of Object.values(networkInterfaces())) {
+    for (const net of nets ?? []) {
+      if (!net.internal && (net.family === 'IPv4' || String(net.family) === '4')) candidates.push(net.address);
+    }
+  }
+  if (candidates.length === 0) throw new Error('No LAN IPv4 address found. Connect this PC to your network or pass --lan <ip>.');
+  return candidates[0];
+}
+
+/** Load the persistent LAN join token, or create one in ignored .agents/board/lan-token. */
+export function loadOrCreateLanToken(root: string): string {
+  const file = path.join(root, '.agents', 'board', LAN_TOKEN_FILE);
+  try {
+    const existing = readFileSync(file, 'utf8').trim();
+    if (/^[A-Za-z0-9_-]{16,}$/.test(existing)) return existing;
+  } catch {
+    // No token yet; create one below.
+  }
+  const token = randomBytes(24).toString('base64url');
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${token}\n`, 'utf8');
+  return token;
+}
+
+/** Constant-time bearer-token check for LAN command requests. */
+export function isAuthorizedRequest(req: Request, token: string): boolean {
+  const header = req.headers.get('authorization') ?? '';
+  if (!header.startsWith('Bearer ')) return false;
+  const given = Buffer.from(header.slice('Bearer '.length), 'utf8');
+  const expected = Buffer.from(token, 'utf8');
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
 
 const ALLOWED_COMMANDS = new Set([
   'status', 'roster', 'swarm', 'next', 'claim', 'park', 'submit', 'note', 'now', 'heartbeat',
@@ -153,6 +209,10 @@ export interface BrokerOptions {
   /** Page/SSE port. 0 picks a free port (tests). */
   pagePort?: number;
   hostname?: string;
+  /** Also serve on this PC's LAN IPv4 for a second PC (true = auto-detect, string = explicit IP). */
+  lan?: boolean | string;
+  /** LAN join token. Default: load or create ignored .agents/board/lan-token. */
+  lanToken?: string;
   /** Enable the lazy GitHub Issues mirror (default: on unless TYCOON_GITHUB_SYNC=off). */
   githubSync?: boolean;
   /** Test hooks. */
@@ -176,6 +236,8 @@ export interface BoardBroker {
   clientFile: string;
   pageServer: ReturnType<typeof Bun.serve>;
   commandServer: ReturnType<typeof Bun.serve>;
+  /** Present when LAN mode is on. */
+  lan?: { host: string; commandUrl: string; pageUrl: string; token: string; code: string; joinFile: string };
   scheduler: GitHubSyncScheduler;
   notify: () => void;
   stop: () => void;
@@ -189,13 +251,13 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
   const writeClientFile = options.writeClientFile ?? true;
   const clientFile = clientConfigPath(root);
 
-  let notifyPage: () => void = () => {};
+  const notifyPages: Array<() => void> = [];
   const pageServer = startBoardPageServer({
     port: options.pagePort ?? DEFAULT_BOARD_PAGE_PORT,
     hostname,
     getData: () => buildBoardPageData(root),
     subscribe: (notify) => {
-      notifyPage = notify;
+      notifyPages.push(notify);
     },
   });
   const pagePort = pageServer.port ?? options.pagePort ?? DEFAULT_BOARD_PAGE_PORT;
@@ -263,17 +325,41 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     return run;
   };
 
+  const notify = (): void => {
+    for (const notifyPage of notifyPages) {
+      try {
+        notifyPage();
+      } catch {
+        // SSE broadcast must never break a command response.
+      }
+    }
+  };
+
   const handleCommand = async (request: BrokerCommandRequest): Promise<BrokerCommandResponse> => {
     const result = await executeBoardCommand(request, { root });
-    notifyPage();
+    notify();
     if (CARD_MUTATION_COMMANDS.has(request.argv[0])) scheduler.schedule();
     return result;
   };
 
-  const commandServer = Bun.serve({
-    hostname,
-    port: options.port ?? DEFAULT_BOARD_COMMAND_PORT,
-    async fetch(req) {
+  interface CommandServerInfo {
+    host: string;
+    port: number;
+    pageUrl: string;
+  }
+
+  const makeCommandFetch = (info: CommandServerInfo, requiredToken?: string) => {
+    return async (req: Request): Promise<Response> => {
+      if (requiredToken && !isAuthorizedRequest(req, requiredToken)) {
+        return Response.json(
+          {
+            code: 1,
+            stdout: '',
+            stderr: 'Error: LAN board access needs the join code from PC 1. Run `bun run workspace join "<join code>"` in this checkout.\n',
+          },
+          { status: 401 },
+        );
+      }
       const url = new URL(req.url);
       if (url.pathname === '/health') {
         if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
@@ -281,8 +367,8 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
           ok: true,
           pid: process.pid,
           root,
-          commandUrl: `http://${hostname}:${commandServer.port}`,
-          pageUrl: `http://${hostname}:${pagePort}/`,
+          commandUrl: `http://${info.host}:${info.port}`,
+          pageUrl: info.pageUrl,
           sync: scheduler.last ? { ok: scheduler.last.ok, skipped: scheduler.last.skipped, lastSyncAt: scheduler.last.map.lastSyncAt, pendingFailures: scheduler.last.map.failures.count, error: scheduler.last.error } : null,
         });
       }
@@ -306,11 +392,96 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       }
       const result = await enqueue(() => handleCommand(request));
       return Response.json(result);
-    },
+    };
+  };
+
+  const requestedCommandPort = options.port ?? DEFAULT_BOARD_COMMAND_PORT;
+  const requestedPagePort = options.pagePort ?? DEFAULT_BOARD_PAGE_PORT;
+  const localInfo: CommandServerInfo = { host: hostname, port: requestedCommandPort, pageUrl: `http://${hostname}:${pagePort}/` };
+  const commandServer = Bun.serve({
+    hostname,
+    port: requestedCommandPort,
+    fetch: makeCommandFetch(localInfo),
   });
-  const commandPort = commandServer.port ?? options.port ?? DEFAULT_BOARD_COMMAND_PORT;
+  localInfo.port = commandServer.port ?? requestedCommandPort;
+  const commandPort = localInfo.port;
   const commandUrl = `http://${hostname}:${commandPort}`;
-  const pageUrl = boardPageUrl(pagePort);
+  const pageUrl = localInfo.pageUrl;
+
+  // Optional LAN mode for a second PC. Commands need the join token; the LAN
+  // page is read-only. Loopback stays token-free and binds 127.0.0.1 only.
+  let lanPageServer: ReturnType<typeof Bun.serve> | undefined;
+  let lanCommandServer: ReturnType<typeof Bun.serve> | undefined;
+  let lan: BoardBroker['lan'];
+  const joinFile = path.join(root, '.agents', 'board', JOIN_FILE);
+  if (options.lan) {
+    try {
+      const lanHost = resolveLanHost(options.lan);
+      const lanToken = options.lanToken ?? loadOrCreateLanToken(root);
+      lanPageServer = startBoardPageServer({
+        port: requestedPagePort,
+        hostname: lanHost,
+        getData: () => buildBoardPageData(root),
+        subscribe: (notifyPage) => {
+          notifyPages.push(notifyPage);
+        },
+      });
+      const lanPagePort = lanPageServer.port ?? requestedPagePort;
+      const lanInfo: CommandServerInfo = { host: lanHost, port: requestedCommandPort, pageUrl: `http://${lanHost}:${lanPagePort}/` };
+      lanCommandServer = Bun.serve({
+        hostname: lanHost,
+        port: requestedCommandPort,
+        fetch: makeCommandFetch(lanInfo, lanToken),
+      });
+      lanInfo.port = lanCommandServer.port ?? requestedCommandPort;
+      const lanCommandUrl = `http://${lanHost}:${lanInfo.port}`;
+      lan = {
+        host: lanHost,
+        commandUrl: lanCommandUrl,
+        pageUrl: lanInfo.pageUrl,
+        token: lanToken,
+        code: `${lanCommandUrl}#${lanToken}`,
+        joinFile,
+      };
+      mkdirSync(path.dirname(joinFile), { recursive: true });
+      const joinTmp = `${joinFile}.tmp-${process.pid}`;
+      writeFileSync(
+        joinTmp,
+        `${JSON.stringify({ version: 1, url: lanCommandUrl, pageUrl: lanInfo.pageUrl, token: lanToken, code: `${lanCommandUrl}#${lanToken}`, createdAt: new Date(now()).toISOString() }, null, 2)}\n`,
+        'utf8',
+      );
+      renameSync(joinTmp, joinFile);
+    } catch (error) {
+      try {
+        lanCommandServer?.stop(true);
+      } catch {
+        // Ignore partial-start cleanup errors.
+      }
+      try {
+        lanPageServer?.stop(true);
+      } catch {
+        // Ignore partial-start cleanup errors.
+      }
+      try {
+        commandServer.stop(true);
+      } catch {
+        // Ignore partial-start cleanup errors.
+      }
+      try {
+        pageServer.stop(true);
+      } catch {
+        // Ignore partial-start cleanup errors.
+      }
+      scheduler.stop();
+      throw error;
+    }
+  } else {
+    try {
+      unlinkSync(joinFile);
+    } catch {
+      // No stale join file.
+    }
+  }
 
   const clientConfig: BoardClientConfig = {
     url: commandUrl,
@@ -328,14 +499,6 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     renameSync(tmp, clientFile);
   }
 
-  const notify = (): void => {
-    try {
-      notifyPage();
-    } catch {
-      // SSE broadcast must never break a command response.
-    }
-  };
-
   let stopped = false;
   const stop = (): void => {
     if (stopped) return;
@@ -350,6 +513,24 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       pageServer.stop(true);
     } catch {
       // Ignore stop errors.
+    }
+    try {
+      lanCommandServer?.stop(true);
+    } catch {
+      // Ignore stop errors.
+    }
+    try {
+      lanPageServer?.stop(true);
+    } catch {
+      // Ignore stop errors.
+    }
+    if (lan) {
+      try {
+        const current = JSON.parse(readFileSync(joinFile, 'utf8')) as { token?: string };
+        if (current.token === lan.token) unlinkSync(joinFile);
+      } catch {
+        // Join file already gone.
+      }
     }
     if (writeClientFile) {
       try {
@@ -370,6 +551,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     clientFile,
     pageServer,
     commandServer,
+    ...(lan ? { lan } : {}),
     scheduler,
     notify,
     stop,
@@ -384,6 +566,7 @@ export interface BrokerCliArgs {
   pagePort?: number;
   open: boolean;
   githubSync: boolean;
+  lan?: boolean | string;
 }
 
 export function parseBrokerArgs(argv: string[]): BrokerCliArgs {
@@ -392,13 +575,28 @@ export function parseBrokerArgs(argv: string[]): BrokerCliArgs {
   let port: number | undefined;
   let pagePort: number | undefined;
   let githubSync = true;
+  let lan: boolean | string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') help = true;
     else if (arg === '--no-open') open = false;
     else if (arg === '--open') open = true;
     else if (arg === '--no-github') githubSync = false;
-    else if (arg === '--port' || arg === '--page-port') {
+    else if (arg === '--lan') {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        if (!isIPv4(next.trim())) throw new Error(`Invalid --lan address "${next}". Use an IPv4 address such as 192.168.1.20.`);
+        lan = next.trim();
+        i++;
+      } else {
+        lan = true;
+      }
+    } else if (arg.startsWith('--lan=')) {
+      const value = arg.slice('--lan='.length).trim();
+      if (!value) lan = true;
+      else if (!isIPv4(value)) throw new Error(`Invalid --lan address "${value}". Use an IPv4 address such as 192.168.1.20.`);
+      else lan = value;
+    } else if (arg === '--port' || arg === '--page-port') {
       const next = argv[i + 1];
       if (next === undefined || !/^\d+$/.test(next.trim())) throw new Error(`Invalid ${arg}. Use a whole number from 0 to 65535.`);
       const value = Number(next.trim());
@@ -406,16 +604,16 @@ export function parseBrokerArgs(argv: string[]): BrokerCliArgs {
       if (arg === '--port') port = value; else pagePort = value;
       i++;
     } else {
-      throw new Error(`Unknown option: ${arg}. Use --port <n>, --page-port <n>, --no-open, --no-github or --help.`);
+      throw new Error(`Unknown option: ${arg}. Use --port <n>, --page-port <n>, --lan [ip], --no-open, --no-github or --help.`);
     }
   }
-  return { help, port, pagePort, open, githubSync };
+  return { help, port, pagePort, open, githubSync, lan };
 }
 
 const BROKER_HELP = `Tycoon 3D board server (broker + live page)
 
 Usage:
-  bun run board:server [--port 5181] [--page-port 5180] [--no-open] [--no-github]
+  bun run board:server [--port 5181] [--page-port 5180] [--lan [ip]] [--no-open] [--no-github]
   bun run board server [--port 5181] [--page-port 5180]
 
 Role:
@@ -427,6 +625,10 @@ Role:
 Options:
   --port <n>       Command API port (default 5181).
   --page-port <n>  Live page port (default 5180).
+  --lan [ip]       Also serve on this PC's LAN IPv4 so a second PC can join
+                   (auto-detects the IP, or takes one such as 192.168.1.20).
+                   LAN commands need the join token; join code goes to
+                   .agents/board/join.json. Use only on a trusted local network.
   --no-open        Do not open the page in a browser.
   --no-github      Disable the GitHub Issues mirror this run.
   --help           Show this help.`;
@@ -449,12 +651,22 @@ export async function runBoardBrokerCli(argv: string[] = process.argv.slice(2), 
       port: args.port,
       pagePort: args.pagePort,
       githubSync: args.githubSync,
+      lan: args.lan,
     });
     if (!options.quiet) {
       console.log(`Board command API: ${broker.commandUrl}/command`);
       console.log(`Live board page:   ${broker.pageUrl} (SSE updates)`);
       console.log(`Broker state root: ${broker.root}`);
       console.log(args.githubSync ? 'GitHub mirror:     changed cards only, debounced, with backoff.' : 'GitHub mirror:     off for this run.');
+      if (broker.lan) {
+        console.log(`LAN sharing:       ON (trusted local network only)`);
+        console.log(`LAN live page:     ${broker.lan.pageUrl}`);
+        console.log(`Join code:         ${broker.lan.code}`);
+        console.log(`PC 2 setup:        bun run workspace join "${broker.lan.code}" --account b`);
+        console.log(`Join file:         ${broker.lan.joinFile}`);
+      } else {
+        console.log('LAN sharing:       off (local only). Add --lan to connect a second PC.');
+      }
       console.log('Press Ctrl+C to stop.');
     }
     if (args.open) {
