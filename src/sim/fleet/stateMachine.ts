@@ -3,11 +3,14 @@ import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
 import { BREAKDOWN_ALERT } from './service';
 import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
 import { findPath } from '../pathfinding';
-import { getEffectiveOrdersForVehicle, nextValidOrderIndex } from '../routes/plans';
+import { getEffectiveOrdersForVehicle, getRouteConditionalOrders, nextValidOrderIndex } from '../routes/plans';
+import { loadLevelPercent, resolveConditionalOrder } from './conditionalOrders';
+import type { ConditionalOrderContext, StopState } from './conditionalOrders';
 import {
   createBoatMovementHandler,
   createPlaneMovementHandler,
   createTrainMovementHandler,
+  vehicleCapacity,
 } from './liveMovement';
 import type { Route, RouteGroup, RouteOrder } from '../routes/types';
 import type { Dir, DwellReason, TileCoord } from '../types';
@@ -977,7 +980,7 @@ function dwellTick(
     }
   }
 
-  const nextIndex = nextValidOrderIndex(orders, currentIndex, false);
+  const nextIndex = resolveNextOrderIndex(vehicle, route, orders, currentIndex, stop, world);
   clearDwell(vehicle);
   clearMovement(vehicle);
   clearPlannedLeg(machine);
@@ -998,6 +1001,80 @@ function dwellTick(
     machine,
     options,
   );
+}
+
+// FLT-030: resolve the next order when a vehicle has finished its dwell. Without a conditional
+// program this is the next valid order. With a valid program (orderCount matches the plan and
+// the live cash is readable) the matching rule branch picks the target order, an 'end' target
+// wraps to the first valid order, and a target that stays on the current order is ignored so a
+// misconfigured rule cannot trap the vehicle.
+function resolveNextOrderIndex(
+  vehicle: VehicleState,
+  route: Route,
+  orders: readonly RouteOrder[],
+  currentIndex: number,
+  stop: StopInfo | null,
+  world: StateMachineWorld,
+): number {
+  const plainNext = () => nextValidOrderIndex(orders, currentIndex, false);
+  const program = getRouteConditionalOrders(route);
+  if (program === null || program.orderCount !== orders.length) return plainNext();
+  const current = orders[currentIndex];
+  if (!current || current.status !== 'active') return plainNext();
+  const cash = liveCashFromWorld(world);
+  if (cash === null) return plainNext();
+  let target: number | null;
+  try {
+    target = resolveConditionalOrder(
+      program,
+      currentIndex,
+      buildConditionalContext(vehicle, cash, stop),
+    ).target;
+  } catch {
+    return plainNext();
+  }
+  if (target === null) return nextValidOrderIndex(orders, orders.length - 1, false);
+  if (target === currentIndex || !isInt(target) || target < 0 || target >= orders.length) {
+    return plainNext();
+  }
+  return nextValidOrderIndex(orders, target, true);
+}
+
+// Live company cash for conditional orders. The live tick passes the game state in world.data.
+function liveCashFromWorld(world: StateMachineWorld): number | null {
+  const data = world.data;
+  if (!isRecord(data)) return null;
+  const state = data.state;
+  if (isRecord(state) && typeof state.money === 'number' && Number.isFinite(state.money)) {
+    return state.money;
+  }
+  if (typeof data.cash === 'number' && Number.isFinite(data.cash)) return data.cash;
+  return null;
+}
+
+// Conditional context at a stop: cargo and capacity come from the vehicle units, the stop state
+// comes from the stop (closed when missing or inactive) and the vehicle load level (full,
+// hasCargo, empty). 'blocked' is not derived live.
+function buildConditionalContext(
+  vehicle: VehicleState,
+  cash: number,
+  stop: StopInfo | null,
+): ConditionalOrderContext {
+  const cargo: Record<string, number> = {};
+  const units = Array.isArray(vehicle.units) ? vehicle.units : [];
+  for (const unit of units) {
+    const load = unit?.cargo;
+    if (!load || !(load.amount > 0)) continue;
+    cargo[load.typeId] = (cargo[load.typeId] ?? 0) + load.amount;
+  }
+  const capacity = vehicleCapacity(vehicle);
+  const percent = loadLevelPercent(cargo, capacity);
+  let stopState: StopState = 'open';
+  if (stop === null || stop.active === false) stopState = 'closed';
+  else if (percent >= 100) stopState = 'full';
+  else if (percent > 0) stopState = 'hasCargo';
+  else stopState = 'empty';
+  return { cargo, capacity, cash, stopState };
 }
 
 function applyDefaultDwell(vehicle: VehicleState, order: RouteOrder): void {
