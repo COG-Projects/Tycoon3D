@@ -521,8 +521,9 @@ export function applyReliabilityIncident(
       tile,
     };
   }
-  // Vehicles in a depot job or sold are left alone.
-  if (vehicle.status === 'servicing' || vehicle.status === 'sold') {
+  // Vehicles in a depot job, paused by the player or sold are left alone. A paused vehicle
+  // stays paused, so a reliability roll can never move it back onto the road.
+  if (vehicle.status === 'servicing' || vehicle.status === 'paused' || vehicle.status === 'sold') {
     return { ok: true, changed: false, tile };
   }
   const delayTicks = raw.delayTicks;

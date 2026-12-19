@@ -266,6 +266,18 @@ export function tickVehicle(
     vehicle.tripTicks = (vehicle.tripTicks ?? 0) + 1;
   }
 
+  // A broken-down vehicle holds in place for its full dwell before any route resolution,
+  // stop service or order advance. applyReliabilityIncident sets dwelling, clears the path
+  // and starts the hold; these ticks count down the hold and the next tick resumes the order.
+  if (
+    vehicle.status === 'dwelling' &&
+    vehicle.alert === BREAKDOWN_ALERT &&
+    vehicle.dwellTicks > 0
+  ) {
+    vehicle.dwellTicks -= 1;
+    return;
+  }
+
   const machine = getOrCreateMachine(machines, vehicle.id);
 
   const route = findRoute(fleet, vehicle.routeId);
@@ -1110,8 +1122,9 @@ function isDwellReasonValue(value: unknown): value is DwellReason | undefined {
 
 // --- State setters and small helpers ---
 
-// A breakdown alert stays on the vehicle until depot service clears it. The state machine
-// never clears or replaces it while the vehicle waits, drives, arrives or replans.
+// A breakdown alert stays on the vehicle until depot service or an explicit recovery action
+// clears it. The state machine never clears or replaces it while the vehicle waits, drives,
+// arrives or replans.
 function updateAlert(vehicle: VehicleState, alert: string | null): void {
   if (vehicle.alert === BREAKDOWN_ALERT) return;
   vehicle.alert = alert;

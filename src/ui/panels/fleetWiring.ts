@@ -17,8 +17,8 @@ import {
   stopGroupSharing,
   type GroupActionResult,
 } from '../../sim/fleet/groups';
-import { collectLiveStops } from '../../sim/fleet/liveTick';
-import { createMachineStore, DEFAULT_MOVEMENT_HANDLERS } from '../../sim/fleet/stateMachine';
+import { collectLiveAlertStops, collectLiveStops } from '../../sim/fleet/liveTick';
+import { DEFAULT_MOVEMENT_HANDLERS } from '../../sim/fleet/stateMachine';
 import type { Depot, DepotKind, TransportKind, VehicleState } from '../../sim/fleet/types';
 import type { StateMachineWorld } from '../../sim/fleet/stateMachine';
 import type { RouteManagerSource } from '../../sim/routes/manager';
@@ -235,7 +235,7 @@ export class FleetWiringController {
         vehicles: fleet.vehicles,
         routes: fleet.routes,
         groups: fleet.groups,
-        stops: fleet.stops as never,
+        stops: collectLiveAlertStops(state, this.sim.liveFleetRuntime.transferWorld.lots),
         registry: this.registry,
       },
       cash: { money: state.money, dailyNet: 0 },
@@ -405,7 +405,7 @@ export class FleetWiringController {
     try {
       const result = recoverVehicle(
         this.sim.fleet,
-        createMachineStore(),
+        this.sim.liveFleetRuntime.machines,
         world,
         { handlers: DEFAULT_MOVEMENT_HANDLERS },
         vehicleId,
