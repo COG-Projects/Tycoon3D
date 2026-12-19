@@ -1,0 +1,90 @@
+# QA-048 — OpenTTD platform scope compared with Tycoon 3D
+
+Status: analysis only. No source, test or config files changed.
+
+Scope: compare OpenTTD multiplayer, NewGRF content packs, AI companies and Game Scripts, map/scenario sharing, localisation and accessibility with the current Tycoon 3D scope. For each area, recommend **copy**, **simplify** or **skip** for a simple browser 3D game and name the Tycoon 3D modules or cards that relate. End with card-sized proposals.
+
+Method: OpenTTD facts come from the public OpenTTD wiki, the OpenTTD development site and `openttd.org`; Tycoon 3D facts come from the current `main` tree, docs and tests. "Live" means wired in `src/main.ts` or `index.html`; "module only" means tested code that the live app does not import yet. No browser screenshot or play-through was used.
+
+## 1. Sources
+
+### OpenTTD (public)
+
+- Multiplayer manual: https://wiki.openttd.org/en/Manual/Multiplayer
+- Multiplayer FAQ (player/company limits, dedicated server, bandwidth, join downloads map, desync): https://wiki.openttd.org/en/Manual/FAQ%20multiplayer
+- Server manual (server settings, max clients/companies/spectators, advertise): https://wiki.openttd.org/en/Manual/Server
+- Dedicated server manual: https://wiki.openttd.org/en/Manual/Dedicated%20server
+- NewGRF manual (content packs, install, limits): https://wiki.openttd.org/en/Manual/NewGRF
+- Online content (in-game downloads of NewGRFs, AIs, Game Scripts, scenarios, heightmaps): https://wiki.openttd.org/en/Manual/Online%20content
+- AI settings (NoAI, company slots, configuration): https://wiki.openttd.org/en/Manual/AI%20settings
+- Game Script manual (NoGo, Squirrel, goals, modify towns/industries, installed before new game): https://wiki.openttd.org/en/Manual/Game%20script
+- Script development overview and APIs: https://wiki.openttd.org/en/Development/Script , https://docs.openttd.org/ai-api/ , https://docs.openttd.org/gs-api/ , https://www.openttd.org/development
+- Scenario editor: https://wiki.openttd.org/en/Manual/Scenario%20editor
+- Heightmap manual (PNG/BMP grayscale maps): https://wiki.openttd.org/en/Manual/Heightmap
+- Game options window (language, autosave, currency, interface size 1x-5x, fonts): https://wiki.openttd.org/en/Manual/Game%20options%20window
+- Internationalisation (WebTranslator, language files): https://wiki.openttd.org/en/Archive/Community/Internationalization
+- OpenTTD features overview (255 players / 15 companies, in-game downloads, 50+ languages, 18 town-name languages, dedicated server): https://www.openttd.org/about
+- On-screen keyboard (portable devices): https://wiki.openttd.org/en/Manual/On%20screen%20keyboard
+- Hotkeys and remapping (`hotkeys.cfg`): https://wiki.openttd.org/en/Manual/Hotkeys
+
+### Tycoon 3D (code, docs, tests)
+
+- Entry and live wiring: `index.html` (`lang="en"`), `src/main.ts`, `src/sim/core/tick.ts`, `src/sim/simulation.ts`.
+- Saves/sharing: `src/ui/panels/saveUi.ts` (JSON export/import up to 5 MB, manual slots, rolling autosave, validation), `src/ui/panels/menu.ts`, `src/save.ts`, `src/sim/save/*` (v5-v14 migrations, validation); `docs/design/analysis-save.md`.
+- Map/new game: `src/ui/panels/mapPicker.ts` (size/seed/generator/preview, module only), `src/data/scenarios/{framework,three,five}.ts`, `src/sim/scenarios/{framework,five,live}.ts`; UI-040 proposal in `docs/design/analysis-ui-ux.md` (UI-036).
+- Rivals/AI companies: `src/sim/rivals/{company,difficulty,fleet,leaderboard,market,planner,runtime}.ts`, `src/data/rivals/difficulty.ts`, `src/ui/panels/rivals.ts` (module only); tests `tests/rivals/RIV-001..012.test.ts` and `QA-004.test.ts`; analysis `docs/design/analysis-rivals-scenarios.md` (RIV-011); cards RIV-001..013 (RIV-013 in progress).
+- Content/data: built-in typed catalogs in `src/data/{vehicles,cargo,industries,towns,economy}`, generated registries via `scripts/gen-registries.ts`; no runtime mod loader, plugin API, WebSocket/WebRTC/lobby or game networking code found in `src`/`packages`/`tests`.
+- Accessibility: `docs/qa/accessibility.md` (QA-009 audit, UI-030/UI-031 fixes), `docs/qa/browser-matrix.md`, `src/ui/panels/polish.ts` (responsive polish, onboarding), `src/ui/panels/keybinds.ts` (23 remappable actions), keyboard tile cursor in `src/main.ts`, high-contrast CSS in `src/style.css:1317+`, `tests/a11y/QA-009.test.ts`, `tests/ui/UI-012.test.ts`, `UI-030.test.ts`, `UI-033.test.ts`.
+- Localisation: no i18n framework, locale files or translated UI catalogs; `<html lang="en">`; English strings in `index.html` and TS UI modules; Settings sections are sound, graphics, camera, labels and keybinds (`src/ui/panels/settings.ts`).
+
+## 2. Comparison and recommendations
+
+| Area | OpenTTD | Tycoon 3D now | Recommendation |
+| --- | --- | --- | --- |
+| Multiplayer | Up to 15 companies and 255 clients (players/spectators); new company, join company or spectate; co-op in one company; chat, company passwords, giving money; dedicated server; advertised server list; lockstep sim, join downloads the map, desync ejects a client; clients must match NewGRFs/scripts; port 3979 (`Multiplayer`, `FAQ multiplayer`, `Server`, `Dedicated server`) | Single-player browser app; no networking, lobby, client identity or chat; deterministic simulation, seeded maps and validated saves exist (`src/sim`, `src/save.ts`) | **Skip** real-time multiplayer for now. It needs authoritative netcode, command ordering, desync testing, hosting and moderation that do not fit a small browser 3D game. Keep the deterministic simulation and share seeds/saves offline (below). |
+| Modding / content packs | NewGRF changes graphics, vehicles, buildings, cargos, railtypes, objects and industries; install `.grf` files or download in-game via Online Content; select before a new game; up to 255 NewGRFs with per-type limits and compatibility rules (`NewGRF`, `Online content`, `openttd.org/about`) | Built-in typed catalogs and tested formulas in `src/data`; generated registries (`scripts/gen-registries.ts`); no runtime mod loader or untrusted code path; saves validate known catalog ids (`src/save.ts`, `src/sim/save/*`) | **Skip** a NewGRF-like runtime mod platform. It creates save-incompatibility, balancing and security work far beyond the current scope. Keep data tables in typed TypeScript and share that work through normal code changes and tests. |
+| AI companies | NoAI lets users install AIs per company slot, configure parameters and play against them (`AI settings`, `Development/Script`) | Rivals, difficulty, market, leaderboard, planner and a deterministic runtime helper exist (`src/sim/rivals/*`, `RivalsPanel`, tests RIV-001..012); `advanceRivalRuntime` is called only by tests, and `main.ts` has no rival/scenario wiring | **Simplify and copy the idea, not the framework.** Wire the existing built-in rivals into the live tick and UI; do not build a script loader. |
+| AI / Game Scripts | NoAI and NoGo scripts in Squirrel can add goals, inspect companies, message players and modify towns/industries; installed before a new game via game files or Online Content; separate APIs (`Game script`, `Development/Script`, `docs.openttd.org/ai-api`, `docs.openttd.org/gs-api`) | No script API or sandbox; scenario goals are data (`src/data/scenarios/framework.ts`: cash/stat/routes/vehicles goals, deadline), scenario framework and live helper are module-only; `src/main.ts` has no scenario/rivals wiring | **Skip** user-authored scripts. For a browser game, copy the useful part (goal-based scenarios) as fixed data and built-in runtime logic; keep no eval/plugin surface. |
+| Map and scenario sharing | Scenario editor creates/edits scenarios in all climates (terrain, towns, industries); play heightmaps from grayscale PNG/BMP; scenarios and heightmaps download in-game via Online Content; multiplayer join sends the map; savegames can be copied (`Scenario editor`, `Heightmap`, `Online content`, `FAQ multiplayer`) | Built-in scenario definitions `src/data/scenarios/{three,five}.ts` and scenario framework/live modules exist but are not reachable from New game; `mapPicker.ts` (128/256, seed, generator, preview) is module-only; live New game uses `Simulation.newGame()`; exports/imports JSON saves with validation (`saveUi.ts`); no scenario/seed share UI and no heightmap import | **Simplify.** Copy built-in scenarios, seed sharing and JSON save export/import; skip a full scenario editor and image heightmap pipeline initially. |
+| Localisation | Interface translated into 50+ languages via WebTranslator, language selector in Game Options, 18 languages for generated town names, currency selector and custom currency, font/interface scaling (`Game options window`, `Internationalization`, `openttd.org/about`) | English only (`<html lang="en">`); strings hardcoded in `index.html` and TS UI; no translation files, language selector or `Intl` use in main/widgets; money formatted by one helper | **Skip** a community translation platform for now; **simplify** to a small string table and one optional second language only if there is player demand. Keep number/date formatting central so a later locale switch is cheap. |
+| Accessibility and input | Keyboard hotkeys (customisable in `hotkeys.cfg`), configurable interface size (1x-5x), font options, fullscreen/VSync, on-screen keyboard for portable devices, zoom controls (`Game options window`, `Hotkeys`, `On screen keyboard`) | Strong audit result: no open P0-P3 issues in `docs/qa/accessibility.md`; keyboard-only play, focus traps, focus return, ARIA states, contrast/high-contrast, offscreen polite tile-cursor readout, 23 remappable actions (`keybinds.ts`), tile cursor and canvas description; gaps: panel/view keys not remappable (UI-019 `hudShell.ts` keys are separate), static help text, no interface-size setting; `browser-matrix.md` lists Safari cosmetic issues | **Copy the audit mindset and keep it.** Add a simple interface-scale setting (e.g. 90/100/125/150%) and finish keybind coverage; skip OS-level font selection. |
+
+## 3. Gaps in current Tycoon 3D platform scope
+
+1. **Multiplayer:** none of OpenTTD's networking exists; this is a deliberate skip, not a bug. No `WebSocket`/`WebRTC`/lobby code is present in game `src`.
+2. **Content packs:** no runtime mod/content-pack loader; all vehicles, cargo, industries, towns and scenarios are compiled-in data. This matches a simple browser game but means no community content channel yet.
+3. **Rivals:** the rival module (`src/sim/rivals/*`) and `RivalsPanel` (`src/ui/panels/rivals.ts`) are tested but not live: `advanceRivalRuntime` is only referenced by `tests/rivals/RIV-012.test.ts`, and `src/main.ts` has no rival, market, scenario or difficulty wiring. RIV-013 (rival fairness) is in progress; RIV-011's analysis lists RIV-014..RIV-018 as follow-ups.
+4. **Scripts/goals:** no AI or Game Script API (intentional); scenario goals are data-only and not selectable in live play.
+5. **Scenario/map sharing:** scenario definitions (`src/data/scenarios/three.ts`, `five.ts`) and `mapPicker.ts` are not imported by `main.ts` or `menu.ts`; live New game starts the default new game without a scenario or map-size/seed picker. Save export/import already gives offline file sharing (`saveUi.ts`: validated JSON, 5 MB cap), and autosave/manual slots exist (`UI-013`).
+6. **Localisation:** no i18n framework or translated strings; only `lang="en"` in `index.html`. OpenTTD's language, currency and interface-size options have no Tycoon equivalents in `Settings` (sound, graphics, camera, labels, keybinds only).
+7. **Accessibility:** the QA-009 audit is clean and keyboard tile cursor/high-contrast/focus handling are live, but OpenTTD's interface scaling and fully remappable hotkeys are still missing; panel/view keys (F/L/V/N/O, U/C/H/I, 8/9/0) are hardcoded outside `KEYBIND_ACTION_IDS`, and toolbar key badges/help text are static. See also QA-042's G11 and proposal P9.
+
+## 4. Card-sized proposals
+
+| # | Proposal | Recommendation | What it does | Related modules/cards | Size |
+| --- | --- | --- | --- | --- | --- |
+| P1 | **Wire the rival runtime into the live game tick and save** | Copy/simplify | Call `advanceRivalRuntime` once per game day from the live tick; create default rivals or scenario rivals in new games; keep state deterministic and idempotent; save/load preserves `rivals`, `rivalMarket`, `scenarioRun`, `difficulty`; add focused tests for day progression and save round-trip. | `src/sim/rivals/runtime.ts`, `src/sim/core/tick.ts`, `src/save.ts`, `tests/rivals/RIV-012.test.ts`; follows RIV-012/RIV-013 | M |
+| P2 | **Mount the Rivals leaderboard panel and difficulty choice** | Copy/simplify | Register `RivalsPanel` in the HUD (new panel or Overview section), show company value/profit/cargo/contracts ranking and comparison, add easy/normal/hard selection in New game; wire live callbacks; keep English copy short. | `src/ui/panels/rivals.ts`, `src/sim/rivals/leaderboard.ts`, `src/sim/rivals/difficulty.ts`, `src/ui/panels/hudShell.ts`, `src/main.ts`, `tests/rivals/RIV-005.test.ts`, `RIV-012`; RIV-018 direction | M |
+| P3 | **Add a live scenario picker and goal panel** | Simplify | New game offers Sandbox, Three and Five from existing scenario definitions; show goal list, deadline and win/lose state from `src/sim/scenarios/live.ts`; start the game with the scenario seed, map size, unlocks, rivals and difficulty. | `src/data/scenarios/{framework,three,five}.ts`, `src/sim/scenarios/{framework,five,live}.ts`, `src/ui/panels/menu.ts`, `src/main.ts`, `tests/rivals/RIV-006..008.test.ts`, `RIV-012`; RIV-017 direction | M |
+| P4 | **Wire the map picker for map size and seed** | Copy/simplify | Expose `mapPicker.ts` in the New game flow for 128/256 size, seed and preview, and pass the chosen size/seed to new-game creation; show the seed in the HUD/save metadata so players can replay it. | `src/ui/panels/mapPicker.ts`, `src/ui/panels/menu.ts`, `src/sim/world/mapSize.ts`, `src/main.ts`; UI-040 in `docs/design/analysis-ui-ux.md`; save support in `docs/design/analysis-save.md` | M |
+| P5 | **Add seed/challenge sharing without multiplayer** | Copy/simplify (light sharing) | Add Copy seed and Copy challenge code buttons (seed + map size + difficulty + scenario id) and an Import challenge field that validates and starts the same game; optionally support `#seed=...` on load. No accounts, servers or live sync. | `src/ui/panels/menu.ts`, `src/sim/world` (seed/generate helpers), `src/data/scenarios/framework.ts`, `src/main.ts`, `tests/world/seed.test.ts`, `tests/sim/newGame.test.ts`; keeps the door open without MP netcode | S–M |
+| P6 | **Add interface scale and font-size setting** | Copy (simplified) | Add an Interface scale control (e.g. 90%, 100%, 125%, 150%) in Settings > Graphics, applied as a root CSS variable/class that scales HUD text, buttons and panel spacing; persist with UI settings and verify layout at 1280x720 and compact widths. | `src/ui/panels/settings.ts`, `src/ui/panels/polish.ts`, `src/style.css`, `src/ui/panels/polish.css`, `index.html`, `tests/ui/UI-012.test.ts`, `UI-033.test.ts`, `tests/a11y/QA-009.test.ts`; QA-009/UI-036 context | S–M |
+| P7 | **Make key badges, help and all tool/panel keys rebindable** | Copy | Extend `KEYBIND_ACTION_IDS` to cover 8/9/0, F/L/V/N/O, U/C/H/I and top-down/follow; render key badges, titles, `#controls-summary` and help key list from `KeybindManager`; keep conflict checks and reset. This is QA-042's P9 and closes the main accessibility/keyboard gap against OpenTTD's `hotkeys.cfg`. | `src/ui/panels/keybinds.ts`, `src/ui/panels/hudShell.ts`, `src/ui/panels/settings.ts`, `src/main.ts`, `index.html` (help text), `tests/ui/UI-012.test.ts`, `UI-019.test.ts`, `UI-030.test.ts` | S–M |
+| P8 | **Extract UI strings into one message table (English first)** | Simplify | Move user-facing UI/help/toast strings into a single typed English table and route formatting of money/date through one helper, so a later language can be added without touching every panel; no translator platform, no runtime language download. Skip unless a second language is requested. | New `src/ui/strings.ts` (or similar), `src/ui/core/widgets.ts`, `src/ui/panels/*`, `index.html`; localisation readiness only | S–M |
+
+Sequencing: P1/P2 make existing rival work visible and are the largest functional gain; P3/P4/P5 finish the single-player "start and share a game" loop without any networking; P6/P7 close accessibility and keyboard parity gaps; P8 is optional and should wait for a real second-language requirement.
+
+## 5. Explicit non-goals (skip list)
+
+- Real-time multiplayer, dedicated servers, lobby browser, chat/moderation and desync handling (OpenTTD `Multiplayer`, `Server`, `Dedicated server`). Revisit only if the project commits to a server and netcode owner.
+- NewGRF/GRF binary content packs, runtime asset substitution, online content marketplace and mod compatibility rules (OpenTTD `NewGRF`, `Online content`).
+- Squirrel/NoAI/NoGo scripting, script downloads, script configuration UI, console/rcon (OpenTTD `AI settings`, `Game script`, `Development/Script`).
+- Scenario editor and heightmap image import/export (OpenTTD `Scenario editor`, `Heightmap`); built-in scenarios, map picker and seed/save sharing cover the simple browser game.
+- Community translation platform/WebTranslator and per-language town names (OpenTTD `Internationalization`, `openttd.org/about`).
+
+## 6. Verification notes
+
+- Docs-only card: only `docs/design/analysis-openttd-platform.md` is added; no source files changed.
+- Live/unwired checks: `grep` over `src/main.ts` finds no `scenario`, `rivals`, `difficulty` or `mapPicker` imports; `advanceRivalRuntime` is referenced only in `src/sim/rivals/runtime.ts` and `tests/rivals/RIV-012.test.ts`; `index.html` sets `lang="en"`; no i18n/locale/translation files or networking modules exist in game `src`.
+- OpenTTD URLs above were fetched from the public OpenTTD wiki, development site and `openttd.org` during this card.
+- `bun run check` result is recorded in the card submit evidence.
