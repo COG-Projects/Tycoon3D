@@ -1,9 +1,11 @@
 import { getIndustryType } from '../../data/industries';
+import { AIRPORT_KIND_DEFS } from '../air/airports';
 import type { Orientation } from '../../data/orientation';
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { recordDeliveryIncome } from '../economy/ledger';
 import { deriveHubs, hubForStop, hubStoreTotals, type RouteHub } from '../routes/hubs';
+import { DOCK_KIND_DEFS } from '../water/docks';
 import type { Route } from '../routes/types';
 import type { GameState, StationState, TileCoord } from '../types';
 import type { SimContext } from '../core/state';
@@ -82,13 +84,15 @@ function stationEntryPoint(st: StationState): TileCoord {
   return { x: st.tile.x + o.dx, y: st.tile.y + o.dy };
 }
 
-interface LiveStops {
+export interface LiveStops {
   infos: StopInfo[];
   definitions: Stop[];
 }
 
-// Stops the live fleet can serve: legacy truck stops, rail stations, docks and airports.
-function collectLiveStops(state: GameState): LiveStops {
+// Stops the live fleet can serve: legacy truck stops, rail stations, passenger/cargo docks and
+// airports. Boatyards (dock role 'depot') and hangars (airport role 'hangar') are vehicle depots,
+// not stops, so they never join a stop list or a hub.
+export function collectLiveStops(state: GameState): LiveStops {
   const infos: StopInfo[] = [];
   const definitions: Stop[] = [];
 
@@ -136,6 +140,8 @@ function collectLiveStops(state: GameState): LiveStops {
   }
 
   for (const dock of state.docks?.docks ?? []) {
+    const dockDef = DOCK_KIND_DEFS[dock.kind];
+    if (!dockDef || dockDef.role !== 'stop') continue;
     infos.push({
       id: dock.id,
       kind: 'dock',
@@ -156,6 +162,8 @@ function collectLiveStops(state: GameState): LiveStops {
   }
 
   for (const airport of state.airports?.airports ?? []) {
+    const airportDef = AIRPORT_KIND_DEFS[airport.kind];
+    if (!airportDef || airportDef.role !== 'airport') continue;
     infos.push({
       id: airport.id,
       kind: 'airport',

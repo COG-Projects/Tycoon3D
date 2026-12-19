@@ -129,7 +129,8 @@ describe('FLT-026 fleet recovery movement handlers', () => {
     expect(source).toContain('DEFAULT_MOVEMENT_HANDLERS');
     expect(source).not.toContain('createTruckMovementHandler');
     expect(source).toContain('handlers: DEFAULT_MOVEMENT_HANDLERS');
-    expect(source).toContain('stops: recoveryStops(this.sim.state)');
+    expect(source).toContain('stops: collectLiveStops(this.sim.state).infos');
+    expect(source).not.toContain('function recoveryStops');
     expect(source).toContain('data: { state: this.sim.state }');
   });
 

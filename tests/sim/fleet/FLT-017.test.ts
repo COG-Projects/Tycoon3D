@@ -15,6 +15,7 @@ import {
   validateFleetState,
   type VehicleInput,
 } from '../../../src/sim/fleet/state';
+import { liveVehicleType } from '../../../src/sim/fleet/liveMovement';
 import type { VehicleState } from '../../../src/sim/fleet/types';
 import { SAVE_VERSION, Simulation } from '../../../src/sim/simulation';
 import { createUnlockState } from '../../../src/sim/unlocks/registry';
@@ -470,7 +471,7 @@ describe('FLT-017 fleet state in live Simulation', () => {
     expect(validateGameState(sim.state)).not.toBeNull();
   });
 
-  test('plane and boat fleet vehicles tick counters until their rosters are live', () => {
+  test('plane and boat fleet vehicles tick counters and pay their daily running cost', () => {
     const sim = Simulation.newGame(SEED);
     const [planeTile, boatTile] = findAdjacentFreeTiles(sim);
     const plane = addFleetVehicle(sim, {
@@ -485,16 +486,20 @@ describe('FLT-017 fleet state in live Simulation', () => {
       typeId: 'river_barge',
       tile: boatTile,
     });
+    const planeCost = liveVehicleType('sky_hopper')?.runningCostPerDay ?? 0;
+    const boatCost = liveVehicleType('river_barge')?.runningCostPerDay ?? 0;
+    expect(planeCost).toBeGreaterThan(0);
+    expect(boatCost).toBeGreaterThan(0);
     const moneyBefore = sim.state.money;
     for (let k = 0; k < SETTINGS.ticksPerDay; k++) sim.tick();
     expect(plane.ticksActive).toBe(SETTINGS.ticksPerDay);
     expect(plane.units[0].ageTicks).toBe(SETTINGS.ticksPerDay);
     expect(boat.ticksActive).toBe(SETTINGS.ticksPerDay);
     expect(boat.units[0].ageTicks).toBe(SETTINGS.ticksPerDay);
-    // Plane and boat rosters (VEH-017, VEH-018) are not live yet: no running cost or movement.
-    expect(plane.runningCostTotal).toBe(0);
-    expect(boat.runningCostTotal).toBe(0);
-    expect(sim.state.money).toBe(moneyBefore);
+    // Plane and boat rosters (VEH-017, VEH-018) are live: both pay their daily running cost.
+    expect(plane.runningCostTotal).toBe(planeCost);
+    expect(boat.runningCostTotal).toBe(boatCost);
+    expect(sim.state.money).toBe(moneyBefore - planeCost - boatCost);
     expect(validateGameState(sim.state)).not.toBeNull();
   });
 

@@ -18,6 +18,7 @@ import {
   type RefitOptions,
   type RefitVehicleRequest,
 } from '../../src/sim/fleet/refit';
+import { liveVehicleType } from '../../src/sim/fleet/liveMovement';
 import { findTruckMirror, syncFleetFromTruck } from '../../src/sim/fleet/state';
 import { canCarryCargoClass } from '../../src/sim/fleet/stats';
 import type { Depot, TransportKind, VehicleState } from '../../src/sim/fleet/types';
@@ -993,7 +994,10 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     expect(plane.status).toBe('servicing');
     expect(plane.typeId).toBe('sky_hopper');
     expect(getVehicleCargoFit(plane, TEST_REGISTRY).cargoClasses).toEqual(['general', 'mail']);
-    // The plane registry types have no live running cost, so ticking only moves the clock.
+    // The live tick charges the plane's daily running cost at the day rollover while it waits
+    // in the hangar. Running cost comes straight from cash, not from a ledger entry.
+    const planeDailyCost = liveVehicleType('sky_hopper')?.runningCostPerDay ?? 0;
+    expect(planeDailyCost).toBeGreaterThan(0);
     tickN(planeSim, 29);
     expect(planeState.day).toBe(1);
     expect(planeState.tickInDay).toBe(9);
@@ -1012,8 +1016,11 @@ describe('VEH-006 refit and cargo class compatibility', () => {
       capacity: 10,
       capacityByClass: { general: 0, bulk: 0, liquid: 0, chilled: 10, heavy: 0, mail: 0 },
     });
-    expect(planeState.money).toBe(planeOpening - 1_800);
-    expect(reconcileCash(planeState.ledger, planeOpening, planeState.money).balanced).toBe(true);
+    expect(planeState.money).toBe(planeOpening - 1_800 - planeDailyCost);
+    expect(plane.runningCostTotal).toBe(planeDailyCost);
+    expect(
+      reconcileCash(planeState.ledger, planeOpening - planeDailyCost, planeState.money).balanced,
+    ).toBe(true);
     expect(validateRefits(planeState)).toEqual([]);
     expect(validateGameState(plain(planeSim))).not.toBeNull();
 
@@ -1062,6 +1069,8 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     expect(boatStart.entry!.refId).toBe(boat.id);
     expect(boatState.money).toBe(boatOpening - 2_500);
     expect(boat.status).toBe('servicing');
+    const boatDailyCost = liveVehicleType('river_barge')?.runningCostPerDay ?? 0;
+    expect(boatDailyCost).toBeGreaterThan(0);
     tickN(boatSim, 24);
     expect(advanceRefits(boatState)).toEqual([]);
     expect(boat.typeId).toBe('river_barge');
@@ -1077,8 +1086,11 @@ describe('VEH-006 refit and cargo class compatibility', () => {
       capacity: 30,
       capacityByClass: { general: 0, bulk: 0, liquid: 30, chilled: 0, heavy: 0, mail: 0 },
     });
-    expect(boatState.money).toBe(boatOpening - 2_500);
-    expect(reconcileCash(boatState.ledger, boatOpening, boatState.money).balanced).toBe(true);
+    expect(boatState.money).toBe(boatOpening - 2_500 - boatDailyCost);
+    expect(boat.runningCostTotal).toBe(boatDailyCost);
+    expect(
+      reconcileCash(boatState.ledger, boatOpening - boatDailyCost, boatState.money).balanced,
+    ).toBe(true);
     expect(validateRefits(boatState)).toEqual([]);
     expect(validateGameState(plain(boatSim))).not.toBeNull();
 

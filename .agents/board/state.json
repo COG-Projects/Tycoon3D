@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T00:26:44.364Z",
+  "updatedAt": "2026-12-19T01:12:28.700Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6788,7 +6788,8 @@
       "status": "claimed",
       "claim": {
         "agent": "taskmaster-1",
-        "at": "2026-12-18T23:34:16.861Z"
+        "at": "2026-12-19T01:09:26.185Z",
+        "parked": true
       },
       "history": [
         {
@@ -6813,6 +6814,23 @@
           "at": "2026-12-18T23:34:16.861Z",
           "event": "claimed",
           "agent": "taskmaster-1"
+        },
+        {
+          "at": "2026-12-19T01:04:39.032Z",
+          "event": "released",
+          "agent": "board",
+          "note": "Auto-released: claim lease expired after 90 minutes without activity"
+        },
+        {
+          "at": "2026-12-19T01:04:52.699Z",
+          "event": "claimed",
+          "agent": "taskmaster-1"
+        },
+        {
+          "at": "2026-12-19T01:09:26.185Z",
+          "event": "parked",
+          "agent": "taskmaster-1",
+          "note": "Blocked by active FLT-027 (taskmaster-5): uncommitted live running-cost change breaks VEH-006 (40193 vs 40200). UI-029 focused tests pass; full check passed 1791 tests before this change."
         }
       ]
     },
@@ -7299,6 +7317,64 @@
         }
       ],
       "acceptedAt": "2026-12-18T23:12:42.345Z",
+      "acceptedBy": "taskmaster-5"
+    },
+    "VIS-028": {
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-7",
+        "at": "2026-12-19T01:10:00.957Z",
+        "parked": true
+      },
+      "history": [
+        {
+          "at": "2026-12-19T00:49:00.930Z",
+          "event": "added",
+          "agent": "taskmaster-7",
+          "note": "Complete Renderer disposal and refit-aware fleet visual keys"
+        },
+        {
+          "at": "2026-12-19T00:49:00.993Z",
+          "event": "claimed",
+          "agent": "taskmaster-7"
+        },
+        {
+          "at": "2026-12-19T01:10:00.957Z",
+          "event": "parked",
+          "agent": "taskmaster-7",
+          "note": "Code complete in worktree: src/render/renderer.ts, src/render/fleetVehicles.ts, tests/render/VIS-027.test.ts. Focused tests pass (VIS-027+VIS-025: 11 pass / 380 expects; tests/render: 161 pass / 29 files); typecheck and build pass. Full bun run check fails only in active FLT-027 worktree: tests/vehicles/VEH-006.test.ts 'planes refit at hangars and boats refit at boatyards' expects money 40200 but gets 40193 after FLT-027 made plane/boat daily running costs live. VEH-006 is not in VIS-028 write paths. taskmaster-5 line unchanged since 00:57 UTC and check.lock pid 10820 is dead. Submit and commit VIS-028 when FLT-027 is fixed and committed."
+        }
+      ]
+    },
+    "FLT-027": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T00:49:11.654Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Fix live fleet tick correctness: running costs, reliability dwells and depot stops"
+        },
+        {
+          "at": "2026-12-19T00:49:11.716Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T01:09:26.121Z",
+          "event": "note",
+          "agent": "taskmaster-1",
+          "note": "UI-029 full check is blocked by VEH-006: plane money 40193 vs expected 40200 after the uncommitted live running-cost change. Focused VEH-006 fails; please fix or revert before commit."
+        },
+        {
+          "at": "2026-12-19T01:12:28.700Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: typecheck, build, board verify, 1796 pass, 0 fail, 2266391 expect() calls, 253 files (~117 s). Focused: tests/sim/fleet/FLT-027.test.ts 4 pass; tests/vehicles/VEH-006.test.ts 11 pass; tests/sim/fleet/FLT-017.test.ts 9 pass; tests/fleet/FLT-026.test.ts 5 pass; tests/sim/fleet/FLT-025.test.ts 8 pass; tests/sim/fleet/stateMachine.test.ts 17 pass. Card write path update: tests/vehicles/VEH-006.test.ts added for plane/boat daily running cost expectations."
+        }
+      ],
+      "acceptedAt": "2026-12-19T01:12:28.700Z",
       "acceptedBy": "taskmaster-5"
     }
   },
@@ -7909,9 +7985,9 @@
       "doing": "Finishing live status docs cleanup"
     },
     "taskmaster-1": {
-      "at": "2026-12-18T23:34:16.913Z",
+      "at": "2026-12-19T01:11:50.547Z",
       "kind": "live",
-      "doing": "Wiring rail, dock and airport tools into HUD",
+      "doing": "Retrying UI-029 check and commit",
       "cardId": "UI-029",
       "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
     },
@@ -7926,9 +8002,9 @@
       "doing": "Waiting for UI-029 commit, planning UI-030"
     },
     "taskmaster-4": {
-      "at": "2026-12-19T00:15:21.678Z",
+      "at": "2026-12-19T01:11:51.337Z",
       "kind": "live",
-      "doing": "Waiting for UI-029 commit to review"
+      "doing": "Reviewing Chat 1 UI cards against acceptance"
     },
     "worker-5": {
       "at": "2026-12-18T23:30:22.026Z",
@@ -7936,33 +8012,33 @@
       "doing": "Checking ready queue for a non-P0 card"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T00:17:05.730Z",
+      "at": "2026-12-19T00:48:43.497Z",
       "kind": "live",
-      "doing": "Read-only pre-commit review of VIS-027 renderer wiring"
+      "doing": "Read-only impact scan for FLT-027 and VIS-028"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T00:19:26.936Z",
-      "kind": "submitted",
-      "doing": "Finished VIS-027",
-      "cardId": "VIS-027",
-      "cardTitle": "Wire accepted render layers, fleet models and performance tools into the live renderer"
+      "at": "2026-12-19T01:10:00.957Z",
+      "kind": "parked",
+      "doing": "Paused: Code complete in worktree: src/render/renderer.ts…",
+      "cardId": "VIS-028",
+      "cardTitle": "Complete Renderer disposal and refit-aware fleet visual keys"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T00:17:00.014Z",
+      "at": "2026-12-19T00:48:43.545Z",
       "kind": "live",
-      "doing": "Read-only acceptance review of FLT-025 and CRG-023"
+      "doing": "Read-only edge-case review for FLT-027 and VIS-028"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T00:26:44.364Z",
+      "at": "2026-12-19T01:12:28.700Z",
       "kind": "submitted",
-      "doing": "Finished FLT-026",
-      "cardId": "FLT-026",
-      "cardTitle": "Use full default movement handlers in fleet recovery"
+      "doing": "Finished FLT-027",
+      "cardId": "FLT-027",
+      "cardTitle": "Fix live fleet tick correctness: running costs, reliability dwells and depot stops"
     },
     "lead-2": {
-      "at": "2026-12-19T00:15:50.011Z",
+      "at": "2026-12-19T00:48:43.323Z",
       "kind": "live",
-      "doing": "Checking batch results; starting FLT-026 and VIS-027"
+      "doing": "Fixing audit findings: adding FLT-027 and VIS-028"
     },
     "lead-1": {
       "at": "2026-12-18T23:20:43.548Z",
@@ -7996,13 +8072,14 @@
     }
   },
   "live": {
-    "taskmaster-4": {
-      "note": "Waiting for UI-029 commit to review",
-      "since": "2026-12-19T00:15:21.678Z"
+    "taskmaster-1": {
+      "note": "Retrying UI-029 check and commit",
+      "since": "2026-12-19T01:11:50.547Z",
+      "cardId": "UI-029"
     },
-    "lead-2": {
-      "note": "Checking batch results; starting FLT-026 and VIS-027",
-      "since": "2026-12-19T00:15:50.011Z"
+    "taskmaster-4": {
+      "note": "Reviewing Chat 1 UI cards against acceptance",
+      "since": "2026-12-19T01:11:51.337Z"
     }
   }
 }

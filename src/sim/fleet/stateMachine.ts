@@ -1,5 +1,6 @@
 import { SETTINGS } from '../../data/settings';
 import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
+import { BREAKDOWN_ALERT } from './service';
 import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
 import { findPath } from '../pathfinding';
 import { getEffectiveOrdersForVehicle, nextValidOrderIndex } from '../routes/plans';
@@ -472,7 +473,7 @@ export function setVehicleOrderIndex(
   vehicle.currentOrder = orderIndex;
   clearMovement(vehicle);
   clearDwell(vehicle);
-  vehicle.alert = null;
+  updateAlert(vehicle, null);
   if (
     vehicle.status === 'driving' ||
     vehicle.status === 'dwelling' ||
@@ -543,14 +544,14 @@ function walkLegacyPath(
   vehicle.pathIndex = result.pathIndex;
   vehicle.tile = copyTile(result.tile);
   vehicle.lastDir = copyDir(result.lastDir);
-  if (typeof result.alert === 'string') vehicle.alert = result.alert;
-  else if (result.alert === null) vehicle.alert = null;
+  if (typeof result.alert === 'string') updateAlert(vehicle, result.alert);
+  else if (result.alert === null) updateAlert(vehicle, null);
   if (result.arrived) {
     clearMovement(vehicle);
     clearDwell(vehicle);
     vehicle.status = 'idle';
     vehicle.currentOrder = -1;
-    vehicle.alert = null;
+    updateAlert(vehicle, null);
   }
   return true;
 }
@@ -731,8 +732,8 @@ function driveTick(
   vehicle.pathIndex = result.pathIndex;
   vehicle.tile = copyTile(result.tile);
   vehicle.lastDir = copyDir(result.lastDir);
-  if (typeof result.alert === 'string') vehicle.alert = result.alert;
-  else if (result.alert === null) vehicle.alert = null;
+  if (typeof result.alert === 'string') updateAlert(vehicle, result.alert);
+  else if (result.alert === null) updateAlert(vehicle, null);
 
   if (result.arrived) {
     arriveAtStop(vehicle, order, stop, route, world, options, machine, version);
@@ -835,7 +836,7 @@ function planLeg(
   }
 
   clearDwell(vehicle);
-  vehicle.alert = null;
+  updateAlert(vehicle, null);
   vehicle.path = path;
   vehicle.pathIndex = 0;
   vehicle.progress = 0;
@@ -869,7 +870,7 @@ function arriveAtStop(
   }
   clearMovement(vehicle);
   clearDwell(vehicle);
-  vehicle.alert = null;
+  updateAlert(vehicle, null);
   vehicle.status = 'dwelling';
 
   let outcome: StopArrivalOutcome | void = undefined;
@@ -878,7 +879,7 @@ function arriveAtStop(
     try {
       outcome = service.arrive({ vehicle, order, stop, route, world });
     } catch (error) {
-      vehicle.alert = `Stop service failed: ${errorMessage(error)}`;
+      updateAlert(vehicle, `Stop service failed: ${errorMessage(error)}`);
       outcome = undefined;
     }
   }
@@ -892,8 +893,8 @@ function arriveAtStop(
     } else {
       applyDefaultDwell(vehicle, order);
     }
-    if (typeof outcome.alert === 'string') vehicle.alert = outcome.alert;
-    else if (outcome.alert === null) vehicle.alert = null;
+    if (typeof outcome.alert === 'string') updateAlert(vehicle, outcome.alert);
+    else if (outcome.alert === null) updateAlert(vehicle, null);
   } else {
     applyDefaultDwell(vehicle, order);
   }
@@ -914,6 +915,24 @@ function dwellTick(
   orders: readonly RouteOrder[],
   currentIndex: number,
 ): void {
+  // A reliability delay or breakdown stops a driving vehicle in place: applyReliabilityIncident
+  // clears the path and sets dwelling, but the planned leg is still on the machine (a real stop
+  // arrival clears it in arriveAtStop). Hold the vehicle for the dwell without stop service or
+  // order advance, then replan the same order from the current tile.
+  const interruptedLeg =
+    machine.plannedOrderId !== null && (!Array.isArray(vehicle.path) || vehicle.path.length === 0);
+  if (interruptedLeg) {
+    if (vehicle.dwellTicks > 0) {
+      vehicle.dwellTicks -= 1;
+      return;
+    }
+    clearDwell(vehicle);
+    clearMovement(vehicle);
+    clearPlannedLeg(machine);
+    planLeg(vehicle, order, stop, route, world, handler, machine, options);
+    return;
+  }
+
   // Stop or order became unavailable while dwelling: planLeg records the right waiting alert.
   if (stop === null || stop.active === false || order.status !== 'active') {
     clearDwell(vehicle);
@@ -932,7 +951,7 @@ function dwellTick(
     try {
       outcome = service.dwell({ vehicle, order, stop, route, world });
     } catch (error) {
-      vehicle.alert = `Stop service failed: ${errorMessage(error)}`;
+      updateAlert(vehicle, `Stop service failed: ${errorMessage(error)}`);
       outcome = undefined;
     }
     if (isRecord(outcome)) {
@@ -943,8 +962,8 @@ function dwellTick(
           isDwellReasonValue(outcome.dwellReason) ? outcome.dwellReason : undefined,
         );
       }
-      if (typeof outcome.alert === 'string') vehicle.alert = outcome.alert;
-      else if (outcome.alert === null) vehicle.alert = null;
+      if (typeof outcome.alert === 'string') updateAlert(vehicle, outcome.alert);
+      else if (outcome.alert === null) updateAlert(vehicle, null);
       if (outcome.leave === true) leaveNow = true;
     }
   }
@@ -1014,11 +1033,18 @@ function isDwellReasonValue(value: unknown): value is DwellReason | undefined {
 
 // --- State setters and small helpers ---
 
+// A breakdown alert stays on the vehicle until depot service clears it. The state machine
+// never clears or replaces it while the vehicle waits, drives, arrives or replans.
+function updateAlert(vehicle: VehicleState, alert: string | null): void {
+  if (vehicle.alert === BREAKDOWN_ALERT) return;
+  vehicle.alert = alert;
+}
+
 function setWaiting(vehicle: VehicleState, alert: string): void {
   clearMovement(vehicle);
   clearDwell(vehicle);
   vehicle.status = 'waitingForRoute';
-  vehicle.alert = alert;
+  updateAlert(vehicle, alert);
 }
 
 function setIdle(vehicle: VehicleState, currentOrder: number, alert: string | null): void {
@@ -1026,7 +1052,7 @@ function setIdle(vehicle: VehicleState, currentOrder: number, alert: string | nu
   clearDwell(vehicle);
   vehicle.status = 'idle';
   vehicle.currentOrder = currentOrder;
-  vehicle.alert = alert;
+  updateAlert(vehicle, alert);
 }
 
 function clearMovement(vehicle: VehicleState): void {

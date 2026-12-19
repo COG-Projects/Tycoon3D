@@ -1,6 +1,5 @@
-import { getTruckType } from '../../data/truckTypes';
 import { AIRCRAFT_VEHICLE_TYPES } from '../../data/vehicles/aircraft';
-import { RAIL_LOCO_TYPES, RAIL_VEHICLE_TYPES, RAIL_WAGON_TYPES } from '../../data/vehicles/railRoster';
+import { RAIL_LOCO_TYPES, RAIL_VEHICLE_TYPES } from '../../data/vehicles/railRoster';
 import { SHIP_VEHICLE_TYPES } from '../../data/vehicles/ships';
 import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
 import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
@@ -22,7 +21,7 @@ import type {
   PlanLegRequest,
   PlanLegResult,
 } from './stateMachine';
-import type { TransportKind, VehicleState } from './types';
+import type { VehicleState } from './types';
 
 // FLT-025 live movement handlers for train, boat and plane. The truck handler stays in
 // stateMachine.ts. Train plans over the rail graph, boat plans over the water depth graph and
@@ -83,27 +82,16 @@ export function fleetVehicleSpeed(vehicle: VehicleState): number {
   return Number.isFinite(speed) ? speed : 1;
 }
 
-function unitRunningCostPerDay(transport: TransportKind, typeId: string): number {
-  if (transport === 'truck') {
-    try {
-      return getTruckType(typeId).runningCostPerDay;
-    } catch {
-      return 0;
-    }
-  }
-  if (transport === 'train') {
-    const rail =
-      RAIL_LOCO_TYPES.find((t) => t.id === typeId) ?? RAIL_WAGON_TYPES.find((t) => t.id === typeId);
-    return rail ? rail.runningCostPerDay : 0;
-  }
-  // Boat and plane costs stay on the old registry lookup until their live rosters join it.
-  return VEHICLE_REGISTRY.byId.get(typeId)?.runningCostPerDay ?? 0;
+// Daily running cost of one unit type. LIVE_VEHICLE_REGISTRY covers trucks (all stages), every
+// rail locomotive and wagon, aircraft and ships.
+function unitRunningCostPerDay(typeId: string): number {
+  return liveVehicleType(typeId)?.runningCostPerDay ?? 0;
 }
 
 // Daily running cost of one fleet vehicle, summed over its units.
 export function fleetVehicleRunningCostPerDay(vehicle: VehicleState): number {
   let total = 0;
-  for (const unit of vehicle.units) total += unitRunningCostPerDay(vehicle.transport, unit.typeId);
+  for (const unit of vehicle.units) total += unitRunningCostPerDay(unit.typeId);
   return total;
 }
 

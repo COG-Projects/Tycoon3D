@@ -1,4 +1,3 @@
-import { getOrientation } from '../../data/orientation';
 import {
   cloneVehicle,
   sellVehicle,
@@ -18,9 +17,10 @@ import {
   stopGroupSharing,
   type GroupActionResult,
 } from '../../sim/fleet/groups';
+import { collectLiveStops } from '../../sim/fleet/liveTick';
 import { createMachineStore, DEFAULT_MOVEMENT_HANDLERS } from '../../sim/fleet/stateMachine';
 import type { Depot, DepotKind, TransportKind, VehicleState } from '../../sim/fleet/types';
-import type { StateMachineWorld, StopInfo } from '../../sim/fleet/stateMachine';
+import type { StateMachineWorld } from '../../sim/fleet/stateMachine';
 import type { RouteManagerSource } from '../../sim/routes/manager';
 import type { Simulation } from '../../sim/simulation';
 import type { VehicleRegistry } from '../../sim/unlocks/registry';
@@ -107,51 +107,6 @@ function bulletOutcome(outcome: FleetPanelOutcome, fallback: string): FleetActio
   if (outcome === undefined) return { ok: true };
   if (outcome.ok === false) return { ok: false, error: outcome.error ?? fallback };
   return { ok: true };
-}
-
-// Stops the live fleet can serve, with the entry tile each movement handler plans to.
-// Mirrors collectLiveStops in src/sim/fleet/liveTick.ts so recovery plans real paths for
-// trucks, trains, boats and planes.
-function recoveryStops(state: Simulation['state']): StopInfo[] {
-  const stops: StopInfo[] = [];
-  for (const st of state.stations) {
-    const o = getOrientation(st.orientation);
-    stops.push({
-      id: st.id,
-      kind: 'truck_stop',
-      tile: { x: st.tile.x, y: st.tile.y },
-      entryTile: { x: st.tile.x + o.dx, y: st.tile.y + o.dy },
-      active: true,
-    });
-  }
-  for (const record of state.railStations?.stations ?? []) {
-    stops.push({
-      id: record.id,
-      kind: 'rail_station',
-      tile: { x: record.tile.x, y: record.tile.y },
-      entryTile: { x: record.entry.x, y: record.entry.y },
-      active: true,
-    });
-  }
-  for (const dock of state.docks?.docks ?? []) {
-    stops.push({
-      id: dock.id,
-      kind: 'dock',
-      tile: { x: dock.tile.x, y: dock.tile.y },
-      entryTile: { x: dock.entry.x, y: dock.entry.y },
-      active: true,
-    });
-  }
-  for (const airport of state.airports?.airports ?? []) {
-    stops.push({
-      id: airport.id,
-      kind: 'airport',
-      tile: { x: airport.tile.x, y: airport.tile.y },
-      entryTile: { x: airport.tile.x, y: airport.tile.y },
-      active: true,
-    });
-  }
-  return stops;
 }
 
 export class FleetWiringController {
@@ -443,7 +398,7 @@ export class FleetWiringController {
     const world: StateMachineWorld = {
       mapSize: this.sim.state.mapSize,
       roads: this.sim.state.roads,
-      stops: recoveryStops(this.sim.state),
+      stops: collectLiveStops(this.sim.state).infos,
       version: this.sim.graphVersion,
       data: { state: this.sim.state },
     };
