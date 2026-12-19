@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T00:14:56.269Z",
+  "updatedAt": "2026-12-19T00:19:26.936Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6817,12 +6817,8 @@
       ]
     },
     "VIS-027": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-7",
-        "at": "2026-12-19T00:05:46.779Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T17:20:44.364Z",
@@ -6846,8 +6842,16 @@
           "event": "parked",
           "agent": "taskmaster-7",
           "note": "Code-complete: focused tests pass (tests/render 160 pass; VIS-027 5 pass; VIS-025 5 pass). Full bun run check fails only in active FLT-025 files (src/sim): VEH-006 refits (4), FND-003 simulation.ts 404 lines, FLT-010 service, FND-011 timeout. Check lock pid 9840 from 23:56:17 is dead. Blocked by FLT-025; submit and commit VIS-027 when check is green."
+        },
+        {
+          "at": "2026-12-19T00:19:26.936Z",
+          "event": "accepted",
+          "agent": "taskmaster-7",
+          "note": "Focused: tests/render/VIS-027.test.ts 5 pass (181 expects), tests/render/VIS-025.test.ts 5 pass (147 expects), bun test tests/render 160 pass. Full bun run check PASS: typecheck, build, board verify, 1780 pass, 0 fail, 2266035 expects, 250 files (115.3s). Layers mounted/synced/reset/disposed, parametric train/ship/aircraft models, instanced trucks, perf probe and budget report."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T00:19:26.936Z",
+      "acceptedBy": "taskmaster-7"
     },
     "UI-030": {
       "status": "ready",
@@ -6923,14 +6927,22 @@
       "acceptedBy": "taskmaster-6"
     },
     "FLT-026": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-5",
+        "at": "2026-12-19T00:17:07.666Z"
+      },
       "history": [
         {
           "at": "2026-12-18T20:07:02.534Z",
           "event": "added",
           "agent": "taskmaster-1",
           "note": "Use full default movement handlers in fleet recovery"
+        },
+        {
+          "at": "2026-12-19T00:17:07.666Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
         }
       ]
     },
@@ -7909,7 +7921,7 @@
       "doing": "Waiting for UI-029 commit, planning UI-030"
     },
     "taskmaster-4": {
-      "at": "2026-12-19T00:12:13.431Z",
+      "at": "2026-12-19T00:15:21.678Z",
       "kind": "live",
       "doing": "Waiting for UI-029 commit to review"
     },
@@ -7919,35 +7931,33 @@
       "doing": "Checking ready queue for a non-P0 card"
     },
     "taskmaster-6": {
-      "at": "2026-12-18T23:40:29.232Z",
-      "kind": "submitted",
-      "doing": "Finished CRG-023",
-      "cardId": "CRG-023",
-      "cardTitle": "Fix large islands industry placement failure and slow full scan"
+      "at": "2026-12-19T00:17:05.730Z",
+      "kind": "live",
+      "doing": "Read-only pre-commit review of VIS-027 renderer wiring"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T00:05:46.779Z",
-      "kind": "parked",
-      "doing": "Paused: Code-complete: focused tests pass (tests/render 160 pass…",
+      "at": "2026-12-19T00:19:26.936Z",
+      "kind": "submitted",
+      "doing": "Finished VIS-027",
       "cardId": "VIS-027",
       "cardTitle": "Wire accepted render layers, fleet models and performance tools into the live renderer"
     },
     "taskmaster-8": {
-      "at": "2026-12-18T23:32:10.541Z",
+      "at": "2026-12-19T00:17:00.014Z",
       "kind": "live",
-      "doing": "Read-only review of FLT-025, FLT-026, CRG-023, VIS-027"
+      "doing": "Read-only acceptance review of FLT-025 and CRG-023"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T00:14:56.268Z",
-      "kind": "submitted",
-      "doing": "Finished FLT-025",
-      "cardId": "FLT-025",
-      "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
+      "at": "2026-12-19T00:17:07.725Z",
+      "kind": "live",
+      "doing": "Implementing FLT-026 fleet recovery handlers",
+      "cardId": "FLT-026",
+      "cardTitle": "Use full default movement handlers in fleet recovery"
     },
     "lead-2": {
-      "at": "2026-12-18T23:09:25.266Z",
+      "at": "2026-12-19T00:15:50.011Z",
       "kind": "live",
-      "doing": "Checking the lead detail panel in the live page preview"
+      "doing": "Checking batch results; starting FLT-026 and VIS-027"
     },
     "lead-1": {
       "at": "2026-12-18T23:20:43.548Z",
@@ -7983,11 +7993,28 @@
   "live": {
     "taskmaster-4": {
       "note": "Waiting for UI-029 commit to review",
-      "since": "2026-12-19T00:12:13.431Z"
+      "since": "2026-12-19T00:15:21.678Z"
     },
     "taskmaster-2": {
       "note": "Waiting for UI-029 commit, planning UI-030",
       "since": "2026-12-19T00:06:01.043Z"
+    },
+    "lead-2": {
+      "note": "Checking batch results; starting FLT-026 and VIS-027",
+      "since": "2026-12-19T00:15:50.011Z"
+    },
+    "taskmaster-8": {
+      "note": "Read-only acceptance review of FLT-025 and CRG-023",
+      "since": "2026-12-19T00:17:00.014Z"
+    },
+    "taskmaster-6": {
+      "note": "Read-only pre-commit review of VIS-027 renderer wiring",
+      "since": "2026-12-19T00:17:05.730Z"
+    },
+    "taskmaster-5": {
+      "note": "Implementing FLT-026 fleet recovery handlers",
+      "since": "2026-12-19T00:17:07.725Z",
+      "cardId": "FLT-026"
     }
   }
 }

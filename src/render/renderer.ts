@@ -3,21 +3,42 @@ import { getCargoType } from '../data/cargoTypes';
 import { getIndustryType } from '../data/industries';
 import type { Orientation } from '../data/orientation';
 import { getTruckType } from '../data/truckTypes';
+import { findTruckMirror } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import type { TileCoord } from '../sim/types';
+import { AirportModelLayer } from './airports';
 import { CameraRig } from './cameraRig';
 import { FOG_FAR, FOG_NEAR, SKY_COLOR, WATER_LEVEL } from './constants';
 import { tileCenterX, tileCenterZ, tileTopY, worldToTileX, worldToTileY } from './coords';
+import { InstancedFleetRenderer, type FleetInstance, type InstancedFleetStats } from './core/instancing';
+import { attachRendererPerf, type RenderPerfReport, type RendererPerfProbe } from './core/perf';
+import { evaluateSceneBudget, type BudgetEvaluation } from './core/rendererBudget';
+import { DockRenderer } from './docks';
 import { buildFlatMask } from './flatMask';
-import { FleetVehicleRenderer } from './fleetVehicles';
+import {
+  FleetVehicleRenderer,
+  readFleetVehicleColors,
+  readFleetVehiclePose,
+} from './fleetVehicles';
 import { createForestMesh } from './forest';
 import { createHighlandMesh } from './highlands';
 import { createIndustryMesh } from './industryModels';
+import {
+  createIndustryStateVisual,
+  disposeIndustryStateVisual,
+  updateIndustryStateVisual,
+} from './models/industry/states';
+import { AircraftLayer } from './models/aircraft';
+import { BridgeTunnelMeshLayer, type BridgeTunnelRenderState } from './models/road/bridgeTunnelMeshes';
+import { ShipRenderer } from './models/ship';
+import { DepotTerminalLayer } from './models/structures/depotTerminal';
+import { TownStateLayer } from './models/town/states';
+import { TrainLayer } from './models/train';
 import { createParticlesMesh, disposeParticlesMesh, updateParticles } from './particles';
+import { RailInfrastructureLayer } from './rail';
 import { createRoadsMesh } from './roads';
 import { createRuralPropsMesh, disposeRuralPropsMesh } from './ruralProps';
 import { createDepotMesh, createStationMesh } from './structures';
-import { createTownMesh } from './towns';
 import {
   createGridMesh,
   createTerrainDetailsMesh,
@@ -39,6 +60,10 @@ import {
 
 export type HoverColor = 'neutral' | 'good' | 'bad';
 export type PlacementKind = 'depot' | 'station';
+
+// VIS-011/027: at or above this many live trucks, the renderer draws trucks with the
+// accepted LOD + instancing fleet renderer instead of full models per vehicle.
+export const INSTANCED_TRUCK_THRESHOLD = 24;
 
 function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
   if (Array.isArray(material)) {
@@ -112,8 +137,36 @@ export class Renderer {
   readonly networkOverlays = new NetworkOverlayLayer({ visible: false });
   private overlayMode: OverlayMode = 'none';
   private readonly structureGroup = new THREE.Group();
+  // VIS-027 accepted visual layers mounted in the live world and synced every frame.
+  readonly bridgeTunnelLayer = new BridgeTunnelMeshLayer();
+  readonly railInfrastructureLayer = new RailInfrastructureLayer();
+  readonly airportModelLayer = new AirportModelLayer();
+  readonly dockRenderer: DockRenderer;
+  readonly depotTerminalLayer = new DepotTerminalLayer();
+  readonly townStateLayer = new TownStateLayer();
+  readonly trainLayer = new TrainLayer();
+  readonly aircraftLayer = new AircraftLayer();
+  readonly shipRenderer: ShipRenderer;
+  // VIS-011/027 instanced low-detail truck fleet used for large truck fleets.
+  readonly instancedTrucks = new InstancedFleetRenderer();
   // VIS-025 live fleet vehicle renderer: one mesh per fleet vehicle, plus selection marker.
   private readonly fleetVehicles: FleetVehicleRenderer;
+  // VIS-006 industry state overlays, one per live industry model group.
+  private readonly industryOverlays = new Map<number, THREE.Group>();
+  private readonly industryOverlayKeys = new Map<number, string>();
+  // VIS-014 performance probe: frame time and draw-call counts from the live renderer.
+  readonly perfProbe: RendererPerfProbe;
+  private lastSyncTimeSeconds: number | null = null;
+  private lastVehicleCount = 0;
+  private instancedTruckStats: InstancedFleetStats = {
+    visible: 0,
+    drawCalls: 0,
+    naiveDrawCalls: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+    batches: 0,
+  };
   private readonly effects = new WorldEffects(this.worldGroup);
   private pickTargets: THREE.Object3D[] = [];
   private terrainMesh: THREE.Mesh | null = null;
@@ -164,6 +217,7 @@ export class Renderer {
     this.webgl = webgl ?? new THREE.WebGLRenderer({ canvas, antialias: true });
     this.webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.webgl.setSize(window.innerWidth, window.innerHeight, false);
+    this.perfProbe = attachRendererPerf(this.webgl, { windowSize: 120, jankMs: 20 });
 
     this.scene.background = new THREE.Color(SKY_COLOR);
     this.scene.fog = new THREE.Fog(SKY_COLOR, FOG_NEAR, FOG_FAR);
@@ -171,7 +225,21 @@ export class Renderer {
     this.scene.add(this.overlayGroup);
     this.scene.add(this.networkOverlays.group);
     this.worldGroup.add(this.structureGroup);
-    this.fleetVehicles = new FleetVehicleRenderer(this.worldGroup);
+    this.dockRenderer = new DockRenderer(this.worldGroup);
+    this.shipRenderer = new ShipRenderer(this.worldGroup);
+    this.worldGroup.add(
+      this.bridgeTunnelLayer.group,
+      this.railInfrastructureLayer.group,
+      this.airportModelLayer.group,
+      this.depotTerminalLayer.group,
+      this.townStateLayer.group,
+      this.trainLayer.group,
+      this.aircraftLayer.group,
+      this.instancedTrucks.group,
+    );
+    // Non-truck vehicles are drawn by the accepted train, ship and aircraft layers above;
+    // the fleet renderer keeps their position proxies for picking and selection.
+    this.fleetVehicles = new FleetVehicleRenderer(this.worldGroup, { proxyNonTrucks: true });
 
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 800);
     this.rig = new CameraRig(camera);
@@ -223,6 +291,7 @@ export class Renderer {
     }
     this.clearStructures();
     this.fleetVehicles.reset();
+    this.resetAcceptedLayers();
 
     this.rebuildTerrain(sim);
     this.roadVersion = -1;
@@ -282,6 +351,11 @@ export class Renderer {
   }
 
   private clearStructures(): void {
+    for (const overlay of this.industryOverlays.values()) {
+      disposeIndustryStateVisual(overlay);
+    }
+    this.industryOverlays.clear();
+    this.industryOverlayKeys.clear();
     while (this.structureGroup.children.length > 0) {
       const child = this.structureGroup.children[0];
       this.structureGroup.remove(child);
@@ -289,41 +363,67 @@ export class Renderer {
     }
   }
 
+  // Drop all accepted layer content for a new world while keeping the layer groups mounted.
+  private resetAcceptedLayers(): void {
+    this.bridgeTunnelLayer.dispose();
+    this.worldGroup.add(this.bridgeTunnelLayer.group);
+    this.railInfrastructureLayer.dispose();
+    this.worldGroup.add(this.railInfrastructureLayer.group);
+    this.airportModelLayer.dispose();
+    this.worldGroup.add(this.airportModelLayer.group);
+    this.dockRenderer.clear();
+    this.depotTerminalLayer.dispose();
+    this.worldGroup.add(this.depotTerminalLayer.group);
+    this.townStateLayer.dispose();
+    this.worldGroup.add(this.townStateLayer.group);
+    this.trainLayer.dispose();
+    this.worldGroup.add(this.trainLayer.group);
+    this.aircraftLayer.dispose();
+    this.worldGroup.add(this.aircraftLayer.group);
+    this.shipRenderer.clear();
+    this.instancedTrucks.reset();
+    this.lastSyncTimeSeconds = null;
+  }
+
   private rebuildStructures(sim: Simulation): void {
     this.clearStructures();
     const size = sim.state.mapSize;
     const heights = sim.state.heights;
-    const add = (group: THREE.Group, tile: TileCoord): void => {
-      const h = heights[tile.y * size + tile.x];
-      if (h <= 0) return;
-      group.position.set(tileCenterX(tile.x, size), tileTopY(h), tileCenterZ(tile.y, size));
-      this.structureGroup.add(group);
-    };
 
     for (const ind of sim.state.industries) {
       const h = heights[ind.tile.y * size + ind.tile.x];
       if (h <= 0) continue;
       const group = createIndustryMesh(getIndustryType(ind.typeId), ind.rotation);
       group.position.set(tileCenterX(ind.tile.x, size), tileTopY(h), tileCenterZ(ind.tile.y, size));
+      // VIS-006 industry state overlay: stock gauges and event marker, updated live in sync.
+      const overlay = createIndustryStateVisual();
+      group.add(overlay);
+      this.industryOverlays.set(ind.id, overlay);
+      this.industryOverlayKeys.set(ind.id, '');
       this.structureGroup.add(group);
     }
-    for (const depot of sim.state.depots) {
-      add(createDepotMesh(depot.orientation, !sim.isDepotActive(depot)), depot.tile);
-    }
-    for (const station of sim.state.stations) {
-      const ind = station.industryId !== null ? sim.state.industries.find((i) => i.id === station.industryId) : null;
-      const color = ind ? getIndustryType(ind.typeId).accentColor : 0x4f8fbf;
-      add(createStationMesh(color, station.orientation, !sim.isStationActive(station)), station.tile);
-    }
-    for (const town of sim.state.towns) {
-      this.structureGroup.add(createTownMesh(town, heights, size));
-    }
+    // Depots, stations, stops and towns are drawn by DepotTerminalLayer and TownStateLayer.
 
     if (this.terrainMesh) {
       this.pickTargets = [this.terrainMesh, this.waterMesh, ...this.structureGroup.children];
     }
     this.structureVersion = sim.structureVersion;
     this.structureGraphVersion = sim.graphVersion;
+  }
+
+  private syncIndustryOverlays(sim: Simulation): void {
+    for (const ind of sim.state.industries) {
+      const overlay = this.industryOverlays.get(ind.id);
+      if (!overlay) continue;
+      const key = `${ind.typeId}:${ind.stock}:${ind.inputStock}`;
+      if (this.industryOverlayKeys.get(ind.id) === key) continue;
+      try {
+        updateIndustryStateVisual(overlay, getIndustryType(ind.typeId), ind);
+        this.industryOverlayKeys.set(ind.id, key);
+      } catch {
+        // Unknown industry data keeps the last overlay state.
+      }
+    }
   }
 
   resize(): void {
@@ -527,9 +627,70 @@ export class Renderer {
       this.roadVersion = sim.roadVersion;
     }
 
+    const camera = this.rig.camera;
+    const livery = readCompanyLivery(sim.state);
+
+    // VIS-027: keep the accepted visual layers in step with the live simulation state.
+    this.bridgeTunnelLayer.sync(sim.state as unknown as BridgeTunnelRenderState);
+    this.railInfrastructureLayer.sync(sim.state);
+    this.airportModelLayer.sync(sim.state);
+    this.dockRenderer.sync(sim.state);
+    this.depotTerminalLayer.sync(sim.state);
+    this.townStateLayer.sync(sim.state);
+    this.trainLayer.sync(sim.state, camera.position, livery);
+    this.aircraftLayer.sync(sim.state, camera.position, livery);
+    this.shipRenderer.sync(sim.state, {
+      cameraX: camera.position.x,
+      cameraZ: camera.position.z,
+      timeSeconds,
+    });
+    if (this.lastSyncTimeSeconds !== null) {
+      const dt = Math.max(0, Math.min(0.25, timeSeconds - this.lastSyncTimeSeconds));
+      if (dt > 0) {
+        this.trainLayer.advance(dt);
+        this.aircraftLayer.advance(dt);
+      }
+    }
+    this.lastSyncTimeSeconds = timeSeconds;
+    this.syncIndustryOverlays(sim);
+
+    // VIS-011/027: large truck fleets use the accepted LOD + instancing renderer.
+    const vehicles = Array.isArray(sim.state.vehicles) ? sim.state.vehicles : [];
+    const mirror = findTruckMirror(sim.state);
+    const truckVehicles = vehicles.filter(
+      (vehicle) => vehicle && vehicle.transport === 'truck' && (!mirror || vehicle.id !== mirror.id),
+    );
+    const useInstancedTrucks = truckVehicles.length >= INSTANCED_TRUCK_THRESHOLD;
+    if (useInstancedTrucks) {
+      const instances: FleetInstance[] = [];
+      for (const vehicle of truckVehicles) {
+        const pose = readFleetVehiclePose(vehicle, sim.state);
+        if (!pose) continue;
+        const colors = readFleetVehicleColors(vehicle, livery);
+        instances.push({
+          id: vehicle.id,
+          kind: 'truck',
+          typeId: vehicle.typeId,
+          x: pose.worldX,
+          y: pose.worldY,
+          z: pose.worldZ,
+          yaw: pose.yaw,
+          colors: { primary: colors.cabColor, secondary: colors.boxColor },
+        });
+      }
+      this.instancedTrucks.setCamera(camera.position.x, camera.position.z);
+      this.instancedTruckStats = this.instancedTrucks.sync(instances);
+      this.instancedTrucks.group.visible = true;
+    } else {
+      if (this.instancedTrucks.drawCalls > 0 || this.instancedTrucks.instanceCount > 0) {
+        this.instancedTrucks.reset();
+      }
+      this.instancedTruckStats = this.instancedTrucks.stats;
+    }
+    this.lastVehicleCount = vehicles.length;
+
     const t = sim.state.truck;
     const typeId = t ? t.typeId : null;
-    const livery = readCompanyLivery(sim.state);
     // Rebuild the truck mesh when the truck type or the saved company livery changes.
     const visualKey = typeId ? `${typeId}|${getLiveryKey(livery)}` : null;
     if (visualKey !== this.truckVisualKey) {
@@ -578,12 +739,76 @@ export class Renderer {
       if (alert) alert.visible = !!t.alert;
     }
 
-    this.fleetVehicles.sync(sim, livery);
+    this.fleetVehicles.sync(sim, livery, timeSeconds, { skipTrucks: useInstancedTrucks });
     this.effects.update(sim, this.rig.camera, timeSeconds);
   }
 
   render(): void {
     if (this.waterEffectsMesh) updateWaterEffects(this.waterEffectsMesh, performance.now() / 1000);
     this.webgl.render(this.scene, this.rig.camera);
+    // VIS-014: record frame time and draw-call counts from the live renderer.
+    this.perfProbe.recordFrame(performance.now());
+  }
+
+  getInstancedTruckStats(): InstancedFleetStats {
+    return this.instancedTruckStats;
+  }
+
+  getPerformanceReport(): RenderPerfReport {
+    return this.perfProbe.report;
+  }
+
+  getFrameTimeMs(): number {
+    return this.perfProbe.frameTimeMs;
+  }
+
+  getDrawCallCount(): number {
+    return this.perfProbe.drawCalls;
+  }
+
+  getBudgetReport(): BudgetEvaluation {
+    return evaluateSceneBudget({
+      report: this.perfProbe.report,
+      sceneGroups: [this.worldGroup],
+      vehicles: this.lastVehicleCount,
+      mapSize: this.size,
+    });
+  }
+
+  // Free every mesh, layer and probe owned by the renderer and detach the layer groups.
+  dispose(): void {
+    this.fleetVehicles.reset();
+    this.clearStructures();
+    this.bridgeTunnelLayer.dispose();
+    this.railInfrastructureLayer.dispose();
+    this.airportModelLayer.dispose();
+    this.dockRenderer.clear();
+    this.dockRenderer.group.removeFromParent();
+    this.depotTerminalLayer.dispose();
+    this.townStateLayer.dispose();
+    this.trainLayer.dispose();
+    this.aircraftLayer.dispose();
+    this.shipRenderer.clear();
+    this.shipRenderer.group.removeFromParent();
+    this.instancedTrucks.reset();
+    this.instancedTrucks.group.removeFromParent();
+    this.effects.dispose();
+    this.networkOverlays.dispose();
+    this.perfProbe.reset();
+    if (this.terrainMesh) {
+      this.worldGroup.remove(this.terrainMesh);
+      disposeMesh(this.terrainMesh);
+      this.terrainMesh = null;
+    }
+    if (this.roadsMesh) {
+      this.worldGroup.remove(this.roadsMesh);
+      disposeMesh(this.roadsMesh);
+      this.roadsMesh = null;
+    }
+    if (this.gridMesh) {
+      this.worldGroup.remove(this.gridMesh);
+      disposeMesh(this.gridMesh);
+      this.gridMesh = null;
+    }
   }
 }

@@ -15,18 +15,42 @@ import type { VehicleState } from '../sim/fleet/types';
 import { findTruckMirror } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import type { GameState, TileCoord } from '../sim/types';
-import { WATER_LEVEL } from './constants';
+import { TILE_SIZE, WATER_LEVEL } from './constants';
 import { tileCenterX, tileCenterZ, tileTopY } from './coords';
+import {
+  AIRCRAFT_FLIGHT_STYLE,
+  applyAircraftCargo,
+  createAircraftModel,
+  getAircraftType,
+} from './models/aircraft';
+import {
+  createShipModel,
+  getShipTypeById,
+  updateShipModelCargo,
+  updateShipWake,
+} from './models/ship';
+import {
+  TRAIN_MODEL_STYLE,
+  applyTrainCargo,
+  createTrainModel,
+  sampleTrainSway,
+} from './models/train';
 import { ALL_TRUCK_MODEL_SPECS, createFullTruckModel } from './models/truck/stage3';
 import { readCompanyLivery } from './truck';
 
-// VIS-025 live fleet vehicle rendering.
+// VIS-025 live fleet vehicle rendering, wired for VIS-027.
 //
 // The fleet renderer draws one mesh per live fleet vehicle from the simulation state,
-// not only the legacy single truck. It reuses the accepted truck models (VIS-002/VEH-011)
-// where a model exists and falls back to a small procedural mesh for the other transport
-// kinds until their model cards land. Company livery colors and the live cargo type color
-// are applied to each mesh. The selected fleet vehicle gets a highlight ring and beacon.
+// not only the legacy single truck. Trucks reuse the accepted truck models
+// (VIS-002/VEH-011); trains, ships and aircraft use their accepted parametric models
+// (VIS-021/022/023) with animation and cargo fill. The small procedural fallback stays
+// exported and is used only for unknown or malformed vehicle type ids. Company livery
+// colors and the live cargo state are applied to each mesh. The selected fleet vehicle
+// gets a highlight ring and beacon.
+//
+// In the live renderer, non-truck vehicles are drawn by the accepted train, ship and
+// aircraft layers; FleetVehicleRenderer then keeps position proxies for picking, counts
+// and the selection marker instead of drawing a second model.
 //
 // The legacy single truck mirror in state.vehicles is skipped here because the renderer
 // already draws state.truck as its own mesh; that keeps one mesh per vehicle.
@@ -246,19 +270,72 @@ export function createFallbackVehicleModel(
   return group;
 }
 
+function companyLiveryFor(colors: FleetVehicleColors, livery?: CompanyLivery): CompanyLivery {
+  if (livery) return livery;
+  return {
+    liveryId: 'fleet',
+    primaryColor: colors.cabColor,
+    secondaryColor: colors.boxColor,
+    pattern: colors.pattern,
+    colorBlindSafe: false,
+  };
+}
+
+function unitCargoKey(vehicle: VehicleState): string {
+  if (!Array.isArray(vehicle.units)) return '';
+  return vehicle.units
+    .map((unit) => (unit && unit.cargo ? `${unit.cargo.typeId}:${unit.cargo.amount}` : '-'))
+    .join('|');
+}
+
+function shipCargoState(
+  vehicle: VehicleState,
+  capacity: number,
+): { fill: number; color: number | null } {
+  for (const unit of Array.isArray(vehicle.units) ? vehicle.units : []) {
+    if (!unit || !unit.cargo || typeof unit.cargo.typeId !== 'string') continue;
+    if (!isFiniteNumber(unit.cargo.amount) || unit.cargo.amount <= 0) continue;
+    let color: number | null = null;
+    try {
+      color = getCargoType(unit.cargo.typeId).color;
+    } catch {
+      color = null;
+    }
+    const cap = capacity > 0 ? capacity : 1;
+    return { fill: clamp(unit.cargo.amount / cap, 0, 1), color };
+  }
+  return { fill: 0, color: null };
+}
+
+// Build the model for one fleet vehicle. Trucks use the accepted full truck models;
+// trains, ships and aircraft use their accepted parametric models. The procedural
+// fallback is kept for unknown or malformed type ids only.
 export function createFleetVehicleModel(
   vehicle: VehicleState,
   colors: FleetVehicleColors,
+  livery?: CompanyLivery,
 ): THREE.Group {
-  let model: THREE.Group;
+  let model: THREE.Group | null = null;
+  const fleetLivery = companyLiveryFor(colors, livery);
   if (vehicle.transport === 'truck' && ALL_TRUCK_MODEL_SPECS[vehicle.typeId]) {
     model = createFullTruckModel(vehicle.typeId, {
       cabColor: colors.cabColor,
       boxColor: colors.boxColor,
     });
-  } else {
-    model = createFallbackVehicleModel(vehicle.transport, colors);
+  } else if (vehicle.transport === 'train') {
+    const trainModel = createTrainModel(vehicle, fleetLivery);
+    if (trainModel.userData.unitCount > 0) model = trainModel;
+  } else if (vehicle.transport === 'plane' && getAircraftType(vehicle.typeId)) {
+    model = createAircraftModel(vehicle, fleetLivery);
+  } else if (vehicle.transport === 'boat') {
+    const shipType = getShipTypeById(vehicle.typeId);
+    if (shipType) {
+      model = createShipModel(shipType, { livery: fleetLivery, lod: 'high' });
+      const cargo = shipCargoState(vehicle, shipType.capacity);
+      updateShipModelCargo(model, cargo.fill, cargo.color);
+    }
   }
+  if (!model) model = createFallbackVehicleModel(vehicle.transport, colors);
   model.name = 'fleet-model';
   return model;
 }
@@ -288,18 +365,33 @@ function disposeGroup(group: THREE.Object3D): void {
 
 interface FleetVehicleEntry {
   readonly group: THREE.Group;
+  readonly proxy: boolean;
   visualKey: string;
   boxColor: number;
   cargoTypeId: string | null | undefined;
+  modelCargoKey: string | undefined;
+}
+
+export interface FleetVehicleRendererSyncOptions {
+  // Skip trucks that the accepted instanced truck renderer draws instead.
+  readonly skipTrucks?: boolean;
+}
+
+export interface FleetVehicleRendererOptions {
+  // The live renderer draws non-truck vehicles with the accepted train, ship and aircraft
+  // layers. FleetVehicleRenderer then keeps position proxies for picking and selection.
+  readonly proxyNonTrucks?: boolean;
 }
 
 export class FleetVehicleRenderer {
   readonly group = new THREE.Group();
   private readonly entries = new Map<number, FleetVehicleEntry>();
   private readonly marker: THREE.Group;
+  private readonly options: FleetVehicleRendererOptions;
   private selectedVehicleId: number | null = null;
 
-  constructor(parent: THREE.Group) {
+  constructor(parent: THREE.Group, options: FleetVehicleRendererOptions = {}) {
+    this.options = options;
     this.group.name = 'fleet-vehicles';
     parent.add(this.group);
     this.marker = this.createSelectionMarker();
@@ -357,17 +449,25 @@ export class FleetVehicleRenderer {
     this.marker.visible = false;
   }
 
-  sync(sim: Simulation, livery?: CompanyLivery): void {
+  sync(
+    sim: Simulation,
+    livery?: CompanyLivery,
+    timeSeconds: number = 0,
+    options: FleetVehicleRendererSyncOptions = {},
+  ): void {
     const state = sim.state;
     const companyLivery = livery ?? readCompanyLivery(state);
     const vehicles = Array.isArray(state.vehicles) ? state.vehicles : [];
     const mirror = findTruckMirror(state);
+    const time = isFiniteNumber(timeSeconds) ? timeSeconds : 0;
+    const proxyNonTrucks = !!this.options.proxyNonTrucks;
     const seen = new Set<number>();
 
     for (const vehicle of vehicles) {
       if (!vehicle || typeof vehicle.id !== 'number') continue;
       // The legacy single truck has its own mesh in the renderer; skip its mirror here.
       if (mirror && vehicle.id === mirror.id) continue;
+      if (options.skipTrucks && vehicle.transport === 'truck') continue;
       const pose = readFleetVehiclePose(vehicle, state);
       if (!pose) continue;
       seen.add(vehicle.id);
@@ -381,33 +481,89 @@ export class FleetVehicleRenderer {
         entry = undefined;
       }
       if (!entry) {
-        const model = createFleetVehicleModel(vehicle, colors);
+        const proxy = proxyNonTrucks && vehicle.transport !== 'truck';
         const group = new THREE.Group();
         group.name = `fleet-vehicle:${vehicle.id}`;
-        group.add(model);
-        group.userData = { vehicleId: vehicle.id, transport: vehicle.transport, typeId: vehicle.typeId };
+        if (!proxy) group.add(createFleetVehicleModel(vehicle, colors, companyLivery));
+        group.userData = {
+          vehicleId: vehicle.id,
+          transport: vehicle.transport,
+          typeId: vehicle.typeId,
+          proxy,
+        };
         this.group.add(group);
-        entry = { group, visualKey, boxColor: colors.boxColor, cargoTypeId: undefined };
+        entry = {
+          group,
+          proxy,
+          visualKey,
+          boxColor: colors.boxColor,
+          cargoTypeId: undefined,
+          modelCargoKey: undefined,
+        };
         this.entries.set(vehicle.id, entry);
       }
       entry.group.position.set(pose.worldX, pose.worldY, pose.worldZ);
       entry.group.rotation.y = pose.yaw;
 
-      // Cargo state: the cargo body takes the live cargo type color; empty cargo keeps
-      // the livery box color. This recolors the existing mesh without a rebuild.
-      const cargoTypeId = cargoColorOf(vehicle);
-      if (cargoTypeId !== entry.cargoTypeId) {
-        const cargoMesh = entry.group.getObjectByName('cargo');
-        if (cargoMesh instanceof THREE.Mesh) {
-          const material = cargoMesh.material as THREE.MeshLambertMaterial;
-          const color = safeCargoColor(cargoTypeId) ?? entry.boxColor;
-          material.color.setHex(color);
+      if (!entry.proxy) {
+        const model = entry.group.getObjectByName('fleet-model') as THREE.Group | null;
+        if (vehicle.transport === 'truck') {
+          // Cargo state: the cargo body takes the live cargo type color; empty cargo keeps
+          // the livery box color. This recolors the existing mesh without a rebuild.
+          const cargoTypeId = cargoColorOf(vehicle);
+          if (cargoTypeId !== entry.cargoTypeId) {
+            const cargoMesh = entry.group.getObjectByName('cargo');
+            if (cargoMesh instanceof THREE.Mesh) {
+              const material = cargoMesh.material as THREE.MeshLambertMaterial;
+              const color = safeCargoColor(cargoTypeId) ?? entry.boxColor;
+              material.color.setHex(color);
+            }
+            entry.cargoTypeId = cargoTypeId;
+          }
+          const alert = entry.group.getObjectByName('alert');
+          if (alert) alert.visible = !!vehicle.alert;
+        } else if (model && vehicle.transport === 'train') {
+          // Cargo fill on wagons, wheel spin from trip distance and wagon sway.
+          const cargoKey = unitCargoKey(vehicle);
+          if (cargoKey !== entry.modelCargoKey) {
+            applyTrainCargo(model, vehicle);
+            entry.modelCargoKey = cargoKey;
+          }
+          const spin =
+            (isFiniteNumber(vehicle.tripDistance) ? vehicle.tripDistance : 0) *
+            (TILE_SIZE / TRAIN_MODEL_STYLE.wheelRadius);
+          model.traverse((obj) => {
+            if (obj.userData && obj.userData.wheel === true) obj.rotation.x = spin;
+          });
+          const unitCount =
+            typeof model.userData.unitCount === 'number' ? model.userData.unitCount : 0;
+          for (let i = 0; i < unitCount; i++) {
+            const unitRoot = model.getObjectByName(`train-unit-${i}`);
+            if (unitRoot) unitRoot.rotation.z = sampleTrainSway(time, i, pose.moving);
+          }
+        } else if (model && vehicle.transport === 'plane') {
+          // Cargo fill panel and propeller spin while the plane moves.
+          const cargoKey = unitCargoKey(vehicle);
+          if (cargoKey !== entry.modelCargoKey) {
+            applyAircraftCargo(model, vehicle);
+            entry.modelCargoKey = cargoKey;
+          }
+          const prop = model.getObjectByName('aircraft-prop');
+          if (prop && pose.moving) prop.rotation.z = time * AIRCRAFT_FLIGHT_STYLE.propSpinRate;
+        } else if (model && vehicle.transport === 'boat') {
+          // Cargo fill and wake while the ship moves.
+          const cargoKey = unitCargoKey(vehicle);
+          if (cargoKey !== entry.modelCargoKey) {
+            const shipType = getShipTypeById(vehicle.typeId);
+            if (shipType) {
+              const cargo = shipCargoState(vehicle, shipType.capacity);
+              updateShipModelCargo(model, cargo.fill, cargo.color);
+            }
+            entry.modelCargoKey = cargoKey;
+          }
+          updateShipWake(model, pose.moving, time + vehicle.id * 0.17);
         }
-        entry.cargoTypeId = cargoTypeId;
       }
-
-      const alert = entry.group.getObjectByName('alert');
-      if (alert) alert.visible = !!vehicle.alert;
       entry.group.userData.selected = vehicle.id === this.selectedVehicleId;
     }
 

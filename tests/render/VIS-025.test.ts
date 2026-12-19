@@ -317,7 +317,12 @@ describe('VIS-025 FleetVehicleRenderer', () => {
     expect(colorOf(groupB.getObjectByName('cargo') as THREE.Mesh)).toBe(getCargoType('grain').color);
     expect((groupB.getObjectByName('alert') as THREE.Object3D).visible).toBe(true);
 
-    // Non-truck vehicles get fallback meshes with named cab, cargo and alert parts.
+    // Non-truck vehicles use their accepted parametric train, ship and aircraft models.
+    const parametricParts: Record<string, string[]> = {
+      train: ['train-unit-0', 'loco-model'],
+      plane: ['aircraft-fuselage', 'aircraft-wing'],
+      boat: ['hull', 'deck', 'wake'],
+    };
     for (const [id, transport] of [
       [103, 'train'],
       [104, 'plane'],
@@ -326,9 +331,13 @@ describe('VIS-025 FleetVehicleRenderer', () => {
       const group = fleet.getVehicleObject(id)!;
       expect(group.userData.transport).toBe(transport);
       expect(group.getObjectByName('fleet-model')).toBeDefined();
-      expect(group.getObjectByName('cab')).toBeDefined();
-      expect(group.getObjectByName('cargo')).toBeDefined();
-      expect(group.getObjectByName('alert')).toBeDefined();
+      for (const part of parametricParts[transport]!) {
+        expect(group.getObjectByName(part)).toBeDefined();
+      }
+      // The fallback cab, cargo and alert parts are no longer used for live non-trucks.
+      expect(group.getObjectByName('cab')).toBeUndefined();
+      expect(group.getObjectByName('cargo')).toBeUndefined();
+      expect(group.getObjectByName('alert')).toBeUndefined();
     }
 
     // An empty cargo hold keeps the livery box color and does not rebuild the mesh.
