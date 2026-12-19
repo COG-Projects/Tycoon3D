@@ -421,4 +421,47 @@ describe('live page agent activity and current card', () => {
     expect(data.agents).toHaveLength(32);
     expect(data.chats[1].agents).toHaveLength(4);
   });
+
+  test('a heartbeat keeps the start time and refreshes the update time; no update for 10 minutes marks agents and leads stalled', () => {
+    const dir = activityBoard();
+    const now = Date.now();
+    const t0 = now - 20 * 60_000;
+    expect(quiet(() => run(dir, ['status'], { now: () => t0 }))).toBe(0);
+    expect(
+      quiet(() =>
+        run(dir, ['now', '--agent', 'worker-1', '--note', 'Running the full check', '--card', 'FLT-090'], { now: () => t0 }),
+      ),
+    ).toBe(0);
+    // Two heartbeats: the line started 20 minutes ago but was updated 2 minutes ago.
+    expect(quiet(() => run(dir, ['heartbeat', '--agent', 'worker-1'], { now: () => t0 + 8 * 60_000 }))).toBe(0);
+    expect(quiet(() => run(dir, ['heartbeat', '--agent', 'worker-1'], { now: () => t0 + 18 * 60_000 }))).toBe(0);
+    // worker-2 and lead-2 set their lines 12 minutes ago and never updated them.
+    expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Waiting on a test run'], { now: () => now - 12 * 60_000 }))).toBe(0);
+    expect(quiet(() => run(dir, ['now', '--lead', '2', '--note', 'Planning the next card'], { now: () => now - 12 * 60_000 }))).toBe(0);
+
+    const data = buildBoardPageData(dir);
+    const byId = new Map(data.agents.map((agent) => [agent.id, agent]));
+    const fresh = byId.get('worker-1')!;
+    expect(fresh.status).toBe('working');
+    expect(fresh.since).toBe(new Date(t0).toISOString());
+    expect(fresh.startedAt).toBe(new Date(t0).toISOString());
+    expect(fresh.updatedAt).toBe(new Date(t0 + 18 * 60_000).toISOString());
+    expect(fresh.quiet).toBe(false);
+    expect(fresh.stalled).toBe(false);
+
+    const quietWorker = byId.get('worker-2')!;
+    expect(quietWorker.status).toBe('working');
+    expect(quietWorker.quiet).toBe(true);
+    expect(quietWorker.stalled).toBe(true);
+    expect(quietWorker.updatedAt).toBe(new Date(now - 12 * 60_000).toISOString());
+
+    const lead = data.chats[1].lead;
+    expect(lead.status).toBe('working');
+    expect(lead.since).toBe(new Date(now - 12 * 60_000).toISOString());
+    expect(lead.updatedAt).toBe(new Date(now - 12 * 60_000).toISOString());
+    expect(lead.quiet).toBe(true);
+    expect(lead.stalled).toBe(true);
+    expect(data.stalled.map((item) => item.agent).sort()).toEqual(['lead-2', 'worker-2']);
+    expect(data.stalled.every((item) => item.updatedAt !== null)).toBe(true);
+  });
 });

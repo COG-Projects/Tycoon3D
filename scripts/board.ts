@@ -70,6 +70,12 @@ export const CLAIM_LEASE_MS = 90 * 60 * 1000;
 // A live line means "what I am doing now". It expires after 15 minutes without
 // a heartbeat, so an old line never keeps an agent shown as working.
 export const LIVE_LEASE_MS = 15 * 60 * 1000;
+// A working agent with no update for this long is shown as quiet (amber) before
+// it counts as stalled. Heartbeats refresh the update time, not the start time.
+export const LIVE_QUIET_MS = 5 * 60 * 1000;
+// A working agent or lead with no update for this long is flagged as stalled on
+// the live page and in `board swarm`. Long steps must send a heartbeat.
+export const STALL_MS = 10 * 60 * 1000;
 export const LIVE_NOTE_MAX = 80;
 export const ALL_HANDS_NOTE_MAX = 160;
 export const DEFAULT_REQUIRED_EVIDENCE = 'bun run check';
@@ -161,7 +167,6 @@ export type Status = (typeof STATUSES)[number];
 // Any roster agent may claim any ready card. Lanes are topic labels only.
 // Legacy names (advisor, worker-systems, ...) stay valid for history, accepted
 // cards, notes, live lines and existing claims, but they cannot claim new cards.
-export const STALL_MS = 45 * 60 * 1000;
 
 export interface TaskCard {
   id: string;
@@ -211,7 +216,10 @@ export interface BoardNote {
 /** A short live status line an agent posts for work that is not on a card. */
 export interface LiveLine {
   note: string;
+  /** Start of the live line; stays fixed across heartbeats. */
   since: string;
+  /** Last update or heartbeat for the line. Older state has no `at`; use `since` then. */
+  at?: string;
   cardId?: string | null;
 }
 
@@ -236,6 +244,8 @@ interface LiveEntry {
   agent: string;
   note: string;
   since: string;
+  /** Last update or heartbeat for the line (ISO time). */
+  at: string;
   cardId?: string | null;
 }
 
@@ -774,6 +784,19 @@ function clearHint(agent: string): string {
   return lead ? `bun run board now --lead ${lead.chat} --clear` : `bun run board now --agent ${agent} --clear`;
 }
 
+/** Last update (heartbeat) time of a live line; older state without `at` uses `since`. */
+function liveUpdatedIso(line: { since?: unknown; at?: unknown } | null | undefined): string | null {
+  if (!line || typeof line !== 'object') return null;
+  const at = typeof line.at === 'string' && Number.isFinite(Date.parse(line.at)) ? line.at : null;
+  const since = typeof line.since === 'string' && Number.isFinite(Date.parse(line.since)) ? line.since : null;
+  return at ?? since;
+}
+
+function liveStartedIso(line: { since?: unknown } | null | undefined, fallback: string): string {
+  if (!line || typeof line !== 'object') return fallback;
+  return typeof line.since === 'string' && Number.isFinite(Date.parse(line.since)) ? line.since : fallback;
+}
+
 function liveEntries(state: BoardState): LiveEntry[] {
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return [];
@@ -782,8 +805,9 @@ function liveEntries(state: BoardState): LiveEntry[] {
     const line = live[agent];
     if (!line || typeof line !== 'object') continue;
     if (typeof line.note !== 'string' || !line.note.trim()) continue;
-    if (typeof line.since !== 'string' || !Number.isFinite(Date.parse(line.since))) continue;
-    const entry: LiveEntry = { agent, note: line.note, since: line.since };
+    const updated = liveUpdatedIso(line);
+    if (!updated) continue;
+    const entry: LiveEntry = { agent, note: line.note, since: liveStartedIso(line, updated), at: updated };
     if (typeof line.cardId === 'string' && line.cardId.trim()) entry.cardId = line.cardId;
     entries.push(entry);
   }
@@ -970,8 +994,8 @@ export function pruneLive(state: BoardState, now: number): boolean {
   let changed = false;
   for (const [agent, line] of Object.entries(state.live)) {
     if (!line || typeof line !== 'object' || typeof line.since !== 'string') continue;
-    const since = Date.parse(line.since);
-    if (Number.isFinite(since) && now - since > LIVE_LEASE_MS) {
+    const updated = liveUpdatedIso(line);
+    if (updated && now - Date.parse(updated) > LIVE_LEASE_MS) {
       delete state.live[agent];
       changed = true;
     }
@@ -1653,7 +1677,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     const at = nowIso(ctx);
     if (!state.live) state.live = {};
     for (const agent of agents) {
-      state.live[agent] = { note, since: at };
+      state.live[agent] = { note, since: at, at };
       recordActivity(state, agent, at, 'live', note);
     }
     writeState(ctx, state);
@@ -1674,7 +1698,8 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     console.log('Live now (special tasks):');
     for (const entry of entries) {
       const card = entry.cardId ? `  · card ${entry.cardId}` : '';
-      console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}  — ${entry.note}${card}`);
+      const updated = entry.at === entry.since ? '' : ` (updated ${entry.at})`;
+      console.log(`  ${entry.agent.padEnd(16)} since ${entry.since}${updated}  — ${entry.note}${card}`);
     }
     return;
   }
@@ -1696,7 +1721,7 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
   if (!card) card = activeClaimCardFor(cards, state, agent);
   const at = nowIso(ctx);
   if (!state.live) state.live = {};
-  state.live[agent] = card ? { note, since: at, cardId: card.id } : { note, since: at };
+  state.live[agent] = card ? { note, since: at, at, cardId: card.id } : { note, since: at, at };
   recordActivity(state, agent, at, 'live', note, card?.id ?? null, card?.title ?? null);
   writeState(ctx, state);
   console.log(`Live line set for ${agent}: ${note}`);
@@ -1747,7 +1772,10 @@ export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, fla
   if (!card) card = activeClaimCardFor(cards, state, agent);
   const at = nowIso(ctx);
   if (!state.live) state.live = {};
-  state.live[agent] = card ? { note, since: at, cardId: card.id } : { note, since: at };
+  // A heartbeat keeps the start time of the line and only refreshes its update time.
+  const previousLine = state.live[agent];
+  const since = previousLine && liveUpdatedIso(previousLine) ? liveStartedIso(previousLine, at) : at;
+  state.live[agent] = card ? { note, since, at, cardId: card.id } : { note, since, at };
   recordActivity(state, agent, at, 'live', note, card?.id ?? null, card?.title ?? null);
   writeState(ctx, state);
   console.log(`Heartbeat for ${agent}: ${note}`);
@@ -2179,9 +2207,10 @@ function validLiveLine(state: BoardState, agent: string, now: number): LiveEntry
   const line = state.live?.[agent];
   if (!line || typeof line !== 'object') return null;
   if (typeof line.note !== 'string' || !line.note.trim()) return null;
-  if (typeof line.since !== 'string' || !Number.isFinite(Date.parse(line.since))) return null;
-  if (now - Date.parse(line.since) > LIVE_LEASE_MS) return null;
-  const entry: LiveEntry = { agent, note: line.note, since: line.since };
+  const updated = liveUpdatedIso(line);
+  if (!updated) return null;
+  if (now - Date.parse(updated) > LIVE_LEASE_MS) return null;
+  const entry: LiveEntry = { agent, note: line.note, since: liveStartedIso(line, updated), at: updated };
   if (typeof line.cardId === 'string' && line.cardId.trim()) entry.cardId = line.cardId;
   return entry;
 }
@@ -2211,7 +2240,10 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
     const leadLive = validLiveLine(state, leadId, now);
     const leadStored = activityFor(state, leadId) ?? null;
     const leadSince = leadLive?.since ?? null;
-    const leadLastSeenAt = leadSince ?? leadStored?.at ?? null;
+    const leadUpdatedAt = leadLive?.at ?? null;
+    const leadLastSeenAt = leadUpdatedAt ?? leadStored?.at ?? null;
+    const leadStalled = !!leadLive && now - Date.parse(leadLive.at) > STALL_MS;
+    const leadQuiet = !!leadLive && now - Date.parse(leadLive.at) > LIVE_QUIET_MS;
     return {
     chat: group.chat,
     label: group.label,
@@ -2219,11 +2251,13 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
       id: leadId,
       label: agentLabel(leadId),
       status: leadLive ? 'working' : 'idle',
-      stalled: false,
+      stalled: leadStalled,
+      quiet: leadQuiet,
       live: leadLive?.note ?? null,
       plainDoing: leadLive ? leadLive.note : leadStored?.doing ?? null,
       lastSeenAt: leadLastSeenAt,
       since: leadSince,
+      updatedAt: leadUpdatedAt,
       age: leadLastSeenAt ? ageMinutes(leadLastSeenAt, now) : null,
     },
     agents: group.agents.map((agent) => {
@@ -2234,9 +2268,11 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
       const status: 'working' | 'parked' | 'idle' = activeClaim || live ? 'working' : parkedClaim ? 'parked' : 'idle';
       let lastActivity = -Infinity;
       if (activeClaim) lastActivity = lastActivityMs(state.tasks[activeClaim.id]);
-      if (live) lastActivity = Math.max(lastActivity, Date.parse(live.since));
+      if (live) lastActivity = Math.max(lastActivity, Date.parse(live.at));
       if (!Number.isFinite(lastActivity) && activeClaim) lastActivity = Date.parse(state.tasks[activeClaim.id].claim?.at ?? '');
+      const quiet = status === 'working' && Number.isFinite(lastActivity) && now - lastActivity > LIVE_QUIET_MS;
       const stalled = status === 'working' && Number.isFinite(lastActivity) && now - lastActivity > STALL_MS;
+      const updatedAt = live?.at ?? (activeClaim && Number.isFinite(lastActivity) ? new Date(lastActivity).toISOString() : parkedClaim?.claim?.at ?? null);
       const stored = activityFor(state, agent.id);
       const activity = stored ?? null;
       let currentCardId: string | null = activeClaim?.id ?? null;
@@ -2267,7 +2303,7 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
         currentCardTitle = activity.cardTitle ?? null;
       }
       const lastSeenAt =
-        stored?.at ?? live?.since ?? activeClaim?.claim?.at ?? parkedClaim?.claim?.at ?? null;
+        stored?.at ?? live?.at ?? activeClaim?.claim?.at ?? parkedClaim?.claim?.at ?? null;
       const parts: string[] = [];
       if (activeClaim) parts.push(`${activeClaim.id} ${activeClaim.title}`);
       if (parkedClaim) parts.push(`parked ${parkedClaim.id} ${parkedClaim.title}`);
@@ -2281,6 +2317,7 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
         color: agent.color,
         status,
         stalled,
+        quiet,
         card: activeClaim?.id ?? null,
         cardId: currentCardId,
         cardTitle: currentCardTitle,
@@ -2291,7 +2328,8 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
         activity,
         lastSeenAt,
         since,
-        age: since ? ageMinutes(since, now) : null,
+        updatedAt,
+        age: updatedAt ? ageMinutes(updatedAt, now) : null,
       };
     }),
     };
@@ -2308,23 +2346,25 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
   const leadCounts = {
     working: chats.filter((group) => group.lead.status === 'working').length,
     idle: chats.filter((group) => group.lead.status === 'idle').length,
+    stalled: chats.filter((group) => group.lead.stalled).length,
   };
   if (flags.json) {
     console.log(JSON.stringify({ now: new Date(now).toISOString(), counts, leads: leadCounts, chats }, null, 2));
     return;
   }
-  console.log(`Swarm: ${counts.total} agents in ${chats.length} chats | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled} | leads working ${leadCounts.working}`);
+  console.log(`Swarm: ${counts.total} agents in ${chats.length} chats | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled} | leads working ${leadCounts.working}${leadCounts.stalled > 0 ? ` | leads stalled ${leadCounts.stalled}` : ''}`);
   for (const group of chats) {
     console.log('');
     console.log(`Chat ${group.chat}: ${group.label}`);
     const lead = group.lead;
     const leadDetail = lead.plainDoing ? (lead.status === 'working' ? lead.plainDoing : `last: ${lead.plainDoing}`) : '-';
-    const leadAge = lead.age ? ` (${lead.age})` : '';
-    console.log(`  ${'Lead'.padEnd(14)} ${lead.id.padEnd(14)} ${lead.status.padEnd(8)} ${leadDetail}${leadAge}`);
+    const leadAge = lead.age ? ` (updated ${lead.age} ago)` : '';
+    const leadTag = lead.stalled ? 'STALLED' : lead.status;
+    console.log(`  ${'Lead'.padEnd(14)} ${lead.id.padEnd(14)} ${leadTag.padEnd(8)} ${leadDetail}${leadAge}`);
     for (const agent of group.agents) {
       const tag = agent.stalled ? 'STALLED' : agent.status;
       const detail = agent.doing || '-';
-      const age = agent.age ? ` (${agent.age})` : '';
+      const age = agent.age ? ` (updated ${agent.age} ago)` : '';
       const plain = agent.plainDoing && !detail.includes(agent.plainDoing) ? ` — ${agent.plainDoing}` : '';
       const card = agent.cardId ? ` — card ${agent.cardId}` : '';
       console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${tag.padEnd(8)} ${detail}${plain}${card}${age}`);

@@ -55,7 +55,7 @@ function testCards(): Record<string, string> {
 
 interface StateView {
   activity?: Record<string, AgentActivity>;
-  live?: Record<string, { note: string; since: string; cardId?: string }>;
+  live?: Record<string, { note: string; since: string; at?: string; cardId?: string }>;
   tasks: Record<string, { status: string }>;
 }
 
@@ -135,6 +135,7 @@ describe('board activity tracking', () => {
     expect(state.live?.['worker-2']).toEqual({
       note: 'Writing the audio test',
       since: new Date(t0 + 1000).toISOString(),
+      at: new Date(t0 + 1000).toISOString(),
       cardId: 'AUD-090',
     });
     expect(state.activity?.['worker-2']).toMatchObject({
@@ -176,23 +177,30 @@ describe('board activity tracking', () => {
     expect(state.live?.['worker-2']).toEqual({
       note: 'Test hot-file audio card',
       since: new Date(t0 + 1000).toISOString(),
+      at: new Date(t0 + 1000).toISOString(),
       cardId: 'AUD-090',
     });
     expect(state.activity?.['worker-2'].kind).toBe('live');
 
-    // A later heartbeat refreshes since and activity.at but keeps the note.
+    // A later heartbeat refreshes the update time (at) and activity.at, but keeps the start time (since) and note.
     expect(quiet(() => run(dir, ['heartbeat', '--agent', 'worker-2'], { now: () => t0 + 2000 }))).toBe(0);
     state = readState(dir);
-    expect(state.live?.['worker-2'].since).toBe(new Date(t0 + 2000).toISOString());
+    expect(state.live?.['worker-2'].since).toBe(new Date(t0 + 1000).toISOString());
+    expect(state.live?.['worker-2'].at).toBe(new Date(t0 + 2000).toISOString());
     expect(state.live?.['worker-2'].note).toBe('Test hot-file audio card');
     expect(state.activity?.['worker-2'].at).toBe(new Date(t0 + 2000).toISOString());
 
-    // Heartbeat with a new note replaces the line but keeps the card.
+    // Heartbeat with a new note updates the note and card link, keeps the start time and refreshes the update time.
     expect(
       quiet(() => run(dir, ['heartbeat', '--agent', 'worker-2', '--note', 'Running focused tests'], { now: () => t0 + 3000 })),
     ).toBe(0);
     state = readState(dir);
-    expect(state.live?.['worker-2']).toMatchObject({ note: 'Running focused tests', cardId: 'AUD-090' });
+    expect(state.live?.['worker-2']).toMatchObject({
+      note: 'Running focused tests',
+      cardId: 'AUD-090',
+      since: new Date(t0 + 1000).toISOString(),
+      at: new Date(t0 + 3000).toISOString(),
+    });
     expect(() => quiet(() => run(dir, ['heartbeat', '--agent', 'worker-3']))).toThrow(/Heartbeat needs a note/);
     // An agent that finished a card and now holds nothing must not revive the old finished note as live work.
     expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'worker-2', '--note', 'bun test pass'], { now: () => t0 + 4000 }))).toBe(0);
@@ -330,7 +338,7 @@ describe('board activity tracking', () => {
     expect(claimedLine).toContain('now: Writing the audio test');
     expect(claimedLine.split('Writing the audio test').length - 1).toBe(1);
     expect(claimedLine).toContain('card AUD-090');
-    expect(claimedLine).toContain('(0m)');
+    expect(claimedLine).toContain('(updated 0m ago)');
 
     const liveLine = text.split('\n').find((row) => row.includes('worker-3')) ?? '';
     expect(liveLine).toContain('Checking the ready queue');
@@ -386,6 +394,34 @@ describe('board activity tracking', () => {
     expect(agents.find((agent) => agent.id === 'worker-2')!.live).toBe('Checking the live board panels');
   });
 
+  test('swarm flags an un-updated lead as stalled and a heartbeat clears the stall but keeps the start time', () => {
+    const dir = miniBoard(testCards());
+    const t0 = Date.now() - 60_000;
+    expect(quiet(() => run(dir, ['now', '--lead', '2', '--note', 'Planning the next card'], { now: () => t0 }))).toBe(0);
+    type SwarmJson = {
+      leads: { stalled: number };
+      chats: Array<{
+        lead: { status: string; stalled: boolean; quiet: boolean; since: string | null; updatedAt: string | null; age: string | null };
+      }>;
+    };
+    let swarm = JSON.parse(capture(() => { run(dir, ['swarm', '--json'], { now: () => t0 + 12 * 60 * 1000 }); })) as SwarmJson;
+    expect(swarm.chats[1].lead.status).toBe('working');
+    expect(swarm.chats[1].lead.stalled).toBe(true);
+    expect(swarm.chats[1].lead.quiet).toBe(true);
+    expect(swarm.chats[1].lead.age).toBe('12m');
+    expect(swarm.leads.stalled).toBe(1);
+    expect(capture(() => { run(dir, ['swarm'], { now: () => t0 + 12 * 60 * 1000 }); })).toContain('STALLED');
+
+    // A heartbeat refreshes updatedAt and clears the stall, but since stays the line start.
+    expect(quiet(() => run(dir, ['heartbeat', '--lead', '2'], { now: () => t0 + 12 * 60 * 1000 }))).toBe(0);
+    swarm = JSON.parse(capture(() => { run(dir, ['swarm', '--json'], { now: () => t0 + 13 * 60 * 1000 }); })) as SwarmJson;
+    expect(swarm.chats[1].lead.stalled).toBe(false);
+    expect(swarm.chats[1].lead.since).toBe(new Date(t0).toISOString());
+    expect(swarm.chats[1].lead.updatedAt).toBe(new Date(t0 + 12 * 60 * 1000).toISOString());
+    expect(swarm.chats[1].lead.age).toBe('1m');
+    expect(swarm.leads.stalled).toBe(0);
+  });
+
   test('board now --chat sets and clears live lines for the 4 subagents of a chat', () => {
     const dir = miniBoard(testCards());
     const t0 = Date.now() - 60_000;
@@ -393,7 +429,11 @@ describe('board activity tracking', () => {
     expect(out).toContain('Live lines set for Taskmaster 1');
     let state = readState(dir);
     for (const id of ['taskmaster-1', 'taskmaster-2', 'taskmaster-3', 'taskmaster-4']) {
-      expect(state.live?.[id]).toEqual({ note: 'Checking the live board panels', since: new Date(t0).toISOString() });
+      expect(state.live?.[id]).toEqual({
+        note: 'Checking the live board panels',
+        since: new Date(t0).toISOString(),
+        at: new Date(t0).toISOString(),
+      });
       expect(state.activity?.[id]).toMatchObject({ kind: 'live', doing: 'Checking the live board panels' });
     }
     expect(state.live?.['taskmaster-5']).toBeUndefined();

@@ -105,7 +105,7 @@ interface StateView {
   version: number;
   tasks: Record<string, { status: string; claim: { agent: string; at: string } | null; history: Array<{ event: string; agent: string; note?: string }>; acceptedBy?: string }>;
   notes: Array<{ agent: string; note: string }>;
-  live?: Record<string, { note: string; since: string }>;
+  live?: Record<string, { note: string; since: string; at?: string }>;
   allHands?: { active: boolean; since: string; by: string; note?: string };
 }
 
@@ -668,7 +668,7 @@ describe('board v2 flow', () => {
     expect(swarm.chats[6].agents.find((agent) => agent.id === 'worker-20')!.status).toBe('idle');
     expect(swarm.chats[7].agents.find((agent) => agent.id === 'worker-24')!.status).toBe('idle');
 
-    // A working agent with no new step for 45 minutes shows as stalled.
+    // A working agent with no new step for 10 minutes or more shows as stalled.
     expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'worker-7']))).toBe(0);
     const statePath = path.join(dir, '.agents', 'board', 'state.json');
     const old = new Date(Date.now() - 50 * 60 * 1000).toISOString();
@@ -1157,10 +1157,10 @@ describe('board v2 flow', () => {
     // List mode, status text and JSON include the live line.
     expect(captureConsole(() => run(dir, ['now']))).toContain('Making new music tracks and a track picker');
     const nowJson = JSON.parse(captureConsole(() => run(dir, ['now', '--json']))) as Array<{ agent: string; note: string; since: string }>;
-    expect(nowJson).toEqual([{ agent: 'worker-2', note: 'Making new music tracks and a track picker', since }]);
+    expect(nowJson).toEqual([{ agent: 'worker-2', note: 'Making new music tracks and a track picker', since, at: since }]);
     expect(captureConsole(() => run(dir, ['status']))).toContain('Live now (special tasks):');
     const statusJson = JSON.parse(captureConsole(() => run(dir, ['status', '--json']))) as { live: Array<{ agent: string; note: string; since: string }> };
-    expect(statusJson.live).toEqual([{ agent: 'worker-2', note: 'Making new music tracks and a track picker', since }]);
+    expect(statusJson.live).toEqual([{ agent: 'worker-2', note: 'Making new music tracks and a track picker', since, at: since }]);
 
     // Replace the note.
     expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', 'Testing the new music tracks']))).toBe(0);
@@ -1242,9 +1242,12 @@ describe('board v2 flow', () => {
     // Expiry: move the live lines back beyond the lease.
     expect(quiet(() => run(dir, ['now', '--agent', 'advisor', '--note', 'Auditing']))).toBe(0);
     const statePath = path.join(dir, '.agents', 'board', 'state.json');
-    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as { live: Record<string, { note: string; since: string }> };
+    const raw = JSON.parse(readFileSync(statePath, 'utf8')) as { live: Record<string, { note: string; since: string; at?: string }> };
     const old = new Date(Date.now() - LIVE_LEASE_MS - 5000).toISOString();
-    for (const line of Object.values(raw.live)) line.since = old;
+    for (const line of Object.values(raw.live)) {
+      line.since = old;
+      line.at = old;
+    }
     const rawText = `${JSON.stringify(raw, null, 2)}\n`;
     writeFileSync(statePath, rawText);
 
@@ -1508,10 +1511,11 @@ describe('chat lead names', () => {
     expect(listedText).toContain('lead-2');
     expect(listedText).toContain('Coordinating FND-090');
 
-    // heartbeat --lead refreshes the line; --agent lead-3 works the same way.
+    // heartbeat --lead refreshes the update time and keeps the line start; --agent lead-3 works the same way.
     expect(quiet(() => run(dir, ['heartbeat', '--lead', '2'], { now: () => t0 + 3000 }))).toBe(0);
     state = readState(dir) as ExtraState;
-    expect(state.live?.['lead-2'].since).toBe(new Date(t0 + 3000).toISOString());
+    expect(state.live?.['lead-2'].since).toBe(new Date(t0 + 1000).toISOString());
+    expect(state.live?.['lead-2'].at).toBe(new Date(t0 + 3000).toISOString());
     expect(state.activity?.['lead-2'].at).toBe(new Date(t0 + 3000).toISOString());
     expect(quiet(() => run(dir, ['heartbeat', '--lead', '2', '--note', 'Reviewing the patch'], { now: () => t0 + 4000 }))).toBe(0);
     expect(readState(dir).live?.['lead-2'].note).toBe('Reviewing the patch');
@@ -1560,7 +1564,7 @@ describe('chat lead names', () => {
       age: '5m',
     });
     expect(working.chats[1].lead.since).toBe(new Date(t0).toISOString());
-    expect(working.leads).toEqual({ working: 1, idle: 7 });
+    expect(working.leads).toEqual({ working: 1, idle: 7, stalled: 0 });
     expect(working.counts.total).toBe(32);
     expect(working.counts.working).toBe(0);
     const workingText = captureConsole(() => run(dir, ['swarm'], { now: () => t0 + 5 * 60 * 1000 }));
@@ -1577,7 +1581,7 @@ describe('chat lead names', () => {
     expect(stale.chats[1].lead.plainDoing).toBe('Planning the cards');
     expect(stale.chats[1].lead.lastSeenAt).toBe(new Date(t0).toISOString());
     expect(stale.chats[1].lead.age).toBe('16m');
-    expect(stale.leads).toEqual({ working: 0, idle: 8 });
+    expect(stale.leads).toEqual({ working: 0, idle: 8, stalled: 0 });
     expect(readState(dir).live).toBeUndefined();
     expect(quiet(() => run(dir, ['verify', '--json'], { now: () => t0 + 17 * 60 * 1000 }))).toBe(0);
 

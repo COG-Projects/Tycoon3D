@@ -25,8 +25,10 @@ const CLAIM_LEASE_MS = 90 * 60 * 1000;
 // a heartbeat, so old lines never keep an idle agent looking busy. Keep this in
 // sync with LIVE_LEASE_MS in scripts/board.ts.
 const LIVE_LEASE_MS = 15 * 60 * 1000;
-// A working agent with no new step for this long shows a stall alert on the page.
-const STALL_MS = 45 * 60 * 1000;
+// A working agent with no update for this long shows a quiet (amber) state.
+const LIVE_QUIET_MS = 5 * 60 * 1000;
+// A working agent or lead with no update for this long shows a stall alert on the page.
+const STALL_MS = 10 * 60 * 1000;
 const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export interface BoardPageCard {
@@ -79,8 +81,12 @@ export interface BoardPageAgent {
   since: string | null;
   /** Start time of the current step: the live line, or the oldest active claim. */
   startedAt: string | null;
-  /** True when the current step has no new activity for STALL_MS. */
+  /** True when the current step has no new update for STALL_MS. */
   stalled: boolean;
+  /** True when the current step has no new update for LIVE_QUIET_MS (amber, before stalled). */
+  quiet: boolean;
+  /** Last update or heartbeat time of the current work; null when not working. */
+  updatedAt: string | null;
   /** The agent's own short line about what it is doing now, card or no card. */
   liveNote: string | null;
   /** Start time of the live line; null when the agent has no live line. */
@@ -127,6 +133,8 @@ export interface BoardPageStall {
   agentLabel: string;
   doing: string;
   since: string;
+  /** Last update or heartbeat time; the alert age counts from here. */
+  updatedAt: string | null;
   ageMs: number;
 }
 
@@ -155,6 +163,10 @@ export interface BoardPageLead {
   lastActionText: string | null;
   liveNote: string | null;
   liveSince: string | null;
+  /** Last update or heartbeat time of the lead's live line. */
+  updatedAt: string | null;
+  stalled: boolean;
+  quiet: boolean;
   currentCard: { id: string; title: string } | null;
   /** Newest plain notes the lead wrote to the board, up to 5. */
   recentNotes: Array<{ at: string; note: string }>;
@@ -331,19 +343,21 @@ const RECENT_DONE_MS = 2 * 60 * 60 * 1000;
 
 // Live lines from state.live (set with `board now`). The page never writes
 // state; expired or malformed entries are ignored here, as on the next tool load.
-function readLiveLines(state: PageState, nowMs: number): Map<string, { note: string; since: string; cardId: string | null }> {
-  const result = new Map<string, { note: string; since: string; cardId: string | null }>();
+function readLiveLines(state: PageState, nowMs: number): Map<string, { note: string; since: string; at: string; cardId: string | null }> {
+  const result = new Map<string, { note: string; since: string; at: string; cardId: string | null }>();
   const live = state.live;
   if (!live || typeof live !== 'object' || Array.isArray(live)) return result;
   for (const [agentId, raw] of Object.entries(live)) {
     if (!isKnownAgent(agentId)) continue;
     if (!raw || typeof raw !== 'object') continue;
     const note = typeof raw.note === 'string' ? raw.note.trim() : '';
-    const since = typeof raw.since === 'string' ? raw.since : '';
-    const at = Date.parse(since);
-    if (!note || !Number.isFinite(at) || nowMs - at > LIVE_LEASE_MS) continue;
+    const since = typeof raw.since === 'string' && Number.isFinite(Date.parse(raw.since)) ? raw.since : '';
+    // The lease counts from the last update (heartbeat); older state has no `at` and uses `since`.
+    const rawAt = typeof raw.at === 'string' && Number.isFinite(Date.parse(raw.at)) ? raw.at : '';
+    const at = rawAt || since;
+    if (!note || !at || nowMs - Date.parse(at) > LIVE_LEASE_MS) continue;
     const cardId = typeof raw.cardId === 'string' && raw.cardId.trim() ? raw.cardId.trim() : null;
-    result.set(agentId, { note, since, cardId });
+    result.set(agentId, { note, since: since || at, at, cardId });
   }
   return result;
 }
@@ -403,7 +417,7 @@ interface PageState {
   updatedAt: string;
   tasks: Record<string, PageTask>;
   notes?: Array<{ at: string; agent: string; note: string }>;
-  live?: Record<string, { note?: unknown; since?: unknown; cardId?: unknown }>;
+  live?: Record<string, { note?: unknown; since?: unknown; at?: unknown; cardId?: unknown }>;
   activity?: Record<string, { at?: unknown; kind?: unknown; doing?: unknown; cardId?: unknown; cardTitle?: unknown }>;
 }
 
@@ -759,6 +773,7 @@ export function buildBoardPageData(root: string): BoardPageData {
     let since: string | null = null;
     let startedAt: string | null = null;
     let lastActivityMs = 0;
+    let updatedAt: string | null = null;
     let plainDoing: string | null = null;
     let currentCard: { id: string; title: string } | null = null;
     const activityForCard = (cardId: string): string | null =>
@@ -770,7 +785,9 @@ export function buildBoardPageData(root: string): BoardPageData {
       special = true;
       since = live.since;
       startedAt = live.since;
-      lastActivityMs = Date.parse(live.since);
+      // Staleness counts from the last update or heartbeat, not from the line start.
+      updatedAt = live.at;
+      lastActivityMs = Date.parse(live.at);
       plainDoing = simplifyText(live.note);
       const liveCardId = live.cardId;
       if (liveCardId) {
@@ -785,6 +802,7 @@ export function buildBoardPageData(root: string): BoardPageData {
       startedAt = workingCards[0]?.claimAt ?? null;
       const task = state.tasks[workingCards[0]?.id ?? ''];
       lastActivityMs = task ? lastActivityMsForPage(task) : startedAt ? Date.parse(startedAt) : 0;
+      updatedAt = Number.isFinite(lastActivityMs) && lastActivityMs > 0 ? new Date(lastActivityMs).toISOString() : startedAt;
       currentCard = { id: working[0].id, title: working[0].title };
       plainDoing = activityForCard(working[0].id) ?? simplifyCardTitle(working[0].title);
     } else if (paused.length) {
@@ -830,6 +848,8 @@ export function buildBoardPageData(root: string): BoardPageData {
       if (entry.agent === def.id) consider(entry.at, 'note', entry.note);
     }
     const lastSeenAt = lastSeenMs > 0 ? new Date(lastSeenMs).toISOString() : null;
+    const isQuiet =
+      status === 'working' && Number.isFinite(lastActivityMs) && lastActivityMs > 0 && nowMs - lastActivityMs > LIVE_QUIET_MS;
     const isStalled =
       status === 'working' && startedAt !== null && Number.isFinite(lastActivityMs) && nowMs - lastActivityMs > STALL_MS;
     if (isStalled && doing && startedAt) {
@@ -838,6 +858,7 @@ export function buildBoardPageData(root: string): BoardPageData {
         agentLabel: agentLabel(def.id),
         doing,
         since: startedAt,
+        updatedAt: updatedAt ?? startedAt,
         ageMs: Math.max(0, nowMs - lastActivityMs),
       });
     }
@@ -855,6 +876,8 @@ export function buildBoardPageData(root: string): BoardPageData {
       since,
       startedAt,
       stalled: isStalled,
+      quiet: isQuiet,
+      updatedAt,
       liveNote: live ? live.note : null,
       liveSince: live ? live.since : null,
       plainDoing,
@@ -897,7 +920,23 @@ export function buildBoardPageData(root: string): BoardPageData {
       leadLastActionText = clean;
     };
     if (leadActivity) considerLead(leadActivity.at, leadActivity.kind, leadActivity.doing);
-    if (leadLive) considerLead(leadLive.since, 'live', leadLive.note);
+    if (leadLive) considerLead(leadLive.at, 'live', leadLive.note);
+    const leadUpdatedAt = leadLive ? leadLive.at : null;
+    const leadLastActivityMs = leadUpdatedAt ? Date.parse(leadUpdatedAt) : 0;
+    const leadQuiet =
+      leadLive !== null && Number.isFinite(leadLastActivityMs) && nowMs - leadLastActivityMs > LIVE_QUIET_MS;
+    const leadStalled =
+      leadLive !== null && Number.isFinite(leadLastActivityMs) && nowMs - leadLastActivityMs > STALL_MS;
+    if (leadStalled && leadLive) {
+      stalled.push({
+        agent: leadDef.id,
+        agentLabel: leadDef.name,
+        doing: leadLive.note,
+        since: leadLive.since,
+        updatedAt: leadUpdatedAt,
+        ageMs: Math.max(0, nowMs - leadLastActivityMs),
+      });
+    }
     const lead: BoardPageLead = {
       id: leadDef.id,
       name: leadDef.name,
@@ -913,6 +952,9 @@ export function buildBoardPageData(root: string): BoardPageData {
       lastActionText: leadLastActionText,
       liveNote: leadLive ? leadLive.note : null,
       liveSince: leadLive ? leadLive.since : null,
+      updatedAt: leadUpdatedAt,
+      stalled: leadStalled,
+      quiet: leadQuiet,
       currentCard: leadLive ? leadCurrentCard : null,
       recentNotes: recentNotesFor(leadDef.id),
     };

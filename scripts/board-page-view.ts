@@ -341,6 +341,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   opacity: 0.9;
 }
 .agent.stalled { border-color: rgba(251, 191, 36, 0.45); }
+.agent.quiet { border-color: rgba(251, 191, 36, 0.26); }
 .agent.flash { border-color: var(--agent-color, var(--blue)); background: rgba(255, 255, 255, 0.06); }
 .agent-dot {
   width: 8px;
@@ -351,6 +352,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   box-shadow: 0 0 8px var(--agent-color, transparent);
 }
 .agent-dot.working { animation: pipPulse 1.8s ease-in-out infinite; }
+.agent-dot.stalled { background: var(--amber); animation: none; }
 .agent-main { min-width: 0; }
 .agent-name { font-size: 12px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--agent-color, var(--text)) 50%, var(--text)); }
 .agent-status {
@@ -369,6 +371,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 .agent-status.finished { color: var(--faint); }
 .agent-status strong { color: var(--text); font-weight: 600; }
 .agent-status .since { color: var(--muted); font-weight: 500; }
+.agent-status .since.quiet { color: var(--amber); }
+.agent-status .since.stale { color: var(--amber); font-weight: 600; }
 .lead-row { cursor: pointer; }
 .lead-row:hover { background: color-mix(in srgb, var(--agent-color, #64748b) 7%, rgba(255, 255, 255, 0.025)); border-color: color-mix(in srgb, var(--agent-color, #64748b) 16%, transparent); }
 .lead-badge { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; font-size: 8.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; color: var(--muted); border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); }
@@ -790,6 +794,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       doingNow: 'Doing now:',
       workingOn: 'Working on:',
       startedAgo: function (t) { return 'started ' + t; },
+      updatedAgo: function (t) { return 'updated ' + t; },
+      stalledTag: 'stalled',
       pausedOn: 'Paused on:',
       pausedWait: 'waiting for another card',
       pausedReason: function (note) { return 'waiting: ' + note; },
@@ -834,7 +840,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       requestsTitle: 'Card requests for review',
       requestsNote: function (n) { return n + ' waiting for you'; },
       stalledTitle: 'Stall alert',
-      stalledLine: function (who, task, age) { return who + ' on "' + task + '" — last step ' + age; },
+      stalledLine: function (who, task, age) { return who + ' on "' + task + '" — no update for ' + age; },
       emptyProgress: 'No cards are in progress right now.',
       emptyReady: 'No cards are ready to start right now.',
       emptyDone: 'No cards are completed yet.',
@@ -892,6 +898,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       doingNow: 'Macht gerade:',
       workingOn: 'Arbeitet an:',
       startedAgo: function (t) { return 'gestartet ' + t; },
+      updatedAgo: function (t) { return 'aktualisiert ' + t; },
+      stalledTag: 'stockt',
       pausedOn: 'Pausiert bei:',
       pausedWait: 'wartet auf eine andere Karte',
       pausedReason: function (note) { return 'wartet: ' + note; },
@@ -936,7 +944,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       requestsTitle: 'Kartenwünsche zur Prüfung',
       requestsNote: function (n) { return n + ' warten auf dich'; },
       stalledTitle: 'Stockungs-Warnung',
-      stalledLine: function (who, task, age) { return who + ' bei „' + task + '“ — letzter Schritt ' + age; },
+      stalledLine: function (who, task, age) { return who + ' bei „' + task + '“ — keine Aktualisierung seit ' + age; },
       emptyProgress: 'Gerade sind keine Karten in Arbeit.',
       emptyReady: 'Gerade sind keine Karten bereit.',
       emptyDone: 'Noch keine Karten erledigt.',
@@ -1424,7 +1432,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   }
 
   function agentRowEl(agent) {
-    var row = el('div', 'agent' + (flashAgents[agent.id] ? ' flash' : '') + (agent.stalled ? ' stalled' : ''));
+    var row = el('div', 'agent' + (flashAgents[agent.id] ? ' flash' : '') + (agent.stalled ? ' stalled' : agent.quiet ? ' quiet' : ''));
     row.style.setProperty('--agent-color', agentColor(agent.id));
     row.setAttribute('role', 'button');
     row.setAttribute('tabindex', '0');
@@ -1433,7 +1441,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     row.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAgent(agent.id); }
     });
-    row.appendChild(el('span', 'agent-dot' + (agent.status === 'working' ? ' working' : '')));
+    row.appendChild(el('span', 'agent-dot' + (agent.status === 'working' ? ' working' : '') + (agent.stalled ? ' stalled' : '')));
 
     var main = el('div', 'agent-main');
     main.appendChild(el('div', 'agent-name', agent.name || agentName(agent.id)));
@@ -1451,6 +1459,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       if (workText) statusLine.appendChild(el('strong', '', workText));
       var started = agent.startedAt || agent.since || agent.liveSince;
       if (started) statusLine.appendChild(el('span', 'since', ' · ' + t('startedAgo')(fmtAgo(started))));
+      if (agent.updatedAt) statusLine.appendChild(el('span', 'since' + (agent.stalled ? ' stale' : agent.quiet ? ' quiet' : ''), ' · ' + t('updatedAgo')(fmtAgo(agent.updatedAt))));
+      if (agent.stalled) statusLine.appendChild(el('span', 'since stale', ' · ' + t('stalledTag')));
     } else if (agent.status === 'paused') {
       statusLine.appendChild(el('span', '', t('pausedOn') + ' '));
       statusLine.appendChild(el('strong', '', agent.plainDoing || agent.doing || ''));
@@ -1513,7 +1523,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   }
 
   function leadRowEl(lead) {
-    var row = el('div', 'agent lead-row');
+    var row = el('div', 'agent lead-row' + (lead.stalled ? ' stalled' : lead.quiet ? ' quiet' : ''));
     row.setAttribute('data-lead', lead.id || '');
     row.style.setProperty('--agent-color', lead.color || agentColor(lead.id));
     row.setAttribute('role', 'button');
@@ -1523,7 +1533,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     row.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openAgent(lead.id); }
     });
-    row.appendChild(el('span', 'agent-dot' + (lead.status === 'working' ? ' working' : '')));
+    row.appendChild(el('span', 'agent-dot' + (lead.status === 'working' ? ' working' : '') + (lead.stalled ? ' stalled' : '')));
     var main = el('div', 'agent-main');
     var nameLine = el('div', 'agent-name');
     nameLine.appendChild(document.createTextNode(lead.name || agentName(lead.id)));
@@ -1536,6 +1546,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       if (workText) statusLine.appendChild(el('strong', '', workText));
       var started = lead.since || lead.liveSince;
       if (started) statusLine.appendChild(el('span', 'since', ' · ' + t('startedAgo')(fmtAgo(started))));
+      if (lead.updatedAt) statusLine.appendChild(el('span', 'since' + (lead.stalled ? ' stale' : lead.quiet ? ' quiet' : ''), ' · ' + t('updatedAgo')(fmtAgo(lead.updatedAt))));
+      if (lead.stalled) statusLine.appendChild(el('span', 'since stale', ' · ' + t('stalledTag')));
     } else {
       statusLine.textContent = t('idle');
     }
@@ -1948,7 +1960,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       stall.appendChild(el('b', '', t('stalledTitle') + ': '));
       data.stalled.forEach(function (item, index) {
         if (index > 0) stall.appendChild(document.createTextNode(' · '));
-        stall.appendChild(document.createTextNode(t('stalledLine')(agentName(item.agent), item.doing || '', fmtAgo(item.since))));
+        stall.appendChild(document.createTextNode(t('stalledLine')(agentName(item.agent), item.doing || '', fmtAgo(item.updatedAt || item.since))));
       });
       bannersEl.appendChild(stall);
     }
@@ -2214,7 +2226,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     var nowLine = el('p', 'sheet-now');
     if (lead.status === 'working') {
       nowLine.appendChild(el('b', '', t('doingNow') + ' '));
-      nowLine.appendChild(document.createTextNode((lead.plainDoing || lead.doing || '') + (lead.since ? ' · ' + t('startedAgo')(fmtAgo(lead.since)) : '')));
+      nowLine.appendChild(document.createTextNode((lead.plainDoing || lead.doing || '') + (lead.since ? ' · ' + t('startedAgo')(fmtAgo(lead.since)) : '') + (lead.updatedAt ? ' · ' + t('updatedAgo')(fmtAgo(lead.updatedAt)) : '') + (lead.stalled ? ' · ' + t('stalledTag') : '')));
     } else {
       nowLine.textContent = t('idle');
     }
@@ -2249,7 +2261,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     if (agent.status === 'working') {
       var liveLabel = agent.special ? t('doingNow') : t('workingOn');
       nowLine.appendChild(el('b', '', liveLabel + ' '));
-      nowLine.appendChild(document.createTextNode((agent.plainDoing || agent.doing || '') + (agent.startedAt ? ' · ' + t('startedAgo')(fmtAgo(agent.startedAt)) : '')));
+      nowLine.appendChild(document.createTextNode((agent.plainDoing || agent.doing || '') + (agent.startedAt ? ' · ' + t('startedAgo')(fmtAgo(agent.startedAt)) : '') + (agent.updatedAt ? ' · ' + t('updatedAgo')(fmtAgo(agent.updatedAt)) : '') + (agent.stalled ? ' · ' + t('stalledTag') : '')));
     } else if (agent.status === 'paused') {
       nowLine.appendChild(el('b', '', t('pausedOn') + ' '));
       nowLine.appendChild(document.createTextNode(agent.plainDoing || agent.doing || ''));
