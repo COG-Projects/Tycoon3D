@@ -390,12 +390,10 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     expect(truck.typeId).toBe('small_truck');
     expect(getRefitJobs(state).length).toBe(1);
 
-    // Tick 10 completes the job: new type, capacity and cargo compatibility.
+    // Tick 10 completes the job in the live tick: new type, capacity and cargo compatibility.
     sim.tick();
     expect(getGameTick(state)).toBe(10);
-    const completed = advanceRefits(state);
-    expect(completed).toEqual([job]);
-    expect(completed[0]).toBe(job);
+    expect(advanceRefits(state)).toEqual([]);
     expect(truck.typeId).toBe('farm_tanker');
     expect(truck.units.length).toBe(1);
     expect(truck.units[0].id).toBe(unitId);
@@ -756,8 +754,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     expect(openWagon.typeId).toBe('open_wagon');
     sim.tick();
     expect(getGameTick(state)).toBe(15);
-    const completed = advanceRefits(state);
-    expect(completed).toEqual([started.job!]);
+    expect(advanceRefits(state)).toEqual([]);
     expect(train.units.map((u) => u.typeId)).toEqual(['yard_shunter', 'tank_wagon', 'van_wagon']);
     expect(train.units[0].id).toBe(locoUnit.id);
     expect(train.units[1].id).toBe(openWagon.id);
@@ -886,7 +883,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     expect(state.money).toBe(opening - 250);
     expect(van.cargo).toEqual({ typeId: 'furniture', amount: 20 });
     tickN(sim, 15);
-    expect(advanceRefits(state)).toEqual([started.job!]);
+    expect(advanceRefits(state)).toEqual([]);
     expect(van.typeId).toBe('flat_wagon');
     expect(van.cargo).toEqual({ typeId: 'furniture', amount: 20 });
     expect(getVehicleCargoFit(train, TEST_REGISTRY)).toEqual({
@@ -1005,7 +1002,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     planeSim.tick();
     expect(planeState.day).toBe(1);
     expect(planeState.tickInDay).toBe(10);
-    expect(advanceRefits(planeState)).toEqual([planeStart.job!]);
+    expect(advanceRefits(planeState)).toEqual([]);
     expect(plane.typeId).toBe('sky_cold');
     expect(plane.units[0].typeId).toBe('sky_cold');
     expect(plane.units[0].id).toBe(planeUnitId);
@@ -1071,7 +1068,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     boatSim.tick();
     expect(boatState.day).toBe(1);
     expect(boatState.tickInDay).toBe(5);
-    expect(advanceRefits(boatState)).toEqual([boatStart.job!]);
+    expect(advanceRefits(boatState)).toEqual([]);
     expect(boat.typeId).toBe('harbor_tanker');
     expect(boat.units[0].typeId).toBe('harbor_tanker');
     expect(boat.status).toBe('idle');
@@ -1246,8 +1243,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     // The truck job finishes after 10 ticks; the train job still waits for 15.
     tickN(restored, 10);
     expect(getGameTick(restored.state)).toBe(10);
-    const firstDone = advanceRefits(restored.state);
-    expect(firstDone).toEqual([truckStart.job!]);
+    expect(advanceRefits(restored.state)).toEqual([]);
     expect(restoredTruck.typeId).toBe('farm_tanker');
     expect(restoredTruck.units[0].typeId).toBe('farm_tanker');
     expect(restoredTruck.status).toBe('idle');
@@ -1261,8 +1257,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     // Five more ticks finish the train wagon swap.
     tickN(restored, 5);
     expect(getGameTick(restored.state)).toBe(15);
-    const secondDone = advanceRefits(restored.state);
-    expect(secondDone).toEqual([trainStart.job!]);
+    expect(advanceRefits(restored.state)).toEqual([]);
     expect(restoredTrain.units.map((u) => u.typeId)).toEqual(['yard_shunter', 'tank_wagon']);
     expect(restoredTrain.typeId).toBe('yard_shunter');
     expect(restoredTrain.status).toBe('idle');

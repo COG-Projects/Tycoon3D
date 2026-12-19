@@ -6,6 +6,7 @@ import { tick as tickCore } from './core/tick';
 import { getFleetFromGameState, syncFleetFromTruck } from './fleet/state';
 import type { FleetState } from './fleet/types';
 import type { LiveFleet } from './fleet/liveFleet';
+import { createLiveFleetRuntime, type LiveFleetRuntime } from './fleet/liveTick';
 import {
   liveAddStopCall,
   liveCommitRouteDraft,
@@ -67,7 +68,7 @@ export class Simulation implements LiveFleet {
   set state(value: GameState) {
     this.ctx.state = value;
   }
-
+  get liveFleetRuntime(): LiveFleetRuntime { return this.ctx.fleet ?? (this.ctx.fleet = createLiveFleetRuntime(this.ctx.state)); }
   // Goes up each time roads change. The renderer watches it to rebuild road meshes.
   get roadVersion(): number {
     return this.ctx.roadVersion;

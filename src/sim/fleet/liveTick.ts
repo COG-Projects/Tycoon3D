@@ -1,0 +1,490 @@
+import { getIndustryType } from '../../data/industries';
+import type { Orientation } from '../../data/orientation';
+import { getOrientation } from '../../data/orientation';
+import { SETTINGS } from '../../data/settings';
+import { recordDeliveryIncome } from '../economy/ledger';
+import { deriveHubs, hubForStop, hubStoreTotals, type RouteHub } from '../routes/hubs';
+import type { Route } from '../routes/types';
+import type { GameState, StationState, TileCoord } from '../types';
+import type { SimContext } from '../core/state';
+import { advanceRefits } from './refit';
+import { applyVehicleWear, runReliabilityCheck } from './service';
+import {
+  DEFAULT_MOVEMENT_HANDLERS,
+  createMachineStore,
+  tickFleet,
+  type MachineStore,
+  type StateMachineOptions,
+  type StateMachineWorld,
+  type StopArrivalOutcome,
+  type StopArrivalRequest,
+  type StopDwellOutcome,
+  type StopDwellRequest,
+  type StopInfo,
+  type StopService,
+} from './stateMachine';
+import {
+  ageHubStoreCargo,
+  createTransferWorld,
+  serveHubStop,
+  type TransferVehicle,
+  type TransferWorld,
+} from './transfer';
+import {
+  LIVE_VEHICLE_REGISTRY,
+  fleetVehicleRunningCostPerDay,
+  unitTypeCapacity,
+  vehicleCapacity,
+  vehiclePaymentVehicle,
+} from './liveMovement';
+import type { CargoLot, Stop, VehicleState } from './types';
+
+// FLT-025 live fleet tick. Every non-mirror fleet vehicle runs the FLT-003 order state machine
+// with real movement handlers (truck, train, boat, plane), stop service through serveHubStop,
+// hub store aging, refits, daily running costs, wear and the daily reliability check. Hub and
+// machine state are runtime-only on SimContext and start empty on load; nothing is added to
+// GameState or the save shape.
+
+interface VisitRecord {
+  tick: number;
+  tile: TileCoord;
+}
+
+export interface LiveFleetRuntime {
+  machines: MachineStore;
+  transferWorld: TransferWorld;
+  transferVehicles: Map<number, TransferVehicle>;
+  lastVisit: Map<number, VisitRecord>;
+  dayDistance: Map<number, number>;
+}
+
+function companyIdOf(state: GameState): number {
+  const id = state.company?.id;
+  return typeof id === 'number' && Number.isInteger(id) && id >= 1 ? id : 1;
+}
+
+export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
+  return {
+    machines: createMachineStore(),
+    transferWorld: createTransferWorld(companyIdOf(state), [], {}, 1),
+    transferVehicles: new Map(),
+    lastVisit: new Map(),
+    dayDistance: new Map(),
+  };
+}
+
+function copyTile(tile: TileCoord): TileCoord {
+  return { x: tile.x, y: tile.y };
+}
+
+function stationEntryPoint(st: StationState): TileCoord {
+  const o = getOrientation(st.orientation);
+  return { x: st.tile.x + o.dx, y: st.tile.y + o.dy };
+}
+
+interface LiveStops {
+  infos: StopInfo[];
+  definitions: Stop[];
+}
+
+// Stops the live fleet can serve: legacy truck stops, rail stations, docks and airports.
+function collectLiveStops(state: GameState): LiveStops {
+  const infos: StopInfo[] = [];
+  const definitions: Stop[] = [];
+
+  for (const st of state.stations) {
+    const entry = stationEntryPoint(st);
+    infos.push({
+      id: st.id,
+      kind: 'truck_stop',
+      tile: copyTile(st.tile),
+      entryTile: entry,
+      // The truck handler plans a real road path and reports a waiting alert when the stop
+      // has no road connection. Other modes may use the same stop tile with their network.
+      active: true,
+    });
+    definitions.push({
+      id: st.id,
+      kind: 'truck_stop',
+      name: `Truck stop ${st.id}`,
+      tile: copyTile(st.tile),
+      orientation: st.orientation,
+      tiles: [copyTile(st.tile)],
+      bays: 1,
+      industryId: st.industryId,
+    });
+  }
+
+  for (const record of state.railStations?.stations ?? []) {
+    infos.push({
+      id: record.id,
+      kind: 'rail_station',
+      tile: copyTile(record.tile),
+      entryTile: copyTile(record.entry),
+      active: true,
+    });
+    definitions.push({
+      id: record.id,
+      kind: 'rail_station',
+      name: record.name,
+      tile: copyTile(record.tile),
+      orientation: record.orientation as Orientation,
+      tiles: record.tiles.map(copyTile),
+      bays: record.bays,
+      industryId: null,
+    });
+  }
+
+  for (const dock of state.docks?.docks ?? []) {
+    infos.push({
+      id: dock.id,
+      kind: 'dock',
+      tile: copyTile(dock.tile),
+      entryTile: copyTile(dock.entry),
+      active: true,
+    });
+    definitions.push({
+      id: dock.id,
+      kind: 'dock',
+      name: dock.name,
+      tile: copyTile(dock.tile),
+      orientation: 0,
+      tiles: dock.tiles.map(copyTile),
+      bays: dock.bays,
+      industryId: null,
+    });
+  }
+
+  for (const airport of state.airports?.airports ?? []) {
+    infos.push({
+      id: airport.id,
+      kind: 'airport',
+      tile: copyTile(airport.tile),
+      entryTile: copyTile(airport.tile),
+      active: true,
+    });
+    definitions.push({
+      id: airport.id,
+      kind: 'airport',
+      name: airport.name,
+      tile: copyTile(airport.tile),
+      orientation: 0,
+      tiles: airport.tiles.map(copyTile),
+      bays: airport.bays,
+      industryId: null,
+    });
+  }
+
+  return { infos, definitions };
+}
+
+function currentTick(state: GameState): number {
+  return state.day * SETTINGS.ticksPerDay + state.tickInDay;
+}
+
+function aggregateLots(lots: readonly CargoLot[]): { cargoId: string; amount: number }[] {
+  const totals = new Map<string, number>();
+  for (const lot of lots) {
+    if (lot.amount <= 0) continue;
+    totals.set(lot.cargoId, (totals.get(lot.cargoId) ?? 0) + lot.amount);
+  }
+  return [...totals.entries()].map(([cargoId, amount]) => ({ cargoId, amount }));
+}
+
+// Ensure the runtime transfer vehicle for this fleet vehicle exists. Cargo already on the
+// units (for example from a loaded save) is seeded as in-transit lots.
+function ensureTransferVehicle(ctx: SimContext, vehicle: VehicleState): TransferVehicle {
+  const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(ctx.state));
+  const existing = runtime.transferVehicles.get(vehicle.id);
+  if (existing) return existing;
+  const lots: CargoLot[] = [];
+  const world = runtime.transferWorld;
+  for (const unit of vehicle.units) {
+    const cargo = unit.cargo;
+    if (!cargo || !(cargo.amount > 0)) continue;
+    const amount = Math.floor(cargo.amount);
+    if (amount <= 0) continue;
+    const same = lots.find((lot) => lot.cargoId === cargo.typeId);
+    if (same) {
+      same.amount += amount;
+      continue;
+    }
+    const id = world.nextLotId++;
+    lots.push({
+      id,
+      cargoId: cargo.typeId,
+      amount,
+      ageTicks: 0,
+      sourceId: null,
+      stopId: null,
+      ownerCompanyId: world.companyId,
+    });
+    if (!world.trips[id]) world.trips[id] = { legs: [], storageTicks: 0 };
+  }
+  const tv: TransferVehicle = {
+    lots,
+    capacity: vehicleCapacity(vehicle),
+    accepts: null,
+  };
+  runtime.transferVehicles.set(vehicle.id, tv);
+  return tv;
+}
+
+// Copy the transfer vehicle cargo back onto the vehicle units. One cargo type per unit; the
+// first unit with capacity (wagon for a train, unit 0 otherwise) carries the load.
+function syncVehicleCargo(vehicle: VehicleState, lots: readonly CargoLot[]): void {
+  for (const unit of vehicle.units) unit.cargo = null;
+  const entries = aggregateLots(lots);
+  if (entries.length === 0) return;
+  let carriers = vehicle.units.filter((unit) => unitTypeCapacity(unit.typeId) > 0);
+  if (carriers.length === 0) carriers = vehicle.units.slice(0, 1);
+  for (let i = 0; i < carriers.length && i < entries.length; i++) {
+    carriers[i].cargo = { typeId: entries[i].cargoId, amount: entries[i].amount };
+  }
+}
+
+function bookDelivery(state: GameState, vehicle: VehicleState, payment: number, stop: StopInfo): void {
+  if (!(payment > 0)) return;
+  try {
+    recordDeliveryIncome(state, {
+      amount: payment,
+      refId: vehicle.id,
+      note: `Delivery at stop ${stop.id}`,
+    });
+  } catch {
+    // Keep the payment even when the ledger cannot take the entry.
+    state.money += payment;
+  }
+  vehicle.incomeTotal += payment;
+  vehicle.trips += 1;
+}
+
+interface LocalSupply {
+  lot: CargoLot | null;
+  cargoId: string | null;
+  amount: number;
+  producer: boolean;
+}
+
+// Public cargo stacked at a linked truck stop, ready to load.
+function localSupplyAt(state: GameState, stopId: number): { station: StationState | null; supply: LocalSupply } {
+  const station = state.stations.find((st) => st.id === stopId) ?? null;
+  const supply: LocalSupply = { lot: null, cargoId: null, amount: 0, producer: false };
+  if (!station || station.industryId === null) return { station, supply };
+  const industry = state.industries.find((ind) => ind.id === station.industryId);
+  if (!industry) return { station, supply };
+  const type = getIndustryType(industry.typeId);
+  if (!type.outputCargoId) return { station, supply };
+  supply.cargoId = type.outputCargoId;
+  supply.producer = type.kind === 'producer';
+  const amount = Math.floor(station.waiting + 1e-9);
+  if (amount > 0) {
+    supply.amount = amount;
+    supply.lot = {
+      id: 1,
+      cargoId: type.outputCargoId,
+      amount,
+      ageTicks: 0,
+      sourceId: industry.id,
+      stopId: station.id,
+      ownerCompanyId: null,
+    };
+  }
+  return { station, supply };
+}
+
+function serveLiveStop(
+  ctx: SimContext,
+  definitions: readonly Stop[],
+  vehicle: VehicleState,
+  order: StopArrivalRequest['order'],
+  stop: StopInfo,
+  isDwell: boolean,
+): StopArrivalOutcome & StopDwellOutcome {
+  const state = ctx.state;
+  const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
+  const tv = ensureTransferVehicle(ctx, vehicle);
+  const { station, supply } = localSupplyAt(state, stop.id);
+
+  let hubs: RouteHub[];
+  try {
+    hubs = deriveHubs(definitions, runtime.transferWorld.lots);
+  } catch {
+    hubs = [];
+  }
+
+  let leg: { distanceTiles: number; tripTicks: number } | undefined;
+  let visitTick = 0;
+  if (!isDwell) {
+    visitTick = currentTick(state);
+    const previous = runtime.lastVisit.get(vehicle.id);
+    if (previous) {
+      leg = {
+        distanceTiles: Math.abs(previous.tile.x - stop.tile.x) + Math.abs(previous.tile.y - stop.tile.y),
+        tripTicks: Math.max(0, visitTick - previous.tick),
+      };
+    } else {
+      const pathLength = Array.isArray(vehicle.path) ? vehicle.path.length : 1;
+      leg = { distanceTiles: Math.max(0, pathLength - 1), tripTicks: Math.max(0, vehicle.tripTicks) };
+    }
+  }
+
+  const capacity = tv.capacity;
+  let refill: Record<string, number> | undefined;
+  if (
+    order.load === 'full' &&
+    supply.cargoId &&
+    supply.producer &&
+    (capacity === undefined || capacity === null || capacity <= SETTINGS.stopCargoCap)
+  ) {
+    const carried = tv.lots[0]?.cargoId ?? null;
+    if (carried === null || carried === supply.cargoId) refill = { [supply.cargoId]: 1 };
+  }
+
+  const hub = hubForStop(stop.id, hubs);
+  const hubBefore = hub ? hubStoreTotals(runtime.transferWorld.lots, hub.stopIds, runtime.transferWorld.companyId) : {};
+
+  const result = serveHubStop(runtime.transferWorld, tv, {
+    order: { load: order.load, waitTicks: order.waitTicks, cargoId: order.cargoId },
+    stopId: stop.id,
+    hubs,
+    leg,
+    acceptFromVehicle: isDwell ? [] : null,
+    paymentVehicle: vehiclePaymentVehicle(vehicle),
+    localSupply: supply.lot ? [supply.lot] : [],
+    refill,
+  });
+
+  if (!result.ok) {
+    const message = result.errors[0] ?? 'Stop service failed.';
+    return isDwell
+      ? { leave: true, alert: `Stop service failed: ${message}` }
+      : { dwellTicks: SETTINGS.stationDwellTicks, dwellReason: 'dwell', alert: `Stop service failed: ${message}` };
+  }
+
+  runtime.transferVehicles.set(vehicle.id, result.vehicle);
+  runtime.transferWorld = result.world;
+  syncVehicleCargo(vehicle, result.vehicle.lots);
+  bookDelivery(state, vehicle, result.payment, stop);
+
+  // Take what was loaded from the linked station's waiting cargo off the stop.
+  if (station && supply.cargoId && supply.amount > 0) {
+    const hubAfter = hub
+      ? hubStoreTotals(result.world.lots, hub.stopIds, result.world.companyId)
+      : {};
+    const loaded = result.loaded
+      .filter((entry) => entry.cargoId === supply.cargoId)
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const hubUsed = Math.max(0, (hubBefore[supply.cargoId] ?? 0) - (hubAfter[supply.cargoId] ?? 0));
+    const localUsed = Math.min(station.waiting, Math.max(0, loaded - hubUsed));
+    if (localUsed > 0) station.waiting = Math.max(0, station.waiting - localUsed);
+  }
+
+  if (!isDwell) {
+    runtime.lastVisit.set(vehicle.id, { tick: visitTick, tile: copyTile(stop.tile) });
+  }
+
+  const waitingFull = result.waitingForFullLoad && order.load === 'full';
+  if (isDwell) {
+    return waitingFull
+      ? { dwellTicks: 0, dwellReason: 'fullLoad', alert: null }
+      : { leave: true, dwellTicks: Math.max(0, result.dwellTicks), dwellReason: 'dwell', alert: null };
+  }
+  return waitingFull
+    ? { dwellTicks: 0, dwellReason: 'fullLoad', alert: null }
+    : { dwellTicks: Math.max(0, result.dwellTicks), dwellReason: 'dwell', alert: null };
+}
+
+function createLiveStopService(ctx: SimContext, definitions: readonly Stop[]): StopService {
+  return {
+    arrive(request: StopArrivalRequest): StopArrivalOutcome {
+      return serveLiveStop(ctx, definitions, request.vehicle, request.order, request.stop, false);
+    },
+    dwell(request: StopDwellRequest): StopDwellOutcome | void {
+      if (request.vehicle.dwellReason !== 'fullLoad') return undefined;
+      return serveLiveStop(ctx, definitions, request.vehicle, request.order, request.stop, true);
+    },
+  };
+}
+
+// Advance the live fleet by one tick. The legacy truck mirror is ticked by advanceTruck and is
+// skipped here.
+export function tickLiveFleet(
+  ctx: SimContext,
+  mirror: VehicleState | null,
+  dayRolled: boolean,
+): void {
+  const state = ctx.state;
+  const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
+  const vehicles = state.vehicles.filter((vehicle) => !mirror || vehicle.id !== mirror.id);
+
+  // Paid refits finish at their ready tick, every tick.
+  advanceRefits(state);
+
+  // Counters every tick: unit age ticks for every non-mirror vehicle.
+  for (const vehicle of vehicles) {
+    for (const unit of vehicle.units) unit.ageTicks += 1;
+  }
+
+  // Day rollover: running costs, wear and one reliability check per vehicle.
+  if (dayRolled) {
+    for (const vehicle of vehicles) {
+      if (vehicle.status === 'sold') continue;
+      const baseCost = fleetVehicleRunningCostPerDay(vehicle);
+      const cost = vehicle.status === 'paused' ? baseCost / 2 : baseCost;
+      if (cost > 0) {
+        state.money -= cost;
+        vehicle.runningCostTotal += cost;
+      }
+      const distance = runtime.dayDistance.get(vehicle.id) ?? 0;
+      runtime.dayDistance.set(vehicle.id, 0);
+      try {
+        applyVehicleWear(vehicle, SETTINGS.ticksPerDay, distance);
+      } catch {
+        // Leave malformed units alone.
+      }
+    }
+    // One deterministic reliability check for the non-mirror fleet on this day.
+    try {
+      const checked = { ...state, vehicles: vehicles.filter((vehicle) => vehicle.status !== 'sold') } as GameState;
+      runReliabilityCheck(checked, state.day, { registry: LIVE_VEHICLE_REGISTRY });
+    } catch {
+      // Malformed fleet data never breaks the tick.
+    }
+  }
+
+  // Hub store cargo ages by one tick.
+  if (runtime.transferWorld.lots.length > 0) {
+    runtime.transferWorld = ageHubStoreCargo(runtime.transferWorld, 1);
+  }
+
+  const { infos, definitions } = collectLiveStops(state);
+  const world: StateMachineWorld = {
+    mapSize: state.mapSize,
+    roads: state.roads,
+    stops: infos,
+    version: ctx.graphVersion,
+    data: { state },
+  };
+  const options: StateMachineOptions = {
+    handlers: DEFAULT_MOVEMENT_HANDLERS,
+    ticksPerSecond: SETTINGS.ticksPerSecond,
+    stopService: createLiveStopService(ctx, definitions),
+  };
+
+  const beforeTiles = new Map<number, TileCoord>();
+  for (const vehicle of vehicles) beforeTiles.set(vehicle.id, { x: vehicle.tile.x, y: vehicle.tile.y });
+
+  const fleet = { routes: state.routes as readonly Route[], groups: state.groups };
+  tickFleet(vehicles, fleet, runtime.machines, world, options);
+
+  // Mileage follows real tile movement; it feeds daily wear.
+  for (const vehicle of vehicles) {
+    const before = beforeTiles.get(vehicle.id);
+    if (!before) continue;
+    const distance = Math.abs(vehicle.tile.x - before.x) + Math.abs(vehicle.tile.y - before.y);
+    if (distance <= 0) continue;
+    for (const unit of vehicle.units) unit.mileage += distance;
+    runtime.dayDistance.set(vehicle.id, (runtime.dayDistance.get(vehicle.id) ?? 0) + distance);
+  }
+}

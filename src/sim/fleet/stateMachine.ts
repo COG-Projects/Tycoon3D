@@ -3,6 +3,11 @@ import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
 import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
 import { findPath } from '../pathfinding';
 import { getEffectiveOrdersForVehicle, nextValidOrderIndex } from '../routes/plans';
+import {
+  createBoatMovementHandler,
+  createPlaneMovementHandler,
+  createTrainMovementHandler,
+} from './liveMovement';
 import type { Route, RouteGroup, RouteOrder } from '../routes/types';
 import type { Dir, DwellReason, TileCoord } from '../types';
 import type {
@@ -261,6 +266,20 @@ export function tickVehicle(
 
   const route = findRoute(fleet, vehicle.routeId);
   if (route === null) {
+    // FLT-017 compatibility: a route-less vehicle that already drives a valid path keeps
+    // walking to its last tile, then stops idle. Routed vehicles use their route below.
+    if (
+      vehicle.routeId === null &&
+      vehicle.status === 'driving' &&
+      walkLegacyPath(vehicle, world, options, ticksPerSecond)
+    ) {
+      return;
+    }
+    // A route-less vehicle held by a breakdown or delay keeps its dwell until it runs out.
+    if (vehicle.routeId === null && vehicle.status === 'dwelling' && vehicle.dwellTicks > 0) {
+      vehicle.dwellTicks -= 1;
+      return;
+    }
     setIdle(vehicle, -1, vehicle.routeId !== null ? `Route ${vehicle.routeId} is missing.` : null);
     resetMachinePlan(machine);
     machine.routeId = null;
@@ -467,6 +486,73 @@ export function setVehicleOrderIndex(
     machine.lastOrderIds = [];
     resetMachinePlan(machine);
   }
+}
+
+// Route-less path following from before FLT-025: move along the existing path and become idle
+// on arrival. Returns false when there is no usable leg so the caller stops the vehicle.
+const LEGACY_ORDER = Object.freeze({
+  id: 0,
+  stopId: 0,
+  tile: Object.freeze({ x: 0, y: 0 }),
+  load: 'noLoad',
+  status: 'active',
+  ghostTicks: 0,
+  waitTicks: 0,
+  cargoId: null,
+}) as unknown as RouteOrder;
+const LEGACY_STOP: StopInfo = Object.freeze({
+  id: 0,
+  tile: Object.freeze({ x: 0, y: 0 }),
+  entryTile: Object.freeze({ x: 0, y: 0 }),
+});
+const LEGACY_ROUTE = Object.freeze({
+  id: 0,
+  name: '',
+  transport: 'truck',
+  orders: Object.freeze([]),
+  groupId: null,
+}) as unknown as Route;
+
+function walkLegacyPath(
+  vehicle: VehicleState,
+  world: StateMachineWorld,
+  options: StateMachineOptions,
+  ticksPerSecond: number,
+): boolean {
+  if (!Array.isArray(vehicle.path) || vehicle.path.length < 2) return false;
+  if (vehicle.pathIndex < 0 || vehicle.pathIndex >= vehicle.path.length - 1) return false;
+  const handler = options.handlers[vehicle.transport];
+  if (!handler) return false;
+  let result: unknown;
+  try {
+    result = handler.drive({
+      vehicle,
+      order: LEGACY_ORDER,
+      stop: LEGACY_STOP,
+      route: LEGACY_ROUTE,
+      world,
+      ticksPerSecond,
+    });
+  } catch {
+    return false;
+  }
+  if (!isValidDriveResult(result) || result.pathIndex >= vehicle.path.length || result.progress >= 1) {
+    return false;
+  }
+  vehicle.progress = result.progress;
+  vehicle.pathIndex = result.pathIndex;
+  vehicle.tile = copyTile(result.tile);
+  vehicle.lastDir = copyDir(result.lastDir);
+  if (typeof result.alert === 'string') vehicle.alert = result.alert;
+  else if (result.alert === null) vehicle.alert = null;
+  if (result.arrived) {
+    clearMovement(vehicle);
+    clearDwell(vehicle);
+    vehicle.status = 'idle';
+    vehicle.currentOrder = -1;
+    vehicle.alert = null;
+  }
+  return true;
 }
 
 // --- Order reconciliation ---
@@ -1135,7 +1221,11 @@ export function createTruckMovementHandler(): MovementHandler {
   };
 }
 
-// Handlers available by default. Other modes plug in their own MovementHandler.
+// Handlers available by default for all four transport kinds. Train, boat and plane handlers
+// need live world data (GameState) through StateMachineWorld.data.
 export const DEFAULT_MOVEMENT_HANDLERS: Partial<Record<TransportKind, MovementHandler>> = {
   truck: createTruckMovementHandler(),
+  train: createTrainMovementHandler(),
+  boat: createBoatMovementHandler(),
+  plane: createPlaneMovementHandler(),
 };

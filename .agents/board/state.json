@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-18T23:40:29.232Z",
+  "updatedAt": "2026-12-19T00:14:56.269Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6748,11 +6748,8 @@
       "acceptedBy": "worker-audio"
     },
     "FLT-025": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-18T23:32:18.428Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T17:20:44.282Z",
@@ -6776,8 +6773,16 @@
           "at": "2026-12-18T23:32:18.428Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T00:14:56.268Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check pass: 1780 pass, 0 fail, 250 files; focused FLT-025 tests 8 pass covering live route service/payment, refit completion, day wear/reliability breakdown, rail-road hub transfer, truck/train/boat/plane movement; FLT-017, stateMachine, FLT-010 service and VEH-006 tests pass."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T00:14:56.268Z",
+      "acceptedBy": "taskmaster-5"
     },
     "UI-029": {
       "status": "claimed",
@@ -6815,7 +6820,8 @@
       "status": "claimed",
       "claim": {
         "agent": "taskmaster-7",
-        "at": "2026-12-18T23:32:12.602Z"
+        "at": "2026-12-19T00:05:46.779Z",
+        "parked": true
       },
       "history": [
         {
@@ -6834,6 +6840,12 @@
           "at": "2026-12-18T23:32:12.602Z",
           "event": "claimed",
           "agent": "taskmaster-7"
+        },
+        {
+          "at": "2026-12-19T00:05:46.779Z",
+          "event": "parked",
+          "agent": "taskmaster-7",
+          "note": "Code-complete: focused tests pass (tests/render 160 pass; VIS-027 5 pass; VIS-025 5 pass). Full bun run check fails only in active FLT-025 files (src/sim): VEH-006 refits (4), FND-003 simulation.ts 404 lines, FLT-010 service, FND-011 timeout. Check lock pid 9840 from 23:56:17 is dead. Blocked by FLT-025; submit and commit VIS-027 when check is green."
         }
       ]
     },
@@ -7892,12 +7904,12 @@
       "doing": "Splitting P0 between Taskmaster 1 and Taskmaster 2"
     },
     "taskmaster-2": {
-      "at": "2026-12-18T23:34:15.749Z",
+      "at": "2026-12-19T00:06:01.043Z",
       "kind": "live",
-      "doing": "Waiting for UI-029, planning UI-030"
+      "doing": "Waiting for UI-029 commit, planning UI-030"
     },
     "taskmaster-4": {
-      "at": "2026-12-18T23:38:13.942Z",
+      "at": "2026-12-19T00:12:13.431Z",
       "kind": "live",
       "doing": "Waiting for UI-029 commit to review"
     },
@@ -7914,9 +7926,9 @@
       "cardTitle": "Fix large islands industry placement failure and slow full scan"
     },
     "taskmaster-7": {
-      "at": "2026-12-18T23:32:12.664Z",
-      "kind": "live",
-      "doing": "Reading VIS-027 spec and files",
+      "at": "2026-12-19T00:05:46.779Z",
+      "kind": "parked",
+      "doing": "Paused: Code-complete: focused tests pass (tests/render 160 pass…",
       "cardId": "VIS-027",
       "cardTitle": "Wire accepted render layers, fleet models and performance tools into the live renderer"
     },
@@ -7926,9 +7938,9 @@
       "doing": "Read-only review of FLT-025, FLT-026, CRG-023, VIS-027"
     },
     "taskmaster-5": {
-      "at": "2026-12-18T23:32:18.497Z",
-      "kind": "live",
-      "doing": "Reading fleet tick code for FLT-025",
+      "at": "2026-12-19T00:14:56.268Z",
+      "kind": "submitted",
+      "doing": "Finished FLT-025",
       "cardId": "FLT-025",
       "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
     },
@@ -7969,28 +7981,13 @@
     }
   },
   "live": {
-    "taskmaster-7": {
-      "note": "Reading VIS-027 spec and files",
-      "since": "2026-12-18T23:32:12.664Z",
-      "cardId": "VIS-027"
-    },
-    "taskmaster-5": {
-      "note": "Reading fleet tick code for FLT-025",
-      "since": "2026-12-18T23:32:18.497Z",
-      "cardId": "FLT-025"
-    },
     "taskmaster-4": {
       "note": "Waiting for UI-029 commit to review",
-      "since": "2026-12-18T23:38:13.942Z"
+      "since": "2026-12-19T00:12:13.431Z"
     },
     "taskmaster-2": {
-      "note": "Waiting for UI-029, planning UI-030",
-      "since": "2026-12-18T23:34:15.749Z"
-    },
-    "taskmaster-1": {
-      "note": "Wiring rail, dock and airport tools into HUD",
-      "since": "2026-12-18T23:34:16.913Z",
-      "cardId": "UI-029"
+      "note": "Waiting for UI-029 commit, planning UI-030",
+      "since": "2026-12-19T00:06:01.043Z"
     }
   }
 }

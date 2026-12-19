@@ -2,6 +2,7 @@ import { SETTINGS } from '../../data/settings';
 import { createCompanyLivery, validateCompanyLivery } from '../../data/vehicles/liveries';
 import { createIndustryRuntimeMaps } from '../cargo/runtime';
 import { createFleetState, syncFleetFromTruck } from '../fleet/state';
+import { createLiveFleetRuntime, type LiveFleetRuntime } from '../fleet/liveTick';
 import type { FleetState } from '../fleet/types';
 import { generateIndustries } from '../industryGen';
 import { generateHeights } from '../terrain';
@@ -33,6 +34,9 @@ export interface SimContext {
   // Cached road component labels, rebuilt when graphVersion changes.
   compVersion: number;
   comps: Int32Array;
+  // Runtime-only live fleet state (order machines, hub transfer world, visit records). It is
+  // never saved and starts empty when a state is loaded.
+  fleet?: LiveFleetRuntime;
 }
 
 export function createSimContext(state: GameState): SimContext {
@@ -43,6 +47,7 @@ export function createSimContext(state: GameState): SimContext {
     graphVersion: 0,
     compVersion: -1,
     comps: new Int32Array(0),
+    fleet: createLiveFleetRuntime(state),
   };
 }
 
@@ -144,6 +149,7 @@ export function loadSimState(ctx: SimContext, state: GameState): void {
     state.company = { ...state.company, livery: createCompanyLivery('company_red') };
   }
   ctx.state = state;
+  ctx.fleet = createLiveFleetRuntime(state);
   ctx.roadVersion++;
   ctx.structureVersion++;
   ctx.graphVersion++;
