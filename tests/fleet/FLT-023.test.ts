@@ -42,10 +42,8 @@ import type { CargoLot, FleetState, StopKind, VehicleState } from '../../src/sim
 import { deriveHubs, hubStoreUnits, type RouteHub } from '../../src/sim/routes/hubs';
 import type { Route, RouteGroup, RouteOrder } from '../../src/sim/routes/types';
 import type { GameState, LedgerEntry, TileCoord } from '../../src/sim/types';
-import {
-  createNewGameStateWithMapSize,
-  validateGameStateWithMapSize,
-} from '../../src/sim/world/mapSize';
+import { validateGameState } from '../../src/save';
+import { createNewGameStateWithMapSize } from '../../src/sim/world/mapSize';
 
 // FLT-023 mixed transport fleet soak and balance report.
 //
@@ -895,7 +893,7 @@ function verifySoak(result: SoakResult, mapSize: number): void {
   // Save round-trip at year 10 (or end of the run) matches through the v14 validator.
   const before = snapshotState(state);
   const parsed: unknown = JSON.parse(JSON.stringify(state));
-  const loaded = validateGameStateWithMapSize(parsed);
+  const loaded = validateGameState(parsed);
   expect(loaded).not.toBeNull();
   if (!loaded) throw new Error('Save validation returned null.');
   expect(loaded.mapSize).toBe(mapSize);
