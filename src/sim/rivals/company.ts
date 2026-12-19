@@ -22,14 +22,17 @@ import type { VehicleType } from '../../data/vehicles/types';
 import { calculatePayment, type PaymentResult } from '../cargo/payments';
 import {
   LEDGER_NOTE_MAX,
+  recordBuildExpense,
   recordDeliveryIncome,
   recordLoanBorrowed,
+  recordLoanInterest,
   recordLoanRepayment,
   recordRunningCost,
   recordVehiclePurchase,
   recordVehicleSale,
   validateLedger,
 } from '../economy/ledger';
+import { getDailyInterest, LOAN_RULES } from '../economy/loans';
 import { quoteVehicleResale } from '../economy/resale';
 import { FLEET_VEHICLE_REGISTRY, nextVehicleName } from '../fleet/actions';
 import { validateVehicleDraft } from '../fleet/drafts';
@@ -165,8 +168,26 @@ export interface RivalRepayRequest {
 export type RivalRepayResult = { ok: true; ledgerEntry: LedgerEntry } | RivalFailure;
 
 export type RivalDayResult =
-  | { ok: true; day: number; totalCost: number; entries: LedgerEntry[] }
+  | {
+      ok: true;
+      day: number;
+      // Daily running costs charged in this call, in dollars.
+      totalCost: number;
+      // Daily interest charged on the company debt in this call, in dollars.
+      interestCost: number;
+      entries: LedgerEntry[];
+    }
   | RivalFailure;
+
+export interface RivalBuildExpenseRequest {
+  // Same build kinds as the player ledger: 'station' for a truck stop, 'infrastructure'
+  // for rail stations, rail track, docks and airports.
+  kind: 'station' | 'infrastructure';
+  // Positive cost in dollars.
+  amount: number;
+  refId?: number | null;
+  note?: string;
+}
 
 export interface RivalCompanySave {
   version: number;
@@ -711,6 +732,42 @@ export function repayRivalLoan(
   return { ok: true, ledgerEntry };
 }
 
+// Charge one infrastructure build cost to the company through the shared ledger. The cash
+// falls by the amount and one station_build or infrastructure_build expense entry is
+// recorded with an id from nextId. Failed requests change nothing.
+export function recordRivalBuildExpense(
+  company: RivalCompanyState,
+  request: RivalBuildExpenseRequest,
+): { ok: true; ledgerEntry: LedgerEntry } | RivalFailure {
+  if (!isRecord(request)) return { ok: false, error: 'Build expense request must be an object.' };
+  if (request.kind !== 'station' && request.kind !== 'infrastructure') {
+    return { ok: false, error: `Unknown build kind: ${String(request.kind)}.` };
+  }
+  if (typeof request.amount !== 'number' || !Number.isFinite(request.amount) || request.amount <= 0) {
+    return { ok: false, error: 'Build cost must be a positive number.' };
+  }
+  const noteError = validateNote(request.note);
+  if (noteError) return { ok: false, error: noteError };
+  const preNextId = company.nextId;
+  const preCash = company.cash;
+  const preLedger = company.ledger.length;
+  let ledgerEntry: LedgerEntry;
+  try {
+    ledgerEntry = recordBuildExpense(ledgerView(company), {
+      kind: request.kind,
+      amount: request.amount,
+      refId: request.refId,
+      ...noteField(request.note),
+    });
+  } catch (error) {
+    company.nextId = preNextId;
+    company.cash = preCash;
+    company.ledger.length = preLedger;
+    return { ok: false, error: errorMessage(error) };
+  }
+  return { ok: true, ledgerEntry };
+}
+
 // --- Daily costs ---
 
 // Advance the company by one day and charge one day of running costs for every vehicle.
@@ -718,6 +775,10 @@ export function repayRivalLoan(
 // the locomotive plus every wagon, or the single unit for trucks, planes and boats. Each
 // vehicle gets one running_cost expense entry on the new day. This matches the player rule
 // that charges daily running costs at day rollover; costs can take cash below zero.
+// A company with debt also pays one day of interest on the whole debt with the same rule as
+// player loans: getDailyInterest(debt, LOAN_RULES.dailyInterestRate), recorded as one
+// loan_interest expense entry. The entry uses the company id as refId because rival debt is
+// one aggregate balance, not a list of loans.
 export function advanceRivalDay(
   company: RivalCompanyState,
   options: RivalEconomyOptions = {},
@@ -742,6 +803,7 @@ export function advanceRivalDay(
   company.day += 1;
   const entries: LedgerEntry[] = [];
   let totalCost = 0;
+  let interestCost = 0;
   try {
     for (const plan of plans) {
       const entry = recordRunningCost(ledgerView(company), {
@@ -751,6 +813,18 @@ export function advanceRivalDay(
       plan.vehicle.runningCostTotal += plan.cost;
       entries.push(entry);
       totalCost += plan.cost;
+    }
+    if (typeof company.debt === 'number' && Number.isFinite(company.debt) && company.debt > 0) {
+      const interest = getDailyInterest(company.debt, LOAN_RULES.dailyInterestRate);
+      if (interest > 0) {
+        const entry = recordLoanInterest(ledgerView(company), {
+          amount: interest,
+          refId: company.id,
+          note: 'Daily loan interest',
+        });
+        entries.push(entry);
+        interestCost = interest;
+      }
     }
   } catch (error) {
     company.day = preDay;
@@ -766,6 +840,7 @@ export function advanceRivalDay(
     ok: true,
     day: company.day,
     totalCost: Math.round(totalCost * 100) / 100,
+    interestCost,
     entries,
   };
 }
