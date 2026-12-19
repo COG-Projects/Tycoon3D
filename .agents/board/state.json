@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T08:55:47.011Z",
+  "updatedAt": "2026-12-19T09:21:41.510Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7597,6 +7597,31 @@
       ],
       "acceptedAt": "2026-12-19T08:55:47.011Z",
       "acceptedBy": "taskmaster-5"
+    },
+    "QA-021": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T09:03:09.407Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Add explicit timeouts to the slow commit-card script tests"
+        },
+        {
+          "at": "2026-12-19T09:03:09.495Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T09:21:41.510Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1817 pass, 0 fail, 2266915 expect() calls, 256 files; focused commit-card test 9 pass, 0 fail"
+        }
+      ],
+      "acceptedAt": "2026-12-19T09:21:41.510Z",
+      "acceptedBy": "taskmaster-5"
     }
   },
   "notes": [
@@ -8184,26 +8209,24 @@
   },
   "activity": {
     "worker-2": {
-      "at": "2026-12-18T20:17:09.174Z",
+      "at": "2026-12-19T09:17:01.441Z",
       "kind": "live",
-      "doing": "Adding live doing text and current card to board page data"
+      "doing": "Sim + fleet + cargo gap scan (read-only)"
     },
     "worker-1": {
-      "at": "2026-12-18T20:20:32.183Z",
+      "at": "2026-12-19T09:15:25.441Z",
       "kind": "live",
-      "doing": "Checking live board status display",
-      "cardId": "FLT-025",
-      "cardTitle": "Wire live fleet tick: orders, stop service, deliveries, hub transfers, movement handlers, refits and wear"
+      "doing": "Scanning UI + accessibility gaps (read-only)"
     },
     "worker-3": {
-      "at": "2026-12-18T20:17:09.231Z",
+      "at": "2026-12-19T09:15:26.069Z",
       "kind": "live",
-      "doing": "Showing doing text and current card on live board page"
+      "doing": "Scanning world + economy + rivals gaps (read-only)"
     },
     "worker-4": {
-      "at": "2026-12-18T20:21:51.141Z",
+      "at": "2026-12-19T09:15:24.667Z",
       "kind": "live",
-      "doing": "Finishing live status docs cleanup"
+      "doing": "Scanning visuals + audio gaps (read-only)"
     },
     "taskmaster-1": {
       "at": "2026-12-19T07:44:50.213Z",
@@ -8226,38 +8249,36 @@
       "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "worker-5": {
-      "at": "2026-12-19T08:36:18.841Z",
-      "kind": "submitted",
-      "doing": "Finished AUD-033",
-      "cardId": "AUD-033",
-      "cardTitle": "Keep the sound popover inside short windows so the footer note is not clipped"
+      "at": "2026-12-19T09:17:59.070Z",
+      "kind": "live",
+      "doing": "Scanning docs vs backlog vs tests gaps (read-only)"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T08:23:46.470Z",
+      "at": "2026-12-19T08:57:15.628Z",
       "kind": "live",
-      "doing": "Awaiting QA-020 commit to review timeout changes"
+      "doing": "Running focused tests for QA-020 timeout files"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T08:41:29.137Z",
+      "at": "2026-12-19T09:19:10.308Z",
       "kind": "live",
-      "doing": "Awaiting QA-020 commit to run focused tests"
+      "doing": "QA-021 edit landed; waiting for commit to review"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T08:23:49.360Z",
+      "at": "2026-12-19T08:57:19.685Z",
       "kind": "live",
-      "doing": "Final audit for remaining load-sensitive gate tests"
+      "doing": "Checking newest gate log for slow tests without timeouts"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T08:55:47.011Z",
+      "at": "2026-12-19T09:21:41.510Z",
       "kind": "submitted",
-      "doing": "Finished QA-020",
-      "cardId": "QA-020",
-      "cardTitle": "Add explicit test timeouts to remaining slow tests"
+      "doing": "Finished QA-021",
+      "cardId": "QA-021",
+      "cardTitle": "Add explicit timeouts to the slow commit-card script tests"
     },
     "lead-2": {
-      "at": "2026-12-19T08:22:26.853Z",
+      "at": "2026-12-19T08:56:12.296Z",
       "kind": "live",
-      "doing": "Added QA-019 for remaining gate timing risks"
+      "doing": "Added QA-020 for remaining slow-test timeouts"
     },
     "lead-1": {
       "at": "2026-12-19T07:44:50.272Z",
@@ -8290,6 +8311,33 @@
       "at": "2026-12-18T23:31:31.294Z",
       "kind": "live",
       "doing": "Checking board for ready cards"
+    },
+    "lead-3": {
+      "at": "2026-12-19T09:14:45.734Z",
+      "kind": "live",
+      "doing": "Quick plan-vs-built gap analysis (read-only)"
+    }
+  },
+  "live": {
+    "lead-3": {
+      "note": "Quick plan-vs-built gap analysis (read-only)",
+      "since": "2026-12-19T09:14:45.734Z",
+      "at": "2026-12-19T09:14:45.734Z"
+    },
+    "worker-1": {
+      "note": "Scanning UI + accessibility gaps (read-only)",
+      "since": "2026-12-19T09:15:25.441Z",
+      "at": "2026-12-19T09:15:25.441Z"
+    },
+    "worker-2": {
+      "note": "Sim + fleet + cargo gap scan (read-only)",
+      "since": "2026-12-19T09:17:01.441Z",
+      "at": "2026-12-19T09:17:01.441Z"
+    },
+    "taskmaster-7": {
+      "note": "QA-021 edit landed; waiting for commit to review",
+      "since": "2026-12-19T09:19:10.308Z",
+      "at": "2026-12-19T09:19:10.308Z"
     }
   }
 }

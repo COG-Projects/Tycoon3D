@@ -181,7 +181,7 @@ describe('commit-card helper in a git repository', () => {
     expect(third.value).toBe(0);
     expect(git(dir, ['log', '-1', '--pretty=%s'])).toBe('fix(FND-999): Test card commit');
     expect(readFileSync(path.join(dir, 'src', 'a.ts'), 'utf8')).toContain('a = 3');
-  });
+  }, 30_000);
 
   test('pulls and pushes card commits to a remote, and reports a missing origin', () => {
     const remote = mkdtempSync(path.join(os.tmpdir(), 'tycoon3d-commit-remote-'));
@@ -200,5 +200,5 @@ describe('commit-card helper in a git repository', () => {
     expect(pushed.value).toBe(0);
     expect(pushed.text).toContain('Pushed to origin/main.');
     expect(git(remote, ['log', '-1', '--pretty=%s', 'main'])).toBe('feat(FND-999): Test card commit');
-  });
+  }, 30_000);
 });
