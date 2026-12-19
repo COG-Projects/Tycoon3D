@@ -36,18 +36,18 @@ import { TownStateLayer } from './models/town/states';
 import { TrainLayer } from './models/train';
 import { createParticlesMesh, disposeParticlesMesh, updateParticles } from './particles';
 import { RailInfrastructureLayer } from './rail';
-import { createRoadsMesh } from './roads';
+import { createRoadLayer, disposeRoadLayer } from './layers/roadLayer';
 import { createRuralPropsMesh, disposeRuralPropsMesh } from './ruralProps';
 import { createDepotMesh, createStationMesh } from './structures';
 import {
   createGridMesh,
   createTerrainDetailsMesh,
-  createTerrainMesh,
   createTerrainSurface,
   createWaterMesh,
   surfaceHeightAt,
   type TerrainSurface,
 } from './terrain';
+import { createTerrainLayer, disposeTerrainLayer } from './layers/terrainLayer';
 import { createTruckMesh, getLiveryKey, getTruckMeshColors, readCompanyLivery } from './truck';
 import { createWaterEffectsMesh, disposeWaterEffectsMesh, updateWaterEffects } from './waterEffects';
 import {
@@ -169,6 +169,11 @@ export class Renderer {
   };
   private readonly effects = new WorldEffects(this.worldGroup);
   private pickTargets: THREE.Object3D[] = [];
+  // VIS-030: grade-aware terrain and road layers (VIS-001) mounted in the live world.
+  private terrainLayer: THREE.Group | null = null;
+  private roadLayer: THREE.Group | null = null;
+  // Base terrain mesh and road deck mesh inside the layers. Kept as the pick and dispose
+  // references for the live renderer.
   private terrainMesh: THREE.Mesh | null = null;
   private terrainSurface: TerrainSurface | null = null;
   private terrainDetails: THREE.Group | null = null;
@@ -178,6 +183,7 @@ export class Renderer {
   private gridMesh: THREE.LineSegments | null = null;
   private gridVisible = false;
   private readonly waterMesh: THREE.Mesh;
+  // Road deck mesh inside roadLayer; null when the layer has no road tiles yet.
   private roadsMesh: THREE.Mesh | null = null;
   private truckMesh: THREE.Group | null = null;
   private truckVisualKey: string | null = null;
@@ -275,16 +281,8 @@ export class Renderer {
   rebuildWorld(sim: Simulation): void {
     this.size = sim.state.mapSize;
 
-    if (this.terrainMesh) {
-      this.worldGroup.remove(this.terrainMesh);
-      disposeMesh(this.terrainMesh);
-      this.terrainMesh = null;
-    }
-    if (this.roadsMesh) {
-      this.worldGroup.remove(this.roadsMesh);
-      disposeMesh(this.roadsMesh);
-      this.roadsMesh = null;
-    }
+    this.disposeTerrainLayerGroup();
+    this.disposeRoadLayerGroup();
     if (this.truckMesh) {
       this.worldGroup.remove(this.truckMesh);
       disposeGroup(this.truckMesh);
@@ -297,19 +295,60 @@ export class Renderer {
     this.resetAcceptedLayers();
 
     this.rebuildTerrain(sim);
-    this.roadVersion = -1;
+    this.rebuildRoadLayer(sim);
+    this.roadVersion = sim.roadVersion;
     this.structureVersion = -1;
     this.structureGraphVersion = -1;
     this.rig.setBounds(this.size / 2 + 2);
   }
 
-  // Rebuild the terrain mesh and the tile grid from the current heights and built tiles.
-  private rebuildTerrain(sim: Simulation): void {
-    if (this.terrainMesh) {
-      this.worldGroup.remove(this.terrainMesh);
-      disposeMesh(this.terrainMesh);
-      this.terrainMesh = null;
+  // The mounted VIS-001 terrain layer group (grade curbs, contours and base terrain).
+  getTerrainLayer(): THREE.Group | null {
+    return this.terrainLayer;
+  }
+
+  // The mounted VIS-001 road layer group (decks, markings, edges, skirts and piers).
+  getRoadLayer(): THREE.Group | null {
+    return this.roadLayer;
+  }
+
+  // The road deck mesh inside the road layer, or null when no road tile is drawn.
+  getRoadDeckMesh(): THREE.Mesh | null {
+    return this.roadsMesh;
+  }
+
+  private disposeTerrainLayerGroup(): void {
+    if (this.terrainLayer) {
+      this.worldGroup.remove(this.terrainLayer);
+      disposeTerrainLayer(this.terrainLayer);
+      this.terrainLayer = null;
     }
+    this.terrainMesh = null;
+  }
+
+  private disposeRoadLayerGroup(): void {
+    if (this.roadLayer) {
+      this.worldGroup.remove(this.roadLayer);
+      disposeRoadLayer(this.roadLayer);
+      this.roadLayer = null;
+    }
+    this.roadsMesh = null;
+  }
+
+  // Rebuild the grade-aware road layer and keep the deck mesh reference for picking and
+  // disposal. Roads are drawn as flat pads over the terrain layer.
+  private rebuildRoadLayer(sim: Simulation): void {
+    this.disposeRoadLayerGroup();
+    const layer = createRoadLayer(sim.state.roads, sim.state.heights, sim.state.mapSize);
+    this.roadLayer = layer;
+    this.worldGroup.add(layer);
+    const deck = layer.getObjectByName('road-layer-deck');
+    this.roadsMesh = deck instanceof THREE.Mesh ? deck : null;
+  }
+
+  // Rebuild the terrain layer and the tile grid from the current heights and built tiles.
+  private rebuildTerrain(sim: Simulation): void {
+    this.disposeTerrainLayerGroup();
     if (this.gridMesh) {
       this.worldGroup.remove(this.gridMesh);
       disposeMesh(this.gridMesh);
@@ -336,8 +375,10 @@ export class Renderer {
       this.waterEffectsMesh = null;
     }
     this.terrainSurface = createTerrainSurface(sim.state.heights, this.size, buildFlatMask(sim.state));
-    this.terrainMesh = createTerrainMesh(this.terrainSurface, sim.state.seed);
-    this.worldGroup.add(this.terrainMesh);
+    this.terrainLayer = createTerrainLayer(this.terrainSurface, sim.state.seed);
+    this.worldGroup.add(this.terrainLayer);
+    const base = this.terrainLayer.getObjectByName('terrain-layer-base');
+    this.terrainMesh = base instanceof THREE.Mesh ? base : null;
     this.terrainDetails = createTerrainDetailsMesh(this.terrainSurface, sim.state.seed);
     this.worldGroup.add(this.terrainDetails);
     this.forestMesh = createForestMesh(this.terrainSurface, sim.state.seed);
@@ -350,7 +391,10 @@ export class Renderer {
     this.gridMesh.visible = this.gridVisible;
     this.worldGroup.add(this.gridMesh);
     this.effects.rebuild(sim, this.terrainSurface);
-    this.pickTargets = [this.terrainMesh, this.waterMesh, ...this.structureGroup.children];
+    // pickTile raycasts the terrain layer group recursively, so the base terrain mesh is picked.
+    this.pickTargets = [this.terrainLayer ?? this.terrainMesh, this.waterMesh, ...this.structureGroup.children].filter(
+      (target): target is THREE.Object3D => target !== null,
+    );
   }
 
   private clearStructures(): void {
@@ -407,8 +451,10 @@ export class Renderer {
     }
     // Depots, stations, stops and towns are drawn by DepotTerminalLayer and TownStateLayer.
 
-    if (this.terrainMesh) {
-      this.pickTargets = [this.terrainMesh, this.waterMesh, ...this.structureGroup.children];
+    if (this.terrainLayer || this.terrainMesh) {
+      this.pickTargets = [this.terrainLayer ?? this.terrainMesh, this.waterMesh, ...this.structureGroup.children].filter(
+        (target): target is THREE.Object3D => target !== null,
+      );
     }
     this.structureVersion = sim.structureVersion;
     this.structureGraphVersion = sim.graphVersion;
@@ -617,16 +663,7 @@ export class Renderer {
     }
 
     if (roadsChanged) {
-      if (this.roadsMesh) {
-        this.worldGroup.remove(this.roadsMesh);
-        disposeMesh(this.roadsMesh);
-        this.roadsMesh = null;
-      }
-      const mesh = createRoadsMesh(sim.state.roads, sim.state.heights, sim.state.mapSize);
-      if (mesh) {
-        this.roadsMesh = mesh;
-        this.worldGroup.add(mesh);
-      }
+      this.rebuildRoadLayer(sim);
       this.roadVersion = sim.roadVersion;
     }
 
@@ -803,16 +840,8 @@ export class Renderer {
     this.networkOverlays.dispose();
     this.networkOverlays.group.removeFromParent();
     this.perfProbe.reset();
-    if (this.terrainMesh) {
-      this.worldGroup.remove(this.terrainMesh);
-      disposeMesh(this.terrainMesh);
-      this.terrainMesh = null;
-    }
-    if (this.roadsMesh) {
-      this.worldGroup.remove(this.roadsMesh);
-      disposeMesh(this.roadsMesh);
-      this.roadsMesh = null;
-    }
+    this.disposeTerrainLayerGroup();
+    this.disposeRoadLayerGroup();
     if (this.gridMesh) {
       this.worldGroup.remove(this.gridMesh);
       disposeMesh(this.gridMesh);
