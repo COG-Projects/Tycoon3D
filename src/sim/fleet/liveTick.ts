@@ -39,6 +39,7 @@ import {
   vehicleCapacity,
   vehiclePaymentVehicle,
 } from './liveMovement';
+import { MilestoneUnlockHooks, applyLiveDeliveryMilestones } from './milestoneHooks';
 import type { CargoLot, Stop, VehicleState } from './types';
 
 // FLT-025 live fleet tick. Every non-mirror fleet vehicle runs the FLT-003 order state machine
@@ -58,6 +59,8 @@ export interface LiveFleetRuntime {
   transferVehicles: Map<number, TransferVehicle>;
   lastVisit: Map<number, VisitRecord>;
   dayDistance: Map<number, number>;
+  // Session milestone hooks (VEH-009) shared by the whole live game. Runtime only, never saved.
+  milestones: MilestoneUnlockHooks;
 }
 
 function companyIdOf(state: GameState): number {
@@ -72,7 +75,18 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     transferVehicles: new Map(),
     lastVisit: new Map(),
     dayDistance: new Map(),
+    milestones: new MilestoneUnlockHooks(),
   };
+}
+
+// Apply the shared milestone hooks after a live delivery booked by the legacy truck or a fleet
+// vehicle. The hooks merge the company counters (ledger deliveries, routes, vehicles, company
+// value and fleet units) into the unlock state and unlock any vehicle type whose milestone was
+// reached. The session hooks on the live runtime are reused so a type is announced once.
+export function syncLiveDeliveryMilestones(ctx: SimContext): void {
+  const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(ctx.state));
+  if (!Array.isArray(ctx.state.ledger)) return;
+  applyLiveDeliveryMilestones(ctx.state, runtime.milestones);
 }
 
 function copyTile(tile: TileCoord): TileCoord {
@@ -374,6 +388,8 @@ function serveLiveStop(
   runtime.transferWorld = result.world;
   syncVehicleCargo(vehicle, result.vehicle.lots);
   bookDelivery(state, vehicle, result.payment, stop);
+  // A booked delivery updates company milestone counters and applies unlocks right away.
+  if (result.payment > 0) applyLiveDeliveryMilestones(state, runtime.milestones);
 
   // Take what was loaded from the linked station's waiting cargo off the stop.
   if (station && supply.cargoId && supply.amount > 0) {
