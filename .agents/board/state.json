@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T07:50:07.085Z",
+  "updatedAt": "2026-12-19T08:21:09.916Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6937,11 +6937,8 @@
       "acceptedBy": "taskmaster-3"
     },
     "UI-032": {
-      "status": "claimed",
-      "claim": {
-        "agent": "worker-5",
-        "at": "2026-12-19T07:43:19.230Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-18T20:07:02.355Z",
@@ -6953,11 +6950,19 @@
           "at": "2026-12-19T07:43:19.230Z",
           "event": "claimed",
           "agent": "worker-5"
+        },
+        {
+          "at": "2026-12-19T08:08:09.375Z",
+          "event": "accepted",
+          "agent": "worker-5",
+          "note": "Focused tests PASS: tests/ui 280 pass / 0 fail (32 files, includes new tests/ui/UI-032.test.ts 8 pass), tests/render/VIS-026 11 pass / 0 fail, bun run typecheck exit 0. Marker set on fleet focus/follow, cleared on stop follow, pan, world reset, load, quit-to-menu and selection close/reset; map-click selection unchanged."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T08:08:09.375Z",
+      "acceptedBy": "worker-5"
     },
     "UI-033": {
-      "status": "ready",
+      "status": "accepted",
       "claim": null,
       "history": [
         {
@@ -6965,8 +6970,21 @@
           "event": "added",
           "agent": "taskmaster-1",
           "note": "Add CSS class fallbacks for :has() on Firefox 114-120"
+        },
+        {
+          "at": "2026-12-19T08:08:18.726Z",
+          "event": "claimed",
+          "agent": "worker-6"
+        },
+        {
+          "at": "2026-12-19T08:11:35.623Z",
+          "event": "accepted",
+          "agent": "worker-6",
+          "note": "Focused tests PASS: tests/ui/UI-033.test.ts 4 pass, tests/ui + tests/a11y/QA-009.test.ts 296 pass / 0 fail (34 files), bun run typecheck exit 0. Root classes tutorial-visible / road-tool-open toggled from main.ts; class fallbacks beside kept :has() rules in polish.css and style.css."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T08:11:35.623Z",
+      "acceptedBy": "worker-6"
     },
     "CRG-023": {
       "status": "accepted",
@@ -7503,6 +7521,31 @@
         }
       ],
       "acceptedAt": "2026-12-19T07:50:07.085Z",
+      "acceptedBy": "taskmaster-5"
+    },
+    "QA-019": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T08:05:44.090Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Stabilize remaining gate timing risks: live benchmark, slow test timeouts, world and visual timing"
+        },
+        {
+          "at": "2026-12-19T08:05:44.186Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T08:21:09.916Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1815 pass, 0 fail, 2266853 expect() calls, 256 files; focused 26 pass, 0 fail across the four files"
+        }
+      ],
+      "acceptedAt": "2026-12-19T08:21:09.916Z",
       "acceptedBy": "taskmaster-5"
     }
   },
@@ -8133,38 +8176,38 @@
       "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "worker-5": {
-      "at": "2026-12-19T07:43:19.290Z",
-      "kind": "live",
-      "doing": "Wiring fleet selection marker sync",
+      "at": "2026-12-19T08:08:09.375Z",
+      "kind": "submitted",
+      "doing": "Finished UI-032",
       "cardId": "UI-032",
       "cardTitle": "Sync fleet panel and follow selection to the live vehicle marker"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T07:28:26.204Z",
+      "at": "2026-12-19T07:57:58.470Z",
       "kind": "live",
-      "doing": "Auditing flaky timing assertions in six test files"
+      "doing": "Verifying QA-018 fixes with focused tests"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T07:47:33.773Z",
+      "at": "2026-12-19T07:57:52.993Z",
       "kind": "live",
-      "doing": "Reviewing QA-018 test changes in worktree"
+      "doing": "Awaiting QA-019 commit to verify fixes"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T07:28:26.770Z",
+      "at": "2026-12-19T07:57:56.276Z",
       "kind": "live",
-      "doing": "Scanning remaining tests for wall-clock timing risks"
+      "doing": "Finding remaining long tests near the 5 s default timeout"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T07:50:07.085Z",
+      "at": "2026-12-19T08:21:09.916Z",
       "kind": "submitted",
-      "doing": "Finished QA-018",
-      "cardId": "QA-018",
-      "cardTitle": "Stabilize remaining flaky wall-clock timing assertions in perf tests"
+      "doing": "Finished QA-019",
+      "cardId": "QA-019",
+      "cardTitle": "Stabilize remaining gate timing risks: live benchmark, slow test timeouts, world and visual timing"
     },
     "lead-2": {
-      "at": "2026-12-19T07:19:04.031Z",
+      "at": "2026-12-19T07:54:16.508Z",
       "kind": "live",
-      "doing": "Fixing flaky QA-006 perf assertion under QA-017 to unblock UI-029 gate"
+      "doing": "Added QA-018 to fix remaining flaky timing assertions"
     },
     "lead-1": {
       "at": "2026-12-19T07:44:50.272Z",
@@ -8172,9 +8215,11 @@
       "doing": "Lead: Chat 1 UI lane UI-029 -> UI-030 -> UI-031; QA-006 perf flake review"
     },
     "worker-6": {
-      "at": "2026-12-19T07:40:20.504Z",
-      "kind": "live",
-      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
+      "at": "2026-12-19T08:11:35.623Z",
+      "kind": "submitted",
+      "doing": "Finished UI-033",
+      "cardId": "UI-033",
+      "cardTitle": "Add CSS class fallbacks for :has() on Firefox 114-120"
     },
     "worker-7": {
       "at": "2026-12-19T07:40:20.504Z",
@@ -8187,61 +8232,14 @@
       "doing": "Taking UI-032 and UI-033 to clear the ready queue"
     },
     "lead-4": {
-      "at": "2026-12-19T07:40:20.565Z",
+      "at": "2026-12-19T08:12:12.799Z",
       "kind": "live",
-      "doing": "Coordinating Chat 4 on UI-032 and UI-033"
+      "doing": "Waiting for taskmaster commits of UI-032 and UI-033"
     },
     "lead-5": {
       "at": "2026-12-18T23:31:31.294Z",
       "kind": "live",
       "doing": "Checking board for ready cards"
-    }
-  },
-  "live": {
-    "worker-6": {
-      "note": "Taking UI-032 and UI-033 to clear the ready queue",
-      "since": "2026-12-19T07:40:20.504Z"
-    },
-    "worker-7": {
-      "note": "Taking UI-032 and UI-033 to clear the ready queue",
-      "since": "2026-12-19T07:40:20.504Z"
-    },
-    "worker-8": {
-      "note": "Taking UI-032 and UI-033 to clear the ready queue",
-      "since": "2026-12-19T07:40:20.504Z"
-    },
-    "lead-4": {
-      "note": "Coordinating Chat 4 on UI-032 and UI-033",
-      "since": "2026-12-19T07:40:20.565Z"
-    },
-    "worker-5": {
-      "note": "Wiring fleet selection marker sync",
-      "since": "2026-12-19T07:43:19.290Z",
-      "cardId": "UI-032"
-    },
-    "taskmaster-1": {
-      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
-      "since": "2026-12-19T07:44:50.213Z"
-    },
-    "taskmaster-2": {
-      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
-      "since": "2026-12-19T07:44:50.213Z"
-    },
-    "taskmaster-3": {
-      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
-      "since": "2026-12-19T07:44:50.213Z"
-    },
-    "taskmaster-4": {
-      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
-      "since": "2026-12-19T07:44:50.213Z"
-    },
-    "lead-1": {
-      "note": "Lead: Chat 1 UI lane UI-029 -> UI-030 -> UI-031; QA-006 perf flake review",
-      "since": "2026-12-19T07:44:50.272Z"
-    },
-    "taskmaster-7": {
-      "note": "Reviewing QA-018 test changes in worktree",
-      "since": "2026-12-19T07:47:33.773Z"
     }
   }
 }

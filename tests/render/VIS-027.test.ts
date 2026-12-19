@@ -766,9 +766,13 @@ describe('VIS-027 instancing, performance probe and budget report', () => {
       renderer.render();
       expect(fake.renders).toBe(1);
       fake.info.render.calls = 14;
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      renderer.render();
-      expect(fake.renders).toBe(2);
+      // A frame delta above the monitor's maxDeltaMs (250 ms) is dropped, so one busy stall
+      // between two renders must not fail the test. Keep rendering until a frame is recorded.
+      for (let attempt = 0; attempt < 50 && renderer.getPerformanceReport().frames.frames === 0; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        renderer.render();
+      }
+      expect(fake.renders).toBeGreaterThanOrEqual(2);
 
       const report = renderer.getPerformanceReport();
       expect(report.stats.drawCalls).toBe(14);

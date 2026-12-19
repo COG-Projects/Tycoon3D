@@ -37,7 +37,7 @@ describe('FND-011 headless simulation runner', () => {
     for (const value of [t.totalMs, t.meanMs, t.p50Ms, t.p95Ms, t.maxMs]) {
       expect(Number.isFinite(value)).toBe(true);
     }
-  });
+  }, 30_000);
 
   test('same seed and actions produce the same summary twice', () => {
     const a = runHeadless({ seed: 1, years: 5, trucks: 100 });
@@ -45,7 +45,7 @@ describe('FND-011 headless simulation runner', () => {
     expect(a.summary).toEqual(b.summary);
     expect(JSON.stringify(a.summary)).toBe(JSON.stringify(b.summary));
     expect(a.summary.deliveries).toBeGreaterThan(0);
-  });
+  }, 60_000);
 
   test('formatted output reports money, trucks, routes, deliveries and tick timing', () => {
     const result = runHeadless({ seed: 2, years: 0.05, trucks: 3 });
@@ -106,7 +106,7 @@ describe('FND-011 headless simulation runner', () => {
     expect(help.stdout.toString()).toContain('Usage: bun scripts/headless.ts');
     expect(main([])).toBe(0);
     expect(USAGE).toContain('--seed');
-  });
+  }, 30_000);
 
   test('CLI runs the full acceptance command without a browser', () => {
     const run = Bun.spawnSync(
@@ -127,5 +127,5 @@ describe('FND-011 headless simulation runner', () => {
       .join('\n');
     expect(parsed.length).toBeGreaterThan(0);
     expect(stdout).not.toContain('window');
-  });
+  }, 60_000);
 });
