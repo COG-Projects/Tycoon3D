@@ -5,6 +5,7 @@ import { createFleetState, syncFleetFromTruck } from '../fleet/state';
 import { createLiveFleetRuntime, type LiveFleetRuntime } from '../fleet/liveTick';
 import type { FleetState } from '../fleet/types';
 import { generateIndustries } from '../industryGen';
+import { normalizeSeed } from '../rng';
 import { generateHeights } from '../terrain';
 import { generateTowns } from '../townGen';
 import type { GameState, TileCoord } from '../types';
@@ -96,7 +97,10 @@ function attachFleet(state: GameState, fleet: FleetState, initialNextId: number)
 }
 
 export function createNewGameState(seed?: number): GameState {
-  const s = seed ?? (Math.random() * 0xffffffff) >>> 0;
+  // Normalise every explicit seed through the shared RNG seed rule (unsigned 32-bit; NaN
+  // and other non-finite values become 0). No seed still gives a fresh random seed.
+  const raw = seed === undefined ? (Math.random() * 0xffffffff) >>> 0 : seed;
+  const s = normalizeSeed(raw);
   const size = SETTINGS.mapSize;
   const heights = generateHeights(size, s);
   const industries = generateIndustries(heights, size, s);

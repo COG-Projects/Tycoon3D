@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { hasSave, loadGame, saveGame } from '../../src/save';
+import { createNewGameState } from '../../src/sim/core/state';
 import { Simulation } from '../../src/sim/simulation';
 import {
   createRngState,
@@ -313,6 +314,80 @@ describe('FND-005 seeded simulation RNG', () => {
     const different = run(424243);
     expect(different.draws).not.toEqual(first.draws);
     expect(different.heights).not.toEqual(first.heights);
+  });
+
+  test('FND-036 createNewGameState normalises seeds and keeps valid seeds and save round trip', () => {
+    // Invalid explicit seeds are normalised with the shared 32-bit seed rule.
+    expect(createNewGameState(Number.NaN).seed).toBe(normalizeSeed(Number.NaN));
+    expect(createNewGameState(1.5).seed).toBe(normalizeSeed(1.5));
+    expect(createNewGameState(-1).seed).toBe(normalizeSeed(-1));
+    expect(createNewGameState(0x100000005).seed).toBe(normalizeSeed(0x100000005));
+    expect(createNewGameState(Number.POSITIVE_INFINITY).seed).toBe(0);
+    for (const bad of [Number.NaN, 1.5, -1, 0x100000005, Number.POSITIVE_INFINITY]) {
+      const state = createNewGameState(bad);
+      expect(Number.isInteger(state.seed)).toBe(true);
+      expect(state.seed).toBeGreaterThanOrEqual(0);
+      expect(state.seed).toBeLessThanOrEqual(0xffffffff);
+    }
+    // A normalised seed is the same as creating the game with that seed directly.
+    const fromNaN = createNewGameState(Number.NaN);
+    const fromZero = createNewGameState(0);
+    expect(fromNaN.seed).toBe(0);
+    expect(fromNaN.heights).toEqual(fromZero.heights);
+    expect(fromNaN.industries).toEqual(fromZero.industries);
+    expect(fromNaN.towns).toEqual(fromZero.towns);
+    const fromFloat = createNewGameState(1.5);
+    expect(fromFloat.seed).toBe(1);
+    expect(fromFloat.heights).toEqual(createNewGameState(1).heights);
+    const fromNegative = createNewGameState(-1);
+    expect(fromNegative.seed).toBe(0xffffffff);
+    expect(fromNegative.heights).toEqual(createNewGameState(0xffffffff).heights);
+    // Explicit valid seeds stay unchanged.
+    for (const seed of [0, 1, 42, 2024, 0xffffffff]) {
+      expect(createNewGameState(seed).seed).toBe(seed);
+    }
+    // Save and load keep the normalised seed.
+    const globalStore = globalThis as unknown as { localStorage?: StorageShim };
+    const previous = globalStore.localStorage;
+    const map = new Map<string, string>();
+    const fake: StorageShim = {
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => {
+        map.set(key, value);
+      },
+      removeItem: (key) => {
+        map.delete(key);
+      },
+      clear: () => {
+        map.clear();
+      },
+    };
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fake,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const sim = Simulation.newGame(-7);
+      expect(sim.state.seed).toBe(0xfffffff9);
+      expect(saveGame(sim.state)).toEqual({ ok: true });
+      const loaded = loadGame();
+      expect(loaded.ok).toBe(true);
+      if (!loaded.ok) throw new Error('expected load to succeed');
+      expect(loaded.state.seed).toBe(0xfffffff9);
+      expect(JSON.parse(JSON.stringify(sim.state)).seed).toBe(0xfffffff9);
+    } finally {
+      if (previous === undefined) {
+        delete globalStore.localStorage;
+      } else {
+        Object.defineProperty(globalThis, 'localStorage', {
+          value: previous,
+          configurable: true,
+          writable: true,
+        });
+      }
+    }
+    expect(globalStore.localStorage).toBe(previous);
   });
 
   test('RNG state survives saveGame and loadGame and resumes the same sequence', () => {
