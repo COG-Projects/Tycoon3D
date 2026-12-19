@@ -59,6 +59,11 @@ export interface LiveFleetRuntime {
   transferVehicles: Map<number, TransferVehicle>;
   lastVisit: Map<number, VisitRecord>;
   dayDistance: Map<number, number>;
+  // Real tiles driven since the vehicle's last stop visit, the tile it started the current tick
+  // on, and the vehicles already served at a stop this tick (FLT-029). Runtime only.
+  legDriven: Map<number, number>;
+  tickStartTile: Map<number, TileCoord>;
+  arrivedThisTick: Set<number>;
   // Session milestone hooks (VEH-009) shared by the whole live game. Runtime only, never saved.
   milestones: MilestoneUnlockHooks;
 }
@@ -75,6 +80,9 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     transferVehicles: new Map(),
     lastVisit: new Map(),
     dayDistance: new Map(),
+    legDriven: new Map(),
+    tickStartTile: new Map(),
+    arrivedThisTick: new Set(),
     milestones: new MilestoneUnlockHooks(),
   };
 }
@@ -339,17 +347,35 @@ function serveLiveStop(
   let visitTick = 0;
   if (!isDwell) {
     visitTick = currentTick(state);
-    const previous = runtime.lastVisit.get(vehicle.id);
-    if (previous) {
+    // FLT-029: a leg is the real path the vehicle drove since its last stop visit, counted tile
+    // by tile. A same-stop order arrives after zero driven tiles, so it adds no travel leg.
+    const startTile = runtime.tickStartTile.get(vehicle.id);
+    const tickMove = startTile
+      ? Math.abs(vehicle.tile.x - startTile.x) + Math.abs(vehicle.tile.y - startTile.y)
+      : 0;
+    const driven = (runtime.legDriven.get(vehicle.id) ?? 0) + tickMove;
+    if (driven > 0) {
+      const previous = runtime.lastVisit.get(vehicle.id);
       leg = {
-        distanceTiles: Math.abs(previous.tile.x - stop.tile.x) + Math.abs(previous.tile.y - stop.tile.y),
-        tripTicks: Math.max(0, visitTick - previous.tick),
+        distanceTiles: driven,
+        tripTicks: previous
+          ? Math.max(0, visitTick - previous.tick)
+          : Math.max(0, vehicle.tripTicks),
       };
-    } else {
-      const pathLength = Array.isArray(vehicle.path) ? vehicle.path.length : 1;
-      leg = { distanceTiles: Math.max(0, pathLength - 1), tripTicks: Math.max(0, vehicle.tripTicks) };
     }
+    runtime.legDriven.set(vehicle.id, 0);
+    runtime.arrivedThisTick.add(vehicle.id);
   }
+
+  // FLT-029: payment only counts cargo that has driven at least one real tile since it was
+  // loaded. Cargo that never moved (load then sell at one stop) earns no delivery payment.
+  const carriedLots = tv.lots;
+  const lotHasDriven = carriedLots.map((lot) => {
+    if (leg && leg.distanceTiles > 0) return true;
+    const trip = runtime.transferWorld.trips[lot.id];
+    if (!trip) return false;
+    return trip.legs.reduce((sum, entry) => sum + entry.distanceTiles, 0) > 0;
+  });
 
   const capacity = tv.capacity;
   let refill: Record<string, number> | undefined;
@@ -387,9 +413,15 @@ function serveLiveStop(
   runtime.transferVehicles.set(vehicle.id, result.vehicle);
   runtime.transferWorld = result.world;
   syncVehicleCargo(vehicle, result.vehicle.lots);
-  bookDelivery(state, vehicle, result.payment, stop);
+  // Only lots that drove a real leg pay. Payments follow the carried lot order used by
+  // serveHubStop (it sells every carried lot on a normal arrival).
+  const payable = result.payments.reduce(
+    (sum, paid, index) => sum + (lotHasDriven[index] === false ? 0 : paid.payment),
+    0,
+  );
+  bookDelivery(state, vehicle, payable, stop);
   // A booked delivery updates company milestone counters and applies unlocks right away.
-  if (result.payment > 0) applyLiveDeliveryMilestones(state, runtime.milestones);
+  if (payable > 0) applyLiveDeliveryMilestones(state, runtime.milestones);
 
   // Take what was loaded from the linked station's waiting cargo off the stop.
   if (station && supply.cargoId && supply.amount > 0) {
@@ -497,12 +529,18 @@ export function tickLiveFleet(
   };
 
   const beforeTiles = new Map<number, TileCoord>();
-  for (const vehicle of vehicles) beforeTiles.set(vehicle.id, { x: vehicle.tile.x, y: vehicle.tile.y });
+  runtime.arrivedThisTick.clear();
+  for (const vehicle of vehicles) {
+    beforeTiles.set(vehicle.id, { x: vehicle.tile.x, y: vehicle.tile.y });
+    runtime.tickStartTile.set(vehicle.id, { x: vehicle.tile.x, y: vehicle.tile.y });
+  }
 
   const fleet = { routes: state.routes as readonly Route[], groups: state.groups };
   tickFleet(vehicles, fleet, runtime.machines, world, options);
 
-  // Mileage follows real tile movement; it feeds daily wear.
+  // Mileage follows real tile movement; it feeds daily wear. Real driven tiles also add up to
+  // the next stop leg (FLT-029). A vehicle served at a stop this tick already counted its
+  // arrival tick in the leg, so it is not added a second time.
   for (const vehicle of vehicles) {
     const before = beforeTiles.get(vehicle.id);
     if (!before) continue;
@@ -510,5 +548,8 @@ export function tickLiveFleet(
     if (distance <= 0) continue;
     for (const unit of vehicle.units) unit.mileage += distance;
     runtime.dayDistance.set(vehicle.id, (runtime.dayDistance.get(vehicle.id) ?? 0) + distance);
+    if (!runtime.arrivedThisTick.has(vehicle.id)) {
+      runtime.legDriven.set(vehicle.id, (runtime.legDriven.get(vehicle.id) ?? 0) + distance);
+    }
   }
 }
