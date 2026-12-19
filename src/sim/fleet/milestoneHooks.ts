@@ -189,6 +189,24 @@ export function applyMilestoneUnlocks(
   return { ...result, game };
 }
 
+// Apply the shared milestone hooks for the live tick after one or more deliveries were booked.
+// Counters come from the game state (ledger deliveries, routes, vehicles, company value,
+// transport counts and cargo class units); unlock state changes only through
+// MilestoneUnlockHooks.apply. Malformed state is skipped so the live tick keeps running.
+export function applyLiveDeliveryMilestones(
+  game: GameState,
+  hooks: MilestoneUnlockHooks,
+): MilestoneApplyResult | null {
+  if (!(hooks instanceof MilestoneUnlockHooks)) {
+    throw new TypeError('Live delivery milestones need MilestoneUnlockHooks.');
+  }
+  try {
+    return hooks.apply(game);
+  } catch {
+    return null;
+  }
+}
+
 // Stateful hook for one game session. Keeps one emitter so a type ID is announced at most once
 // across every sync call. Use sync for a pure read or apply to also update game.unlocks.
 export class MilestoneUnlockHooks {
