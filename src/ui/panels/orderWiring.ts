@@ -13,14 +13,22 @@ import {
   findRouteGroup,
   getEffectiveOrders,
   getEffectiveOrdersForVehicle,
+  getRouteConditionalOrders,
   getRoutePlan,
   movePlanOrder,
   reconcileOrderIndex,
+  reconcileRouteConditionalOrders,
   removePlanOrder,
   updatePlanOrder,
   validateRoutePlan,
 } from '../../sim/routes/plans';
 import type { OrderInput, PlanEditResult, RoutePlan } from '../../sim/routes/plans';
+import { conditionalOrderEditorRows } from '../../sim/fleet/conditionalOrders';
+import type {
+  ConditionalEditorRow,
+  ConditionalOrderProgram,
+} from '../../sim/fleet/conditionalOrders';
+import { setRouteConditionalOrders } from '../../sim/routes/plans';
 import type { OrderLoadRule, Route, RouteGroup, RouteOrder } from '../../sim/routes/types';
 import type { Simulation } from '../../sim/simulation';
 import type { LoadCondition, TruckOrder } from '../../sim/types';
@@ -166,6 +174,44 @@ export class OrderWiringController {
     return this.source;
   }
 
+  // --- FLT-030 conditional orders ---
+
+  // Conditional program attached to the open route, or null when none is set.
+  getConditionalOrders(): ConditionalOrderProgram | null {
+    const route = this.routeId === null ? null : this.findRoute(this.routeId);
+    return route ? getRouteConditionalOrders(route) : null;
+  }
+
+  // Attach or clear (null) the conditional program of the open route. The rules resolve in the
+  // live order flow: the fleet state machine evaluates them when a vehicle advances order.
+  setConditionalOrders(program: unknown): OrderEditorOutcome {
+    const route = this.routeId === null ? null : this.findRoute(this.routeId);
+    if (!route) return { ok: false, error: 'No route is open.' };
+    if (this.sharedGroup(route)) {
+      return {
+        ok: false,
+        error: 'Conditional orders apply to the route plan; a sharing group uses shared orders.',
+      };
+    }
+    const result = setRouteConditionalOrders(route, route.orders, program);
+    if (!result.ok) {
+      return { ok: false, error: firstError(result.errors, 'Conditional orders are not valid.') };
+    }
+    this.afterEdit();
+    return { ok: true };
+  }
+
+  // Display rows for the open route's conditional program (empty when none is set).
+  conditionalOrderRows(): ConditionalEditorRow[] {
+    const program = this.getConditionalOrders();
+    if (!program) return [];
+    try {
+      return conditionalOrderEditorRows(program);
+    } catch {
+      return [];
+    }
+  }
+
   // --- Selection tracking (called once per frame from the live HUD loop) ---
 
   // Opens the editor when the live vehicle or route selection changes, and closes it when the
@@ -272,6 +318,21 @@ export class OrderWiringController {
     }
     this.editor.mount(root);
     this.editor.update(this.editorInput(route));
+    this.renderConditionalSummary(root);
+  }
+
+  // FLT-030: show the conditional rules the live order flow resolves for this route.
+  private renderConditionalSummary(root: HTMLElement): void {
+    const doc = root.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc || typeof doc.createElement !== 'function') return;
+    const rows = this.conditionalOrderRows();
+    const note = doc.createElement('p');
+    note.className = 'order-wiring-conditional hud-shell-hint';
+    note.textContent =
+      rows.length === 0
+        ? 'Conditional orders: none.'
+        : `Conditional orders: ${rows.map((row) => row.label).join(' | ')}`;
+    root.append(note);
   }
 
   private renderHint(root: HTMLElement): void {
@@ -455,6 +516,13 @@ export class OrderWiringController {
     if (typeof truckOrders === 'string') return { ok: false, error: truckOrders };
 
     route.orders = nextOrders;
+    // Conditional rules follow their order by id and are dropped when that order is removed.
+    const conditional = getRouteConditionalOrders(route);
+    if (conditional) {
+      const nextConditional = reconcileRouteConditionalOrders(conditional, previousOrders, nextOrders);
+      if (nextConditional) setRouteConditionalOrders(route, nextOrders, nextConditional);
+      else delete (route as unknown as { conditionalOrders?: unknown }).conditionalOrders;
+    }
     // The legacy truck mirror must change first: reading the live fleet syncs the mirror route
     // from state.truck.orders, so both lists change before any fleet access.
     if (truckOrders !== null) {
