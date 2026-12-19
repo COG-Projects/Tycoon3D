@@ -3,6 +3,7 @@ import type { AirportClass, VehicleType } from '../../data/vehicles/types';
 import { AIRPORT_CLASSES, isPlaneVehicleType, isBoatVehicleType, isTrainWagonType } from '../../data/vehicles/types';
 import { FLEET_VEHICLE_REGISTRY } from './actions';
 import { ORDER_RULE_INFO, isKnownOrderRule } from './orders';
+import { BREAKDOWN_ALERT } from './service';
 import { canCarryCargoClass, getHillRating } from './stats';
 import type { VehicleRegistry } from '../unlocks/registry';
 import { getEffectiveOrdersForVehicle, nextValidOrderIndex } from '../routes/plans';
@@ -38,6 +39,7 @@ export const FLEET_ALERT_KINDS = [
   'mode_hill',
   'mode_wagon',
   'low_condition',
+  'breakdown',
 ] as const;
 export type FleetAlertKind = (typeof FLEET_ALERT_KINDS)[number];
 
@@ -53,6 +55,7 @@ export const FLEET_ALERT_LABELS: Readonly<Record<FleetAlertKind, string>> = {
   mode_hill: 'Hill too steep',
   mode_wagon: 'Wagon fit',
   low_condition: 'Low condition',
+  breakdown: 'Breakdown',
 };
 
 export const ALERT_RECOVERY_ACTIONS = ['replan', 'skip', 'release'] as const;
@@ -302,6 +305,11 @@ function detectVehicleAlerts(
   if (lowUnit !== null) {
     const pct = Math.round(Math.max(0, lowUnit.condition) * 100);
     add('low_condition', `Unit ${lowUnit.typeId} condition is low (${pct}%).`, [FIX_SERVICE]);
+  }
+
+  // Breakdowns are flagged by the reliability incident and cleared by depot service or recovery.
+  if (vehicle.alert === BREAKDOWN_ALERT) {
+    add('breakdown', BREAKDOWN_ALERT, [recoveryFix('skip'), FIX_SERVICE]);
   }
 
   if (
@@ -668,6 +676,8 @@ const GROUP_CAUSES: Readonly<Record<FleetAlertKind, (count: number, routeName: s
   mode_hill: (n, route, stop) => `${n} vehicle${n === 1 ? '' : 's'} on ${route}: hill too steep at ${stop}`,
   mode_wagon: (n, route, stop) => `${n} train${n === 1 ? '' : 's'} on ${route}: wagon fit${stop ? ` at ${stop}` : ''}`,
   low_condition: (n, route) => `${n} vehicle${n === 1 ? ' needs' : 's need'} service${route ? ` on ${route}` : ''}`,
+  breakdown: (n, route) =>
+    `${n} vehicle${n === 1 ? ' is' : 's are'} broken down${route ? ` on ${route}` : ''}`,
 };
 
 function groupAlerts(alerts: readonly FleetAlert[]): FleetAlertGroup[] {
@@ -778,6 +788,10 @@ function validateRecoveryInput(
   }
 }
 
+function clearBreakdownAlert(vehicle: VehicleState): void {
+  if (vehicle.alert === BREAKDOWN_ALERT) vehicle.alert = null;
+}
+
 function recoverOne(
   fleet: FleetState,
   machines: MachineStore,
@@ -842,6 +856,7 @@ function recoverOne(
   }
 
   if (action === 'replan') {
+    clearBreakdownAlert(vehicle);
     replanVehicle(vehicle, fleet, machines, world, options);
     const after = totalVehicleCargo(vehicle);
     if (after !== cargoBefore) throw new Error('Replan recovery must not change vehicle cargo.');
@@ -879,6 +894,7 @@ function recoverOne(
   if (nextIndex === -1 || nextIndex === currentIndex) {
     return fail(`No other valid order to skip to on Route ${route.name}.`);
   }
+  clearBreakdownAlert(vehicle);
   setVehicleOrderIndex(vehicle, machines, nextIndex);
   const after = totalVehicleCargo(vehicle);
   if (after !== cargoBefore) throw new Error('Skip recovery must not change vehicle cargo.');
