@@ -551,4 +551,99 @@ describe('FLT-025 live fleet tick', () => {
     expect(plane.tile).not.toEqual(startTile);
     expect(plane.alert ?? '').not.toContain('No movement handler');
   });
+
+  test('same-stop order pays nothing and pay scales with driven distance (FLT-029)', () => {
+    // A load order followed by a sell order at the same stop must not mint money.
+    const loopSim = Simulation.newGame(SEED);
+    loopSim.state.money = 500_000;
+    const pair = findRoutePair(loopSim);
+    const loopSource = pair.source;
+    const loopEntry = { x: loopSource.tile.x, y: loopSource.tile.y - 1 };
+    const loopRoute = addRoute(loopSim, 'Same stop loop', 'truck', [
+      { stopId: loopSource.id, tile: loopSource.tile, load: 'load' },
+      { stopId: loopSource.id, tile: loopSource.tile, load: 'noLoad' },
+    ]);
+    const loopTruck = addFleetVehicle(loopSim, {
+      name: 'Loop Truck',
+      transport: 'truck',
+      typeId: 'small_truck',
+      tile: loopEntry,
+      routeId: loopRoute.id,
+    });
+    loopTruck.currentOrder = 0;
+    const loopMoneyBefore = loopSim.state.money;
+    let sawCargo = false;
+    for (let i = 0; i < 240; i++) {
+      loopSim.tick();
+      if (loopTruck.units[0].cargo && loopTruck.units[0].cargo.amount > 0) sawCargo = true;
+    }
+    expect(sawCargo).toBe(true);
+    expect(loopTruck.incomeTotal).toBe(0);
+    expect(loopTruck.trips).toBe(0);
+    expect(
+      loopSim.state.ledger.some((entry) => entry.category === 'delivery' && entry.refId === loopTruck.id),
+    ).toBe(false);
+    expect(loopSim.state.money).toBeLessThanOrEqual(loopMoneyBefore);
+
+    // Same stops, same producer cargo and same truck: the detour road is 2 tiles longer than the
+    // straight road (7 driven tiles vs 5), so it must pay more. Straight-line distance between
+    // the stops is 5 in both cases.
+    const deliverWithRoad = (detour: boolean): { driven: number; paid: number } => {
+      const sim = Simulation.newGame(SEED);
+      sim.state.money = 500_000;
+      const producer = sim.state.industries.find((ind) => {
+        const type = getIndustryType(ind.typeId);
+        return type.kind === 'producer' && !!type.outputCargoId;
+      });
+      if (!producer) throw new Error('No producer industry found');
+      const base = findFreeRect(sim, 10, 6);
+      flattenRect(sim, base, 10, 6, 2);
+      const bx = base.x;
+      const by = base.y;
+      expect(sim.buildStation(bx + 1, by + 2, 0).ok).toBe(true);
+      expect(sim.buildStation(bx + 6, by + 2, 0).ok).toBe(true);
+      const source = sim.stationAt(bx + 1, by + 2);
+      const sink = sim.stationAt(bx + 6, by + 2);
+      if (!source || !sink) throw new Error('Stations were not built');
+      source.industryId = producer.id;
+      const roadTiles: TileCoord[] = [];
+      if (detour) {
+        for (let x = bx + 1; x <= bx + 6; x++) roadTiles.push({ x, y: by });
+        roadTiles.push({ x: bx + 1, y: by + 1 }, { x: bx + 6, y: by + 1 });
+      } else {
+        for (let x = bx + 1; x <= bx + 6; x++) roadTiles.push({ x, y: by + 1 });
+      }
+      for (const tile of roadTiles) expect(sim.buildRoad(tile.x, tile.y).ok).toBe(true);
+      const route = addRoute(sim, detour ? 'Detour line' : 'Straight line', 'truck', [
+        { stopId: source.id, tile: source.tile, load: 'load' },
+        { stopId: sink.id, tile: sink.tile, load: 'noLoad' },
+      ]);
+      const start = { x: bx + 1, y: by + 1 };
+      const truck = addFleetVehicle(sim, {
+        name: 'Pay Truck',
+        transport: 'truck',
+        typeId: 'small_truck',
+        tile: start,
+        routeId: route.id,
+      });
+      truck.currentOrder = 0;
+      let driven = 0;
+      let paid = 0;
+      for (let i = 0; i < 1200 && paid <= 0; i++) {
+        const beforeTile = { x: truck.tile.x, y: truck.tile.y };
+        const carried = !!truck.units[0].cargo && truck.units[0].cargo.amount > 0;
+        sim.tick();
+        if (carried) driven += manhattan(truck.tile, beforeTile);
+        if (truck.incomeTotal > 0) paid = truck.incomeTotal;
+      }
+      return { driven, paid };
+    };
+
+    const straight = deliverWithRoad(false);
+    const detour = deliverWithRoad(true);
+    expect(straight.driven).toBe(5);
+    expect(detour.driven).toBe(7);
+    expect(straight.paid).toBeGreaterThan(0);
+    expect(detour.paid).toBeGreaterThan(straight.paid);
+  });
 });

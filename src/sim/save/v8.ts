@@ -1,7 +1,7 @@
 import { CARGO_TYPES } from '../../data/cargoTypes';
 import { INDUSTRY_TYPES, rotateOffset } from '../../data/industries';
 import { isOrientation } from '../../data/orientation';
-import { SETTINGS } from '../../data/settings';
+import { MAP_SIZES, SETTINGS } from '../../data/settings';
 import { TOWN_TYPES, type TownKind } from '../../data/towns';
 import { TRUCK_TYPES } from '../../data/truckTypes';
 import { validateFleetState } from '../fleet/state';
@@ -224,7 +224,10 @@ function isUnlockState(v: unknown): v is UnlockState {
 export function validateV8GameState(data: unknown): GameState | null {
   if (!isRecord(data)) return null;
   if (data.version !== SAVE_VERSION) return null;
-  if (data.mapSize !== SETTINGS.mapSize) return null;
+  // Accept every supported map size (128 and 256), not just the default SETTINGS.mapSize.
+  if (typeof data.mapSize !== 'number' || !(MAP_SIZES as readonly number[]).includes(data.mapSize)) {
+    return null;
+  }
   const size = data.mapSize;
   const count = size * size;
 
