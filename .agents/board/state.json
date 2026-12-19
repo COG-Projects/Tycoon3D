@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T01:16:14.225Z",
+  "updatedAt": "2026-12-19T01:25:13.630Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7380,6 +7380,31 @@
       ],
       "acceptedAt": "2026-12-19T01:12:28.700Z",
       "acceptedBy": "taskmaster-5"
+    },
+    "UI-034": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T01:22:14.037Z",
+          "event": "added",
+          "agent": "taskmaster-6",
+          "note": "Filter boatyards and hangars out of map-mode stops and hubs"
+        },
+        {
+          "at": "2026-12-19T01:22:14.095Z",
+          "event": "claimed",
+          "agent": "taskmaster-6"
+        },
+        {
+          "at": "2026-12-19T01:25:13.630Z",
+          "event": "accepted",
+          "agent": "taskmaster-6",
+          "note": "UI-008 focused test 8 pass, 0 fail (new boatyard/hangar hub exclusion test), typecheck clean; full bun run check PASS: 1797 pass, 0 fail, 2266416 expects, 253 files"
+        }
+      ],
+      "acceptedAt": "2026-12-19T01:25:13.630Z",
+      "acceptedBy": "taskmaster-6"
     }
   },
   "notes": [
@@ -8016,9 +8041,11 @@
       "doing": "Checking ready queue for a non-P0 card"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T00:48:43.497Z",
-      "kind": "live",
-      "doing": "Read-only impact scan for FLT-027 and VIS-028"
+      "at": "2026-12-19T01:25:13.630Z",
+      "kind": "submitted",
+      "doing": "Finished UI-034",
+      "cardId": "UI-034",
+      "cardTitle": "Filter boatyards and hangars out of map-mode stops and hubs"
     },
     "taskmaster-7": {
       "at": "2026-12-19T01:16:14.225Z",
@@ -8028,9 +8055,9 @@
       "cardTitle": "Complete Renderer disposal and refit-aware fleet visual keys"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T00:48:43.545Z",
+      "at": "2026-12-19T01:21:00.558Z",
       "kind": "live",
-      "doing": "Read-only edge-case review for FLT-027 and VIS-028"
+      "doing": "Final read-only review of FLT-027 and VIS-028"
     },
     "taskmaster-5": {
       "at": "2026-12-19T01:12:28.700Z",
@@ -8040,9 +8067,9 @@
       "cardTitle": "Fix live fleet tick correctness: running costs, reliability dwells and depot stops"
     },
     "lead-2": {
-      "at": "2026-12-19T00:48:43.323Z",
+      "at": "2026-12-19T01:20:53.202Z",
       "kind": "live",
-      "doing": "Fixing audit findings: adding FLT-027 and VIS-028"
+      "doing": "Fixing UI-034 map-mode depots; reviewing FLT-027 and VIS-028"
     },
     "lead-1": {
       "at": "2026-12-18T23:20:43.548Z",
@@ -8088,6 +8115,10 @@
     "taskmaster-3": {
       "note": "Waiting for UI-030 before starting UI-031",
       "since": "2026-12-19T01:14:08.068Z"
+    },
+    "lead-2": {
+      "note": "Fixing UI-034 map-mode depots; reviewing FLT-027 and VIS-028",
+      "since": "2026-12-19T01:20:53.202Z"
     }
   }
 }

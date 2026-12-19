@@ -384,6 +384,71 @@ describe('UI-008 map modes', () => {
     expect(view.summary).toContain('Hubs 1');
   });
 
+  test('map-mode stops and hubs exclude boatyards and hangars but keep real docks and airports', () => {
+    const sim = Simulation.newGame(34);
+    sim.state.routes = [];
+    sim.state.groups = [];
+    sim.state.stations = [];
+    const anyState = sim.state as unknown as Record<string, unknown>;
+    // Hub 1: a truck stop next to a real dock and airport, plus a boatyard and hangar beside
+    // them. Hub 2: real cargo/deep docks and regional/international airports near a truck stop.
+    // The rail halts near the isolated boatyard and hangar must not form hubs with them.
+    sim.state.stations.push(
+      { id: 1, tile: { x: 10, y: 10 }, orientation: 0, industryId: null, waiting: 0 },
+      { id: 2, tile: { x: 50, y: 11 }, orientation: 0, industryId: null, waiting: 0 },
+    );
+    anyState.railStations = {
+      version: 1,
+      stations: [
+        { id: 7, name: 'West Halt', tile: { x: 30, y: 30 } },
+        { id: 9, name: 'East Halt', tile: { x: 40, y: 40 } },
+      ],
+    };
+    anyState.docks = {
+      version: 1,
+      docks: [
+        { id: 3, kind: 'river_dock', name: 'Harbor Dock', tile: { x: 10, y: 11 } },
+        { id: 5, kind: 'boatyard', name: 'Boat Yard', tile: { x: 11, y: 11 } },
+        { id: 8, kind: 'boatyard', name: 'Rail Yard', tile: { x: 31, y: 31 } },
+        { id: 21, kind: 'cargo_harbour', name: 'Cargo Harbour', tile: { x: 50, y: 10 } },
+        { id: 23, kind: 'deep_port', name: 'Deep Port', tile: { x: 50, y: 12 } },
+      ],
+    };
+    anyState.airports = {
+      version: 1,
+      airports: [
+        { id: 4, kind: 'airstrip', name: 'City Airport', tile: { x: 11, y: 11 } },
+        { id: 6, kind: 'hangar', name: 'Main Hangar', tile: { x: 12, y: 11 } },
+        { id: 10, kind: 'hangar', name: 'Rail Hangar', tile: { x: 41, y: 41 } },
+        { id: 22, kind: 'regional', name: 'Regional Field', tile: { x: 51, y: 10 } },
+        { id: 24, kind: 'international', name: 'International Field', tile: { x: 51, y: 12 } },
+      ],
+    };
+
+    const network = collectMapModeNetwork(sim);
+    expect(network.hubs.length).toBe(2);
+
+    const first = network.hubs.find((hub) => hub.stopIds.includes(1));
+    expect(first).toBeDefined();
+    expect(first?.stopIds).toEqual([1, 200_003, 300_004]);
+    expect(first?.stopIds).not.toContain(200_005);
+    expect(first?.stopIds).not.toContain(300_006);
+    expect(first?.name).not.toContain('Boat Yard');
+    expect(first?.name).not.toContain('Main Hangar');
+
+    const second = network.hubs.find((hub) => hub.stopIds.includes(2));
+    expect(second).toBeDefined();
+    expect(second?.stopIds).toEqual([2, 200_021, 200_023, 300_022, 300_024]);
+
+    // Boatyards and hangars never join a hub, so the rail halts stay single-kind groups.
+    for (const hub of network.hubs) {
+      expect(hub.stopIds).not.toContain(200_008);
+      expect(hub.stopIds).not.toContain(300_010);
+      expect(hub.stopIds).not.toContain(100_007);
+      expect(hub.stopIds).not.toContain(100_009);
+    }
+  });
+
   test('panel switches modes, notifies the overlay host and shows rail water air routes and hubs', () => {
     const sim = setupNetworkSim();
     const modeCalls: Array<[string, string]> = [];

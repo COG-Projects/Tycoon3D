@@ -1,5 +1,7 @@
+import { AIRPORT_KIND_DEFS, isAirportKind } from '../../sim/air/airports';
 import type { TransportKind } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
+import { DOCK_KIND_DEFS, isDockKind } from '../../sim/water/docks';
 import { getEffectiveOrders } from '../../sim/routes/plans';
 import { deriveHubs, type RouteHub } from '../../sim/routes/hubs';
 import type { Route, RouteGroup, RouteOrder } from '../../sim/routes/types';
@@ -218,6 +220,8 @@ function buildStops(state: GameState): Array<{
   let dockIndex = 0;
   for (const record of recordsOf((state as unknown as Record<string, unknown>).docks, 'docks')) {
     dockIndex++;
+    // Boatyards (dock role 'depot') are vehicle depots, not stops or hub members.
+    if (isDockKind(record.kind) && DOCK_KIND_DEFS[record.kind].role === 'depot') continue;
     const id = int(record.id) && record.id > 0 ? record.id : dockIndex;
     push(
       200_000 + id,
@@ -229,6 +233,8 @@ function buildStops(state: GameState): Array<{
   let airportIndex = 0;
   for (const record of recordsOf((state as unknown as Record<string, unknown>).airports, 'airports')) {
     airportIndex++;
+    // Hangars (airport role 'hangar') are vehicle depots, not stops or hub members.
+    if (isAirportKind(record.kind) && AIRPORT_KIND_DEFS[record.kind].role === 'hangar') continue;
     const id = int(record.id) && record.id > 0 ? record.id : airportIndex;
     push(
       300_000 + id,
