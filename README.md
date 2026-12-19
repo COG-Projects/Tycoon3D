@@ -24,9 +24,13 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 | `bun run build` | Typecheck and build the production site into `dist/` |
 | `bun test` | Run the test suite |
 | `bun run check` | Full gate: typecheck, build, board verify and tests |
-| `bun run board <command>` | Task board commands (`status`, `next`, `claim`, `submit`, ...) |
-| `bun run commit-card <ID> --agent <name>` | Commit one accepted card and push |
-| `live-board.cmd` or `bun run board serve` | Open the local live board page (port 5180) |
+| `bun run check:fast` | Fast PR gate: typecheck, build, board verify and tests except slow tests |
+| `bun run board <command>` | Task board commands (`status`, `next`, `claim`, `open`, `close`, `submit`, ...); forwards to the local broker |
+| `bun run board:server` or `live-board.cmd` | Start the local broker + live board (command API 5181, page 5180) |
+| `bun run card:start <ID> --agent <name>` | Create/switch to the card branch `card/<ID>-<agent>` from local `main` |
+| `bun run commit-card <ID> --agent <name>` | Commit only the card's write paths on its branch and push |
+| `bun run card:submit <ID> --agent <name> --note "..."` | Push, open/reuse one PR, submit the card with its PR URL |
+| `bun run workspace add <agent>` | Create `.worktrees/<agent>` on `chat/<agent>` and link the broker |
 
 ## Project layout
 
@@ -44,17 +48,23 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 
 ## Multi-agent workflow
 
-Eight chat leads work on the same project through a shared task board: Taskmaster 1, Taskmaster 2 and Worker Swarm 1-6. Each chat starts up to 4 subagents, for 32 roster agents in total (8 taskmasters and 24 workers). Each chat lead also has its own lead board name (`lead-1`..`lead-8`) for live lines and activity only; lead names cannot claim cards. Cards in `docs/backlog/` define each piece of work and its write paths. `.agents/board/state.json` holds live card status, claims, notes and history.
+Two accounts work on the same project through a local broker and live board. Each account has 7 slots (2 taskmasters + 5 agents) and at most 5 active chats; one chat = one main agent, with no subagents. More accounts can be added later in config only (`packages/board/roster.ts`).
 
-- Rulebook: `docs/agent-protocol.md`
-- Subagent names: each lead sets the subagent name in the spawn call to its fixed board name exactly (for example `taskmaster-5`), and opens the subagent prompt with its board name. The user sees the spawn name; never use work labels, generic names or another chat's name.
-- Chat lead names: each chat lead has a board name for its own live lines and activity only: `lead-1` (Taskmaster 1 (lead)), `lead-2` (Taskmaster 2 (lead)), `lead-3`..`lead-8` (Worker Swarm 1..6 (lead)). A lead sets its own line with `bun run board now --lead <n> --note "<plain task>" [--card <ID>]` when it works directly without subagents, refreshes it with `bun run board heartbeat --lead <n>`, and clears it with `bun run board now --lead <n> --clear`; a lead line expires after 15 minutes without a heartbeat.
-- Roles and ownership: `docs/agents/ownership.md`, `docs/agents/roles/`
-- Git workflow and account handoff: `docs/GIT_WORKFLOW.md`
-- Board status: `bun run board status`
-- Live board page: `live-board.cmd` or `bun run board serve` — shows what each of the 32 subagents and 8 chat leads (40 board agents) is doing now with a plain description and its card, and `Last seen ...` for idle agents. Each chat card has a lead row above its 4 subagents; click a lead row (or focus it and press Enter or Space) to open a lead detail panel with its status, current work, current card, last action and recent notes. A live line expires after 15 minutes without a heartbeat, so stale work drops back to idle.
+| Account | Taskmasters | Agents |
+|---|---|---|
+| Account A | `taskmaster-a1`, `taskmaster-a2` | `agent-a1` .. `agent-a5` |
+| Account B | `taskmaster-b1`, `taskmaster-b2` | `agent-b1` .. `agent-b5` |
 
-Each card is a small checked change with one owner and exact write paths. Work is committed per accepted card to `main` with the card ID in the commit message. Every push runs `bun run check` in GitHub Actions.
+- Rulebook: `AGENTS.md` and `docs/agent-protocol.md`.
+- Structure: `docs/agents/roles/`, `docs/agents/ownership.md`, `docs/agents/missions.md`; prompts in `docs/agents/prompts/` (`account-agent.md`, `account-taskmaster.md`, `first-message.md`).
+- Git workflow: `docs/GIT_WORKFLOW.md`. The repo is **public**. `main` is protected. One card = branch `card/<ID>-<agent>` = one PR; taskmasters review and merge.
+- Board: `bun run board:server` (or `live-board.cmd`) runs one broker from the canonical checkout. CLI commands from any worktree forward to `http://127.0.0.1:5181/command`; the live page is `http://127.0.0.1:5180/` and updates over SSE.
+- Live page: dark-glass dashboard with Account A/B zones, 7 slot tiles per account, 5-chat meter, flow board (Blocked/Ready/Claimed/Accepted), taskmaster queue, live activity, check-ins, stalled alerts, search, detail drawer, EN/DE toggle, reduced-motion support and keyboard shortcuts (`/`, `L`, `Esc`).
+- GitHub mirror: changed/new cards are mirrored to GitHub Issues lazily (debounced, throttled, at most 2 per run, backoff on failure, no polling, no backfill of old accepted cards). Local broker state `.agents/board/state.json` is the source of truth.
+- Rejoin guide: `docs/agents/REJOIN.md`; per-chat work reports: `docs/agents/work/`.
+- Old 8-chat names in board history are history only; they cannot claim new cards, open slots or write live lines. `--lead`/`--chat` are removed.
+
+CI: pull requests run `PR check` (`check:fast` normally, full `bun run check` when shared/hot/board paths change); pushes to `main` run `Full check (main)`.
 
 ## Documentation
 

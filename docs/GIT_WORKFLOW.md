@@ -1,118 +1,124 @@
-# Git workflow
+# Git workflow (account model, v3)
 
-The project uses a private GitHub repository and trunk-based development. `main` is the shared branch and stays green. Each accepted card becomes one commit on `main`, checked by CI.
+`CrimsonOnGit/Tycoon3D` is a **public** GitHub repository. `main` is the shared, protected branch. Every card lands through one card branch and one pull request, checked by CI. Local broker state remains the operational source of truth; GitHub is the durable code and review history.
 
 ## Where to work
 
-- The real project folder is `tycoon3d` (on this PC: `C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d`). The GitHub repository is `CrimsonOnGit/Tycoon3D`, and `main` tracks `origin/main`.
-- `tycoon3dHM` is a dummy copy for experiments only. Never work on the real project in `tycoon3dHM`, never commit from it and never push from it.
-- Eight chats share one working folder and one Git checkout. Workers never run Git, `git pull` or `commit-card`. Taskmasters in Chat 1 and Chat 2 own all Git actions.
-- When a card is finished, submit it on the board. A taskmaster runs `bun run commit-card <ID> --agent <name>` and pushes. A finished card is not done until the push succeeds.
+- Canonical checkout: `C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d` (`main` tracking `origin/main`).
+- `tycoon3dHM` is a dummy copy. Never work in it, commit from it or push from it.
+- Each chat works in its own checkout/worktree: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `.agents/board/client.json`. For an existing checkout, run `bun run workspace link --from <canonical-checkout>`.
+- Start the board broker once in the canonical checkout: `bun run board:server` (or `live-board.cmd`). CLI commands from every worktree forward to it over loopback (`http://127.0.0.1:5181/command`) and the live board is at `http://127.0.0.1:5180/`.
+- Never create a second broker. One broker owns `.agents/board/state.json`; no chat edits state by hand.
 
-## Swarm commit rules
+## Roster and accounts
 
-- 32 agents work in the same folder: 24 workers (`worker-1`..`worker-24`) and 8 taskmasters (`taskmaster-1`..`taskmaster-8`). Workers edit code only and run focused tests.
-- Taskmasters in Chat 1 (`taskmaster-1`..`taskmaster-4`) and Chat 2 (`taskmaster-5`..`taskmaster-8`) run the taskmaster gate and commit accepted cards. For a normal card, run `bun test tests/<area>/` for the changed area (or the folder that holds the card's tests) plus `bun run check:fast` (typecheck, build, board verify and all tests except `SLOW_TESTS`, about 35-40 s) before accepting and committing. Run the full `bun run check` for cards that touch shared or hot files (`src/main.ts`, `index.html`, `src/style.css`, `src/save.ts`, `src/contracts/**`, `src/app/**`, `src/audio/audio.css`, `src/data/**`, `scripts/check.ts`, `package.json`), for integration cards, and when unsure. If no special work is pending, a taskmaster claims a normal ready card like a worker.
-- `bun run check` takes a lock so only one full check runs at a time. A second check waits for the first.
-- `bun run commit-card` takes a Git lock, so commits, rebases and pushes run one at a time. Run commits one at a time.
-- Workers do not pull. Shared-folder files update in place, and only a taskmaster changes Git history.
-- Do not let two different checkouts or accounts change board state at the same time.
+2 accounts × 7 slots (2 taskmasters + 5 agents), max 5 active chats per account:
 
-## Cards and commits
+- Account A: `taskmaster-a1`, `taskmaster-a2`, `agent-a1`..`agent-a5`
+- Account B: `taskmaster-b1`, `taskmaster-b2`, `agent-b1`..`agent-b5`
 
-Cards fit Git well:
+More accounts are added in `packages/board/roster.ts` only. Old 8-chat names are history only and cannot claim cards, open slots or write live lines. `--lead`/`--chat` are removed.
 
-- Each card is one small, focused change with exact `write_paths`. That is the same shape as a good commit.
-- A card has one owner, and the board allows only one claim per file. Agents rarely edit the same file at the same time, so commits stay small and easy to review.
-- The board state (`.agents/board/state.json`) records claims, notes, evidence and history. The commit message records the card ID. Together they show why a change exists, who made it, what checks passed and which files changed.
+## Card branch and PR flow
+
+1. `bun run board open --agent <name>` (once per chat; max 5 per account).
+2. `bun run board claim <ID> --agent <name>`.
+3. `bun run card:start <ID> --agent <name>` — creates or switches to `card/<ID>-<agent>` from local `main` (local only, no API call). Re-entry is safe.
+4. Edit only the card's `write_paths`; run focused tests.
+5. `bun run commit-card <ID> --agent <name> [--type <type>]` — commits **only** the card's write paths on the card branch and pushes that branch. It refuses to run on `main`. Shared board state, missions and unrelated dirty files never ride along. `--no-push` commits locally only.
+6. `bun run card:submit <ID> --agent <name> --note "<checks run and results>"` — pushes the branch (idempotent), reuses a cached PR URL or one open PR from `gh pr list`, otherwise creates one PR with `gh pr create` (body has card, agent, branch, evidence and marker), then runs `board submit <ID> ... --pr <url>`. That self-certifies the card, unblocks dependents and stores the PR URL for the live board.
+7. Taskmaster review: check `gh pr view`, `git diff main...<branch>`, evidence and gate. Merge with `gh pr merge --squash --delete-branch` (or GitHub UI). If there is a real gap, `bun run board reopen <ID> --agent taskmaster-... --note "<gap>"`; the agent fixes it on the same branch/PR or a fresh branch from main as appropriate.
+8. Taskmaster closes/updates the mirrored card Issue if it is still open (the mirror usually does this automatically after acceptance).
+
+Commit message format: `<type>(<CARD-ID>): <title>`, body trailers `Card: <ID>` and `Agent: <name>`. Types: `feat`, `fix`, `test`, `docs`, `chore`, `refactor`, `perf`, `build`, `ci`, `revert`.
+
+## Branch protection on main
+
+Enable the repository ruleset/branch protection for `main` **after** the PR workflow is live:
+
+- Require a pull request before merging (0 required approving reviews; agents self-review with taskmaster merge).
+- Require status checks to pass: **`PR check`** (job in `.github/workflows/ci.yml`).
+- Block force pushes and branch deletion.
+- Do not allow direct pushes by agents. Taskmasters merge PRs only.
+- Optional later: merge queue or requiring linear history.
+
+Check setup with:
+
+```bash
+gh api repos/CrimsonOnGit/Tycoon3D/branches/main/protection
+gh api repos/CrimsonOnGit/Tycoon3D/rulesets
+```
+
+## CI
+
+`.github/workflows/ci.yml`:
+
+- **`PR check`** on pull requests to `main`: runs `bun run check:fast` for normal PRs; automatically runs the full `bun run check` when changed files include shared/hot paths (`.github/`, `scripts/`, `packages/board/`, `docs/backlog/`, `tests/scripts/`, `AGENTS.md`, `package.json`, `bun.lock*`, `tsconfig.json`, `.gitattributes`, `src/main.ts`, `src/save.ts`, `index.html`, `src/style.css`, `src/data/**`, `src/contracts/**`, `src/app/**`, `src/render/renderer.ts`, `src/render/terrain.ts`, `src/render/towns.ts`, `src/ui/hud.ts`, `src/audio/music.ts`, `src/audio/director.ts`).
+- **`Full check (main)`** on push to `main` and `workflow_dispatch`: always runs `bun run check`.
+- `bun run check` itself is unchanged: typecheck, build, board verify, full `bun test`, with the check lock.
+
+Local gates:
+
+- Agent: focused tests only (`bun test tests/<area>/` or the card's test files).
+- Taskmaster: focused tests + `bun run check:fast` for a normal card; **full** `bun run check` for shared/hot files, board tooling/CI/docs rules and integration cards, and when unsure.
+- A full check takes a lock; a second full check waits. Commit helpers also lock so pushes do not collide.
+
+## Drift, rebase and conflicts
+
+- Worktree A's `main` can be old. Before starting a card or if a PR is behind `main`, run `git fetch origin main` and rebase the card branch on `origin/main` if needed (`git rebase origin/main`). Keep the card branch single-purpose.
+- `commit-card` pushes the current branch; if push is rejected it fails and keeps the commit local. Fetch/rebase carefully, never force-push `main` or someone else's branch.
+- If the board's commit-card helper refuses on `main`, you forgot `card:start`.
+- Do not hold claims while idle: 90-minute claim lease, 30-minute open-slot lease and 15-minute live-line lease expire automatically. Close your slot when the chat ends.
 
 ## What is tracked
 
-- Track the whole project, including `.agents/board/state.json`, `docs/backlog/` and `bun.lock`.
-- Do not track `node_modules/`, `dist/`, `.freebuff/`, `.agents/board/board.lock`, logs, coverage or local env files. `.gitignore` handles these.
-- `.gitattributes` fixes line endings: LF for text, CRLF for Windows `.cmd`/`.bat` files (a test checks the launcher line endings).
+- Track the project, `.agents/board/state.json`, `docs/backlog/` and `bun.lock`.
+- Do not track `node_modules/`, `dist/`, `.freebuff/`, `.worktrees/`, `.agents/board/board.lock`, `.agents/board/check.lock`, state temp files, **`.agents/board/client.json`**, **`.agents/board/github-map.json`** and their temp/corrupt files, logs, coverage or local env files.
+- `.gitattributes` fixes line endings: LF for text, CRLF for `.ps1`/`.cmd`/`.bat` on Windows. Keep Windows launchers CRLF.
 
-## Branches and commits
+## GitHub API budget and Issues mirror
 
-- Work on `main`. Do not create long-lived branches for routine cards.
-- One accepted card = one commit. After `bun run board submit`, a taskmaster runs the card commit helper:
+Budget: 5000 core requests/hour, 80 content-generating requests/minute. Do not poll GitHub or spam it.
 
-  ```bash
-  bun run commit-card CRG-011 --agent taskmaster-1
-  ```
+- Board commands never call GitHub. The broker schedules `runGitHubSync` only after card-mutating commands, debounced 4 s, minimum 15 s between runs, at most 2 cards per run.
+- First run starts from "now": untouched legacy cards (all 281 historical accepted cards) get **no** Issues. Only cards added or changed after the mirror starts are mirrored. One Issue per card, marker `<!-- tycoon-card:ID -->`.
+- New card: one `gh issue create` (plus one `gh issue close` if already accepted). Changed card: one `gh issue edit`; close only on accepted transition, reopen only on reopened transition.
+- Repeated snake/same-state commands produce no API calls. Failures (including rate limits) set exponential backoff 1, 2, 4 … 30 min in `github-map.json`; the board never blocks on sync.
+- `gh` auth: `gh auth login` (OAuth token auto-refreshes in Windows keyring). Check `gh auth status`. Do not store tokens in the repo.
 
-  The helper commits only the card's `write_paths`, `.agents/board/state.json` and `docs/agents/missions.md` (when changed), then pushes to `origin`. The agent name in the commit can be the taskmaster that accepts it or the agent that did the work.
+## Non-card work (taskmasters)
 
-- Commit message format: `<type>(<CARD-ID>): <title>`, for example:
+Docs/tooling/CI/rule changes still use a branch + PR: `git switch -c chore/<topic>-<agent> main`, stage exact files, commit with a normal type, push, open a PR, run the full gate because shared files changed. Never `git add -A` or `git add .` while other chats are working.
 
-  ```
-  feat(CRG-011): Add industry stock and production simulation
+## Switching accounts or machines / handover
 
-  Card: CRG-011
-  Agent: worker-5
-  ```
+Before you leave:
 
-  Types: `feat`, `fix`, `test`, `docs`, `chore`, `refactor`, `perf`, `build`, `ci`, `revert`. The default is `feat`; pass `--type fix` and similar to change it.
-
-- Never use `git add -A` or `git add .` while other agents may be working. Stage only your own files.
-- Never force-push or rewrite history on `main`.
-- Keep `main` green: a taskmaster runs the taskmaster gate before accepting and committing; CI runs the full `bun run check` on every push. If `main` is red, fix the cause first; do not stack new work on top.
-
-## Non-card changes
-
-For a taskmaster documentation pass or other work without a card, stage the exact files plus the board state and commit with a normal type:
-
-```bash
-git add docs/agents/missions.md docs/backlog .agents/board/state.json
-git commit -m "docs: refresh missions snapshot"
-git pull --rebase --autostash origin main
-git push
-```
-
-## Sync rules
-
-- Only taskmasters run Git. Before a taskmaster pass, run `git pull --ff-only` (or `git pull --rebase --autostash` if branches diverged).
-- Push after each card or checkpoint so GitHub and CI get the update.
-- Run `bun install` when `bun.lock` changed.
-- Never commit secrets, tokens, SSH keys or `.env` files. The Serveo SSH key stays in `%USERPROFILE%\.ssh\id_ed25519`.
-
-## Switching accounts or machines
-
-Before you leave the current account:
-
-1. Stop the agent chats and their subagents.
-2. Release open claims, or let them finish within the 90-minute lease.
-3. Refresh `docs/agents/missions.md` to match the live board.
-4. Run `bun run check`.
-5. Commit and push everything; `git status` must be clean.
+1. Stop chats cleanly: finish or release claims, `bun run board close --agent <name>`.
+2. Stop the broker (`Ctrl+C` in its window) so `.agents/board/client.json` is removed. Merge or park open PRs.
+3. Run `bun run check` on `main` (or verify CI green) and `bun run board verify`.
+4. Commit/push work through PRs; confirm `git status` is clean for your files (never stage another chat's dirty files).
+5. Leave a work report in `docs/agents/work/<slot>.md` using the template.
 
 On the other side:
 
-1. `git pull --ff-only`, then `bun install` if `bun.lock` changed.
-2. Run `bun run check` and `bun run board verify`.
-3. Open the 8 chats. Each chat spawns its fixed 4 subagents first on every task without needing a trigger. The optional first-message template is in `docs/agents/prompts/chat-1.md` .. `chat-8.md`; the user does not need to send it. Chats 1 and 2 are Taskmaster 1 and Taskmaster 2; Chats 3-8 are Worker Swarm 1-6.
+1. `git pull --ff-only`, `bun install` if `bun.lock` changed.
+2. `bun run check`, `bun run board verify`, then `bun run board:server`.
+3. Open up to 5 chats per account with the roster slot names; `bun run workspace add <agent>` for new worktrees or `workspace link` for existing checkouts.
+4. Each chat reads `AGENTS.md`, `docs/agents/REJOIN.md`, its work report and `bun run board status` / `swarm`. Open its slot and continue.
 
-Returning chats keep their memory on their own account. Each chat starts from `AGENTS.md`, its chat prompt, `docs/agents/ownership.md`, `docs/agents/missions.md` and `bun run board status`, so it reloads the current state from the repository and the board.
-
-## CI and repository setup
-
-- `.github/workflows/ci.yml` runs `bun install --frozen-lockfile` and `bun run check` on every push to `main` and every pull request.
-- Recommended repository settings:
-  - Keep the repository private unless you plan to publish.
-  - Add a ruleset for `main` that blocks force pushes and branch deletion.
-  - If taskmasters push directly to `main`, do not require pull requests. CI runs on each push.
-  - If you later move to pull requests, add the `check` job as a required status check.
-  - Add each collaborator account under Settings → Collaborators and give write access to accounts that will commit cards.
-
-## Card commit helper
+## Useful commands
 
 ```bash
-bun run commit-card <CARD-ID> --agent <name> [--type <type>] [--no-push]
+bun run board:server
+bun run board verify
+bun run board roster
+bun run board status
+bun run board next --agent agent-a1 --limit 8
+bun run card:start FND-006 --agent agent-a1
+bun run commit-card FND-006 --agent agent-a1
+bun run card:submit FND-006 --agent agent-a1 --note "bun test tests/sim passes"
+bun run workspace add agent-a1
+gh pr checks
+gh pr merge --squash --delete-branch <number>
 ```
-
-- Reads `docs/backlog/<CARD-ID>.md` and checks the card ID and write paths.
-- Commits the card's `write_paths`, `.agents/board/state.json` and `docs/agents/missions.md` when they changed. Other pending files stay uncommitted.
-- Uses a lock in `.git/` so two taskmasters in the same folder cannot run Git at the same time.
-- Pushes to `origin` on the current branch. If the remote moved ahead, it rebases and retries once.
-- `--no-push` commits locally only.
-- If there is no `origin` remote yet, the commit stays local and the helper says so.

@@ -11,5 +11,5 @@ if not defined BUN_EXE (
   pause
   exit /b 1
 )
-"%BUN_EXE%" "%~dp0packages\board\board-page.ts" %*
+"%BUN_EXE%" "%~dp0packages\board\board-server.ts" %*
 if errorlevel 1 pause

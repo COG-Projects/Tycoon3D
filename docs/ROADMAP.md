@@ -178,15 +178,17 @@ Fleet tools, unlocks and contracts ship in the first network. Bridges, terraform
 
 ## 8. Current board
 
+**Workflow update (v3):** the team now uses the account model: 2 accounts × 7 slots (2 taskmasters + 5 agents), max 5 active chats per account, one chat = one agent, no subagents. Each card uses branch `card/<ID>-<agent>` + PR; agents submit with evidence and a PR, taskmasters review and merge. See `AGENTS.md`, `docs/agent-protocol.md`, `docs/GIT_WORKFLOW.md`, `docs/agents/REJOIN.md`. The lines below are the historical 2026-12-18 snapshot and old 8-chat workflow notes; use `bun run board status` and `bun run board swarm` for the live state.
+
 The board is live; `bun run board status` is the source of truth. Snapshot 2026-12-18 23:14 UTC: 265 cards (160 planned, 105 added), 256 accepted, 7 ready, 0 claimed, 2 blocked. `FND-018` is accepted for the live board activity work (simplified doing text, current card, heartbeat and last seen) and `FND-019` is accepted for the live board accuracy fix (15-minute live-line lease, lead chat registration with `board now --chat <n>`). `FND-020` is accepted (board rejects unknown agent names on write commands and in verify) and `FND-021` is accepted (leads pass each fixed board name as the spawn name and the first line of the subagent prompt). `FND-022` is accepted (commit-card rejects unknown agent names; the Chat 1 naming note is fixed). `FND-023`, `FND-024` and `FND-025` are accepted: each chat lead has its own live line (`lead-1`..`lead-8`, `bun run board now --lead <n> --note "<plain task>"`) and the live page shows a lead row per chat (40 board agents). `FND-026`, `FND-027` and `FND-028` are accepted: `commit-card` rejects chat lead names, and lead rows on the live page are clickable (lead detail panel with last action and recent notes). `FND-029` is accepted: the detail panel shows full wrapped notes and a current-card line, and both detail panels share the same sheet helpers. Ready cards (all stage 4): `UI-029` (unlocks 2, large integration), `FLT-025` (large integration), `FLT-026` (small), `CRG-023` (medium), `VIS-027` (large integration), `UI-030` (medium integration) and `UI-031` (medium integration).
 
-- Eight chats work as leads with 32 fixed subagent names: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. See `AGENTS.md` and `docs/agent-protocol.md`. Each chat lead also has a lead board name (`lead-1`..`lead-8`) for its own live line, shown as a lead row per chat on the live page.
-- Any roster agent (`worker-1`..`worker-24`, `taskmaster-1`..`taskmaster-8`) may claim any ready card. Card lanes are topic labels only.
+- **Current (v3):** 2 accounts × 7 slots (`taskmaster-a1/a2`, `agent-a1..a5`, `taskmaster-b1/b2`, `agent-b1..b5`), max 5 active chats per account. More accounts are added in `packages/board/roster.ts` only.
+- Any current slot may claim any ready card. Card lanes are topic labels only. Old 8-chat names are history only.
 - Unlock-first order: pick the ready card that unlocks the most blocked cards first. `bun run board next` and `bun run board status` show the unlock count and use this order.
 - Agents keep taking the next highest-unlock ready card until the ready queue is empty. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
 - A parked claim stays owned and still blocks overlapping write paths; submit it when the check is green (see `docs/agent-protocol.md`).
 - The user can ask for anything at any time. The user's prompt overrides role, chat, area and card limits.
-- Taskmasters in Chat 1 and Chat 2 run full checks and commit and push accepted cards. They are not a gate; workers never wait for them.
+- Taskmasters clear the taskmaster/PR queue first, run the gate and merge card PRs; agents never wait on taskmasters to submit. Full `bun run check` runs on shared/hot/integration PRs and on `main`; normal PRs use `check:fast`.
 
 ## 9. Baseline notes
 
@@ -195,9 +197,9 @@ The board is live; `bun run board status` is the source of truth. Snapshot 2026-
 - `FND-016` is accepted as the first added card. It added contracts, generated registries, the board note command and mission files.
 - Added cards cover live-play wiring, legacy parity tests, the fleet follow-ups for trains, planes and boats, their save persistence cards (`RD-021`..`RD-023`) and the typed livery field (`VEH-014`).
 - `FLT-015` is the accepted fleet design in `docs/design/fleet.md`; its 19 proposed cards are on the board with free IDs, its section 12 amendments are applied to the card files (accepted cards verified in code), and its other main-doc edits are applied here and in `docs/GAME_DESIGN.md`.
-- Workers write design notes in task-owned `docs/design/` files; taskmasters own the main docs (see `docs/agents/ownership.md`) and integrate accepted design. The game scope includes trucks, trains, planes and boats; multiplayer and mods stay parked.
-- Eight chats run at the same time with up to 4 fixed subagents each: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. The user may not use every chat every time.
+- Agents write design notes in task-owned `docs/design/` files; taskmasters own the main docs (see `docs/agents/ownership.md`) and integrate accepted design. The game scope includes trucks, trains, planes and boats; multiplayer and mods stay parked.
+- Two accounts run at the same time with at most 5 open slots each (v3 account model).
 - The user can ask for anything at any time. The user's prompt overrides role, chat, area and card limits.
 - Current map size is 128. Current save is v8 with v5/v6/v7 migrations (`FND-007`, accepted).
 - The approved plan said "save v6 + v5 migration"; because the town seed already bumped the save to v7, the fleet save is v8 and the migration chain covers v5, v6 and v7.
-- Parallel chats may land early cargo and industry work while the board is in use. Check `src/` and `bun run board status` for the current state.
+- Parallel chats may land early cargo and industry work while the board is in use. Check `src/`, `bun run board status` and open PRs for the current state.

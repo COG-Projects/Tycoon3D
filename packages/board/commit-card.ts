@@ -2,14 +2,15 @@
 // Card commit helper (docs/GIT_WORKFLOW.md).
 // Usage: bun run commit-card <CARD-ID> --agent <name> [--type <type>] [--no-push]
 //
-// Commits only the card's write paths, the board state and docs/agents/missions.md
-// when they changed, then pushes to origin. Keeps other pending work out of the commit.
+// Commits only the card's write paths on the card's own branch, then pushes
+// that branch to origin. Board state, missions and other files never ride
+// along in a card commit. Agents do not push main; taskmasters merge card PRs.
 
 import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isKnownAgent, isLeadAgent } from './roster';
+import { isKnownAgent, isLeadAgent, isRosterAgent } from './roster';
 import { BOARD_ROOT } from './root';
 
 export const COMMIT_TYPES = ['feat', 'fix', 'test', 'docs', 'chore', 'refactor', 'perf', 'build', 'ci', 'revert'] as const;
@@ -18,7 +19,7 @@ export type CommitType = (typeof COMMIT_TYPES)[number];
 export const BOARD_STATE_PATH = '.agents/board/state.json';
 export const MISSIONS_PATH = 'docs/agents/missions.md';
 
-const BOARD_FILES = [BOARD_STATE_PATH, MISSIONS_PATH];
+// Board state and missions are shared, broker-owned files and stay out of card commits.
 const LOCK_STALE_MS = 120_000;
 const LOCK_WAIT_MS = 60_000;
 const CARD_ID_PATTERN = /^[A-Z]{2,4}-\d{3}$/;
@@ -48,8 +49,9 @@ export function validateCardId(value: string): string {
 export function validateAgent(value: string): string {
   const agent = value.trim();
   if (!AGENT_PATTERN.test(agent)) throw new Error(`Invalid agent name "${value}".`);
-  if (!isKnownAgent(agent)) throw new Error(`Unknown agent name "${value}". Use a roster name such as worker-1 or taskmaster-1.`);
-  if (isLeadAgent(agent)) throw new Error(`${agent} is a chat lead name. Use a roster subagent name such as worker-1 or taskmaster-1.`);
+  if (!isKnownAgent(agent)) throw new Error(`Unknown agent name "${value}". Use a current slot name such as agent-a1 or taskmaster-a1.`);
+  if (isLeadAgent(agent)) throw new Error(`${agent} is an old lead name. Use your current account slot name such as agent-a1.`);
+  if (!isRosterAgent(agent)) throw new Error(`${agent} is a legacy history-only name. Use a current account slot name such as agent-a1 or taskmaster-a1.`);
   return agent;
 }
 
@@ -123,10 +125,10 @@ function stripQuotes(value: string): string {
   return value;
 }
 
-/** Files the helper commits for a card, in stable order. */
+/** Files the helper commits for a card: only the card's write paths, in stable order. */
 export function cardCommitPaths(card: CardDefinition): string[] {
   const paths: string[] = [];
-  for (const item of [...card.writePaths, ...BOARD_FILES]) {
+  for (const item of card.writePaths) {
     if (!paths.includes(item)) paths.push(item);
   }
   return paths;
@@ -331,10 +333,18 @@ export function commitCard(root: string, options: CommitCardOptions): number {
   const pathspecs = paths
     .map(toPathspec)
     .filter((spec) => runGit(root, ['ls-files', '--cached', '--others', '--exclude-standard', '--', spec]).stdout.trim() !== '');
+  if (pathspecs.length === 0) {
+    // Never run git add/status without a pathspec: that would stage unrelated files.
+    console.log(`Nothing to commit for ${cardId}: no card write path matches a tracked or untracked file.`);
+    return 0;
+  }
   const message = formatCommitMessage(cardId, card.title, type, agent);
   const gitDirRaw = gitOk(root, ['rev-parse', '--git-dir']);
   const lockPath = path.join(path.isAbsolute(gitDirRaw) ? gitDirRaw : path.join(root, gitDirRaw), 'tycoon-commit.lock');
   const branch = currentBranch(root);
+  if (branch === 'main' || branch === 'master') {
+    throw new Error(`Refusing to commit a card on ${branch}. Start a card branch first: bun run card:start ${cardId} --agent ${agent}`);
+  }
 
   const fd = acquireLock(lockPath);
   try {
@@ -368,11 +378,11 @@ export function commitCard(root: string, options: CommitCardOptions): number {
 function printHelp(): void {
   console.log(`Usage: bun run commit-card <CARD-ID> --agent <name> [--type <type>] [--no-push]
 
-Commits the card's write paths, .agents/board/state.json and docs/agents/missions.md
-when changed, then pushes to origin. See docs/GIT_WORKFLOW.md.
+Commits only the card's write paths on the current card branch, then pushes
+that branch to origin. Shared board state never rides along. See docs/GIT_WORKFLOW.md.
 
 Options:
-  --agent <name>   Board agent name (worker-1..24, taskmaster-1..8, or a legacy history name)
+  --agent <name>   Current roster name (agent-a1..agent-a5, taskmaster-a1/a2, ...)
   --type <type>    Commit type: ${COMMIT_TYPES.join(', ')} (default: feat)
   --no-push        Commit locally without pushing
   --help           Show this help`);

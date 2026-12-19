@@ -1,69 +1,195 @@
-// Shared swarm roster for Tycoon 3D.
-// Eight chats run as leads. Each chat starts up to 4 subagents (32 in total):
-// Chat 1: Taskmaster 1 (taskmaster-1..4), Chat 2: Taskmaster 2 (taskmaster-5..8),
-// Chat 3: Worker Swarm 1 (worker-1..4), Chat 4: Worker Swarm 2 (worker-5..8),
-// Chat 5: Worker Swarm 3 (worker-9..12), Chat 6: Worker Swarm 4 (worker-13..16),
-// Chat 7: Worker Swarm 5 (worker-17..20), Chat 8: Worker Swarm 6 (worker-21..24).
-// Each chat also has a lead name (lead-1..lead-8) for live lines and activity
-// only. Lead names cannot claim cards.
-// Lanes are topic labels only. Any worker or taskmaster may claim any ready card.
-// Each chat has one color. All agents in the chat share it, so a color means a chat.
+// Shared account roster for Tycoon 3D.
+//
+// The project runs on 2 accounts (A and B). Each account has 7 named slots:
+// 2 taskmaster slots and 5 agent slots. Freebuff allows at most 5 active
+// chats per account, so any 5 of the 7 slots may be open at one time.
+// One chat = one main agent. There are no subagents and no separate lead names.
+//
+// Account A: taskmaster-a1, taskmaster-a2, agent-a1..agent-a5
+// Account B: taskmaster-b1, taskmaster-b2, agent-b1..agent-b5
+//
+// Add a new account later by adding one entry to ACCOUNTS. Names, slots,
+// limits and the live board all come from this config.
+//
+// Old 8-chat names (taskmaster-1..8, worker-1..24, lead-1..8 and the older
+// topic names) are history only. They stay valid for reading old board state,
+// notes and accepted cards, but they cannot claim cards or write new live lines.
+// Lanes are topic labels only. Any roster agent may claim any ready card.
 
-export type AgentRole = 'worker' | 'taskmaster';
+export type AgentRole = 'agent' | 'taskmaster';
+
+export type SlotKind = 'taskmaster' | 'agent';
+
+export interface AccountConfig {
+  /** Short account key used in board names, for example "a". */
+  id: string;
+  label: string;
+  color: string;
+  /** Number of taskmaster slots. Default 2. */
+  taskmasterSlots: number;
+  /** Number of agent slots. Default 5. */
+  agentSlots: number;
+  /** Maximum active chats for this account. Default 5 (Freebuff limit). */
+  maxActiveChats: number;
+}
+
+export const DEFAULT_TASKMASTER_SLOTS = 2;
+export const DEFAULT_AGENT_SLOTS = 5;
+export const DEFAULT_MAX_ACTIVE_CHATS = 5;
+
+export const ACCOUNTS: AccountConfig[] = [
+  {
+    id: 'a',
+    label: 'Account A',
+    color: '#5b9dff',
+    taskmasterSlots: DEFAULT_TASKMASTER_SLOTS,
+    agentSlots: DEFAULT_AGENT_SLOTS,
+    maxActiveChats: DEFAULT_MAX_ACTIVE_CHATS,
+  },
+  {
+    id: 'b',
+    label: 'Account B',
+    color: '#f6b73c',
+    taskmasterSlots: DEFAULT_TASKMASTER_SLOTS,
+    agentSlots: DEFAULT_AGENT_SLOTS,
+    maxActiveChats: DEFAULT_MAX_ACTIVE_CHATS,
+  },
+];
 
 export interface RosterAgent {
   id: string;
   label: string;
+  shortLabel: string;
   role: AgentRole;
-  chat: number;
+  account: string;
+  accountLabel: string;
+  slot: string;
+  slotNumber: number;
   color: string;
 }
 
-export const ROSTER_AGENTS: RosterAgent[] = [
-  { id: 'taskmaster-1', label: 'Taskmaster 1', role: 'taskmaster', chat: 1, color: '#f6b73c' },
-  { id: 'taskmaster-2', label: 'Taskmaster 2', role: 'taskmaster', chat: 1, color: '#f6b73c' },
-  { id: 'taskmaster-3', label: 'Taskmaster 3', role: 'taskmaster', chat: 1, color: '#f6b73c' },
-  { id: 'taskmaster-4', label: 'Taskmaster 4', role: 'taskmaster', chat: 1, color: '#f6b73c' },
-  { id: 'taskmaster-5', label: 'Taskmaster 5', role: 'taskmaster', chat: 2, color: '#f472b6' },
-  { id: 'taskmaster-6', label: 'Taskmaster 6', role: 'taskmaster', chat: 2, color: '#f472b6' },
-  { id: 'taskmaster-7', label: 'Taskmaster 7', role: 'taskmaster', chat: 2, color: '#f472b6' },
-  { id: 'taskmaster-8', label: 'Taskmaster 8', role: 'taskmaster', chat: 2, color: '#f472b6' },
-  { id: 'worker-1', label: 'Worker 1', role: 'worker', chat: 3, color: '#5b9dff' },
-  { id: 'worker-2', label: 'Worker 2', role: 'worker', chat: 3, color: '#5b9dff' },
-  { id: 'worker-3', label: 'Worker 3', role: 'worker', chat: 3, color: '#5b9dff' },
-  { id: 'worker-4', label: 'Worker 4', role: 'worker', chat: 3, color: '#5b9dff' },
-  { id: 'worker-5', label: 'Worker 5', role: 'worker', chat: 4, color: '#34d399' },
-  { id: 'worker-6', label: 'Worker 6', role: 'worker', chat: 4, color: '#34d399' },
-  { id: 'worker-7', label: 'Worker 7', role: 'worker', chat: 4, color: '#34d399' },
-  { id: 'worker-8', label: 'Worker 8', role: 'worker', chat: 4, color: '#34d399' },
-  { id: 'worker-9', label: 'Worker 9', role: 'worker', chat: 5, color: '#c084fc' },
-  { id: 'worker-10', label: 'Worker 10', role: 'worker', chat: 5, color: '#c084fc' },
-  { id: 'worker-11', label: 'Worker 11', role: 'worker', chat: 5, color: '#c084fc' },
-  { id: 'worker-12', label: 'Worker 12', role: 'worker', chat: 5, color: '#c084fc' },
-  { id: 'worker-13', label: 'Worker 13', role: 'worker', chat: 6, color: '#ff8a4c' },
-  { id: 'worker-14', label: 'Worker 14', role: 'worker', chat: 6, color: '#ff8a4c' },
-  { id: 'worker-15', label: 'Worker 15', role: 'worker', chat: 6, color: '#ff8a4c' },
-  { id: 'worker-16', label: 'Worker 16', role: 'worker', chat: 6, color: '#ff8a4c' },
-  { id: 'worker-17', label: 'Worker 17', role: 'worker', chat: 7, color: '#38cfe8' },
-  { id: 'worker-18', label: 'Worker 18', role: 'worker', chat: 7, color: '#38cfe8' },
-  { id: 'worker-19', label: 'Worker 19', role: 'worker', chat: 7, color: '#38cfe8' },
-  { id: 'worker-20', label: 'Worker 20', role: 'worker', chat: 7, color: '#38cfe8' },
-  { id: 'worker-21', label: 'Worker 21', role: 'worker', chat: 8, color: '#ef4444' },
-  { id: 'worker-22', label: 'Worker 22', role: 'worker', chat: 8, color: '#ef4444' },
-  { id: 'worker-23', label: 'Worker 23', role: 'worker', chat: 8, color: '#ef4444' },
-  { id: 'worker-24', label: 'Worker 24', role: 'worker', chat: 8, color: '#ef4444' },
-];
+export interface AccountGroup {
+  account: string;
+  label: string;
+  color: string;
+  maxActiveChats: number;
+  agents: RosterAgent[];
+  taskmasters: RosterAgent[];
+}
 
-// Old names stay valid only for board history, accepted cards, existing claims
-// and old notes. New claims use the roster names above.
-export const LEGACY_AGENT_IDS = [
+const SLOT_LIMIT_PATTERN = /^[a-z][a-z0-9]{0,7}$/;
+
+export function validateAccountConfig(account: AccountConfig): void {
+  if (!SLOT_LIMIT_PATTERN.test(account.id)) {
+    throw new Error(`Invalid account id "${account.id}". Use 1-8 lowercase letters or digits.`);
+  }
+  if (!account.label.trim()) throw new Error(`Account ${account.id} needs a label.`);
+  if (!Number.isInteger(account.taskmasterSlots) || account.taskmasterSlots < 1) {
+    throw new Error(`Account ${account.id} needs at least one taskmaster slot.`);
+  }
+  if (!Number.isInteger(account.agentSlots) || account.agentSlots < 1) {
+    throw new Error(`Account ${account.id} needs at least one agent slot.`);
+  }
+  if (!Number.isInteger(account.maxActiveChats) || account.maxActiveChats < 1) {
+    throw new Error(`Account ${account.id} needs a positive maxActiveChats value.`);
+  }
+  if (account.maxActiveChats > account.taskmasterSlots + account.agentSlots) {
+    throw new Error(`Account ${account.id}: maxActiveChats cannot exceed its slot count.`);
+  }
+}
+
+export function buildAccountRoster(accounts: AccountConfig[] = ACCOUNTS): {
+  agents: RosterAgent[];
+  groups: AccountGroup[];
+} {
+  const agents: RosterAgent[] = [];
+  const groups: AccountGroup[] = [];
+  const seenAccounts = new Set<string>();
+  const seenIds = new Set<string>();
+  for (const account of accounts) {
+    validateAccountConfig(account);
+    if (seenAccounts.has(account.id)) throw new Error(`Duplicate account id: ${account.id}`);
+    seenAccounts.add(account.id);
+    const groupAgents: RosterAgent[] = [];
+    const taskmasters: RosterAgent[] = [];
+    for (let index = 1; index <= account.taskmasterSlots; index++) {
+      const id = `taskmaster-${account.id}${index}`;
+      const agent: RosterAgent = {
+        id,
+        label: `${account.label} · Taskmaster ${index}`,
+        shortLabel: `TM ${account.id.toUpperCase()}${index}`,
+        role: 'taskmaster',
+        account: account.id,
+        accountLabel: account.label,
+        slot: `tm${index}`,
+        slotNumber: index,
+        color: account.color,
+      };
+      if (seenIds.has(id)) throw new Error(`Duplicate roster name: ${id}`);
+      seenIds.add(id);
+      groupAgents.push(agent);
+      taskmasters.push(agent);
+    }
+    for (let index = 1; index <= account.agentSlots; index++) {
+      const id = `agent-${account.id}${index}`;
+      const agent: RosterAgent = {
+        id,
+        label: `${account.label} · Agent ${index}`,
+        shortLabel: `Agent ${account.id.toUpperCase()}${index}`,
+        role: 'agent',
+        account: account.id,
+        accountLabel: account.label,
+        slot: `agent${index}`,
+        slotNumber: index,
+        color: account.color,
+      };
+      if (seenIds.has(id)) throw new Error(`Duplicate roster name: ${id}`);
+      seenIds.add(id);
+      groupAgents.push(agent);
+    }
+    agents.push(...groupAgents);
+    groups.push({
+      account: account.id,
+      label: account.label,
+      color: account.color,
+      maxActiveChats: account.maxActiveChats,
+      agents: groupAgents,
+      taskmasters,
+    });
+  }
+  return { agents, groups };
+}
+
+const BUILT = buildAccountRoster(ACCOUNTS);
+
+export const ROSTER_AGENTS: RosterAgent[] = BUILT.agents;
+export const ACCOUNT_GROUPS: AccountGroup[] = BUILT.groups;
+
+/** Old 8-chat names and pre-swarm names. History only: never valid for new claims. */
+const OLD_ROSTER_NAMES: string[] = [];
+for (let i = 1; i <= 8; i++) OLD_ROSTER_NAMES.push(`taskmaster-${i}`);
+for (let i = 1; i <= 24; i++) OLD_ROSTER_NAMES.push(`worker-${i}`);
+for (let i = 1; i <= 8; i++) OLD_ROSTER_NAMES.push(`lead-${i}`);
+
+export const LEGACY_AGENT_IDS: string[] = [
   'advisor',
   'worker-systems',
   'worker-audio',
   'worker-industry',
   'worker-graphics',
   'worker-fleet',
+  ...OLD_ROSTER_NAMES,
 ];
+
+function legacyLabel(id: string): string {
+  const taskmaster = /^taskmaster-(\d+)$/.exec(id);
+  if (taskmaster) return `Taskmaster ${taskmaster[1]} (legacy)`;
+  const worker = /^worker-(\d+)$/.exec(id);
+  if (worker) return `Worker ${worker[1]} (legacy)`;
+  const lead = /^lead-(\d+)$/.exec(id);
+  if (lead) return `Lead ${lead[1]} (legacy)`;
+  return id;
+}
 
 export const LEGACY_AGENT_LABELS: Record<string, string> = {
   advisor: 'Advisor (legacy Taskmaster)',
@@ -72,67 +198,30 @@ export const LEGACY_AGENT_LABELS: Record<string, string> = {
   'worker-industry': 'Industry (legacy)',
   'worker-graphics': 'Graphics (legacy)',
   'worker-fleet': 'Vehicles (legacy)',
+  ...Object.fromEntries(OLD_ROSTER_NAMES.map((id) => [id, legacyLabel(id)])),
 };
-
-export interface ChatGroup {
-  chat: number;
-  label: string;
-  role: AgentRole;
-  agents: RosterAgent[];
-}
-
-const CHAT_LABELS: Record<number, string> = {
-  1: 'Taskmaster 1',
-  2: 'Taskmaster 2',
-  3: 'Worker Swarm 1',
-  4: 'Worker Swarm 2',
-  5: 'Worker Swarm 3',
-  6: 'Worker Swarm 4',
-  7: 'Worker Swarm 5',
-  8: 'Worker Swarm 6',
-};
-
-export const CHAT_GROUPS: ChatGroup[] = [1, 2, 3, 4, 5, 6, 7, 8].map((chat) => ({
-  chat,
-  label: CHAT_LABELS[chat],
-  role: chat <= 2 ? 'taskmaster' : 'worker',
-  agents: ROSTER_AGENTS.filter((agent) => agent.chat === chat),
-}));
-
-/** A chat lead is the main chat agent of one of the 8 chats. It has its own
- * board name for live lines and activity, but it cannot claim cards. */
-export interface LeadAgent {
-  id: string;
-  label: string;
-  chat: number;
-  color: string;
-}
-
-export const LEAD_AGENTS: LeadAgent[] = CHAT_GROUPS.map((group) => ({
-  id: `lead-${group.chat}`,
-  label: `${group.label} (lead)`,
-  chat: group.chat,
-  color: group.agents[0]?.color ?? '#94a3b8',
-}));
-export const LEAD_IDS: string[] = LEAD_AGENTS.map((lead) => lead.id);
 
 const BY_ID = new Map<string, RosterAgent>(ROSTER_AGENTS.map((agent) => [agent.id, agent]));
-const LEAD_BY_ID = new Map<string, LeadAgent>(LEAD_AGENTS.map((lead) => [lead.id, lead]));
 const LEGACY = new Set(LEGACY_AGENT_IDS);
+const GROUP_BY_ACCOUNT = new Map<string, AccountGroup>(ACCOUNT_GROUPS.map((group) => [group.account, group]));
 
-/** True for a current roster name (worker-1..24, taskmaster-1..8). */
+export function accountGroup(accountId: string): AccountGroup | undefined {
+  return GROUP_BY_ACCOUNT.get(accountId);
+}
+
+/** True for a current account slot name (for example agent-a1 or taskmaster-b2). */
 export function isRosterAgent(id: string): boolean {
   return BY_ID.has(id);
 }
 
-/** True for a chat lead board name (lead-1..lead-8). */
+/** Old lead names are history only. There are no active chat lead rows in the account model. */
 export function isLeadAgent(id: string): boolean {
-  return LEAD_BY_ID.has(id);
+  return /^lead-\d+$/.test(id);
 }
 
-/** True for a current roster name, a chat lead name or an old legacy name. */
+/** True for a current roster name or any old history-only name. */
 export function isKnownAgent(id: string): boolean {
-  return BY_ID.has(id) || LEAD_BY_ID.has(id) || LEGACY.has(id);
+  return BY_ID.has(id) || LEGACY.has(id);
 }
 
 export function isLegacyAgent(id: string): boolean {
@@ -143,26 +232,31 @@ export function rosterAgent(id: string): RosterAgent | undefined {
   return BY_ID.get(id);
 }
 
-export function leadAgent(id: string): LeadAgent | undefined {
-  return LEAD_BY_ID.get(id);
-}
-
 export function agentLabel(id: string): string {
-  return BY_ID.get(id)?.label ?? LEAD_BY_ID.get(id)?.label ?? LEGACY_AGENT_LABELS[id] ?? id;
+  return BY_ID.get(id)?.label ?? LEGACY_AGENT_LABELS[id] ?? id;
 }
 
 export function agentColor(id: string): string {
-  return BY_ID.get(id)?.color ?? LEAD_BY_ID.get(id)?.color ?? '#94a3b8';
+  return BY_ID.get(id)?.color ?? '#94a3b8';
 }
 
 export function agentRole(id: string): AgentRole | null {
   return BY_ID.get(id)?.role ?? null;
 }
 
-export function agentChat(id: string): number | null {
-  return BY_ID.get(id)?.chat ?? LEAD_BY_ID.get(id)?.chat ?? null;
+export function agentAccount(id: string): string | null {
+  return BY_ID.get(id)?.account ?? null;
 }
 
-export const WORKER_IDS: string[] = ROSTER_AGENTS.filter((agent) => agent.role === 'worker').map((agent) => agent.id);
-export const TASKMASTER_IDS: string[] = ROSTER_AGENTS.filter((agent) => agent.role === 'taskmaster').map((agent) => agent.id);
-export const AGENT_IDS: string[] = ROSTER_AGENTS.map((agent) => agent.id);
+export function accountColor(accountId: string): string {
+  return GROUP_BY_ACCOUNT.get(accountId)?.color ?? '#94a3b8';
+}
+
+export function rosterIdsForAccount(accountId: string): string[] {
+  return GROUP_BY_ACCOUNT.get(accountId)?.agents.map((agent) => agent.id) ?? [];
+}
+
+export const TASKMASTER_IDS: string[] = ROSTER_AGENTS.filter((agent) => agent.role === 'taskmaster').map(
+  (agent) => agent.id,
+);
+export const AGENT_IDS: string[] = ROSTER_AGENTS.filter((agent) => agent.role === 'agent').map((agent) => agent.id);
