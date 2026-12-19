@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
-import { AGENT_IDS, CHAT_GROUPS, ROSTER_AGENTS, run } from '../../scripts/board';
-import { buildBoardPageData } from '../../scripts/board-page';
+import { AGENT_IDS, CHAT_GROUPS, ROSTER_AGENTS, run } from '../../packages/board/board';
+import { buildBoardPageData } from '../../packages/board/board-page';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const temps: string[] = [];
@@ -220,7 +220,7 @@ describe('live page redesign: chats and progress data', () => {
 
 describe('live page redesign: view HTML', () => {
   test('new view exists, is self-contained, safe, and wired through board-page', async () => {
-    const viewPath = path.join(ROOT, 'scripts', 'board-page-view.ts');
+    const viewPath = path.join(ROOT, 'packages', 'board', 'board-page-view.ts');
     expect(existsSync(viewPath)).toBe(true);
     const viewMod = (await import(pathToFileURL(viewPath).href)) as { BOARD_PAGE_HTML?: string };
     const html = viewMod.BOARD_PAGE_HTML ?? '';
@@ -269,10 +269,10 @@ describe('live page redesign: view HTML', () => {
   });
 
   test('board-page re-exports the new view HTML for the server and tests', async () => {
-    const viewPath = path.join(ROOT, 'scripts', 'board-page-view.ts');
+    const viewPath = path.join(ROOT, 'packages', 'board', 'board-page-view.ts');
     expect(existsSync(viewPath)).toBe(true);
     const viewMod = (await import(pathToFileURL(viewPath).href)) as { BOARD_PAGE_HTML?: string };
-    const pageMod = (await import('../../scripts/board-page')) as { BOARD_PAGE_HTML?: string };
+    const pageMod = (await import('../../packages/board/board-page')) as { BOARD_PAGE_HTML?: string };
     expect(pageMod.BOARD_PAGE_HTML).toBe(viewMod.BOARD_PAGE_HTML);
   });
 });

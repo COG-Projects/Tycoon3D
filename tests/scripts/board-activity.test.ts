@@ -8,7 +8,7 @@ import {
   simplifyCardTitle,
   simplifyText,
   type AgentActivity,
-} from '../../scripts/board';
+} from '../../packages/board/board';
 
 const temps: string[] = [];
 

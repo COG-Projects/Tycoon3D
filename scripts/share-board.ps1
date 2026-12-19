@@ -48,7 +48,7 @@ if (-not (Test-BoardUrl $localApi 2)) {
     exit 1
   }
   Write-Host 'Starting the live board page...'
-  Start-Process -FilePath $bun -ArgumentList @('scripts\board-page.ts', '--port', "$Port", '--no-open') -WorkingDirectory $root -WindowStyle Minimized | Out-Null
+  Start-Process -FilePath $bun -ArgumentList @('packages\board\board-page.ts', '--port', "$Port", '--no-open') -WorkingDirectory $root -WindowStyle Minimized | Out-Null
   $started = $false
   for ($i = 0; $i -lt 20; $i++) {
     Start-Sleep -Milliseconds 1000

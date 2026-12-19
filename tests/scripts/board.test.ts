@@ -24,7 +24,7 @@ import {
   run,
   validate,
   withCapturedOutput,
-} from '../../scripts/board';
+} from '../../packages/board/board';
 import {
   BOARD_PAGE_HTML,
   agentLabel,
@@ -34,7 +34,7 @@ import {
   parseBoardPageArgs,
   runBoardPageCli,
   startBoardPageServer,
-} from '../../scripts/board-page';
+} from '../../packages/board/board-page';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const temps: string[] = [];
@@ -997,7 +997,7 @@ describe('board v2 flow', () => {
     expect(launcher).toContain('\r\n');
     expect(launcher.replace(/\r\n/g, '')).not.toContain('\n');
     expect(launcher).toContain('%USERPROFILE%\\.bun\\bin\\bun.exe');
-    expect(launcher).toContain('scripts\\board-page.ts');
+    expect(launcher).toContain('packages\\board\\board-page.ts');
   });
 
   test('Windows share launcher is one double-click that starts the page, opens a public tunnel and opens the page', () => {
@@ -1012,7 +1012,7 @@ describe('board v2 flow', () => {
     expect(script).toContain('\r\n');
     expect(script.replace(/\r\n/g, '')).not.toContain('\n');
     expect(script).toContain('.bun\\bin\\bun.exe');
-    expect(script).toContain('scripts\\board-page.ts');
+    expect(script).toContain('packages\\board\\board-page.ts');
     expect(script).toContain('/api/board');
     expect(script).toContain('serveo.net');
     expect(script).toContain('.ssh\\id_ed25519');

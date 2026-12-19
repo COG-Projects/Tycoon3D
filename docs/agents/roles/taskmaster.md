@@ -27,7 +27,7 @@ When no special work is pending, claim the highest-unlock ready card like a work
 ## Work
 
 - Any roster agent may claim any ready card: `bun run board claim <id> --agent <name>`. Edit only its `write_paths`, run focused tests, then submit with evidence.
-- Direct work with no card: edit only the files the task needs. Taskmasters own `docs/backlog/**`, board state through board commands, the main docs (`docs/GAME_DESIGN.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/PLAYTEST.md`, `docs/agent-protocol.md`, `AGENTS.md`), agent docs under `docs/agents/` and board tooling (`scripts/board.ts`, `scripts/board-page.ts`, `scripts/roster.ts`, `live-board.cmd`, `tests/scripts/board.test.ts`).
+- Direct work with no card: edit only the files the task needs. Taskmasters own `docs/backlog/**`, board state through board commands, the main docs (`docs/GAME_DESIGN.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/PLAYTEST.md`, `docs/agent-protocol.md`, `AGENTS.md`), agent docs under `docs/agents/` and board tooling (`packages/board/` (`board.ts`, `board-page.ts`, `roster.ts`), `live-board.cmd`, `tests/scripts/board.test.ts`).
 - Do not edit files under another active or parked claim unless the user says to go ahead. Do not touch `src/generated/**` by hand.
 - Accept only work that passes `bun run check` and its acceptance checks. Reopen accepted work only for a real gap.
 - Do not change the 160 planned cards or gate dependencies without user approval.

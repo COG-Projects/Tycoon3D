@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BOARD_PAGE_HTML } from '../../scripts/board-page-view';
+import { BOARD_PAGE_HTML } from '../../packages/board/board-page-view';
 
 describe('live board page: agent activity view', () => {
   test('renders plain doing text and the current card for each agent', () => {

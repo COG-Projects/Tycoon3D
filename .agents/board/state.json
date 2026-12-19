@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T12:14:32.637Z",
+  "updatedAt": "2026-12-19T12:36:03.931Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7789,6 +7789,31 @@
       ],
       "acceptedAt": "2026-12-19T11:30:24.450Z",
       "acceptedBy": "taskmaster-2"
+    },
+    "FND-031": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T12:24:18.314Z",
+          "event": "added",
+          "agent": "unknown",
+          "note": "Move board tooling into packages/board and retune SLOW_TESTS"
+        },
+        {
+          "at": "2026-12-19T12:24:18.404Z",
+          "event": "claimed",
+          "agent": "taskmaster-2"
+        },
+        {
+          "at": "2026-12-19T12:36:03.930Z",
+          "event": "accepted",
+          "agent": "taskmaster-2",
+          "note": "bun run check PASS: 1830 pass, 0 fail, 258 files (140s); bun run check:fast PASS: 1726 pass, 0 fail, 243 files (tests 28.5s, total 30s); SLOW_TESTS retuned (board.test.ts and commit-card.test.ts added; CRG-013 and CRG-018 removed); board move to packages/board"
+        }
+      ],
+      "acceptedAt": "2026-12-19T12:36:03.930Z",
+      "acceptedBy": "taskmaster-2"
     }
   },
   "notes": [
@@ -8408,9 +8433,11 @@
       "doing": "Checking board move status and planning fast full-team analysis"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T11:55:42.522Z",
-      "kind": "live",
-      "doing": "Checking board move status and planning fast full-team analysis"
+      "at": "2026-12-19T12:36:03.930Z",
+      "kind": "submitted",
+      "doing": "Finished FND-031",
+      "cardId": "FND-031",
+      "cardTitle": "Move board tooling into packages/board and retune SLOW_TESTS"
     },
     "taskmaster-4": {
       "at": "2026-12-19T11:55:42.522Z",

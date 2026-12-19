@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BOARD_PAGE_HTML } from '../../scripts/board-page-view';
+import { BOARD_PAGE_HTML } from '../../packages/board/board-page-view';
 
 describe('live board: Recently finished upgrades', () => {
   test('lane chips open a card list and remember the open lane', () => {

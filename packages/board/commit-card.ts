@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isKnownAgent, isLeadAgent } from './roster';
+import { BOARD_ROOT } from './root';
 
 export const COMMIT_TYPES = ['feat', 'fix', 'test', 'docs', 'chore', 'refactor', 'perf', 'build', 'ci', 'revert'] as const;
 export type CommitType = (typeof COMMIT_TYPES)[number];
@@ -23,7 +24,7 @@ const LOCK_WAIT_MS = 60_000;
 const CARD_ID_PATTERN = /^[A-Z]{2,4}-\d{3}$/;
 const AGENT_PATTERN = /^[a-z][a-z0-9-]{1,30}$/;
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = BOARD_ROOT;
 
 export interface CardDefinition {
   id: string;

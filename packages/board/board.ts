@@ -24,6 +24,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BOARD_ROOT } from './root';
 import {
   buildBoardPageData,
   DEFAULT_BOARD_PAGE_PORT,
@@ -60,7 +61,7 @@ export type { LeadAgent, RosterAgent };
 export { activityFor, simplifyCardTitle, simplifyText };
 export type { AgentActivity };
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = BOARD_ROOT;
 const BACKLOG_REL = path.join('docs', 'backlog');
 const BOARD_REL = path.join('.agents', 'board');
 
@@ -2456,7 +2457,7 @@ that queue is empty they claim ready cards like workers.
 each chat and agent is doing now.
 State lives in .agents/board/state.json. Task cards in docs/backlog/ are read-only.
 \`serve\` starts a read-only live page at http://127.0.0.1:5180/ that refreshes every 5 seconds.
-For a single-file launcher, double-click live-board.cmd or run: bun scripts/board-page.ts`);
+For a single-file launcher, double-click live-board.cmd or run: bun packages/board/board-page.ts`);
 }
 
 const outputBuffers = new WeakMap<object, string[]>();

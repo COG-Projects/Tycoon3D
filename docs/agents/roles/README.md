@@ -36,7 +36,7 @@ Chat lead board names (live lines and activity only; they cannot claim cards):
 - Chats 1 and 2 are the two taskmaster chats. They do the same taskmaster work and can run at the same time. The user may not use every chat every time.
 - Workers are general. Card lanes are topic labels only. Any worker or taskmaster may claim any ready card. Pick the ready card with the most unlocks first.
 - Taskmasters do special work first (review, full check, integration, commits). They keep the ready pool full: when ready cards are fewer than active agents, add or split cards. When none is pending, they claim the highest-unlock ready card like workers.
-- Legacy names (`advisor`, `worker-systems`, `worker-audio`, `worker-industry`, `worker-graphics`, `worker-fleet`) are history only. New claims use the roster names in `scripts/roster.ts`.
+- Legacy names (`advisor`, `worker-systems`, `worker-audio`, `worker-industry`, `worker-graphics`, `worker-fleet`) are history only. New claims use the roster names in `packages/board/roster.ts`.
 
 ## User authority
 

@@ -77,7 +77,7 @@ describe('QA-010 release checklist document', () => {
       'bun run typecheck',
       'bun run build',
       'bun run check',
-      'bun scripts/board.ts verify',
+      'bun packages/board/board.ts verify',
       'docs/qa/browser-matrix.md',
       'docs/qa/accessibility.md',
       'tests/save/FND-015.test.ts',

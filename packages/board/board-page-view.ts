@@ -407,38 +407,142 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
 .agent-more { color: var(--faint); font-size: 10.5px; }
 .agent-counts { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 10px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; padding-top: 1px; }
 .agent-counts b { color: var(--green); font-weight: 700; }
+.recent-panel .panel-scroll { overflow-x: hidden; }
 .recent-list { display: flex; flex-direction: column; gap: 1px; }
+.recent-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.recent-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cat-color, var(--border)) 45%, var(--border));
+  background: color-mix(in srgb, var(--cat-color, #94a3b8) 12%, transparent);
+  color: color-mix(in srgb, var(--cat-color, var(--text)) 30%, var(--text));
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.recent-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cat-color, var(--gray)); flex: 0 0 auto; }
+.recent-chip:hover { background: color-mix(in srgb, var(--cat-color, #94a3b8) 26%, transparent); }
+.recent-chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.recent-chip.open, .recent-chip[aria-expanded="true"] {
+  background: var(--cat-color, var(--teal));
+  border-color: var(--cat-color, var(--teal));
+  color: #071018;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--cat-color, var(--teal)) 45%, transparent);
+}
+.recent-chip.open::before, .recent-chip[aria-expanded="true"]::before { background: #071018; opacity: 0.65; }
+.recent-chip-count { font-weight: 600; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.recent-chip.chip-fresh { animation: chipPulse 1.2s ease-out 2; }
+@keyframes chipPulse {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--cat-color, var(--green)) 80%, transparent); }
+  35% { transform: scale(1.18) rotate(-2deg); box-shadow: 0 0 0 6px color-mix(in srgb, var(--cat-color, var(--green)) 30%, transparent); }
+  65% { transform: scale(0.96) rotate(1.5deg); box-shadow: 0 0 0 2px color-mix(in srgb, var(--cat-color, var(--green)) 55%, transparent); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+.recent-lane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 2px 2px 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: color-mix(in srgb, var(--cat-color, var(--faint)) 62%, var(--faint)); }
+.recent-lane-list { position: relative; }
 .recent-row {
+  position: relative;
   display: grid;
   grid-template-columns: 6px minmax(0, 1fr) auto;
-  gap: 7px;
-  align-items: start;
-  padding: 4px 4px 4px 6px;
+  gap: 6px;
+  align-items: center;
+  min-height: 21px;
+  padding: 2px 5px 2px 6px;
   border-radius: 6px;
   border: 0;
-  border-left: 2px solid var(--cat-color, transparent);
+  border-left: 3px solid var(--cat-color, transparent);
   cursor: pointer;
   text-align: left;
   width: 100%;
-  background: transparent;
+  background: color-mix(in srgb, var(--cat-color, #94a3b8) 9%, transparent);
 }
-.recent-row:hover { background: rgba(255, 255, 255, 0.05); }
+.recent-row:hover { background: color-mix(in srgb, var(--cat-color, #94a3b8) 22%, rgba(255, 255, 255, 0.04)); }
 .recent-row:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.recent-row.fresh { background: rgba(52, 211, 153, 0.09); }
-.recent-dot { width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: var(--agent-color, var(--gray)); }
-.recent-main { min-width: 0; }
-.recent-title {
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--text);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.recent-row.fresh { background: color-mix(in srgb, var(--cat-color, var(--green)) 24%, rgba(52, 211, 153, 0.10)); }
+.recent-row.party {
+  z-index: 1;
+  animation: finishDrop 0.75s cubic-bezier(0.22, 0.9, 0.28, 1.3) both, finishGlow 3.6s ease-out both;
 }
-.recent-sub { display: block; font-size: 10px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes finishDrop {
+  0% { opacity: 0; transform: translateY(-22px) scale(0.9) rotate(-2deg); }
+  50% { opacity: 1; transform: translateY(4px) scale(1.045) rotate(1deg); }
+  70% { transform: translateY(-2px) scale(0.985) rotate(-0.6deg); }
+  85% { transform: translateY(1px) scale(1.012) rotate(0.3deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+}
+@keyframes finishGlow {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cat-color, var(--green)) 85%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 46%, transparent); }
+  8% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--cat-color, var(--green)) 34%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 40%, transparent); }
+  16% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--cat-color, var(--green)) 70%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 18%, transparent); }
+  26% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--cat-color, var(--green)) 26%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 42%, transparent); }
+  36% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--cat-color, var(--green)) 60%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 16%, transparent); }
+  48% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--cat-color, var(--green)) 22%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 38%, transparent); }
+  60% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cat-color, var(--green)) 45%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 16%, transparent); }
+  74% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--cat-color, var(--green)) 18%, transparent); background-color: color-mix(in srgb, var(--cat-color, var(--green)) 30%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; background-color: color-mix(in srgb, var(--cat-color, #34d399) 14%, transparent); }
+}
+.recent-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--agent-color, var(--gray)); flex: 0 0 auto; }
+.recent-main { min-width: 0; }
+.recent-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.recent-id { flex: 0 0 auto; font-size: 9px; font-weight: 800; letter-spacing: 0.02em; color: color-mix(in srgb, var(--cat-color, var(--faint)) 72%, var(--text)); font-variant-numeric: tabular-nums; }
+.recent-title-text { flex: 1 1 auto; min-width: 0; font-size: 11px; line-height: 1.25; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recent-meta { font-size: 9.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.recent-new {
+  position: absolute;
+  top: 50%;
+  right: 28px;
+  z-index: 3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cat-color, var(--green));
+  color: #071018;
+  font-size: 8.5px;
+  line-height: 1.3;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  animation: newBadgePop 3.6s ease-out both;
+}
+@keyframes newBadgePop {
+  0% { opacity: 0; transform: translateY(-50%) scale(0.3) rotate(-12deg); }
+  8% { opacity: 1; transform: translateY(-50%) scale(1.25) rotate(4deg); }
+  14% { transform: translateY(-50%) scale(0.95) rotate(-2deg); }
+  20% { transform: translateY(-50%) scale(1.08) rotate(1deg); }
+  28% { transform: translateY(-50%) scale(1) rotate(0deg); }
+  78% { opacity: 1; transform: translateY(-50%) scale(1); }
+  100% { opacity: 0; transform: translateY(-62%) scale(0.9); }
+}
+.confetti {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 5px;
+  height: 7px;
+  margin: -3px 0 0 -2px;
+  border-radius: 1.5px;
+  background: var(--confetti-color, var(--cat-color, var(--green)));
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  animation: confettiBurst 2.6s cubic-bezier(0.15, 0.65, 0.3, 1) forwards;
+  animation-delay: var(--delay, 0s);
+}
+@keyframes confettiBurst {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.4); }
+  8% { opacity: 1; transform: translate(calc(var(--dx, 0px) * 0.25), calc(var(--dy, 0px) * 0.25 - 4px)) rotate(calc(var(--rot, 0deg) * 0.2)) scale(1.15); }
+  55% { opacity: 1; transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(calc(var(--rot, 0deg) * 0.75)) scale(1); }
+  100% { opacity: 0; transform: translate(calc(var(--dx, 0px) * 1.15), calc(var(--dy, 0px) + 14px)) rotate(var(--rot, 0deg)) scale(0.55); }
+}
 .recent-cat-head > span:first-child::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--cat-color, var(--gray)); margin-right: 5px; vertical-align: 1px; }
-.recent-meta { font-size: 10px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; padding-top: 1px; }
 .recent-cat { margin-top: 7px; }
 .recent-cat:first-child { margin-top: 0; }
 .recent-cat-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 4px; margin-bottom: 1px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: color-mix(in srgb, var(--cat-color, var(--faint)) 55%, var(--faint)); }
@@ -735,11 +839,15 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   var activeTab = 'now';
   var lang = 'en';
   var winHours = 2;
-  var recentMode = 'together';
+  var recentMode = 'category';
+  var recentOpenLane = '';
   var openCardId = null;
   var openAgentId = null;
   var prevStatus = {};
   var freshIds = {};
+  var partyIds = {};
+  var partyPlayed = {};
+  var pulsePlayed = {};
   var freshTimer = null;
   var flashAgents = {};
   var flashAgentTimer = null;
@@ -820,6 +928,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       finishedNone: function (h) { return 'Nothing finished in the last ' + h + '.'; },
       together: 'Together',
       byCategory: 'By category',
+      justFinished: 'Just finished!',
       allCompleted: 'Completed cards',
       recentGroupMeta: function (n) { return n + ' done'; },
       cardsEmpty: 'No cards here.',
@@ -924,6 +1033,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       finishedNone: function (h) { return 'In den letzten ' + h + ' nichts erledigt.'; },
       together: 'Zusammen',
       byCategory: 'Nach Kategorie',
+      justFinished: 'Gerade fertig!',
       allCompleted: 'Erledigte Karten',
       recentGroupMeta: function (n) { return n + ' erledigt'; },
       cardsEmpty: 'Hier sind keine Karten.',
@@ -1661,26 +1771,50 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
   }
 
   function recentRowEl(card) {
-    var row = el('button', 'recent-row' + (freshIds[card.id] ? ' fresh' : ''));
-    row.style.setProperty('--cat-color', laneColor(card.lane));
+    var party = !!(partyIds[card.id] && !partyPlayed[card.id]);
+    if (party) partyPlayed[card.id] = true;
+    var row = el('button', 'recent-row' + (freshIds[card.id] ? ' fresh' : '') + (party ? ' party' : ''));
+    var laneCol = laneColor(card.lane);
+    row.style.setProperty('--cat-color', laneCol);
     row.type = 'button';
-    row.title = t('openCardHint');
     var owner = card.acceptedBy || card.claimAgent || '';
+    var lane = card.laneLabel || laneLabel(card.lane) || '';
+    var when = fmtWhen(card.acceptedAt);
+    var ago = fmtAgo(card.acceptedAt);
+    var tip = card.title || card.id || '';
+    if (owner) tip += ' · ' + agentName(owner);
+    if (lane) tip += ' · ' + lane;
+    tip += ' · ' + when + ' — ' + t('openCardHint');
+    row.title = tip;
     var dot = el('span', 'recent-dot');
     dot.style.setProperty('--agent-color', agentColor(owner));
     row.appendChild(dot);
     var main = el('span', 'recent-main');
-    main.appendChild(el('span', 'recent-title', card.title || card.id || ''));
-    var sub = [];
-    if (owner) sub.push(agentName(owner));
-    if (card.id) sub.push(card.id);
-    var lane = card.laneLabel || laneLabel(card.lane);
-    if (lane) sub.push(lane);
-    main.appendChild(el('span', 'recent-sub', sub.join(' · ')));
+    var line = el('span', 'recent-line');
+    if (card.id) line.appendChild(el('span', 'recent-id', card.id));
+    line.appendChild(el('span', 'recent-title-text', card.title || card.id || ''));
+    main.appendChild(line);
     row.appendChild(main);
-    var meta = el('span', 'recent-meta', fmtWhen(card.acceptedAt) + ' · ' + fmtAgo(card.acceptedAt));
-    meta.title = fmtWhen(card.acceptedAt) + ' · ' + fmtAgo(card.acceptedAt);
+    var meta = el('span', 'recent-meta', ago);
+    meta.title = when + ' · ' + ago;
     row.appendChild(meta);
+    if (party) {
+      var badge = el('span', 'recent-new', t('justFinished'));
+      badge.setAttribute('aria-hidden', 'true');
+      row.appendChild(badge);
+      var palette = [laneCol, agentColor(owner), '#ffffff', '#fbbf24', '#34d399', '#fb7185'];
+      for (var i = 0; i < 10; i++) {
+        var bit = el('span', 'confetti');
+        var angle = (-70 + i * 15.5) * Math.PI / 180;
+        var dist = 24 + (i % 4) * 10;
+        bit.style.setProperty('--dx', Math.round(Math.cos(angle) * dist) + 'px');
+        bit.style.setProperty('--dy', Math.round(Math.sin(angle) * dist) + 'px');
+        bit.style.setProperty('--rot', ((i % 2 ? 1 : -1) * (160 + i * 37)) + 'deg');
+        bit.style.setProperty('--delay', ((i % 5) * 60) + 'ms');
+        bit.style.setProperty('--confetti-color', palette[i % palette.length]);
+        row.appendChild(bit);
+      }
+    }
     row.addEventListener('click', function () { openSheet(card.id); });
     return row;
   }
@@ -1689,6 +1823,62 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     var list = el('div', 'recent-list');
     cards.forEach(function (card) { list.appendChild(recentRowEl(card)); });
     return list;
+  }
+
+  function recentLaneGroups(cards, pd) {
+    var groups = [];
+    var seen = {};
+    pd.byCategory.forEach(function (cat) {
+      var groupCards = cards.filter(function (card) { return card.lane === cat.id || (!card.lane && cat.id === 'other'); });
+      if (groupCards.length) {
+        groups.push({ id: cat.id, label: cat.label || laneLabel(cat.id), cards: groupCards });
+        seen[cat.id] = true;
+      }
+    });
+    cards.forEach(function (card) {
+      var lane = card.lane || 'other';
+      if (seen[lane]) return;
+      seen[lane] = true;
+      var groupCards = cards.filter(function (other) { return (other.lane || 'other') === lane; });
+      if (groupCards.length) groups.push({ id: lane, label: card.laneLabel || laneLabel(lane), cards: groupCards });
+    });
+    return groups;
+  }
+
+  function resolveOpenLane(cards, pd) {
+    var open = '';
+    recentLaneGroups(cards, pd).forEach(function (group) {
+      if (group.id === recentOpenLane) open = group.id;
+    });
+    if (!open && cards.length) open = cards[0].lane || 'other';
+    return open;
+  }
+
+  function recentChipsEl(cards, pd) {
+    var wrap = el('div', 'recent-chips');
+    var openLane = resolveOpenLane(cards, pd);
+    recentLaneGroups(cards, pd).forEach(function (group) {
+      var pulse = false;
+      group.cards.forEach(function (card) {
+        if (freshIds[card.id] && !pulsePlayed[group.id]) pulse = true;
+      });
+      if (pulse) pulsePlayed[group.id] = true;
+      var isOpen = group.id === openLane;
+      var chip = el('button', 'recent-chip' + (isOpen ? ' open' : '') + (pulse ? ' chip-fresh' : ''));
+      chip.type = 'button';
+      chip.style.setProperty('--cat-color', laneColor(group.id));
+      chip.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      chip.title = group.label + ' · ' + t('recentGroupMeta')(group.cards.length);
+      chip.appendChild(el('span', 'recent-chip-label', group.label));
+      chip.appendChild(el('span', 'recent-chip-count', String(group.cards.length)));
+      chip.addEventListener('click', function () {
+        recentOpenLane = group.id;
+        savePrefs();
+        renderBoard();
+      });
+      wrap.appendChild(chip);
+    });
+    return wrap;
   }
 
   function recentByCategoryEl(cards, pd, perCategoryLimit) {
@@ -1746,10 +1936,24 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     }
     var body = el('div', 'panel-scroll');
     if (recentMode === 'category') {
-      body.appendChild(recentByCategoryEl(recent, pd, compact ? 4 : 0));
+      var openLane = resolveOpenLane(recent, pd);
+      body.appendChild(recentChipsEl(recent, pd));
+      var openGroup = null;
+      recentLaneGroups(recent, pd).forEach(function (group) {
+        if (group.id === openLane) openGroup = group;
+      });
+      if (openGroup) {
+        var laneBox = el('div', 'recent-lane-list');
+        laneBox.style.setProperty('--cat-color', laneColor(openGroup.id));
+        var laneHead = el('div', 'recent-lane-head');
+        laneHead.appendChild(el('span', '', openGroup.label));
+        laneHead.appendChild(el('span', 'recent-cat-count', t('recentGroupMeta')(openGroup.cards.length)));
+        laneBox.appendChild(laneHead);
+        laneBox.appendChild(recentListEl(openGroup.cards));
+        body.appendChild(laneBox);
+      }
     } else {
-      var shown = compact ? recent : recent;
-      body.appendChild(recentListEl(shown));
+      body.appendChild(recentListEl(recent));
     }
     panel.appendChild(body);
     if (compact) {
@@ -2344,6 +2548,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       window.localStorage.setItem('tycoon3d.board.lang', lang);
       window.localStorage.setItem('tycoon3d.board.window', String(winHours));
       window.localStorage.setItem('tycoon3d.board.recentMode', recentMode);
+      window.localStorage.setItem('tycoon3d.board.recentLane', recentOpenLane);
     } catch (e) { /* storage may be blocked */ }
   }
 
@@ -2355,6 +2560,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
       if (savedWin === 1 || savedWin === 2 || savedWin === 24) winHours = savedWin;
       var savedMode = window.localStorage.getItem('tycoon3d.board.recentMode');
       if (savedMode === 'together' || savedMode === 'category') recentMode = savedMode;
+      var savedLane = window.localStorage.getItem('tycoon3d.board.recentLane');
+      if (savedLane && /^[a-z-]+$/.test(savedLane)) recentOpenLane = savedLane;
     } catch (e) { /* storage may be blocked */ }
     try {
       var params = new URLSearchParams(window.location.search);
@@ -2412,10 +2619,13 @@ h1 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -0.015em; lin
     prevStatus = nextStatus;
     if (!hadPrev) return;
     freshIds = newFresh;
+    partyIds = newFresh;
+    partyPlayed = {};
+    pulsePlayed = {};
     flashAgents = changedAgents;
     if (Object.keys(newFresh).length) {
       if (freshTimer) clearTimeout(freshTimer);
-      freshTimer = setTimeout(function () { freshIds = {}; freshTimer = null; }, 6000);
+      freshTimer = setTimeout(function () { freshIds = {}; partyIds = {}; partyPlayed = {}; pulsePlayed = {}; freshTimer = null; }, 6000);
     }
     if (Object.keys(changedAgents).length) {
       if (flashAgentTimer) clearTimeout(flashAgentTimer);

@@ -8,8 +8,8 @@
     "build": "bun scripts/gen-registries.ts && tsc --noEmit && vite build",
     "typecheck": "bun scripts/gen-registries.ts && tsc --noEmit",
     "preview": "vite preview",
-    "board": "bun scripts/board.ts",
-    "commit-card": "bun scripts/commit-card.ts",
+    "board": "bun packages/board/board.ts",
+    "commit-card": "bun packages/board/commit-card.ts",
     "check": "bun scripts/check.ts",
     "check:fast": "bun scripts/check.ts --fast"
   },

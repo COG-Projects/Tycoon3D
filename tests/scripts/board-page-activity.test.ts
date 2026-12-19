@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { run } from '../../scripts/board';
-import { buildBoardPageData } from '../../scripts/board-page';
+import { run } from '../../packages/board/board';
+import { buildBoardPageData } from '../../packages/board/board-page';
 
 const temps: string[] = [];
 

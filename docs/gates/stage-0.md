@@ -27,7 +27,7 @@ Result: **PASS** (exit 0)
 
 - typecheck (`bun run typecheck`): PASS
 - build (`bun run build`, Vite production build): PASS
-- board verify (`bun scripts/board.ts verify`): PASS — 216 cards (160 planned, 56 added); board state valid
+- board verify (`bun packages/board/board.ts verify`): PASS — 216 cards (160 planned, 56 added); board state valid
 - tests (`bun test`): **685 pass, 0 fail, 1,157,524 expect() calls, 105 files**
 
 ### Focused Stage 0 evidence

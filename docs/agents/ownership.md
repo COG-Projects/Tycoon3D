@@ -30,7 +30,7 @@ Eight chats act as leads. Each lead spawns up to 4 subagents first on every task
 - Chats 1 and 2 are Taskmaster 1 and Taskmaster 2. Chats 3-8 are Worker Swarm 1-6. The two taskmaster chats do the same taskmaster work and can run at the same time. The user may not use every chat every time.
 - Workers are general. They have no fixed area, no lane ownership and no topic specialization.
 - Taskmasters do special work first: review and accept cards, run full `bun run check`, commit and push, integrate shared-file and hot-file cards, split work and clear conflicts. They keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working. When no special work is pending, a taskmaster claims the highest-unlock ready card like a worker.
-- Legacy names (`advisor`, `worker-systems`, `worker-audio`, `worker-industry`, `worker-graphics`, `worker-fleet`) are history only. They stay valid for old board history, old notes and existing claims. New claims use the roster names found in `scripts/roster.ts`.
+- Legacy names (`advisor`, `worker-systems`, `worker-audio`, `worker-industry`, `worker-graphics`, `worker-fleet`) are history only. They stay valid for old board history, old notes and existing claims. New claims use the roster names found in `packages/board/roster.ts`.
 - The taskmasters are not a gate. Workers never wait for them.
 
 ## User authority
@@ -49,7 +49,7 @@ The user can ask for anything at any time. The user's prompt overrides role, cha
 - `src/sim/` holds game rules and plain TypeScript. `src/render/` draws. `src/data/` holds content data. `src/ui/`, `index.html` and `src/style.css` hold the HUD. `src/audio/` holds audio.
 - Any worker or taskmaster may claim any ready card. Exact files come from the card `write_paths`. Edit only the listed files on that card, not other files nearby.
 - For direct user work with no card, edit only the files the task needs.
-- Taskmasters own cards and main docs: `docs/backlog/**`, `.agents/board/` state through board commands, agent docs under `docs/agents/`, `docs/GAME_DESIGN.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/PLAYTEST.md`, `docs/agent-protocol.md`, `AGENTS.md` and board tooling (`scripts/board.ts`, `scripts/board-page.ts`, `scripts/roster.ts`, `live-board.cmd`, `tests/scripts/board.test.ts`). Workers do not edit them unless the user says otherwise. Design notes belong in `docs/design/`.
+- Taskmasters own cards and main docs: `docs/backlog/**`, `.agents/board/` state through board commands, agent docs under `docs/agents/`, `docs/GAME_DESIGN.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/PLAYTEST.md`, `docs/agent-protocol.md`, `AGENTS.md` and board tooling (`packages/board/` (`board.ts`, `board-page.ts`, `roster.ts`), `live-board.cmd`, `tests/scripts/board.test.ts`). Workers do not edit them unless the user says otherwise. Design notes belong in `docs/design/`.
 
 ## Shared areas and files
 

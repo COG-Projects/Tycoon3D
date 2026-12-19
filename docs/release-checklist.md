@@ -17,7 +17,7 @@ How to use: run `bun scripts/release-check.ts` for a full release gate, or `bun 
 
 ## Board verify
 
-- [x] `bun scripts/board.ts verify` passes inside `bun run check` at sign-off.
+- [x] `bun packages/board/board.ts verify` passes inside `bun run check` at sign-off.
 - [x] All cards accepted at sign-off except the remaining QA card tracked on the board (QA-011 bug bash).
 - [x] No hand-edited board state, no uncommitted hand-edits to `docs/backlog/`, `.agents/board/` or `docs/agents/missions.md`.
 - [x] Release commits are pushed on `main`; working tree contains only other workers' active files, not release edits.

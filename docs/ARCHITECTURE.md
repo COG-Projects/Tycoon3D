@@ -265,7 +265,7 @@ Added ready cards `CRG-015` (industry chains), `VIS-015` (graphics polish), `AUD
 
 ## 18. Seed notes
 
-- The swarm roster is 8 chats × 4 subagents = 32 agents: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. See `docs/agent-protocol.md` and `scripts/roster.ts`. The user can ask for anything at any time; the user's prompt overrides role, lane, area and card limits.
+- The swarm roster is 8 chats × 4 subagents = 32 agents: 8 taskmasters in Chats 1-2 and 24 workers in Chats 3-8. See `docs/agent-protocol.md` and `packages/board/roster.ts`. The user can ask for anything at any time; the user's prompt overrides role, lane, area and card limits.
 - **World seed (`WLD-001`):** terrain relief, flat lowlands and hills, lakes and winding rivers, towns and cities, tile grid toggle, 128×128 map, save v7. Follow-ups: `FND-007` v8 migration, `WLD-002` 256 maps, `TWN-*` growth and demand.
 - **Audio seed (`AUD-001`):** audio modules and CSS. Follow-up: `AUD-002` wires `installAudio(sim)` through `src/app/wiring/audio.ts` and calls it from `src/main.ts`. The six audio files stay at their current paths. Extra card `AUD-009` adds layered adaptive music.
 - **Industry card (`CRG-015`):** industry chains and cargo catalog.

@@ -19,17 +19,17 @@ export const SLOW_TESTS: readonly string[] = Object.freeze([
   'tests/fleet/FLT-013.test.ts',
   'tests/fleet/QA-003.test.ts',
   'tests/fleet/FLT-023.test.ts',
+  'tests/scripts/board.test.ts',
   'tests/headless/FND-011.test.ts',
   'tests/cargo/CRG-023.test.ts',
   'tests/sim/roads/trafficSoak.test.ts',
   'tests/audio/AUD-008.test.ts',
   'tests/world/mapPicker.test.ts',
+  'tests/scripts/commit-card.test.ts',
   'tests/world/starts.test.ts',
   'tests/world/generators.test.ts',
   'tests/world/features.test.ts',
   'tests/world/regression.test.ts',
-  'tests/cargo/CRG-013.test.ts',
-  'tests/cargo/CRG-018.test.ts',
 ]);
 
 export type CheckMode = 'full' | 'fast';
@@ -128,7 +128,7 @@ export interface Step {
 const STEPS: Step[] = [
   { name: 'typecheck', cmd: ['bun', 'run', 'typecheck'] },
   { name: 'build', cmd: ['bun', 'run', 'build'] },
-  { name: 'board verify', cmd: ['bun', 'scripts/board.ts', 'verify'] },
+  { name: 'board verify', cmd: ['bun', 'packages/board/board.ts', 'verify'] },
   { name: 'tests', cmd: ['bun', 'test'] },
 ];
 

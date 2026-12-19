@@ -13,7 +13,7 @@ import {
   toPathspec,
   validateAgent,
   validateCommitType,
-} from '../../scripts/commit-card';
+} from '../../packages/board/commit-card';
 
 const temps: string[] = [];
 

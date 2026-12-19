@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Self-contained read-only live board page.
-// Run this single file: `bun scripts/board-page.ts` (or double-click live-board.cmd).
+// Run this single file: `bun packages/board/board-page.ts` (or double-click live-board.cmd).
 // It reads docs/backlog and .agents/board/state.json, serves a small HTML page and
 // a JSON snapshot, and never writes board state. The page polls every 5 seconds.
 
@@ -16,6 +16,7 @@ import {
   isKnownAgent,
   type AgentRole,
 } from './roster';
+import { BOARD_ROOT } from './root';
 import { BOARD_PAGE_HTML } from './board-page-view';
 import { simplifyCardTitle, simplifyText, type AgentActivity } from './board-activity';
 export { BOARD_PAGE_HTML };
@@ -23,13 +24,13 @@ export { BOARD_PAGE_HTML };
 const CLAIM_LEASE_MS = 90 * 60 * 1000;
 // A live line is "what I am doing now". It goes stale after 15 minutes without
 // a heartbeat, so old lines never keep an idle agent looking busy. Keep this in
-// sync with LIVE_LEASE_MS in scripts/board.ts.
+// sync with LIVE_LEASE_MS in packages/board/board.ts.
 const LIVE_LEASE_MS = 15 * 60 * 1000;
 // A working agent with no update for this long shows a quiet (amber) state.
 const LIVE_QUIET_MS = 5 * 60 * 1000;
 // A working agent or lead with no update for this long shows a stall alert on the page.
 const STALL_MS = 10 * 60 * 1000;
-const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MODULE_ROOT = BOARD_ROOT;
 
 export interface BoardPageCard {
   id: string;
@@ -1154,7 +1155,7 @@ export interface BoardPageCliOptions {
 const BOARD_PAGE_HELP = `Tycoon 3D live board page (read-only)
 
 Usage:
-  bun scripts/board-page.ts [--port <n>] [--no-open]
+  bun packages/board/board-page.ts [--port <n>] [--no-open]
   live-board.cmd [--port <n>] [--no-open]
 
 Options:
