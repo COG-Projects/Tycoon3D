@@ -305,7 +305,8 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const state = sim.state;
       const v10 = toV10(state);
       expect(v10.version).toBe(10);
-      expect(migrateV10ToV11(v10).version).toBe(14);
+      // FND-037: each migration step stamps its own target version.
+      expect(migrateV10ToV11(v10).version).toBe(11);
 
       const migrated = validateGameState(v10);
       expect(migrated).not.toBeNull();

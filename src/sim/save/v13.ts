@@ -1,4 +1,3 @@
-import { SAVE_VERSION } from '../simulation';
 import { sanitizeAirportsState } from '../air/airports';
 import type { GameState } from '../types';
 import { isRecord, type SaveRecord } from './schema';
@@ -17,7 +16,7 @@ export function migrateV12ToV13(data: unknown): SaveRecord {
   if (!isRecord(data)) throw new Error('v12 save must be an object.');
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 13,
   };
 }
 

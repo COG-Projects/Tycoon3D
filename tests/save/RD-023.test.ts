@@ -262,8 +262,9 @@ describe('RD-023 airports and aircraft in save v13', () => {
       const raw = migrateSave(v12);
       expect(raw).not.toBeNull();
       expect((raw as { version?: unknown }).version).toBe(14);
+      // FND-037: each migration step stamps its own target version.
       const direct = migrateV12ToV13(v12);
-      expect(direct.version).toBe(14);
+      expect(direct.version).toBe(13);
 
       const migrated = validateGameState(v12);
       expect(migrated).not.toBeNull();

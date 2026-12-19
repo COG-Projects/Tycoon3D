@@ -261,7 +261,8 @@ describe('RD-022 water docks and ships in save v12', () => {
       const state = sim.state;
       const v11 = toV11(state);
       expect(v11.version).toBe(11);
-      expect(migrateV11ToV12(v11).version).toBe(14);
+      // FND-037: each migration step stamps its own target version.
+      expect(migrateV11ToV12(v11).version).toBe(12);
 
       const migrated = validateGameState(v11);
       expect(migrated).not.toBeNull();

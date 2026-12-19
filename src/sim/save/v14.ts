@@ -1,4 +1,3 @@
-import { SAVE_VERSION } from '../simulation';
 import { validateLoans } from '../economy/loans';
 import { validateFleetViews } from '../fleet/state';
 import type { GameState } from '../types';
@@ -17,7 +16,7 @@ export function migrateV13ToV14(data: unknown): SaveRecord {
   if (!isRecord(data)) throw new Error('v13 save must be an object.');
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 14,
     fleetViews: data.fleetViews === undefined ? [] : data.fleetViews,
   };
 }

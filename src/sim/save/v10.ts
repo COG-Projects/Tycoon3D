@@ -3,7 +3,6 @@ import {
   validateCompanyLivery,
   type CompanyLivery,
 } from '../../data/vehicles/liveries';
-import { SAVE_VERSION } from '../simulation';
 import { isRecord, type SaveRecord } from './schema';
 
 // v9 -> v10: persist the typed company livery on company.livery.
@@ -19,7 +18,7 @@ export function migrateV9ToV10(data: unknown): SaveRecord {
   const company = isRecord(data.company) ? data.company : {};
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 10,
     company: {
       ...company,
       livery: normalizeCompanyLivery(company.livery),
