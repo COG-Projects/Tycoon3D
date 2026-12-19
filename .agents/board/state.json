@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T07:43:07.587Z",
+  "updatedAt": "2026-12-19T07:50:07.085Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6937,14 +6937,22 @@
       "acceptedBy": "taskmaster-3"
     },
     "UI-032": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "worker-5",
+        "at": "2026-12-19T07:43:19.230Z"
+      },
       "history": [
         {
           "at": "2026-12-18T20:07:02.355Z",
           "event": "added",
           "agent": "taskmaster-1",
           "note": "Sync fleet panel and follow selection to the live vehicle marker"
+        },
+        {
+          "at": "2026-12-19T07:43:19.230Z",
+          "event": "claimed",
+          "agent": "worker-5"
         }
       ]
     },
@@ -7473,11 +7481,8 @@
       "acceptedBy": "taskmaster-5"
     },
     "QA-018": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-19T07:35:34.434Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T07:35:34.186Z",
@@ -7489,8 +7494,16 @@
           "at": "2026-12-19T07:35:34.434Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T07:50:07.085Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1803 pass, 0 fail, 2266690 expect() calls, 254 files; focused 18 pass, 0 fail across the six files"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T07:50:07.085Z",
+      "acceptedBy": "taskmaster-5"
     }
   },
   "notes": [
@@ -8100,35 +8113,31 @@
       "doing": "Finishing live status docs cleanup"
     },
     "taskmaster-1": {
-      "at": "2026-12-19T07:21:03.096Z",
-      "kind": "submitted",
-      "doing": "Finished UI-029",
-      "cardId": "UI-029",
-      "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
+      "at": "2026-12-19T07:44:50.213Z",
+      "kind": "live",
+      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "taskmaster-3": {
-      "at": "2026-12-19T07:43:07.587Z",
-      "kind": "submitted",
-      "doing": "Finished UI-031",
-      "cardId": "UI-031",
-      "cardTitle": "Fix accessibility contrast and selected-state ARIA gaps"
+      "at": "2026-12-19T07:44:50.213Z",
+      "kind": "live",
+      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T07:35:14.000Z",
-      "kind": "submitted",
-      "doing": "Finished UI-030",
-      "cardId": "UI-030",
-      "cardTitle": "Add a keyboard tile cursor for keyboard-only map placement"
+      "at": "2026-12-19T07:44:50.213Z",
+      "kind": "live",
+      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "taskmaster-4": {
-      "at": "2026-12-19T01:11:51.337Z",
+      "at": "2026-12-19T07:44:50.213Z",
       "kind": "live",
-      "doing": "Reviewing Chat 1 UI cards against acceptance"
+      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "worker-5": {
-      "at": "2026-12-19T07:40:20.504Z",
+      "at": "2026-12-19T07:43:19.290Z",
       "kind": "live",
-      "doing": "Taking UI-032 and UI-033 to clear the ready queue"
+      "doing": "Wiring fleet selection marker sync",
+      "cardId": "UI-032",
+      "cardTitle": "Sync fleet panel and follow selection to the live vehicle marker"
     },
     "taskmaster-6": {
       "at": "2026-12-19T07:28:26.204Z",
@@ -8136,9 +8145,9 @@
       "doing": "Auditing flaky timing assertions in six test files"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T07:30:29.807Z",
+      "at": "2026-12-19T07:47:33.773Z",
       "kind": "live",
-      "doing": "Awaiting QA-018 commit to verify the fix"
+      "doing": "Reviewing QA-018 test changes in worktree"
     },
     "taskmaster-8": {
       "at": "2026-12-19T07:28:26.770Z",
@@ -8146,9 +8155,9 @@
       "doing": "Scanning remaining tests for wall-clock timing risks"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T07:35:34.509Z",
-      "kind": "live",
-      "doing": "Fixing flaky timing assertions in six test files",
+      "at": "2026-12-19T07:50:07.085Z",
+      "kind": "submitted",
+      "doing": "Finished QA-018",
       "cardId": "QA-018",
       "cardTitle": "Stabilize remaining flaky wall-clock timing assertions in perf tests"
     },
@@ -8158,9 +8167,9 @@
       "doing": "Fixing flaky QA-006 perf assertion under QA-017 to unblock UI-029 gate"
     },
     "lead-1": {
-      "at": "2026-12-18T23:20:43.548Z",
+      "at": "2026-12-19T07:44:50.272Z",
       "kind": "live",
-      "doing": "Writing handoff prompts for all chats"
+      "doing": "Lead: Chat 1 UI lane UI-029 -> UI-030 -> UI-031; QA-006 perf flake review"
     },
     "worker-6": {
       "at": "2026-12-19T07:40:20.504Z",
@@ -8189,27 +8198,6 @@
     }
   },
   "live": {
-    "taskmaster-6": {
-      "note": "Auditing flaky timing assertions in six test files",
-      "since": "2026-12-19T07:28:26.204Z"
-    },
-    "taskmaster-8": {
-      "note": "Scanning remaining tests for wall-clock timing risks",
-      "since": "2026-12-19T07:28:26.770Z"
-    },
-    "taskmaster-7": {
-      "note": "Awaiting QA-018 commit to verify the fix",
-      "since": "2026-12-19T07:30:29.807Z"
-    },
-    "taskmaster-5": {
-      "note": "Fixing flaky timing assertions in six test files",
-      "since": "2026-12-19T07:35:34.509Z",
-      "cardId": "QA-018"
-    },
-    "worker-5": {
-      "note": "Taking UI-032 and UI-033 to clear the ready queue",
-      "since": "2026-12-19T07:40:20.504Z"
-    },
     "worker-6": {
       "note": "Taking UI-032 and UI-033 to clear the ready queue",
       "since": "2026-12-19T07:40:20.504Z"
@@ -8225,6 +8213,35 @@
     "lead-4": {
       "note": "Coordinating Chat 4 on UI-032 and UI-033",
       "since": "2026-12-19T07:40:20.565Z"
+    },
+    "worker-5": {
+      "note": "Wiring fleet selection marker sync",
+      "since": "2026-12-19T07:43:19.290Z",
+      "cardId": "UI-032"
+    },
+    "taskmaster-1": {
+      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
+      "since": "2026-12-19T07:44:50.213Z"
+    },
+    "taskmaster-2": {
+      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
+      "since": "2026-12-19T07:44:50.213Z"
+    },
+    "taskmaster-3": {
+      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
+      "since": "2026-12-19T07:44:50.213Z"
+    },
+    "taskmaster-4": {
+      "note": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake",
+      "since": "2026-12-19T07:44:50.213Z"
+    },
+    "lead-1": {
+      "note": "Lead: Chat 1 UI lane UI-029 -> UI-030 -> UI-031; QA-006 perf flake review",
+      "since": "2026-12-19T07:44:50.272Z"
+    },
+    "taskmaster-7": {
+      "note": "Reviewing QA-018 test changes in worktree",
+      "since": "2026-12-19T07:47:33.773Z"
     }
   }
 }
