@@ -1,4 +1,26 @@
 import { describe, expect, test } from 'bun:test';
+import { SETTINGS } from '../../../src/data/settings';
+import { addVehicle, createFleetState } from '../../../src/sim/fleet/state';
+import {
+  createMachineStore,
+  tickVehicle,
+  type DriveRequest,
+  type DriveResult,
+  type MovementHandler,
+  type StateMachineOptions,
+  type StateMachineWorld,
+  type StopInfo,
+} from '../../../src/sim/fleet/stateMachine';
+import {
+  createRoutePlan,
+  getRouteConditionalOrders,
+  movePlanOrder,
+  reconcileRouteConditionalOrders,
+  removePlanOrder,
+  setRouteConditionalOrders,
+} from '../../../src/sim/routes/plans';
+import type { Route } from '../../../src/sim/routes/types';
+import type { TileCoord } from '../../../src/sim/types';
 import {
   CONDITIONAL_PROGRAM_VERSION,
   DEFAULT_MAX_HOP_GUARD,
@@ -589,5 +611,375 @@ describe('FLT-011 conditional orders', () => {
     // A saved round-trip shows the same rows.
     const saved = serializeConditionalProgram(p);
     expect(conditionalOrderEditorRows(saved)).toEqual(rows);
+  });
+});
+
+// --- FLT-030 live conditional orders ---
+
+function manhattan(from: TileCoord, to: TileCoord): TileCoord[] {
+  const path: TileCoord[] = [{ x: from.x, y: from.y }];
+  let x = from.x;
+  let y = from.y;
+  while (x !== to.x) {
+    x += Math.sign(to.x - x);
+    path.push({ x, y });
+  }
+  while (y !== to.y) {
+    y += Math.sign(to.y - y);
+    path.push({ x, y });
+  }
+  return path;
+}
+
+function advance(request: DriveRequest, step: number): DriveResult {
+  const path = request.vehicle.path;
+  const n = path.length;
+  let progress = request.vehicle.progress + step;
+  let pathIndex = request.vehicle.pathIndex;
+  while (progress >= 1) {
+    progress -= 1;
+    if (pathIndex >= n - 2) {
+      const from = path[n - 2];
+      const to = path[n - 1];
+      return {
+        progress: 0,
+        pathIndex: n - 1,
+        tile: { x: to.x, y: to.y },
+        lastDir: { dx: to.x - from.x, dy: to.y - from.y },
+        arrived: true,
+      };
+    }
+    pathIndex++;
+  }
+  const from = path[pathIndex];
+  const to = path[pathIndex + 1];
+  return {
+    progress,
+    pathIndex,
+    tile: { x: from.x, y: from.y },
+    lastDir: { dx: to.x - from.x, dy: to.y - from.y },
+    arrived: false,
+  };
+}
+
+const directHandler: MovementHandler = {
+  transport: 'truck',
+  planLeg(request) {
+    return { ok: true, path: manhattan(request.vehicle.tile, request.stop.entryTile) };
+  },
+  drive(request) {
+    return advance(request, 0.5);
+  },
+};
+
+function liveStop(id: number, x: number): StopInfo {
+  return { id, tile: { x, y: 1 }, entryTile: { x, y: 1 } };
+}
+
+// Three-stop truck route at y = 1 with tiles x = 1, 3 and 5 and a truck at x = 0.
+function liveFixture(program: ConditionalOrderProgram | null, cargoGrain = 0, money: number | null = 500) {
+  const fleet = createFleetState();
+  let next = 700;
+  const plan = createRoutePlan(
+    {
+      id: 1,
+      name: 'Three stops',
+      transport: 'truck',
+      orders: [
+        { stopId: 1, tile: { x: 1, y: 1 } },
+        { stopId: 2, tile: { x: 3, y: 1 } },
+        { stopId: 3, tile: { x: 5, y: 1 } },
+      ],
+    },
+    () => next++,
+  );
+  fleet.routes.push(plan);
+  const route = plan as unknown as Route & { conditionalOrders?: unknown };
+  if (program) {
+    const result = setRouteConditionalOrders(route, plan.orders, program);
+    expect(result.ok).toBe(true);
+  }
+  const truck = addVehicle(
+    fleet,
+    {
+      name: 'Conditional truck',
+      transport: 'truck',
+      typeId: 'small_truck',
+      routeId: 1,
+      tile: { x: 0, y: 1 },
+      currentOrder: 0,
+    },
+    () => next++,
+  );
+  if (cargoGrain > 0) truck.units[0].cargo = { typeId: 'grain', amount: cargoGrain };
+  const world: StateMachineWorld = {
+    mapSize: 8,
+    stops: [liveStop(1, 1), liveStop(2, 3), liveStop(3, 5)],
+    version: 0,
+    data: money === null ? undefined : { state: { money } },
+  };
+  const options: StateMachineOptions = { handlers: { truck: directHandler } };
+  return { fleet, route, truck, world, options, machines: createMachineStore() };
+}
+
+// Run ticks until the truck reaches the given order while driving; returns the order trail.
+function runToOrder(
+  fixture: ReturnType<typeof liveFixture>,
+  targetOrder: number,
+): { trail: number[]; ticks: number } {
+  const { fleet, truck, world, options, machines } = fixture;
+  const trail: number[] = [];
+  for (let tick = 0; tick < 400; tick++) {
+    tickVehicle(truck, fleet, machines, world, options);
+    if (trail[trail.length - 1] !== truck.currentOrder) trail.push(truck.currentOrder);
+    if (truck.currentOrder === targetOrder && truck.status === 'driving') {
+      return { trail, ticks: tick + 1 };
+    }
+  }
+  throw new Error(`Truck never reached order ${targetOrder}; trail ${trail.join(',')}`);
+}
+
+describe('FLT-030 live conditional orders', () => {
+  test('attaches, reads, validates and clears a route program', () => {
+    const p = program(3, [rule('r0', 0, [{ when: [{ field: 'cargo', cargoId: 'grain', op: 'has' }], target: 2 }])]);
+    const { route, fleet } = liveFixture(null);
+    const orders = fleet.routes[0].orders;
+    expect(getRouteConditionalOrders(route)).toBeNull();
+
+    const attached = setRouteConditionalOrders(route, orders, p);
+    expect(attached.ok).toBe(true);
+    expect(getRouteConditionalOrders(route)).toEqual(p);
+    // A mismatched orderCount is taken from the live order list.
+    const stale = program(9, p.rules);
+    expect(setRouteConditionalOrders(route, orders, stale).ok).toBe(true);
+    expect(getRouteConditionalOrders(route)?.orderCount).toBe(3);
+
+    // Invalid programs are refused and leave the old program in place.
+    const bad = setRouteConditionalOrders(route, orders, {
+      version: 1,
+      orderCount: 3,
+      rules: [{ id: 'x', orderIndex: 0, branches: [{ when: [], target: 1 }] }],
+    });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.errors.join(' ')).toContain('non-empty when condition list');
+    expect(getRouteConditionalOrders(route)?.rules.length).toBe(1);
+
+    // Order index out of range for the live plan is refused.
+    const outOfRange = setRouteConditionalOrders(route, orders, program(3, [
+      rule('r9', 2, [{ when: [{ field: 'cash', op: 'atLeast', value: 0 }], target: 0 }]),
+    ]));
+    expect(outOfRange.ok).toBe(true);
+    expect(setRouteConditionalOrders(route, orders.slice(0, 2), {
+      version: 1,
+      orderCount: 2,
+      rules: [{ id: 'r9', orderIndex: 2, branches: [{ when: [{ field: 'cash', op: 'atLeast', value: 0 }], target: 0 }] }],
+    }).ok).toBe(false);
+
+    // An empty rule list or null clears the program.
+    expect(setRouteConditionalOrders(route, orders, program(3, []))).toEqual({ ok: true, program: null });
+    expect(getRouteConditionalOrders(route)).toBeNull();
+    expect(setRouteConditionalOrders(route, orders, p).ok).toBe(true);
+    expect(getRouteConditionalOrders(route)?.rules.length).toBe(1);
+    expect(setRouteConditionalOrders(route, orders, null)).toEqual({ ok: true, program: null });
+    expect(getRouteConditionalOrders(route)).toBeNull();
+    // Corrupt stored data reads as no program.
+    (route as unknown as { conditionalOrders?: unknown }).conditionalOrders = { version: 99 };
+    expect(getRouteConditionalOrders(route)).toBeNull();
+  });
+
+  test('reconciles rules and targets by order id after order edits', () => {
+    let next = 800;
+    const plan = createRoutePlan(
+      {
+        id: 1,
+        name: 'Line',
+        transport: 'truck',
+        orders: [
+          { stopId: 1, tile: { x: 1, y: 1 } },
+          { stopId: 2, tile: { x: 3, y: 1 } },
+          { stopId: 3, tile: { x: 5, y: 1 } },
+        ],
+      },
+      () => next++,
+    );
+    const previous = plan.orders;
+    const p = program(3, [
+      rule('first', 0, [{ when: [{ field: 'cash', op: 'atLeast', value: 10 }], target: 2 }], 1),
+      rule('third', 2, [{ when: [{ field: 'stopState', state: 'full' }], target: 1 }], 'end'),
+    ]);
+
+    // Remove the first order: the rule on it is dropped; the third rule moves to index 1 and
+    // its target (second order) moves to index 0.
+    const removed = removePlanOrder(plan, 0);
+    expect(removed.ok).toBe(true);
+    if (!removed.ok) return;
+    const afterRemove = reconcileRouteConditionalOrders(p, previous, removed.plan.orders);
+    expect(afterRemove).not.toBeNull();
+    expect(afterRemove?.orderCount).toBe(2);
+    expect(afterRemove?.rules.map((r) => [r.id, r.orderIndex, r.otherwise])).toEqual([
+      ['third', 1, 'end'],
+    ]);
+    expect(afterRemove?.rules[0].branches[0].target).toBe(0);
+
+    // Move the last order [1, 2, 3] to the front ([3, 1, 2]): rule 'first' follows order 1 to
+    // index 1, rule 'third' follows order 3 to index 0, and every numeric target follows its own
+    // order too (target order 3 -> 0, otherwise order 2 -> 2, target order 2 -> 2).
+    const moved = movePlanOrder(plan, 2, 0);
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    const afterMove = reconcileRouteConditionalOrders(p, previous, moved.plan.orders);
+    expect(afterMove?.rules.map((r) => [r.id, r.orderIndex])).toEqual([
+      ['first', 1],
+      ['third', 0],
+    ]);
+    expect(afterMove?.rules[0].branches[0].target).toBe(0);
+    expect(afterMove?.rules[0].otherwise).toBe(2);
+    expect(afterMove?.rules[1].branches[0].target).toBe(2);
+
+    // Removing every order, or a null program, gives null.
+    expect(reconcileRouteConditionalOrders(p, previous, [])).toBeNull();
+    expect(reconcileRouteConditionalOrders(null, previous, moved.plan.orders)).toBeNull();
+    // Removing the orders the rules point at leaves no rules.
+    expect(
+      reconcileRouteConditionalOrders(
+        program(2, [rule('only', 0, [{ when: [{ field: 'cash', op: 'atLeast', value: 1 }], target: 'next' }])]),
+        previous,
+        [previous[1], previous[2]],
+      ),
+    ).toBeNull();
+  });
+
+  test('live order flow takes the matching branch target', () => {
+    const p = program(3, [
+      rule('grain-jump', 0, [
+        { when: [{ field: 'cargo', cargoId: 'grain', op: 'has' }], target: 2 },
+      ]),
+    ]);
+    const fixture = liveFixture(p, 10);
+    const { trail } = runToOrder(fixture, 2);
+    expect(trail).toEqual([0, 2]);
+    const lastTile = fixture.truck.path[fixture.truck.path.length - 1];
+    expect(lastTile).toEqual({ x: 5, y: 1 });
+    expect(fixture.truck.alert).toBeNull();
+  });
+
+  test('live order flow follows the next order when no branch matches', () => {
+    const p = program(3, [
+      rule('grain-jump', 0, [
+        { when: [{ field: 'cargo', cargoId: 'grain', op: 'has' }], target: 2 },
+      ], 2),
+    ]);
+    // Empty truck: cargo condition fails and otherwise jumps to order 2.
+    const empty = liveFixture(p, 0);
+    expect(runToOrder(empty, 2).trail).toEqual([0, 2]);
+
+    // Loaded truck with an otherwise that is null falls through to the next order.
+    const fallthrough: ConditionalOrderProgram = program(3, [
+      rule('cash-jump', 0, [
+        { when: [{ field: 'cash', op: 'lessThan', value: 0 }], target: 2 },
+      ], null),
+    ]);
+    const rich = liveFixture(fallthrough, 10, 500);
+    expect(runToOrder(rich, 1).trail).toEqual([0, 1]);
+  });
+
+  test('live order flow wraps at end, ignores self loops and needs live cash', () => {
+    // A rule on the last order with target 'end' wraps to the first valid order.
+    const endProgram = program(3, [
+      rule('finish', 2, [
+        { when: [{ field: 'stopState', state: 'hasCargo' }], target: 'end' },
+      ]),
+    ]);
+    const wraps = liveFixture(endProgram, 10);
+    // Run to order 2 (no rule on order 0), then let its dwell finish: the rule wraps to order 0.
+    runToOrder(wraps, 2);
+    const trail: number[] = [];
+    for (let tick = 0; tick < 400; tick++) {
+      tickVehicle(wraps.truck, wraps.fleet, wraps.machines, wraps.world, wraps.options);
+      if (trail[trail.length - 1] !== wraps.truck.currentOrder) trail.push(wraps.truck.currentOrder);
+      if (wraps.truck.currentOrder === 0 && wraps.truck.status === 'driving') break;
+    }
+    expect(trail).toEqual([2, 0]);
+
+    // A self-loop target is ignored and the plain next order is used.
+    const selfProgram = program(3, [
+      rule('self', 0, [{ when: [{ field: 'stopState', state: 'hasCargo' }], target: 0 }]),
+    ]);
+    const self = liveFixture(selfProgram, 10);
+    expect(runToOrder(self, 1).trail).toEqual([0, 1]);
+
+    // No readable live cash: conditional rules are skipped and the plain next order is used.
+    const grainJump = program(3, [
+      rule('grain-jump', 0, [
+        { when: [{ field: 'cargo', cargoId: 'grain', op: 'has' }], target: 2 },
+      ]),
+    ]);
+    const noCash = liveFixture(grainJump, 10, null);
+    expect(runToOrder(noCash, 1).trail).toEqual([0, 1]);
+
+    // A program for a different order count is stale and ignored.
+    const stale = liveFixture(grainJump, 10);
+    (stale.route as unknown as { conditionalOrders?: unknown }).conditionalOrders = program(5, grainJump.rules);
+    expect(runToOrder(stale, 1).trail).toEqual([0, 1]);
+
+    // A full load reaches order 2 after visiting order 1: plain next on a route without rules.
+    const plain = liveFixture(null, 10);
+    expect(runToOrder(plain, 1).trail).toEqual([0, 1]);
+  });
+
+  test('live order flow uses a wait order once before a conditional jump', () => {
+    // Order 0 is a wait order; when it ends the cash branch sends the truck to order 2.
+    const fleet = createFleetState();
+    let next = 900;
+    const plan = createRoutePlan(
+      {
+        id: 1,
+        name: 'Wait line',
+        transport: 'truck',
+        orders: [
+          { stopId: 1, tile: { x: 1, y: 1 }, load: 'wait', waitTicks: 4 },
+          { stopId: 2, tile: { x: 3, y: 1 } },
+          { stopId: 3, tile: { x: 5, y: 1 } },
+        ],
+      },
+      () => next++,
+    );
+    fleet.routes.push(plan);
+    const route = plan as unknown as Route;
+    const p = program(3, [
+      rule('paid', 0, [{ when: [{ field: 'cash', op: 'atLeast', value: 100 }], target: 2 }]),
+    ]);
+    expect(setRouteConditionalOrders(route, plan.orders, p).ok).toBe(true);
+    const truck = addVehicle(
+      fleet,
+      {
+        name: 'Waiter',
+        transport: 'truck',
+        typeId: 'small_truck',
+        routeId: 1,
+        tile: { x: 0, y: 1 },
+        currentOrder: 0,
+      },
+      () => next++,
+    );
+    const world: StateMachineWorld = {
+      mapSize: 8,
+      stops: [liveStop(1, 1), liveStop(2, 3), liveStop(3, 5)],
+      version: 0,
+      data: { state: { money: 250 } },
+    };
+    const options: StateMachineOptions = { handlers: { truck: directHandler } };
+    const machines = createMachineStore();
+    const trail: number[] = [];
+    let dwelled = false;
+    for (let tick = 0; tick < 300; tick++) {
+      tickVehicle(truck, fleet, machines, world, options);
+      if (trail[trail.length - 1] !== truck.currentOrder) trail.push(truck.currentOrder);
+      if (truck.status === 'dwelling' && truck.currentOrder === 0) dwelled = true;
+      if (truck.currentOrder === 2 && truck.status === 'driving') break;
+    }
+    expect(dwelled).toBe(true);
+    expect(trail).toEqual([0, 2]);
+    expect(SETTINGS.stationDwellTicks).toBeGreaterThan(0);
   });
 });
