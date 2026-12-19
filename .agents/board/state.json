@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T01:12:28.700Z",
+  "updatedAt": "2026-12-19T01:16:14.225Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7320,12 +7320,8 @@
       "acceptedBy": "taskmaster-5"
     },
     "VIS-028": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-7",
-        "at": "2026-12-19T01:10:00.957Z",
-        "parked": true
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T00:49:00.930Z",
@@ -7343,8 +7339,16 @@
           "event": "parked",
           "agent": "taskmaster-7",
           "note": "Code complete in worktree: src/render/renderer.ts, src/render/fleetVehicles.ts, tests/render/VIS-027.test.ts. Focused tests pass (VIS-027+VIS-025: 11 pass / 380 expects; tests/render: 161 pass / 29 files); typecheck and build pass. Full bun run check fails only in active FLT-027 worktree: tests/vehicles/VEH-006.test.ts 'planes refit at hangars and boats refit at boatyards' expects money 40200 but gets 40193 after FLT-027 made plane/boat daily running costs live. VEH-006 is not in VIS-028 write paths. taskmaster-5 line unchanged since 00:57 UTC and check.lock pid 10820 is dead. Submit and commit VIS-028 when FLT-027 is fixed and committed."
+        },
+        {
+          "at": "2026-12-19T01:16:14.225Z",
+          "event": "accepted",
+          "agent": "taskmaster-7",
+          "note": "bun run check PASS: typecheck, build, board verify, 1796 pass, 0 fail, 2266391 expects, 253 files. Focused: tests/render/VIS-027.test.ts + VIS-025.test.ts 11 pass / 380 expects; tests/render 161 pass / 29 files. Adds Renderer.dispose full cleanup + idempotence, FleetVehicleRenderer.dispose, keydown listener removal, unit-type visual key with refit rebuild test."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T01:16:14.225Z",
+      "acceptedBy": "taskmaster-7"
     },
     "FLT-027": {
       "status": "accepted",
@@ -7992,9 +7996,9 @@
       "cardTitle": "Mount rail, dock and airport build tools and dealer panels in the live HUD"
     },
     "taskmaster-3": {
-      "at": "2026-12-18T23:28:31.629Z",
+      "at": "2026-12-19T01:14:08.068Z",
       "kind": "live",
-      "doing": "Splitting P0 between Taskmaster 1 and Taskmaster 2"
+      "doing": "Waiting for UI-030 before starting UI-031"
     },
     "taskmaster-2": {
       "at": "2026-12-19T00:06:01.043Z",
@@ -8017,9 +8021,9 @@
       "doing": "Read-only impact scan for FLT-027 and VIS-028"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T01:10:00.957Z",
-      "kind": "parked",
-      "doing": "Paused: Code complete in worktree: src/render/renderer.ts…",
+      "at": "2026-12-19T01:16:14.225Z",
+      "kind": "submitted",
+      "doing": "Finished VIS-028",
       "cardId": "VIS-028",
       "cardTitle": "Complete Renderer disposal and refit-aware fleet visual keys"
     },
@@ -8080,6 +8084,10 @@
     "taskmaster-4": {
       "note": "Reviewing Chat 1 UI cards against acceptance",
       "since": "2026-12-19T01:11:51.337Z"
+    },
+    "taskmaster-3": {
+      "note": "Waiting for UI-030 before starting UI-031",
+      "since": "2026-12-19T01:14:08.068Z"
     }
   }
 }

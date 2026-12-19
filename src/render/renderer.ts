@@ -186,6 +186,7 @@ export class Renderer {
   private structureVersion = -1;
   private structureGraphVersion = -1;
   private size = 64;
+  private disposed = false;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -210,6 +211,13 @@ export class Renderer {
   // Semi-transparent building shown at the cursor while placing a depot or truck stop.
   private ghostMesh: THREE.Group | null = null;
   private ghostKey = '';
+
+  // G toggles the tile grid lines. Handled here so main.ts stays free for the sound work.
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.repeat || event.code !== 'KeyG') return;
+    this.gridVisible = !this.gridVisible;
+    if (this.gridMesh) this.gridMesh.visible = this.gridVisible;
+  };
 
   // Optional webgl lets tests inject a stub renderer without a WebGL context.
   constructor(canvas: HTMLCanvasElement, webgl?: THREE.WebGLRenderer) {
@@ -260,12 +268,7 @@ export class Renderer {
     this.hoverMesh.visible = false;
     this.overlayGroup.add(this.hoverMesh);
 
-    // G toggles the tile grid lines. Handled here so main.ts stays free for the sound work.
-    window.addEventListener('keydown', (event) => {
-      if (event.repeat || event.code !== 'KeyG') return;
-      this.gridVisible = !this.gridVisible;
-      if (this.gridMesh) this.gridMesh.visible = this.gridVisible;
-    });
+    window.addEventListener('keydown', this.onKeyDown);
   }
 
   // Rebuild all world meshes from the simulation state. Called at start and after a load.
@@ -775,9 +778,13 @@ export class Renderer {
     });
   }
 
-  // Free every mesh, layer and probe owned by the renderer and detach the layer groups.
+  // Free every mesh, layer and probe owned by the renderer and detach the scene groups.
+  // Safe to call more than once.
   dispose(): void {
-    this.fleetVehicles.reset();
+    if (this.disposed) return;
+    this.disposed = true;
+    window.removeEventListener('keydown', this.onKeyDown);
+    this.fleetVehicles.dispose();
     this.clearStructures();
     this.bridgeTunnelLayer.dispose();
     this.railInfrastructureLayer.dispose();
@@ -794,6 +801,7 @@ export class Renderer {
     this.instancedTrucks.group.removeFromParent();
     this.effects.dispose();
     this.networkOverlays.dispose();
+    this.networkOverlays.group.removeFromParent();
     this.perfProbe.reset();
     if (this.terrainMesh) {
       this.worldGroup.remove(this.terrainMesh);
@@ -810,5 +818,51 @@ export class Renderer {
       disposeMesh(this.gridMesh);
       this.gridMesh = null;
     }
+    if (this.terrainDetails) {
+      this.worldGroup.remove(this.terrainDetails);
+      disposeGroup(this.terrainDetails);
+      this.terrainDetails = null;
+    }
+    if (this.forestMesh) {
+      this.worldGroup.remove(this.forestMesh);
+      disposeGroup(this.forestMesh);
+      this.forestMesh = null;
+    }
+    if (this.highlandMesh) {
+      this.worldGroup.remove(this.highlandMesh);
+      disposeGroup(this.highlandMesh);
+      this.highlandMesh = null;
+    }
+    if (this.waterEffectsMesh) {
+      this.worldGroup.remove(this.waterEffectsMesh);
+      disposeWaterEffectsMesh(this.waterEffectsMesh);
+      this.waterEffectsMesh = null;
+    }
+    if (this.truckMesh) {
+      this.worldGroup.remove(this.truckMesh);
+      disposeGroup(this.truckMesh);
+      this.truckMesh = null;
+      this.truckVisualKey = null;
+      this.truckCargoTypeId = undefined;
+    }
+    this.worldGroup.remove(this.waterMesh);
+    disposeMesh(this.waterMesh);
+    this.overlayGroup.remove(this.hoverMesh);
+    disposeMesh(this.hoverMesh);
+    if (this.previewMesh) {
+      this.overlayGroup.remove(this.previewMesh);
+      this.previewMesh.geometry.dispose();
+      this.previewMesh = null;
+    }
+    this.previewMat.dispose();
+    if (this.ghostMesh) {
+      this.overlayGroup.remove(this.ghostMesh);
+      disposeGroup(this.ghostMesh);
+      this.ghostMesh = null;
+    }
+    this.terrainSurface = null;
+    this.pickTargets = [];
+    this.worldGroup.removeFromParent();
+    this.overlayGroup.removeFromParent();
   }
 }

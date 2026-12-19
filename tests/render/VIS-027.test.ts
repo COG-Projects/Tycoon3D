@@ -10,7 +10,7 @@ import { buildRailTile } from '../../src/sim/rail/graph';
 import { buildBridge } from '../../src/sim/roads/bridges';
 import { buildTunnel } from '../../src/sim/roads/tunnels';
 import { Simulation } from '../../src/sim/simulation';
-import type { TileCoord } from '../../src/sim/types';
+import type { TileCoord, TruckState } from '../../src/sim/types';
 import { buildDock } from '../../src/sim/water/docks';
 import { RendererPerfProbe } from '../../src/render/core/perf';
 import {
@@ -81,6 +81,32 @@ function makeVehicle(
     incomeTotal: 0,
     runningCostTotal: 0,
     ...overrides,
+  };
+}
+
+function makeLegacyTruck(): TruckState {
+  return {
+    id: 900,
+    name: 'Legacy Truck',
+    typeId: 'box_truck',
+    tile: { x: 2, y: 2 },
+    lastDir: { dx: 1, dy: 0 },
+    orders: [],
+    currentOrder: -1,
+    path: [],
+    pathIndex: 0,
+    progress: 0,
+    status: 'idle',
+    dwellTicks: 0,
+    dwellReason: null,
+    cargo: null,
+    tripDistance: 0,
+    tripTicks: 0,
+    alert: null,
+    ticksActive: 0,
+    trips: 0,
+    incomeTotal: 0,
+    runningCostTotal: 0,
   };
 }
 
@@ -206,18 +232,36 @@ interface WindowStub {
   innerHeight: number;
   devicePixelRatio: number;
   addEventListener: (type: string, listener: unknown) => void;
+  removeEventListener: (type: string, listener: unknown) => void;
+  keydownListenerCount: () => number;
 }
+
+let installedWindowStub: WindowStub | null = null;
 
 function installWindowStub(): () => void {
   const previous = (globalThis as { window?: unknown }).window;
+  const listeners = new Map<string, Set<unknown>>();
   const stub: WindowStub = {
     innerWidth: 800,
     innerHeight: 600,
     devicePixelRatio: 1,
-    addEventListener: () => {},
+    addEventListener: (type, listener) => {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener: (type, listener) => {
+      listeners.get(type)?.delete(listener);
+    },
+    keydownListenerCount: () => listeners.get('keydown')?.size ?? 0,
   };
+  installedWindowStub = stub;
   (globalThis as { window?: unknown }).window = stub;
   return () => {
+    if (installedWindowStub === stub) installedWindowStub = null;
     (globalThis as { window?: unknown }).window = previous;
   };
 }
@@ -343,9 +387,19 @@ describe('VIS-027 live Renderer layer wiring', () => {
     const restoreWindow = installWindowStub();
     try {
       const sim = makeWorld();
+      // Add a small high plateau so the highland layer has meshes to dispose.
+      for (let y = 0; y <= 2; y++) {
+        for (let x = 0; x <= 2; x++) sim.state.heights[idx(x, y)] = 8;
+      }
+      sim.state.truck = makeLegacyTruck();
       const { renderer } = makeRenderer();
       renderer.rebuildWorld(sim);
       renderer.sync(sim, 10);
+      renderer.setHover({ x: 2, y: 2 }, 'good', sim);
+      renderer.setBuildPreview([{ x: 2, y: 2 }], true, sim);
+      renderer.setPlacementGhost('depot', { x: 2, y: 2 }, 0, sim);
+      renderer.setSelectedVehicle(801);
+      const fleet = renderer.getFleetVehicleRenderer();
 
       // Track one rail mesh geometry and one dock mesh geometry for disposal.
       let railGeometry: THREE.BufferGeometry | null = null;
@@ -366,6 +420,71 @@ describe('VIS-027 live Renderer layer wiring', () => {
       dockMesh!.geometry.addEventListener('dispose', () => {
         dockDisposed = true;
       });
+
+      const internals = renderer as unknown as {
+        worldGroup: THREE.Group;
+        overlayGroup: THREE.Group;
+        terrainMesh: THREE.Mesh | null;
+        terrainDetails: THREE.Group | null;
+        forestMesh: THREE.Group | null;
+        highlandMesh: THREE.Group | null;
+        waterEffectsMesh: THREE.Mesh | null;
+        gridMesh: THREE.LineSegments | null;
+        waterMesh: THREE.Mesh;
+        roadsMesh: THREE.Mesh | null;
+        truckMesh: THREE.Group | null;
+        hoverMesh: THREE.Mesh;
+        previewMesh: THREE.Mesh | null;
+        ghostMesh: THREE.Group | null;
+      };
+      const firstMeshGeometry = (root: THREE.Object3D | null): THREE.BufferGeometry | undefined => {
+        let geometry: THREE.BufferGeometry | undefined;
+        root?.traverse((object) => {
+          if (geometry) return;
+          const mesh = object as THREE.Mesh;
+          if (mesh.isMesh && mesh.geometry) geometry = mesh.geometry;
+        });
+        return geometry;
+      };
+      const trackDispose = (geometry: THREE.BufferGeometry | undefined): { disposed: boolean } => {
+        const state = { disposed: false };
+        geometry?.addEventListener('dispose', () => {
+          state.disposed = true;
+        });
+        return state;
+      };
+
+      // The renderer owns every resource below before dispose (including the legacy truck,
+      // hover square, preview overlay, placement ghost and fleet selection marker).
+      expect(internals.terrainMesh).not.toBeNull();
+      expect(internals.terrainDetails).not.toBeNull();
+      expect(internals.forestMesh).not.toBeNull();
+      expect(internals.highlandMesh).not.toBeNull();
+      expect(internals.highlandMesh!.children.length).toBeGreaterThan(0);
+      expect(internals.waterEffectsMesh).not.toBeNull();
+      expect(internals.roadsMesh).not.toBeNull();
+      expect(internals.truckMesh).not.toBeNull();
+      expect(internals.previewMesh).not.toBeNull();
+      expect(internals.ghostMesh).not.toBeNull();
+      expect(fleet.vehicleCount).toBe(3);
+      expect(installedWindowStub?.keydownListenerCount()).toBe(1);
+      const marker = fleet.group.getObjectByName('fleet-selection-marker');
+      expect(marker).toBeDefined();
+      const tracked = {
+        terrain: trackDispose(internals.terrainMesh?.geometry),
+        terrainDetails: trackDispose(firstMeshGeometry(internals.terrainDetails)),
+        forest: trackDispose(firstMeshGeometry(internals.forestMesh)),
+        highland: trackDispose(firstMeshGeometry(internals.highlandMesh)),
+        waterEffects: trackDispose(internals.waterEffectsMesh?.geometry),
+        grid: trackDispose(internals.gridMesh?.geometry),
+        water: trackDispose(internals.waterMesh.geometry),
+        roads: trackDispose(internals.roadsMesh?.geometry),
+        truck: trackDispose(firstMeshGeometry(internals.truckMesh)),
+        hover: trackDispose(internals.hoverMesh.geometry),
+        preview: trackDispose(internals.previewMesh?.geometry),
+        ghost: trackDispose(firstMeshGeometry(internals.ghostMesh)),
+        marker: trackDispose(firstMeshGeometry(marker ?? null)),
+      };
 
       renderer.render();
       renderer.render();
@@ -401,6 +520,29 @@ describe('VIS-027 live Renderer layer wiring', () => {
       expect(renderer.instancedTrucks.group.parent).toBeNull();
       expect(renderer.scene.getObjectByName('industry-state')).toBeUndefined();
       expect(renderer.perfProbe.report.frames.frames).toBe(0);
+
+      // Everything else the renderer owns is freed and detached from the scene.
+      for (const name of Object.keys(tracked) as (keyof typeof tracked)[]) {
+        expect({ name, disposed: tracked[name].disposed }).toEqual({ name, disposed: true });
+      }
+      expect(internals.terrainMesh).toBeNull();
+      expect(internals.terrainDetails).toBeNull();
+      expect(internals.forestMesh).toBeNull();
+      expect(internals.highlandMesh).toBeNull();
+      expect(internals.waterEffectsMesh).toBeNull();
+      expect(internals.gridMesh).toBeNull();
+      expect(internals.roadsMesh).toBeNull();
+      expect(internals.truckMesh).toBeNull();
+      expect(internals.previewMesh).toBeNull();
+      expect(internals.ghostMesh).toBeNull();
+      expect(internals.worldGroup.parent).toBeNull();
+      expect(internals.overlayGroup.parent).toBeNull();
+      expect(renderer.networkOverlays.group.parent).toBeNull();
+      expect(fleet.vehicleCount).toBe(0);
+      expect(fleet.selectedId).toBeNull();
+      expect(fleet.group.parent).toBeNull();
+      expect(fleet.group.getObjectByName('fleet-selection-marker')).toBeUndefined();
+      expect(installedWindowStub?.keydownListenerCount()).toBe(0);
       expect(() => renderer.dispose()).not.toThrow();
     } finally {
       restoreWindow();
@@ -528,6 +670,43 @@ describe('VIS-027 FleetVehicleRenderer parametric models and fallback removal', 
     const unknown = makeVehicle(98, 'plane', 'missing_aircraft', { x: 0, y: 0 });
     const unknownModel = createFleetVehicleModel(unknown, readFleetVehicleColors(unknown, livery), livery);
     expect(unknownModel.getObjectByName('alert')).toBeDefined();
+  });
+
+  test('rebuilds a standalone train model when a non-lead unit is refitted', () => {
+    const sim = makeSim();
+    const train = makeVehicle(7, 'train', 'freight_hauler', { x: 2, y: 2 }, {
+      status: 'driving',
+      path: [
+        { x: 2, y: 2 },
+        { x: 3, y: 2 },
+      ],
+      progress: 0.4,
+      units: [makeUnit(71, 'yard_shunter'), makeUnit(72, 'open_wagon')],
+    });
+    sim.state.vehicles = [train];
+    const parent = new THREE.Group();
+    const fleet = new FleetVehicleRenderer(parent);
+    fleet.sync(sim, undefined, 1);
+    const original = fleet.getVehicleObject(7)!;
+    const originalModel = original.getObjectByName('fleet-model')!;
+    expect(original.getObjectByName('train-unit-1')!.userData.typeId).toBe('open_wagon');
+
+    // No change keeps the same vehicle group and model object.
+    fleet.sync(sim, undefined, 2);
+    expect(fleet.getVehicleObject(7)).toBe(original);
+    expect(fleet.getVehicleObject(7)!.getObjectByName('fleet-model')).toBe(originalModel);
+
+    // A refit of the non-lead unit changes the visual key and rebuilds the train model.
+    train.units[1] = makeUnit(72, 'van_wagon');
+    fleet.sync(sim, undefined, 3);
+    const rebuilt = fleet.getVehicleObject(7)!;
+    expect(rebuilt).not.toBe(original);
+    expect(rebuilt.getObjectByName('fleet-model')).not.toBe(originalModel);
+    expect(rebuilt.getObjectByName('train-unit-1')!.userData.typeId).toBe('van_wagon');
+
+    fleet.dispose();
+    expect(fleet.group.parent).toBeNull();
+    expect(parent.children).not.toContain(fleet.group);
   });
 });
 

@@ -346,7 +346,18 @@ export function fleetVehicleVisualKey(
   vehicle: VehicleState,
   colors: FleetVehicleColors,
 ): string {
-  return [vehicle.transport, vehicle.typeId, colors.cabColor, colors.boxColor, colors.pattern].join('|');
+  // Include the full unit type sequence so a refit of a non-lead unit rebuilds the model.
+  const unitTypes = Array.isArray(vehicle.units)
+    ? vehicle.units.map((unit) => unit.typeId).join(',')
+    : '';
+  return [
+    vehicle.transport,
+    vehicle.typeId,
+    unitTypes,
+    colors.cabColor,
+    colors.boxColor,
+    colors.pattern,
+  ].join('|');
 }
 
 function disposeGroup(group: THREE.Object3D): void {
@@ -447,6 +458,15 @@ export class FleetVehicleRenderer {
     }
     this.entries.clear();
     this.marker.visible = false;
+  }
+
+  // Free every vehicle mesh, the selection marker and detach the fleet group.
+  dispose(): void {
+    this.reset();
+    disposeGroup(this.marker);
+    this.group.remove(this.marker);
+    this.group.removeFromParent();
+    this.selectedVehicleId = null;
   }
 
   sync(
