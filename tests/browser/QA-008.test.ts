@@ -374,7 +374,7 @@ describe('QA-008 built app and browser feature audit', () => {
     expect(builtCss).not.toContain('color-mix(');
     expect(builtCss).not.toMatch(/\d+dvh\b/);
     expect(builtCss).not.toMatch(/\d+svh\b/);
-  });
+  }, 90_000);
 
   test('source avoids single-engine APIs and guards storage and audio', () => {
     const srcRoot = path.join(ROOT, 'src');

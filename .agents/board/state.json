@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T09:50:45.598Z",
+  "updatedAt": "2026-12-19T09:56:59.026Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7674,11 +7674,8 @@
       "acceptedBy": "taskmaster-2"
     },
     "QA-023": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-19T09:50:27.701Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T09:50:27.613Z",
@@ -7690,8 +7687,16 @@
           "at": "2026-12-19T09:50:27.701Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T09:56:59.026Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1825pass, 0fail, 2266985 expect() calls, 257 files; focused QA-008 9 pass"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T09:56:59.026Z",
+      "acceptedBy": "taskmaster-5"
     }
   },
   "notes": [
@@ -8299,30 +8304,24 @@
       "doing": "Scanning visuals + audio gaps (read-only)"
     },
     "taskmaster-1": {
-      "at": "2026-12-19T09:43:01.504Z",
+      "at": "2026-12-19T09:52:57.077Z",
       "kind": "live",
-      "doing": "Checking and committing UI-032 and UI-033",
-      "cardId": "UI-032",
-      "cardTitle": "Sync fleet panel and follow selection to the live vehicle marker"
+      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
     },
     "taskmaster-3": {
-      "at": "2026-12-19T07:44:50.213Z",
+      "at": "2026-12-19T09:52:57.077Z",
       "kind": "live",
-      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
+      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T09:50:45.598Z",
-      "kind": "submitted",
-      "doing": "Finished UI-035",
-      "cardId": "UI-035",
-      "cardTitle": "Fix keyboard focus capture while tile cursor mode is on"
+      "at": "2026-12-19T09:52:57.077Z",
+      "kind": "live",
+      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
     },
     "taskmaster-4": {
-      "at": "2026-12-19T09:36:53.396Z",
+      "at": "2026-12-19T09:52:57.077Z",
       "kind": "live",
-      "doing": "Verifying UI-029, UI-030, UI-031 and QA-017 commits",
-      "cardId": "QA-017",
-      "cardTitle": "Stabilize the flaky QA-006 mean/median perf assertion"
+      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
     },
     "worker-5": {
       "at": "2026-12-19T09:48:13.543Z",
@@ -8345,9 +8344,9 @@
       "doing": "Checking browser tests for missing timeouts"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T09:50:27.776Z",
-      "kind": "live",
-      "doing": "Adding timeouts to slow QA-008 browser tests",
+      "at": "2026-12-19T09:56:59.026Z",
+      "kind": "submitted",
+      "doing": "Finished QA-023",
       "cardId": "QA-023",
       "cardTitle": "Add explicit timeout to slow QA-008 browser smoke tests"
     },
@@ -8357,9 +8356,9 @@
       "doing": "Adding QA-022 and finishing timeout fixes"
     },
     "lead-1": {
-      "at": "2026-12-19T07:44:50.272Z",
+      "at": "2026-12-19T09:52:57.134Z",
       "kind": "live",
-      "doing": "Lead: Chat 1 UI lane UI-029 -> UI-030 -> UI-031; QA-006 perf flake review"
+      "doing": "Lead: commit UI-032/UI-033, then fix UI-030 keyboard focus guard"
     },
     "worker-6": {
       "at": "2026-12-19T09:48:15.945Z",
@@ -8397,17 +8396,6 @@
       "note": "Adding QA-022 and finishing timeout fixes",
       "since": "2026-12-19T09:47:44.505Z",
       "at": "2026-12-19T09:47:44.505Z"
-    },
-    "worker-5": {
-      "note": "Building Recently finished chips and party animation",
-      "since": "2026-12-19T09:48:13.543Z",
-      "at": "2026-12-19T09:48:13.543Z"
-    },
-    "taskmaster-5": {
-      "note": "Adding timeouts to slow QA-008 browser tests",
-      "since": "2026-12-19T09:50:27.776Z",
-      "at": "2026-12-19T09:50:27.776Z",
-      "cardId": "QA-023"
     }
   }
 }
