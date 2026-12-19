@@ -63,8 +63,8 @@ describe('live board HTML (mission control redesign)', () => {
 
   test('has an activity view with filters and check-ins', () => {
     for (const marker of [
-      'id="activity-feed"', 'id="notes-feed"', 'id="event-filter"', 'Work updates', 'Check-ins',
-      'renderActivity', 'state.eventFilter', 'fresh',
+      'id="activity-feed"', 'id="notes-feed"', 'id="event-filter"', 'Submitted', 'Live lines', 'Check-ins',
+      "e.kind !== 'check-in'", 'renderActivity', 'state.eventFilter', 'fresh',
     ]) {
       expect(html).toContain(marker);
     }

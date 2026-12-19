@@ -1176,7 +1176,7 @@ main { padding-top: 20px; }
 
   /* Activity */
   var EVENT_FILTERS = [
-    { id: 'all', label: 'All' }, { id: 'work', label: 'Work updates' }, { id: 'checkins', label: 'Check-ins' }
+    { id: 'all', label: 'All' }, { id: 'submitted', label: 'Submitted' }, { id: 'live', label: 'Live lines' }
   ];
   function renderActivity() {
     var d = state.data;
@@ -1194,9 +1194,10 @@ main { padding-top: 20px; }
     });
     var feed = $('activity-feed');
     clear(feed);
-    var events = d.events || [];
-    if (state.eventFilter === 'work') events = events.filter(function (e) { return e.kind !== 'check-in'; });
-    if (state.eventFilter === 'checkins') events = events.filter(function (e) { return e.kind === 'check-in'; });
+    // Check-ins live in their own panel, so the timeline never repeats them.
+    var events = (d.events || []).filter(function (e) { return e.kind !== 'check-in'; });
+    if (state.eventFilter === 'submitted') events = events.filter(function (e) { return e.kind === 'submitted'; });
+    if (state.eventFilter === 'live') events = events.filter(function (e) { return e.kind === 'live' || e.kind === 'note'; });
     if (!events.length) feed.appendChild(el('div', 'empty-note', 'No activity to show yet.'));
     events.forEach(function (ev) {
       var key = ev.at + '|' + ev.agent + '|' + ev.kind + '|' + ev.text;
