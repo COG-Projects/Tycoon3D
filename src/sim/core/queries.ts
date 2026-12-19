@@ -25,7 +25,14 @@ export function getSize(ctx: SimContext): number {
 
 export function inBounds(ctx: SimContext, x: number, y: number): boolean {
   const size = getSize(ctx);
-  return x >= 0 && y >= 0 && x < size && y < size;
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    x >= 0 &&
+    y >= 0 &&
+    x < size &&
+    y < size
+  );
 }
 
 export function indexOf(ctx: SimContext, x: number, y: number): number {
