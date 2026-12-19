@@ -6,6 +6,8 @@ import { SETTINGS } from '../../data/settings';
 import { getTruckType } from '../../data/truckTypes';
 import { CONSUMER_STOCK_CAP } from '../cargo/consumerDemand';
 import { recordRuntimeDelivery, runtimeAcceptsCargo } from '../cargo/runtime';
+import { recordLedgerEntry } from '../economy/ledger';
+import { syncLiveDeliveryMilestones } from '../fleet/liveTick';
 import { findPath } from '../pathfinding';
 import type {
   ActionResult,
@@ -291,6 +293,16 @@ function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: st
   ctx.state.money += payment;
   t.incomeTotal += payment;
   t.trips++;
+  // Cash already moved above, so the ledger entry carries the payment without changing money.
+  // The delivery line feeds the company milestone counters on the live tick.
+  try {
+    recordLedgerEntry(ctx.state, { category: 'delivery', amount: payment, refId: t.id });
+  } catch {
+    // Keep the payment even when the ledger cannot take the entry.
+  }
+  // Live deliveries update the company milestone counters and apply vehicle unlocks through
+  // the shared milestone hooks.
+  syncLiveDeliveryMilestones(ctx);
 }
 
 function updateDwelling(ctx: SimContext, t: TruckState): void {
