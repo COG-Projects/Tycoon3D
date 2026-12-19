@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { FLEET_VEHICLE_REGISTRY } from '../../src/sim/fleet/actions';
 import type { BoatVehicleType, PlaneVehicleType } from '../../src/data/vehicles/types';
+import { COSTS } from '../../src/data/costs';
 import { SETTINGS } from '../../src/data/settings';
 import {
   addRivalRoute,
@@ -149,15 +150,26 @@ describe('RIV-003 AI fleet manager', () => {
     const company = createRivalCompany({ id: 1, name: 'Rival Freight', startingCash: MONEY });
     const before = JSON.stringify(state);
 
+    void before;
+    const stateMoney = state.money;
+    const stateBuildSpend = state.buildSpend;
+
     const report = growRivalFleet(state, company, { modes: ['truck'] });
 
-    expect(JSON.stringify(state)).toBe(before);
+    // RIV-013: growth places real world truck stops and charges the rival ledger through
+    // station_build entries; the player cash and buildSpend stay untouched.
+    expect(state.stations).toHaveLength(2);
+    expect(state.money).toBe(stateMoney);
+    expect(state.buildSpend).toBe(stateBuildSpend);
+    expect(report.stopsBuilt).toBe(2);
+    expect(report.infrastructureSpent).toBe(COSTS.stationBuild * 2);
     expect(report.routesAdded).toBe(1);
     expect(report.bought).toBe(1);
     expect(actionsOf(report)).toEqual([
       ['add_route', true],
       ['buy_vehicle', true],
     ]);
+    expect(report.actions[0].cost).toBe(COSTS.stationBuild * 2);
     expect(company.routes).toHaveLength(1);
     const route = company.routes[0];
     expect(route.transport).toBe('truck');
@@ -166,9 +178,22 @@ describe('RIV-003 AI fleet manager', () => {
     expect(route.orders[0].load).toBe('load');
     expect(route.orders[0].cargoId).toBe('grain');
     expect(route.orders[1].load).toBe('noLoad');
-    expect(route.orders[0].stopId).toBeGreaterThan(0);
-    expect(route.orders[1].stopId).toBeGreaterThan(0);
+    expect(route.orders[0].stopId).toBe(state.stations[0].id);
+    expect(route.orders[1].stopId).toBe(state.stations[1].id);
     expect(route.orders[0].stopId).not.toBe(route.orders[1].stopId);
+    expect(state.stations.map((stop) => stop.id)).toEqual([
+      route.orders[0].stopId,
+      route.orders[1].stopId,
+    ]);
+    expect(route.orders[0].tile).toEqual(state.stations[0].tile);
+    expect(route.orders[1].tile).toEqual(state.stations[1].tile);
+    expect(ledgerRefs(company, 'station_build')).toEqual([
+      state.stations[0].id,
+      state.stations[1].id,
+    ]);
+    for (const entry of company.ledger.filter((item) => item.category === 'station_build')) {
+      expect(entry.amount).toBe(-COSTS.stationBuild);
+    }
 
     expect(company.vehicles).toHaveLength(1);
     const vehicle = company.vehicles[0];
@@ -178,7 +203,7 @@ describe('RIV-003 AI fleet manager', () => {
     expect(vehicle.alert).toBeNull();
     expect(vehicle.units).toHaveLength(1);
     expect(vehicle.units[0].condition).toBe(1);
-    expect(company.cash).toBe(MONEY - (report.actions[1].cost ?? 0));
+    expect(company.cash).toBe(MONEY - COSTS.stationBuild * 2 - (report.actions[1].cost ?? 0));
     expect(report.actions[1].cost).toBeGreaterThan(0);
     expect(ledgerRefs(company, 'vehicle_purchase')).toEqual([vehicle.id]);
     expect(validateRivalCompany(company)).toEqual([]);
