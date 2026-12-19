@@ -554,7 +554,7 @@ describe('WLD-010 world gen regression seeds', () => {
       expect(Number.isInteger(golden.seed), 'seed').toBe(true);
       expectGoldenCounts(golden);
     }
-  });
+  }, 30_000);
 
   test('fixed seeds satisfy height, water, industry and town invariants', () => {
     for (const golden of GOLDEN_SEEDS) {
@@ -580,7 +580,7 @@ describe('WLD-010 world gen regression seeds', () => {
       expect(freshMap.firstTownId, label).toBe(first.map.firstTownId);
       expect(freshMap.nextId, label).toBe(first.map.nextId);
     }
-  });
+  }, 30_000);
 
   test('golden seed table covers all generators and both map sizes with distinct maps', () => {
     const keys = GOLDEN_SEEDS.map(

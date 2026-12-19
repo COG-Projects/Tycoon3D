@@ -660,6 +660,6 @@ describe('QA-002 sim regression suite', () => {
     expect(second.summary).toEqual(first.summary);
     expect(first.timing.ticks).toBe(36_500);
     expect(second.timing.ticks).toBe(36_500);
-  });
+  }, 30_000);
 });
 

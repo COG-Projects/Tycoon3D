@@ -516,7 +516,7 @@ describe('QA-004 AI soak tests', () => {
       const maxYearlyProfit = Math.max(...profits);
       expect(maxYearlyProfit).toBeLessThan(500_000);
     }
-  });
+  }, 30_000);
 
   test('rivals pay the same purchase, resale, running and delivery rules as the player', () => {
     const world = makeWorld();

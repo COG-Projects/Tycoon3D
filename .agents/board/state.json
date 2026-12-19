@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T08:36:32.018Z",
+  "updatedAt": "2026-12-19T08:55:47.011Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7572,6 +7572,31 @@
       ],
       "acceptedAt": "2026-12-19T08:36:18.841Z",
       "acceptedBy": "worker-5"
+    },
+    "QA-020": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T08:51:32.723Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Add explicit test timeouts to remaining slow tests"
+        },
+        {
+          "at": "2026-12-19T08:51:32.808Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T08:55:47.011Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1817 pass, 0 fail, 2266907 expect() calls, 256 files; focused 44 pass, 0 fail across 8 files"
+        }
+      ],
+      "acceptedAt": "2026-12-19T08:55:47.011Z",
+      "acceptedBy": "taskmaster-5"
     }
   },
   "notes": [
@@ -8213,7 +8238,7 @@
       "doing": "Awaiting QA-020 commit to review timeout changes"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T08:33:43.708Z",
+      "at": "2026-12-19T08:41:29.137Z",
       "kind": "live",
       "doing": "Awaiting QA-020 commit to run focused tests"
     },
@@ -8223,9 +8248,11 @@
       "doing": "Final audit for remaining load-sensitive gate tests"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T08:22:26.779Z",
-      "kind": "live",
-      "doing": "Fixing remaining gate timing risks under QA-019"
+      "at": "2026-12-19T08:55:47.011Z",
+      "kind": "submitted",
+      "doing": "Finished QA-020",
+      "cardId": "QA-020",
+      "cardTitle": "Add explicit test timeouts to remaining slow tests"
     },
     "lead-2": {
       "at": "2026-12-19T08:22:26.853Z",
@@ -8263,32 +8290,6 @@
       "at": "2026-12-18T23:31:31.294Z",
       "kind": "live",
       "doing": "Checking board for ready cards"
-    }
-  },
-  "live": {
-    "taskmaster-5": {
-      "note": "Fixing remaining gate timing risks under QA-019",
-      "since": "2026-12-19T08:22:26.779Z"
-    },
-    "taskmaster-6": {
-      "note": "Awaiting QA-020 commit to review timeout changes",
-      "since": "2026-12-19T08:23:46.470Z"
-    },
-    "taskmaster-7": {
-      "note": "Awaiting QA-020 commit to run focused tests",
-      "since": "2026-12-19T08:33:43.708Z"
-    },
-    "taskmaster-8": {
-      "note": "Final audit for remaining load-sensitive gate tests",
-      "since": "2026-12-19T08:23:49.360Z"
-    },
-    "lead-2": {
-      "note": "Added QA-019 for remaining gate timing risks",
-      "since": "2026-12-19T08:22:26.853Z"
-    },
-    "lead-4": {
-      "note": "Running full check for AUD-033",
-      "since": "2026-12-19T08:36:32.018Z"
     }
   }
 }

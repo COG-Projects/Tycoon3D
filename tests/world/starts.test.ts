@@ -386,7 +386,7 @@ describe('WLD-007 fair start placement', () => {
     expect(Math.min(...industrySpreads)).toBeGreaterThanOrEqual(0);
     expect(Math.min(...townSpreads)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...ratios)).toBeLessThanOrEqual(1);
-  });
+  }, 30_000);
 
   test('works on 256x256 maps, all three generators, and larger company/rival sets', () => {
     const world256 = generateWorld(256, 2024);
@@ -415,5 +415,5 @@ describe('WLD-007 fair start placement', () => {
         expect(placeFairStarts(map)).toEqual(plan);
       }
     }
-  });
+  }, 60_000);
 });

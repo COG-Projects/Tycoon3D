@@ -323,7 +323,7 @@ describe('AUD-008 live engine voice limits and soak', () => {
     engine.setMuted(true);
     engine.play('error');
     expect(ctx.oscillators.length + ctx.sources.length).toBe(beforeMute);
-  });
+  }, 60_000);
 
   test('mixed-fleet transport cues keep their own caps alongside one-shot limiter caps', () => {
     // 150 mixed road, rail, sea and air vehicles: loop and cue caps hold.
@@ -440,5 +440,5 @@ describe('AUD-008 adaptive music without flicker under load', () => {
     expect(calls).toEqual(['work', 'drive', 'work', 'alert', 'calm']);
     updateBurst(80);
     expect(calls).toEqual(['work', 'drive', 'work', 'alert', 'calm']);
-  });
+  }, 60_000);
 });

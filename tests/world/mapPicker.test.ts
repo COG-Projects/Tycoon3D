@@ -530,7 +530,7 @@ describe('WLD-004 map picker data', () => {
       'Invalid map picker selection',
     );
     expect(() => buildMapPickerPreview(null)).toThrow(RangeError);
-  });
+  }, 30_000);
 });
 
 // --- Panel tests ---

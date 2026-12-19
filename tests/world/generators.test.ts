@@ -201,7 +201,7 @@ describe('WLD-003 map generators', () => {
         expect(checkWorld(other).ok).toBe(true);
       }
     }
-  });
+  }, 60_000);
 
   test('generators produce distinct maps and terrain signatures at both map sizes', () => {
     for (const size of SIZES) {

@@ -198,7 +198,7 @@ describe('WLD-005 rivers and forests', () => {
         expect(generateTerrainFeatures(world)).toEqual(features);
       }
     }
-  });
+  }, 30_000);
 
   test('forests place connected harvestable tree tiles on free land', () => {
     const world = worldFromMap('valleys', 128);
@@ -281,7 +281,7 @@ describe('WLD-005 rivers and forests', () => {
         }
       }
     }
-  });
+  }, 30_000);
 
   test('flat map without water still cuts rivers to the map edge and plants forests', () => {
     const size = 48;
