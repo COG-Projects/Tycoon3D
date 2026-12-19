@@ -31,6 +31,8 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 | `bun run commit-card <ID> --agent <name>` | Commit only the card's write paths on its branch and push |
 | `bun run card:submit <ID> --agent <name> --note "..."` | Push, open/reuse one PR, submit the card with its PR URL |
 | `bun run workspace add <agent>` | Create `.worktrees/<agent>` on `chat/<agent>` and link the broker |
+| `bun run workspace add-account a\|b` | Create all 7 slot worktrees for one account |
+| `bun run workspace join "<url#token>" --account b` | Link a second-PC checkout to the LAN broker and create its worktrees |
 
 ## Project layout
 
@@ -58,7 +60,7 @@ Two accounts work on the same project through a local broker and live board. Eac
 - Rulebook: `AGENTS.md` and `docs/agent-protocol.md`.
 - Structure: `docs/agents/roles/`, `docs/agents/ownership.md`, `docs/agents/missions.md`; prompts in `docs/agents/prompts/` (`account-agent.md`, `account-taskmaster.md`, `first-message.md`).
 - Git workflow: `docs/GIT_WORKFLOW.md`. The repo is **public**. `main` is protected. One card = branch `card/<ID>-<agent>` = one PR; taskmasters review and merge.
-- Board: `bun run board:server` (or `live-board.cmd`) runs one broker from the canonical checkout. CLI commands from any worktree forward to `http://127.0.0.1:5181/command`; the live page is `http://127.0.0.1:5180/` and updates over SSE.
+- Board: `bun run board:server` (or `live-board.cmd`) runs one broker from the canonical checkout. CLI commands from any worktree forward to `http://127.0.0.1:5181/command`; the live page is `http://127.0.0.1:5180/` and updates over SSE. For a second PC, `bun run board:server --lan` (or `start-cluster.cmd`) adds a token-protected LAN listener; `join-cluster.cmd` (or `bun run workspace join "<url#token>" --account b`) links the second checkout. Use only a trusted local network and never commit `client.json`, `lan-token` or `join.json`.
 - Live page: dark-glass dashboard with Account A/B zones, 7 slot tiles per account, 5-chat meter, flow board (Blocked/Ready/Claimed/Accepted), taskmaster queue, live activity, check-ins, stalled alerts, search, detail drawer, EN/DE toggle, reduced-motion support and keyboard shortcuts (`/`, `L`, `Esc`).
 - GitHub mirror: changed/new cards are mirrored to GitHub Issues lazily (debounced, throttled, at most 2 per run, backoff on failure, no polling, no backfill of old accepted cards). Local broker state `.agents/board/state.json` is the source of truth.
 - Rejoin guide: `docs/agents/REJOIN.md`; per-chat work reports: `docs/agents/work/`.

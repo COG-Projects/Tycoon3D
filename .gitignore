@@ -40,6 +40,9 @@ Thumbs.db
 .agents/board/state.json.tmp.*
 .agents/board/client.json
 .agents/board/client.json.tmp-*
+.agents/board/lan-token
+.agents/board/join.json
+.agents/board/join.json.tmp-*
 .agents/board/github-map.json
 .agents/board/github-map.json.tmp-*
 .agents/board/github-map.json.corrupt-*

@@ -2,6 +2,16 @@
 
 Use this when a chat resets, you switch accounts/chats, or you start fresh on an existing slot.
 
+## 0. Second PC and all 14 slots
+
+- 14 slots exist: Account A (`taskmaster-a1/a2`, `agent-a1..a5`) and Account B (`taskmaster-b1/b2`, `agent-b1..b5`). **Max 5 active chats per account** (10 at once). The other slots are reserves; open one when a chat closes.
+- PC 1 runs the one broker with LAN mode: `bun run board:server --lan` (or `start-cluster.cmd`). Keep its window open. Copy the `Join code:` line (`http://<PC1-IP>:5181#<token>`) or read `.agents/board/join.json` (ignored). The token persists in ignored `.agents/board/lan-token`.
+- PC 2 (Account B): clone the public repo, run `bun install` once, log in with `gh auth login` + `gh auth setup-git`, then run `join-cluster.cmd` (or `bun run workspace join "<join code>" --account b`). It writes `.agents/board/client.json` with the token and creates all 7 Account B worktrees. Never start a second broker on PC 2 and never edit `.agents/board/state.json`.
+- PC 1: create all 7 Account A worktrees with `bun run workspace add-account a` (or `bun run workspace add <slot>` one by one).
+- On PC 2 run `git fetch origin main` before a work session and start cards with `bun run card:start <ID> --agent <slot> --fetch`.
+- Open chats in the worktree folders (`.worktrees\<slot>`). A chat's first message can be copied from `docs/agents/prompts/first-message.md`. If the ready queue is empty, a taskmaster adds cards first.
+- LAN mode is for a trusted home/office network only. Never forward ports 5180/5181 to the internet. Never commit `client.json`, `lan-token` or `join.json`.
+
 ## 1. Check the ground
 
 ```bash
@@ -13,8 +23,8 @@ bun run board swarm
 ```
 
 - Real folder: `tycoon3d` (public repo `CrimsonOnGit/Tycoon3D`). `tycoon3dHM` is a dummy copy.
-- If you are in a worktree, `bun run workspace link --from <canonical-checkout>` copies `.agents/board/client.json` so board commands reach the canonical broker. `bun run workspace add <slot>` creates `.worktrees/<slot>` on `chat/<slot>`.
-- One broker only: `bun run board:server` in the canonical checkout. Live board: `http://127.0.0.1:5180/`. If `GET http://127.0.0.1:5181/health` fails, start the broker there; do not write local state instead.
+- If you are in a worktree, `.agents/board/client.json` links it to the broker (created by `bun run workspace add <slot>` / `add-account` / `join`). On an existing manual checkout, `bun run workspace link --from <canonical-checkout>` copies `client.json`; on a second PC, `bun run workspace join "<join code>" --account b` writes it with the LAN token.
+- One broker only: `bun run board:server` (add `--lan` for a second PC) in the canonical checkout. Live board: `http://127.0.0.1:5180/` (or `http://<PC1-IP>:5180/` from PC 2). If `GET http://127.0.0.1:5181/health` fails, start the broker there; do not write local state instead.
 
 ## 2. Find your trail
 

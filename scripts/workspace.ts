@@ -3,6 +3,8 @@
 //
 // Usage:
 //   bun run workspace add <agent> [--dir <path>]   create .worktrees/<agent> on chat/<agent>
+//   bun run workspace add-account <a|b>            create worktrees for all slots of an account
+//   bun run workspace join <url#token> [--account <a|b>] link this checkout to a LAN broker
 //   bun run workspace list                         list git worktrees
 //   bun run workspace remove <agent>               remove a clean worktree
 //   bun run workspace link [--from <main-checkout>] copy client.json into the current checkout
@@ -10,7 +12,7 @@
 // Worktrees live under .worktrees/ (ignored). They share the canonical repo's
 // node_modules by walking up the folder tree. Each chat still creates one card
 // branch per claimed card with `bun run card:start <ID> --agent <name>`.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -98,6 +100,106 @@ export function removeWorkspace(agentInput: string, options: WorkspaceOptions & 
   return { agent, dir, removed: true };
 }
 
+export interface JoinCode {
+  url: string;
+  token: string;
+}
+
+/** Parse the PC 1 join code: http://<PC-1-IP>:5181#<token>. */
+export function parseJoinCode(input: string): JoinCode {
+  const raw = input.trim().replace(/^["']|["']$/g, '').trim();
+  const hash = raw.indexOf('#');
+  if (hash <= 0 || hash === raw.length - 1) {
+    throw new Error('Join code must look like http://<PC-1-IP>:5181#<token>. Copy it from the PC 1 broker output or .agents/board/join.json.');
+  }
+  const url = raw.slice(0, hash).trim().replace(/\/+$/, '');
+  const token = raw.slice(hash + 1).trim();
+  if (!/^https?:\/\/[^/\s]+$/.test(url)) throw new Error(`Invalid broker URL in join code: "${url}".`);
+  if (!/^[A-Za-z0-9_-]{16,}$/.test(token)) throw new Error('Join code token is missing or too short. Copy the full join code again.');
+  return { url, token };
+}
+
+function accountSlots(accountInput: string): { account: string; slots: string[] } {
+  const account = accountInput.trim().toLowerCase();
+  const group = ACCOUNT_GROUPS.find((item) => item.account === account);
+  if (!group) {
+    throw new Error(`Unknown account "${accountInput}". Use one of: ${ACCOUNT_GROUPS.map((item) => item.account).join(', ')}.`);
+  }
+  return { account: group.account, slots: group.agents.map((agent) => agent.id) };
+}
+
+export interface AccountWorkspaceResult {
+  agent: string;
+  dir: string;
+  branch: string;
+  created: boolean;
+  clientCopied: boolean;
+}
+
+/** Create worktrees for every slot of one account (7 on the default roster). */
+export function addAccountWorkspaces(
+  accountInput: string,
+  options: WorkspaceOptions = {},
+): { account: string; results: AccountWorkspaceResult[] } {
+  const root = options.root ?? BOARD_ROOT;
+  const { account, slots } = accountSlots(accountInput);
+  const results = slots.map((agent) => addWorkspace(agent, { root, quiet: true }));
+  return { account, results };
+}
+
+export interface JoinClusterResult {
+  url: string;
+  pageUrl?: string;
+  clientFile: string;
+  account?: string;
+  worktrees: AccountWorkspaceResult[];
+}
+
+/** Link a checkout to a LAN broker (second PC) and optionally create all worktrees for one account. */
+export async function joinCluster(
+  codeInput: string,
+  options: WorkspaceOptions & { account?: string; target?: string } = {},
+): Promise<JoinClusterResult> {
+  const { url, token } = parseJoinCode(codeInput);
+  const account = options.account ? accountSlots(options.account).account : undefined;
+  const targetRoot = path.resolve(options.target ?? process.cwd());
+  let health: { ok?: boolean; pageUrl?: string; root?: string; commandUrl?: string };
+  try {
+    const response = await fetch(`${url}/health`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (response.status === 401) {
+      throw new Error('The broker refused the join token. Copy the join code again from PC 1 (it is in .agents/board/join.json on PC 1).');
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    health = (await response.json()) as { ok?: boolean; pageUrl?: string; root?: string; commandUrl?: string };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/refused the join token/.test(message)) throw error;
+    throw new Error(
+      `Could not reach the PC 1 broker at ${url} (${message}). Check that both PCs are on the same network, that PC 1 started the broker with --lan, and that Windows Firewall allows Bun on PC 1.`,
+    );
+  }
+  if (health.ok !== true) throw new Error(`Unexpected /health reply from ${url}.`);
+  const clientFile = clientConfigPath(targetRoot);
+  mkdirSync(path.dirname(clientFile), { recursive: true });
+  const config: Record<string, unknown> = { url, token, startedAt: new Date().toISOString() };
+  if (typeof health.pageUrl === 'string') config.pageUrl = health.pageUrl;
+  if (typeof health.commandUrl === 'string') {
+    const port = Number(new URL(health.commandUrl).port);
+    if (Number.isInteger(port) && port > 0) config.port = port;
+  }
+  if (typeof health.root === 'string') config.root = health.root;
+  const tmp = `${clientFile}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  renameSync(tmp, clientFile);
+  const worktrees: AccountWorkspaceResult[] = account
+    ? addAccountWorkspaces(account, { root: targetRoot, quiet: true }).results
+    : [];
+  return { url, pageUrl: typeof health.pageUrl === 'string' ? health.pageUrl : undefined, clientFile, account, worktrees };
+}
+
 export function linkClientConfig(options: WorkspaceOptions & { from?: string; target?: string } = {}): { copied: boolean; source: string; target: string } {
   const sourceRoot = path.resolve(options.from ?? BOARD_ROOT);
   const targetRoot = path.resolve(options.target ?? process.cwd());
@@ -114,9 +216,17 @@ const WORKSPACE_HELP = `Chat workspace helper (one worktree per slot)
 
 Usage:
   bun run workspace add <agent> [--dir <path>]   create .worktrees/<agent> on branch chat/<agent>
+  bun run workspace add-account <a|b>            create worktrees for all 7 slots of an account
+  bun run workspace join <url#token> [--account <a|b>] [--target <dir>]
+                                                 link this checkout to another PC's LAN broker and
+                                                 optionally create all worktrees for one account
   bun run workspace list                         list worktrees
   bun run workspace remove <agent> [--dir <path>] remove a clean worktree
   bun run workspace link [--from <main>] [--target <dir>] copy .agents/board/client.json
+
+Second PC: start the broker with --lan (or start-cluster.cmd) on PC 1, copy the
+join code (http://<PC-1-IP>:5181#<token>), then on PC 2 run:
+  bun run workspace join "<join code>" --account b
 
 Slots:
 ${ACCOUNT_GROUPS.map((group) => `  ${group.label}: ${group.agents.map((a) => a.id).join(', ')}`).join('\n')}
@@ -124,11 +234,11 @@ ${ACCOUNT_GROUPS.map((group) => `  ${group.label}: ${group.agents.map((a) => a.i
 After adding a worktree, open a chat there. In the chat:
   bun run board open --agent <agent>
   bun run board claim <CARD-ID> --agent <agent>
-  bun run card:start <CARD-ID> --agent <agent>
+  bun run card:start <CARD-ID> --agent <agent> --fetch
   ... work, commit-card, card:submit ...
   bun run board close --agent <agent>`;
 
-export function main(argv: string[] = process.argv.slice(2), options: WorkspaceOptions = {}): number {
+export async function main(argv: string[] = process.argv.slice(2), options: WorkspaceOptions = {}): Promise<number> {
   try {
     const [command, ...rest] = argv;
     if (!command || command === 'help' || command === '--help' || command === '-h') {
@@ -139,12 +249,13 @@ export function main(argv: string[] = process.argv.slice(2), options: WorkspaceO
     let dir: string | undefined;
     let from: string | undefined;
     let target: string | undefined;
+    let account: string | undefined;
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
-      if (arg === '--dir' || arg === '--from' || arg === '--target') {
+      if (arg === '--dir' || arg === '--from' || arg === '--target' || arg === '--account') {
         const value = rest[i + 1];
         if (!value) throw new Error(`Missing value for ${arg}.`);
-        if (arg === '--dir') dir = value; else if (arg === '--from') from = value; else target = value;
+        if (arg === '--dir') dir = value; else if (arg === '--from') from = value; else if (arg === '--account') account = value; else target = value;
         i++;
       } else if (arg.startsWith('--')) {
         throw new Error(`Unknown option: ${arg}`);
@@ -158,6 +269,34 @@ export function main(argv: string[] = process.argv.slice(2), options: WorkspaceO
       console.log(`${result.created ? 'Created' : 'Existing'} worktree: ${result.dir} (branch ${result.branch})`);
       if (result.clientCopied) console.log('Copied .agents/board/client.json for broker forwarding.');
       else console.log('No broker client.json yet. Start bun run board:server in the main checkout, then run `bun run workspace link --from <main-checkout>` here.');
+      return 0;
+    }
+    if (command === 'add-account') {
+      if (!positional[0]) throw new Error('Usage: bun run workspace add-account <a|b>');
+      const result = addAccountWorkspaces(positional[0], options);
+      for (const item of result.results) {
+        console.log(`${item.created ? 'Created' : 'Existing'} worktree: ${item.dir} (branch ${item.branch})`);
+      }
+      if (result.results.some((item) => item.clientCopied)) {
+        console.log('Copied .agents/board/client.json into the worktrees for broker forwarding.');
+      } else {
+        console.log('No broker client.json yet. Start the broker on PC 1, then run `bun run workspace join "<join code>" --account <a|b>` here.');
+      }
+      return 0;
+    }
+    if (command === 'join') {
+      if (!positional[0]) throw new Error('Usage: bun run workspace join "http://<PC-1-IP>:5181#<token>" [--account <a|b>]');
+      const result = await joinCluster(positional[0], { ...options, account, target });
+      console.log(`Linked broker: ${result.url}${result.pageUrl ? ` (live page ${result.pageUrl})` : ''}`);
+      console.log(`Wrote ${result.clientFile} (ignored; never commit it).`);
+      if (result.account) {
+        for (const item of result.worktrees) {
+          console.log(`${item.created ? 'Created' : 'Existing'} worktree: ${item.dir} (branch ${item.branch})`);
+        }
+        console.log(`Account ${result.account.toUpperCase()} is ready: ${result.worktrees.length} worktrees. Open chats in those folders.`);
+      } else {
+        console.log('Next: create worktrees with `bun run workspace add <slot>` or `bun run workspace add-account b`.');
+      }
       return 0;
     }
     if (command === 'remove') {
@@ -183,4 +322,7 @@ export function main(argv: string[] = process.argv.slice(2), options: WorkspaceO
 }
 
 const isCli = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isCli) process.exit(main());
+if (isCli) {
+  const code = await main();
+  process.exit(code);
+}

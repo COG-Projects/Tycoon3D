@@ -6,8 +6,9 @@
 
 - Canonical checkout: `C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d` (`main` tracking `origin/main`).
 - `tycoon3dHM` is a dummy copy. Never work in it, commit from it or push from it.
-- Each chat works in its own checkout/worktree: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `.agents/board/client.json`. For an existing checkout, run `bun run workspace link --from <canonical-checkout>`.
+- Each chat works in its own checkout/worktree: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `.agents/board/client.json`. `bun run workspace add-account a|b` creates all 7 slot worktrees for one account. For an existing checkout, run `bun run workspace link --from <canonical-checkout>`.
 - Start the board broker once in the canonical checkout: `bun run board:server` (or `live-board.cmd`). CLI commands from every worktree forward to it over loopback (`http://127.0.0.1:5181/command`) and the live board is at `http://127.0.0.1:5180/`.
+- **Second PC (Account B):** start the PC 1 broker with `--lan [ip]` (or `start-cluster.cmd`). It prints a join code (`http://<PC1-IP>:5181#<token>`) and writes it to ignored `.agents/board/join.json`; the token persists in ignored `.agents/board/lan-token`. On PC 2 clone the public repo, run `bun install` once, then `bun run workspace join "<join code>" --account b` (or `join-cluster.cmd`). That verifies the broker, writes `client.json` with the token, and creates all 7 Account B worktrees. The LAN command API requires the bearer token; the LAN page is read-only. Use only a trusted local network and never forward the ports to the internet. Never start a broker on PC 2.
 - Never create a second broker. One broker owns `.agents/board/state.json`; no chat edits state by hand.
 
 ## Roster and accounts
@@ -23,7 +24,7 @@ More accounts are added in `packages/board/roster.ts` only. Old 8-chat names are
 
 1. `bun run board open --agent <name>` (once per chat; max 5 per account).
 2. `bun run board claim <ID> --agent <name>`.
-3. `bun run card:start <ID> --agent <name>` — creates or switches to `card/<ID>-<agent>` from local `main` (local only, no API call). Re-entry is safe.
+3. `bun run card:start <ID> --agent <name> --fetch` — creates or switches to `card/<ID>-<agent>` from fresh `origin/main` (local git fetch, no GitHub API call). Re-entry is safe. On the second PC always pass `--fetch` (or run `git fetch origin main` first) so branches start from the current `main`.
 4. Edit only the card's `write_paths`; run focused tests.
 5. `bun run commit-card <ID> --agent <name> [--type <type>]` — commits **only** the card's write paths on the card branch and pushes that branch. It refuses to run on `main`. Shared board state, missions and unrelated dirty files never ride along. `--no-push` commits locally only.
 6. `bun run card:submit <ID> --agent <name> --note "<checks run and results>"` — pushes the branch (idempotent), reuses a cached PR URL or one open PR from `gh pr list`, otherwise creates one PR with `gh pr create` (body has card, agent, branch, evidence and marker), then runs `board submit <ID> ... --pr <url>`. That self-certifies the card, unblocks dependents and stores the PR URL for the live board.
@@ -73,7 +74,7 @@ Local gates:
 ## What is tracked
 
 - Track the project, `.agents/board/state.json`, `docs/backlog/` and `bun.lock`.
-- Do not track `node_modules/`, `dist/`, `.freebuff/`, `.worktrees/`, `.agents/board/board.lock`, `.agents/board/check.lock`, state temp files, **`.agents/board/client.json`**, **`.agents/board/github-map.json`** and their temp/corrupt files, logs, coverage or local env files.
+- Do not track `node_modules/`, `dist/`, `.freebuff/`, `.worktrees/`, `.agents/board/board.lock`, `.agents/board/check.lock`, state temp files, **`.agents/board/client.json`**, **`.agents/board/github-map.json`**, **`.agents/board/lan-token`**, **`.agents/board/join.json`** and their temp/corrupt files, logs, coverage or local env files.
 - `.gitattributes` fixes line endings: LF for text, CRLF for `.ps1`/`.cmd`/`.bat` on Windows. Keep Windows launchers CRLF.
 
 ## GitHub API budget and Issues mirror
@@ -110,7 +111,10 @@ On the other side:
 ## Useful commands
 
 ```bash
-bun run board:server
+bun run board:server              # local only
+bun run board:server --lan        # also serve the LAN for PC 2 (or start-cluster.cmd)
+bun run workspace add-account a   # 7 Account A worktrees on PC 1
+bun run workspace join "http://192.168.1.50:5181#<token>" --account b   # on PC 2
 bun run board verify
 bun run board roster
 bun run board status
