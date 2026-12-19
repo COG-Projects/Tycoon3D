@@ -173,7 +173,7 @@ describe('board v2 flow', () => {
     // The same worker takes the newly unblocked card at once, with no Foreman.
     expect(quiet(() => run(dir, ['claim', 'FND-091', '--agent', 'worker-1']))).toBe(0);
     expect(readState(dir).tasks['FND-091'].status).toBe('claimed');
-  });
+  }, 30_000);
 
   test('real backlog: FND-006 claim + submit unblocks FLT-001 for worker-5', () => {
     const dir = tempBoard();
@@ -185,7 +185,7 @@ describe('board v2 flow', () => {
     expect(readState(dir).tasks['FLT-001'].status).toBe('ready');
     expect(quiet(() => run(dir, ['claim', 'FLT-001', '--agent', 'worker-5']))).toBe(0);
     expect(readState(dir).tasks['FLT-001'].status).toBe('claimed');
-  });
+  }, 30_000);
 
   test('general swarm: any roster agent claims any ready card; legacy names cannot claim new cards', () => {
     const dir = tempBoard(testCards());
@@ -211,7 +211,7 @@ describe('board v2 flow', () => {
     expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'advisor']))).toThrow(/legacy history-only/);
     expect(() => quiet(() => run(dir, ['next', '--agent', 'worker-audio']))).toThrow(/legacy history-only/);
     expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'worker-99']))).toThrow(/Unknown agent/);
-  });
+  }, 30_000);
 
   test('all-hands flag is legacy-compatible and claims stay open to every roster agent', () => {
     const dir = miniBoard({
@@ -300,7 +300,7 @@ describe('board v2 flow', () => {
     expect(graphicsOut).toContain('UI-090');
     expect(graphicsOut).toContain('FND-092');
     expect(graphicsOut).not.toContain('FND-090');
-  });
+  }, 30_000);
 
   test('unlock-first order: next and status rank ready cards by how many blocked cards they unlock', () => {
     const card = (id: string, lane: string, writePath: string, deps: string[] = []): string => [
@@ -390,7 +390,7 @@ describe('board v2 flow', () => {
     expect(state2.tasks['FND-090'].status).toBe('ready');
     expect(state2.tasks['FND-090'].claim).toBeNull();
     expect(state2.tasks['FND-090'].history.some((h) => h.event === 'released' && h.agent === 'board')).toBe(true);
-  });
+  }, 30_000);
 
   test('accept needs evidence and works for any agent', () => {
     const dir = tempBoard(testCards());
@@ -401,7 +401,7 @@ describe('board v2 flow', () => {
     expect(state.tasks['FND-090'].status).toBe('accepted');
     expect(state.tasks['FND-090'].claim).toBeNull();
     expect(state.tasks['FND-091'].status).toBe('ready');
-  });
+  }, 30_000);
 
   test('reopen sends the task and its accepted dependents back to ready', () => {
     const dir = tempBoard(testCards());
@@ -418,7 +418,7 @@ describe('board v2 flow', () => {
     expect(state.tasks['FND-090'].status).toBe('ready');
     expect(state.tasks['FND-091'].status).toBe('ready');
     expect(state.tasks['FND-091'].history.some((h) => h.event === 'reopened')).toBe(true);
-  });
+  }, 30_000);
 
   test('board add validates input, blocks overlaps and creates a ready card', () => {
     const dir = tempBoard(testCards());
@@ -447,7 +447,7 @@ describe('board v2 flow', () => {
     // The new card shows up for worker-2.
     const audioOut = capture(() => run(dir, ['next', '--agent', 'worker-2', '--limit', '100']));
     expect(audioOut).toContain('AUD-900');
-  });
+  }, 30_000);
 
   test('v1 state migrates to v2 and review tasks return to ready without a claim', () => {
     const dir = tempBoard();
@@ -469,7 +469,7 @@ describe('board v2 flow', () => {
     expect(state.tasks['AUD-009'].status).toBe('ready');
     expect(state.tasks['AUD-009'].claim).toBeNull();
     expect(state.tasks['FND-008'].status).toBe('ready');
-  });
+  }, 30_000);
 
   test('claim rejects overlapping active write paths for any roster agent', () => {
     const dir = tempBoard(testCards());
@@ -482,7 +482,7 @@ describe('board v2 flow', () => {
     // A parked claim still locks its write paths.
     expect(quiet(() => run(dir, ['park', 'UI-090', '--agent', 'worker-4', '--note', 'complete; waiting on check']))).toBe(0);
     expect(() => quiet(() => run(dir, ['claim', 'UI-091', '--agent', 'worker-4']))).toThrow(/overlap/);
-  });
+  }, 30_000);
 
   test('integration cards for hot files or non-integration overlaps do not warn; unrelated integration cards warn', () => {
     const dir = tempBoard({
@@ -501,7 +501,7 @@ describe('board v2 flow', () => {
     const { errors, warnings } = validate(cards, state);
     expect(errors).toEqual([]);
     expect(warnings).toEqual(['AUD-091: integration task does not list a shared file or area']);
-  });
+  }, 30_000);
 
   test('swarm: every worker sees the full ready queue and status JSON lists all 32 roster agents', () => {
     const dir = miniBoard({
@@ -592,7 +592,7 @@ describe('board v2 flow', () => {
     writeFileSync(path.join(bad, '.agents', 'board', 'state.json'), `${JSON.stringify(badRaw, null, 2)}\n`);
     const { errors } = validate(loadCards(makeCtx(bad)), loadState(makeCtx(bad)));
     expect(errors.some((error) => error.includes('claim for FND-090 has unknown agent taskmaster-9'))).toBe(true);
-  });
+  }, 30_000);
 
   test('roster and swarm commands list the 32-agent structure and live state', () => {
     const dir = miniBoard({
@@ -716,7 +716,7 @@ describe('board v2 flow', () => {
     state = readState(dir) as unknown as { tasks: Record<string, { status: string; claim: { agent: string; parked?: boolean } | null }> };
     expect(state.tasks['FND-090'].status).toBe('accepted');
     expect(state.tasks['FND-090'].claim).toBeNull();
-  });
+  }, 30_000);
 
   test('live board page data shows summaries, statuses, owners, blockers and ready lanes', () => {
     const withSummary = (id: string, lane: string, extra: string[], deps: string, summary: string) =>
@@ -1064,7 +1064,7 @@ describe('board v2 flow', () => {
     expect(page.counts.claimed).toBe(statuses.filter((status) => status === 'claimed').length);
     expect(page.counts.blocked).toBe(statuses.filter((status) => status === 'blocked').length);
     expect(page.counts.total).toBe(cards.length);
-  });
+  }, 30_000);
 
   test('live board page exposes agents, the Taskmaster panel and recent events', () => {
     const dir = miniBoard({
@@ -1191,7 +1191,7 @@ describe('board v2 flow', () => {
     expect(data.agents[0].status).toBe('idle');
     expect(captureConsole(() => run(dir, ['now', '--agent', 'worker-2', '--clear']))).toContain('No live line was set for worker-2');
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
-  });
+  }, 30_000);
 
   test('board now validates input and writes nothing on errors', () => {
     const dir = tempBoard(testCards());
@@ -1211,7 +1211,7 @@ describe('board v2 flow', () => {
     expect(quiet(() => run(dir, ['now', '--agent', 'worker-2', '--note', exact]))).toBe(0);
     expect(readState(dir).live?.['worker-2'].note).toBe(exact);
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
-  });
+  }, 30_000);
 
   test('a live line wins over a card, a claim clears it, expired lines are hidden and dropped, and taskmaster.json is ignored', () => {
     const dir = tempBoard({ ...testCards(), 'AUD-091': cardText('AUD-091', 'audio', 'tests/audio/AUD-090.test.ts') });
@@ -1271,7 +1271,7 @@ describe('board v2 flow', () => {
     data = buildBoardPageData(dir);
     expect(data.taskmaster.now).toBeNull();
     expect(data.agents[0].status).toBe('idle');
-  });
+  }, 30_000);
 
   test('verify rejects a malformed live line and accepts a valid one', () => {
     const dir = tempBoard(testCards());
@@ -1483,7 +1483,7 @@ describe('chat lead names', () => {
     expect(() => quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'lead-2']))).toThrow(/chat lead name and cannot claim cards/);
     expect(() => quiet(() => run(dir, ['next', '--agent', 'lead-2']))).toThrow(/chat lead name and cannot claim cards/);
     expect(readState(dir).tasks['FND-090'].status).toBe('ready');
-  });
+  }, 30_000);
 
   test('board now --lead sets and clears a lead live line and records activity', () => {
     const dir = tempBoard(testCards());
@@ -1537,7 +1537,7 @@ describe('chat lead names', () => {
     expect(readState(dir).live?.['lead-3'].note).toBe('Adding cards');
     expect(captureConsole(() => run(dir, ['now', '--lead', '2', '--clear']))).toContain('No live line was set for lead-2.');
     expect(quiet(() => run(dir, ['verify', '--json']))).toBe(0);
-  });
+  }, 30_000);
 
   test('lead live lines expire after 15 minutes, show in swarm, and verify flags a lead claim', () => {
     const dir = tempBoard(testCards());
@@ -1595,5 +1595,5 @@ describe('chat lead names', () => {
     writeFileSync(statePath, `${JSON.stringify(rawState, null, 2)}\n`);
     const { errors } = validate(loadCards(makeCtx(dir)), loadState(makeCtx(dir)));
     expect(errors.some((error) => error.includes('has chat lead name lead-2'))).toBe(true);
-  });
+  }, 30_000);
 });

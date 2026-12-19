@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T09:43:01.504Z",
+  "updatedAt": "2026-12-19T09:47:29.801Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7624,11 +7624,8 @@
       "acceptedBy": "taskmaster-5"
     },
     "QA-022": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-19T09:42:20.991Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T09:42:20.933Z",
@@ -7640,6 +7637,34 @@
           "at": "2026-12-19T09:42:20.991Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T09:47:29.801Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1817 pass, 0 fail, 2266931 expect() calls, 256 files; focused tests/scripts/board.test.ts 38 pass, 0 fail (9.38 s); added 30 s timeouts to 20 slow board tests, no assertions changed"
+        }
+      ],
+      "acceptedAt": "2026-12-19T09:47:29.801Z",
+      "acceptedBy": "taskmaster-5"
+    },
+    "UI-035": {
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-2",
+        "at": "2026-12-19T09:46:49.121Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-19T09:46:49.056Z",
+          "event": "added",
+          "agent": "taskmaster-2",
+          "note": "Fix keyboard focus capture while tile cursor mode is on"
+        },
+        {
+          "at": "2026-12-19T09:46:49.121Z",
+          "event": "claimed",
+          "agent": "taskmaster-2"
         }
       ]
     }
@@ -8261,9 +8286,11 @@
       "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T07:44:50.213Z",
+      "at": "2026-12-19T09:46:49.174Z",
       "kind": "live",
-      "doing": "Chat 1 UI lane: retry check for UI-029, then UI-030, UI-031, fix QA-006 flake"
+      "doing": "Fixing tile cursor keyboard capture (UI-035)",
+      "cardId": "UI-035",
+      "cardTitle": "Fix keyboard focus capture while tile cursor mode is on"
     },
     "taskmaster-4": {
       "at": "2026-12-19T09:36:53.396Z",
@@ -8293,9 +8320,9 @@
       "doing": "Reviewing QA-017..QA-019 diffs for weakened checks"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T09:42:21.056Z",
-      "kind": "live",
-      "doing": "Adding timeouts to slow board script tests",
+      "at": "2026-12-19T09:47:29.801Z",
+      "kind": "submitted",
+      "doing": "Finished QA-022",
       "cardId": "QA-022",
       "cardTitle": "Add explicit timeouts to slow board script tests"
     },
@@ -8343,17 +8370,11 @@
     }
   },
   "live": {
-    "taskmaster-5": {
-      "note": "Adding timeouts to slow board script tests",
-      "since": "2026-12-19T09:42:21.056Z",
-      "at": "2026-12-19T09:42:21.056Z",
-      "cardId": "QA-022"
-    },
-    "taskmaster-1": {
-      "note": "Checking and committing UI-032 and UI-033",
-      "since": "2026-12-19T09:43:01.504Z",
-      "at": "2026-12-19T09:43:01.504Z",
-      "cardId": "UI-032"
+    "taskmaster-2": {
+      "note": "Fixing tile cursor keyboard capture (UI-035)",
+      "since": "2026-12-19T09:46:49.174Z",
+      "at": "2026-12-19T09:46:49.174Z",
+      "cardId": "UI-035"
     }
   }
 }
