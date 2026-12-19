@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { AmbienceWorld } from '../../src/audio/ambienceCues';
@@ -20,6 +20,13 @@ const stripComments = (src: string): string =>
 
 // AUD-016 mocks ambienceCues with a small fake. Load the real cues and a fresh
 // ambience module so these tests run the real AmbienceBeds graph in any order.
+const realAmbienceCuesBase = (await import('../../src/audio/ambienceCues.ts?aud031=real')) as typeof import('../../src/audio/ambienceCues');
+const realInstallAudioBase = (await import('../../src/audio/installAudio.ts?aud031=real')) as typeof import('../../src/audio/installAudio');
+afterAll(() => {
+  mock.module('../../src/audio/ambienceCues', () => realAmbienceCuesBase);
+  mock.module('../../src/audio/installAudio', () => realInstallAudioBase);
+});
+
 async function loadAmbience(tag: string): Promise<typeof import('../../src/audio/ambience')> {
   const realCues = await import('../../src/audio/ambienceCues.ts?aud031=real');
   mock.module('../../src/audio/ambienceCues', () => realCues);

@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import * as realAmbienceCues from '../../src/audio/ambienceCues';
-import * as realAudioEngine from '../../src/audio/audioEngine';
 import { MIX_PRESETS, MIX_PRESET_NAMES, type MixPresetName } from '../../src/audio/mixPresets';
-import * as realMusic from '../../src/audio/music';
+// Load the real modules with query specifiers before any mock is installed.
+// A normal namespace import is a live binding, so after mock.module it would
+// point at the fake module and could not restore the real exports.
+const realAmbienceCues = (await import('../../src/audio/ambienceCues.ts?aud016=real')) as typeof import('../../src/audio/ambienceCues');
+const realAudioEngine = (await import('../../src/audio/audioEngine.ts?aud016=real')) as typeof import('../../src/audio/audioEngine');
+const realMusic = (await import('../../src/audio/music.ts?aud016=real')) as typeof import('../../src/audio/music');
 import type { SoundName, SoundPlayOptions } from '../../src/audio/synth';
 import { Simulation } from '../../src/sim/simulation';
 
@@ -421,9 +424,9 @@ function mockAudioModules(): void {
 }
 
 function restoreAudioModules(): void {
-  mock.module('../../src/audio/audioEngine', () => ({ ...realAudioEngine }));
-  mock.module('../../src/audio/music', () => ({ ...realMusic }));
-  mock.module('../../src/audio/ambienceCues', () => ({ ...realAmbienceCues }));
+  mock.module('../../src/audio/audioEngine', () => realAudioEngine);
+  mock.module('../../src/audio/music', () => realMusic);
+  mock.module('../../src/audio/ambienceCues', () => realAmbienceCues);
 }
 
 // --- Fake browser environment ----------------------------------------------

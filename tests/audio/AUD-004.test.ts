@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
@@ -32,7 +32,15 @@ import { CameraFollowController, createCameraFollowController } from '../../src/
 import { tileCenterX, tileCenterZ } from '../../src/render/coords';
 import type { Simulation } from '../../src/sim/simulation';
 
-const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const read = (rel: string): string =>
+  readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+
+// AUD-004 mocks installAudio below. Restore the real module when this file ends
+// so later test files never see the stub, regardless of test file order.
+const realInstallAudio = (await import('../../src/audio/installAudio.ts?aud004=real')) as typeof import('../../src/audio/installAudio');
+afterAll(() => {
+  mock.module('../../src/audio/installAudio', () => realInstallAudio);
+});
 const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
 const SIZE = 8;

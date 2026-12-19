@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AudioEngine } from '../../src/audio/audioEngine';
@@ -8,6 +8,13 @@ import type { Simulation } from '../../src/sim/simulation';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+// The first test mocks installAudio. Restore the real module when the file ends
+// so other test files never inherit the stub, whatever their run order.
+const realInstallAudio = (await import('../../src/audio/installAudio.ts?audiowiring=real')) as typeof import('../../src/audio/installAudio');
+afterAll(() => {
+  mock.module('../../src/audio/installAudio', () => realInstallAudio);
+});
 
 function mockStorage(): { store: Map<string, string>; storage: Storage } {
   const store = new Map<string, string>();

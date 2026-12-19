@@ -4,6 +4,7 @@
 # Windows launchers and scripts keep CRLF (tests check the launcher line endings).
 *.cmd text eol=crlf
 *.bat text eol=crlf
+*.ps1 text eol=crlf
 
 # Binary assets
 *.png binary
