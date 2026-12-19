@@ -7,6 +7,7 @@ import {
   SETTINGS,
 } from '../../src/data/settings';
 import { readRenderState } from '../../src/render/seams';
+import { loadGame, saveGame, validateGameState } from '../../src/save';
 import { createRngState } from '../../src/sim/rng';
 import { Simulation } from '../../src/sim/simulation';
 import {
@@ -15,14 +16,11 @@ import {
   generateWorld,
   inMapBounds,
   isSupportedMapSize,
-  loadGameWithMapSize,
   mapTileCount,
   normalizeMapSize,
-  saveGameWithMapSize,
   tileCoordAt,
   tileIndex,
   tileIndexAt,
-  validateGameStateWithMapSize,
 } from '../../src/sim/world/mapSize';
 
 type StorageShim = {
@@ -179,7 +177,7 @@ describe('FND-009 map size support for 128 and 256', () => {
     );
   });
 
-  test('saves store mapSize and load back 128x128 and 256x256 through the map-size loaders', () => {
+  test('saves store mapSize and load back 128x128 and 256x256 through the normal save API', () => {
     const globalStore = globalThis as unknown as { localStorage?: StorageShim };
     const previous = globalStore.localStorage;
     const map = new Map<string, string>();
@@ -204,7 +202,7 @@ describe('FND-009 map size support for 128 and 256', () => {
       for (const size of MAP_SIZES) {
         const sim = sharedSim(size);
         expect(SETTINGS.mapSize).toBe(128);
-        expect(saveGameWithMapSize(sim.state)).toEqual({ ok: true });
+        expect(saveGame(sim.state)).toEqual({ ok: true });
 
         const rawValues = [...map.values()];
         expect(rawValues).toHaveLength(1);
@@ -224,7 +222,7 @@ describe('FND-009 map size support for 128 and 256', () => {
         expect(parsed.towns).toEqual(sim.state.towns);
         expect(parsed.rngState).toEqual(sim.state.rngState);
 
-        const loaded = loadGameWithMapSize();
+        const loaded = loadGame();
         expect(loaded.ok).toBe(true);
         if (!loaded.ok) throw new Error(`expected ${size} map save to load`);
         expect(loaded.state.mapSize).toBe(size);
@@ -237,7 +235,7 @@ describe('FND-009 map size support for 128 and 256', () => {
         // Loading one size must restore the default settings for the rest of the app.
         expect(SETTINGS.mapSize).toBe(128);
 
-        const validated = validateGameStateWithMapSize(parsed);
+        const validated = validateGameState(parsed);
         expect(validated).not.toBeNull();
         expect(validated!.mapSize).toBe(size);
         expect(validated!.heights).toEqual(parsed.heights);
@@ -245,9 +243,9 @@ describe('FND-009 map size support for 128 and 256', () => {
 
         // Corrupt saves are rejected and still leave SETTINGS unchanged.
         expect(
-          validateGameStateWithMapSize({ ...parsed, heights: parsed.heights.slice(0, 2) }),
+          validateGameState({ ...parsed, heights: parsed.heights.slice(0, 2) }),
         ).toBeNull();
-        expect(validateGameStateWithMapSize({ ...parsed, mapSize: 192 })).toBeNull();
+        expect(validateGameState({ ...parsed, mapSize: 192 })).toBeNull();
         expect(SETTINGS.mapSize).toBe(128);
 
         // A loaded 256 state runs in a new Simulation and keeps its map size.
