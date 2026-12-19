@@ -1,4 +1,3 @@
-import { SAVE_VERSION } from '../simulation';
 import { sanitizeRailState } from '../rail/graph';
 import { sanitizeRailStationsState } from '../rail/stations';
 import { sanitizeRailDepotsState } from '../rail/depots';
@@ -20,7 +19,7 @@ export function migrateV10ToV11(data: unknown): SaveRecord {
   if (!isRecord(data)) throw new Error('v10 save must be an object.');
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 11,
   };
 }
 

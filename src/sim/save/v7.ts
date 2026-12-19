@@ -1,7 +1,6 @@
 import type { Route, RouteGroup, RouteOrder } from '../routes/types';
 import type { TransportKind, UnlockState, VehicleState, VehicleStatus } from '../fleet/types';
 import type { CargoLoad, Dir, DwellReason, LedgerEntry, TileCoord } from '../types';
-import { SAVE_VERSION } from '../simulation';
 import { createDefaultCompany, isFiniteNumber, isInt, isRecord, type SaveRecord } from './schema';
 
 // v7 -> v8: wrap the single truck into vehicles[0], add a default route and group,
@@ -154,7 +153,7 @@ export function migrateV7ToV8(data: unknown): SaveRecord {
 
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 8,
     nextId,
     company,
     vehicles,

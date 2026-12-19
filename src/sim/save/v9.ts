@@ -1,7 +1,6 @@
 import { CARGO_BY_ID } from '../../data/cargo/catalog';
 import { getIndustry, getRecipe, type IndustryTypeDef } from '../../data/industries/catalog';
 import { getIndustryType } from '../../data/industries';
-import { SAVE_VERSION } from '../simulation';
 import {
   CONSUMER_STOCK_CAP,
   consumerRecipesFor,
@@ -52,7 +51,7 @@ export function migrateV8ToV9(data: unknown): SaveRecord {
   const runtime = runtimeMapsFromLegacy(data);
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 9,
     recipes: runtime.recipes,
     consumerDemand: runtime.consumerDemand,
   };

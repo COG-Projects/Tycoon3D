@@ -2,7 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { SETTINGS } from '../../src/data/settings';
 import { createCompanyLivery } from '../../src/data/vehicles/liveries';
 import { hasSave, loadGame, saveGame, validateGameState } from '../../src/save';
-import { migrateSave } from '../../src/sim/save/migrate';
+import { MIGRATION_STEPS, migrateSave, type MigrationStep } from '../../src/sim/save/migrate';
+import { migrateV7ToV8 } from '../../src/sim/save/v7';
+import { migrateV8ToV9 } from '../../src/sim/save/v9';
+import { migrateV9ToV10 } from '../../src/sim/save/v10';
+import { migrateV10ToV11 } from '../../src/sim/save/v11';
+import { migrateV11ToV12 } from '../../src/sim/save/v12';
+import { migrateV12ToV13 } from '../../src/sim/save/v13';
+import { migrateV13ToV14 } from '../../src/sim/save/v14';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type { GameState, TileCoord } from '../../src/sim/types';
 
@@ -613,6 +620,49 @@ describe('FND-015 save migration regression suite', () => {
         expectRejected(fixture, name, bad);
       }
     }
+  });
+
+  test('FND-037 every migration step stamps its own target version and the loop follows the range', () => {
+    // Each step returns its own target version, not the current save version.
+    const v7 = cloneFixture(FIXTURES[2]);
+    const v8 = migrateV7ToV8(v7);
+    expect(v8.version).toBe(8);
+    const v9 = migrateV8ToV9(v8);
+    expect(v9.version).toBe(9);
+    const v10 = migrateV9ToV10(v9);
+    expect(v10.version).toBe(10);
+    const v11 = migrateV10ToV11(v10);
+    expect(v11.version).toBe(11);
+    const v12 = migrateV11ToV12(v11);
+    expect(v12.version).toBe(12);
+    const v13 = migrateV12ToV13(v12);
+    expect(v13.version).toBe(13);
+    const v14 = migrateV13ToV14(v13);
+    expect(v14.version).toBe(14);
+    expect(v14.version).toBe(SAVE_VERSION);
+
+    // migrate.ts has no manual version pins: plain chain calls reach the current version.
+    expect((migrateSave(v7) as Record<string, unknown>).version).toBe(SAVE_VERSION);
+    expect(Object.keys(MIGRATION_STEPS).map(Number).sort((a, b) => a - b)).toEqual([
+      5, 6, 7, 8, 9, 10, 11, 12, 13,
+    ]);
+
+    // The loop budget derives from the version range: a synthetic extra version still migrates.
+    const extraSteps: Record<number, MigrationStep> = {
+      ...MIGRATION_STEPS,
+      14: (data) => ({ ...(data as Record<string, unknown>), version: 15, syntheticExtra: true }),
+    };
+    const synthetic = migrateSave(v7, extraSteps, 15) as Record<string, unknown> | null;
+    expect(synthetic).not.toBeNull();
+    expect(synthetic?.version).toBe(15);
+    expect(synthetic?.syntheticExtra).toBe(true);
+    // A save above the requested target is refused, and a step that does not advance is refused.
+    expect(migrateSave({ ...v7, version: 16 }, extraSteps, 15)).toBeNull();
+    const stuckSteps: Record<number, MigrationStep> = {
+      ...MIGRATION_STEPS,
+      14: (data) => ({ ...(data as Record<string, unknown>) }),
+    };
+    expect(migrateSave({ ...v13, version: 13 }, stuckSteps, 15)).toBeNull();
   });
 
   test('unknown versions, corrupt current saves and bad legacy keys are rejected cleanly', () => {
