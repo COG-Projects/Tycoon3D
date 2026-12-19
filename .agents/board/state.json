@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T09:56:59.026Z",
+  "updatedAt": "2026-12-19T10:29:12.856Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7697,6 +7697,51 @@
       ],
       "acceptedAt": "2026-12-19T09:56:59.026Z",
       "acceptedBy": "taskmaster-5"
+    },
+    "QA-024": {
+      "status": "accepted",
+      "claim": null,
+      "history": [
+        {
+          "at": "2026-12-19T10:03:47.771Z",
+          "event": "added",
+          "agent": "lead-4",
+          "note": "Test the Recently finished board page: lane chips, lane colors, tight rows and finish animation"
+        },
+        {
+          "at": "2026-12-19T10:03:51.247Z",
+          "event": "claimed",
+          "agent": "worker-5"
+        },
+        {
+          "at": "2026-12-19T10:04:06.120Z",
+          "event": "accepted",
+          "agent": "worker-5",
+          "note": "Focused tests PASS: 45 pass, 0 fail across 2 files (tests/scripts/board.test.ts, tests/scripts/board-page-recent.test.ts); typecheck exit 0; 7 new Recent-finished tests check lane chips, lane colors, tight rows, party animation markers, justFinished EN/DE, no innerHTML, and script parse"
+        }
+      ],
+      "acceptedAt": "2026-12-19T10:04:06.120Z",
+      "acceptedBy": "worker-5"
+    },
+    "QA-025": {
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-5",
+        "at": "2026-12-19T10:28:43.558Z"
+      },
+      "history": [
+        {
+          "at": "2026-12-19T10:28:43.485Z",
+          "event": "added",
+          "agent": "taskmaster-5",
+          "note": "Use fast gate and per-area test runs in the taskmaster workflow"
+        },
+        {
+          "at": "2026-12-19T10:28:43.558Z",
+          "event": "claimed",
+          "agent": "taskmaster-5"
+        }
+      ]
     }
   },
   "notes": [
@@ -8304,9 +8349,11 @@
       "doing": "Scanning visuals + audio gaps (read-only)"
     },
     "taskmaster-1": {
-      "at": "2026-12-19T09:52:57.077Z",
+      "at": "2026-12-19T10:29:12.856Z",
       "kind": "live",
-      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
+      "doing": "Running full check for QA-024",
+      "cardId": "QA-024",
+      "cardTitle": "Test the Recently finished board page: lane chips, lane colors, tight rows and finish animation"
     },
     "taskmaster-3": {
       "at": "2026-12-19T09:52:57.077Z",
@@ -8324,36 +8371,38 @@
       "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
     },
     "worker-5": {
-      "at": "2026-12-19T09:48:13.543Z",
-      "kind": "live",
-      "doing": "Building Recently finished chips and party animation"
+      "at": "2026-12-19T10:04:06.120Z",
+      "kind": "submitted",
+      "doing": "Finished QA-024",
+      "cardId": "QA-024",
+      "cardTitle": "Test the Recently finished board page: lane chips, lane colors, tight rows and finish animation"
     },
     "taskmaster-6": {
-      "at": "2026-12-19T09:49:10.058Z",
+      "at": "2026-12-19T10:24:31.584Z",
       "kind": "live",
-      "doing": "Final check of newest gate log for slow tests"
+      "doing": "Surveying check rules in docs"
     },
     "taskmaster-7": {
-      "at": "2026-12-19T09:49:06.726Z",
+      "at": "2026-12-19T10:24:30.060Z",
       "kind": "live",
-      "doing": "Reviewing QA-022 timeout diff"
+      "doing": "Finding doc tests that check workflow docs"
     },
     "taskmaster-8": {
-      "at": "2026-12-19T09:49:09.450Z",
+      "at": "2026-12-19T10:24:27.589Z",
       "kind": "live",
-      "doing": "Checking browser tests for missing timeouts"
+      "doing": "Checking check:fast and SLOW_TESTS status"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T09:56:59.026Z",
-      "kind": "submitted",
-      "doing": "Finished QA-023",
-      "cardId": "QA-023",
-      "cardTitle": "Add explicit timeout to slow QA-008 browser smoke tests"
+      "at": "2026-12-19T10:28:43.618Z",
+      "kind": "live",
+      "doing": "Writing fast-gate taskmaster workflow docs (QA-025)",
+      "cardId": "QA-025",
+      "cardTitle": "Use fast gate and per-area test runs in the taskmaster workflow"
     },
     "lead-2": {
-      "at": "2026-12-19T09:47:44.505Z",
+      "at": "2026-12-19T09:57:14.753Z",
       "kind": "live",
-      "doing": "Adding QA-022 and finishing timeout fixes"
+      "doing": "Adding QA-023 to finish timeout fixes"
     },
     "lead-1": {
       "at": "2026-12-19T09:52:57.134Z",
@@ -8376,9 +8425,9 @@
       "doing": "Writing tests for Recently finished board features"
     },
     "lead-4": {
-      "at": "2026-12-19T08:36:32.018Z",
+      "at": "2026-12-19T10:03:47.684Z",
       "kind": "live",
-      "doing": "Running full check for AUD-033"
+      "doing": "Adding QA-024 card for the Recently finished board page work"
     },
     "lead-5": {
       "at": "2026-12-18T23:31:31.294Z",
@@ -8392,10 +8441,17 @@
     }
   },
   "live": {
-    "lead-2": {
-      "note": "Adding QA-022 and finishing timeout fixes",
-      "since": "2026-12-19T09:47:44.505Z",
-      "at": "2026-12-19T09:47:44.505Z"
+    "taskmaster-1": {
+      "note": "Running full check for QA-024",
+      "since": "2026-12-19T10:29:12.856Z",
+      "at": "2026-12-19T10:29:12.856Z",
+      "cardId": "QA-024"
+    },
+    "taskmaster-5": {
+      "note": "Writing fast-gate taskmaster workflow docs (QA-025)",
+      "since": "2026-12-19T10:28:43.618Z",
+      "at": "2026-12-19T10:28:43.618Z",
+      "cardId": "QA-025"
     }
   }
 }
