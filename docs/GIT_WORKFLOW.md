@@ -12,7 +12,7 @@ The project uses a private GitHub repository and trunk-based development. `main`
 ## Swarm commit rules
 
 - 32 agents work in the same folder: 24 workers (`worker-1`..`worker-24`) and 8 taskmasters (`taskmaster-1`..`taskmaster-8`). Workers edit code only and run focused tests.
-- Taskmasters in Chat 1 (`taskmaster-1`..`taskmaster-4`) and Chat 2 (`taskmaster-5`..`taskmaster-8`) run the full `bun run check` and commit accepted cards. If no special work is pending, a taskmaster claims a normal ready card like a worker.
+- Taskmasters in Chat 1 (`taskmaster-1`..`taskmaster-4`) and Chat 2 (`taskmaster-5`..`taskmaster-8`) run the taskmaster gate and commit accepted cards. For a normal card, run `bun test tests/<area>/` for the changed area (or the folder that holds the card's tests) plus `bun run check:fast` (typecheck, build, board verify and all tests except `SLOW_TESTS`, about 35-40 s) before accepting and committing. Run the full `bun run check` for cards that touch shared or hot files (`src/main.ts`, `index.html`, `src/style.css`, `src/save.ts`, `src/contracts/**`, `src/app/**`, `src/audio/audio.css`, `src/data/**`, `scripts/check.ts`, `package.json`), for integration cards, and when unsure. If no special work is pending, a taskmaster claims a normal ready card like a worker.
 - `bun run check` takes a lock so only one full check runs at a time. A second check waits for the first.
 - `bun run commit-card` takes a Git lock, so commits, rebases and pushes run one at a time. Run commits one at a time.
 - Workers do not pull. Shared-folder files update in place, and only a taskmaster changes Git history.
@@ -56,7 +56,7 @@ Cards fit Git well:
 
 - Never use `git add -A` or `git add .` while other agents may be working. Stage only your own files.
 - Never force-push or rewrite history on `main`.
-- Keep `main` green: a taskmaster runs `bun run check` before accepting and committing. If `main` is red, fix the cause first; do not stack new work on top.
+- Keep `main` green: a taskmaster runs the taskmaster gate before accepting and committing; CI runs the full `bun run check` on every push. If `main` is red, fix the cause first; do not stack new work on top.
 
 ## Non-card changes
 

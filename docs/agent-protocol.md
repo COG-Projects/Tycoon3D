@@ -31,9 +31,9 @@ Eight chats work on the project. Each chat is a lead. Each lead starts every tas
 - **Keep the ready pool full (taskmasters):** when ready cards are fewer than active agents, taskmasters add or split cards so every agent can keep working. Agents stop only when no ready card is left and no blocked card can be unlocked.
 - The lead re-checks the spawn rule after chat compaction and on every new user message.
 - **Workers** (`worker-1`..`worker-24`, Worker Swarm 1-6 in Chats 3-8) are general. They have no fixed area or lane. They claim any ready card, work only its write paths, post live lines, run focused tests and report. Each worker uses only its own fixed board name.
-- **Taskmasters** (`taskmaster-1`..`taskmaster-8`, Chats 1-2) do special work first: review and accept cards, run full `bun run check`, commit and push cards, integrate shared-file and hot-file cards, split work and clear conflicts. They keep the ready pool full: when ready cards are fewer than active agents, add or split cards. When no special work is pending, a taskmaster claims the highest-unlock ready card like a worker.
+- **Taskmasters** (`taskmaster-1`..`taskmaster-8`, Chats 1-2) do special work first: review and accept cards, run the taskmaster gate (Section 11), commit and push cards, integrate shared-file and hot-file cards, split work and clear conflicts. They keep the ready pool full: when ready cards are fewer than active agents, add or split cards. When no special work is pending, a taskmaster claims the highest-unlock ready card like a worker.
 - **Legacy names** (`advisor`, `worker-systems`, `worker-audio`, `worker-industry`, `worker-graphics`, `worker-fleet`) are history only. They stay valid for old board history, old notes and existing claims. New claims use the roster names.
-- The shared roster lives in `scripts/roster.ts`.
+- The shared roster lives in `packages/board/roster.ts`. Board tooling (board commands, live board page, commit helper, roster) lives in `packages/board/`.
 
 ## 2. User authority
 
@@ -42,12 +42,12 @@ The user can ask for anything at any time. The user's prompt overrides role, cha
 - If the user asks for work outside a card, or beyond a card's write paths, do it. Say which card normally covers it, then follow the user's instruction.
 - Card rules apply when the user works through cards. The user can still override them.
 - If a card is locked or overlaps another active claim, tell the user. If the user says go ahead, do it and report the overlap.
-- Always run focused tests (workers) or `bun run check` (taskmasters), report files and results, and clean up processes you started.
+- Always run focused tests (workers) or the taskmaster gate (taskmasters), report files and results, and clean up processes you started.
 
 ## 3. Board files and live page
 
 - `.agents/board/state.json` is the live board. Do not edit it by hand. Use `bun run board ...` commands.
-- Live page: double-click `live-board.cmd` or run `bun scripts/board-page.ts` (same as `bun run board serve`). It starts the read-only page, picks the first free port from 5180, opens the browser and reuses a page that is already running. Add `--no-open` to skip the browser or `--port <n>` to pick a port.
+- Live page: double-click `live-board.cmd` or run `bun packages/board/board-page.ts` (same as `bun run board serve`). It starts the read-only page, picks the first free port from 5180, opens the browser and reuses a page that is already running. Add `--no-open` to skip the browser or `--port <n>` to pick a port.
 - The page shows the 32 subagents plus the 8 chat leads (40 board agents) grouped by 8 chats (Taskmaster 1, Taskmaster 2, then Worker Swarm 1-6). Each chat card has a lead row at the top (for example `Taskmaster 2 (lead)`) above its 4 subagent rows: a working lead shows `Doing now: <plain line>` with its start age, an idle lead shows `Idle` with `Last seen <time>: <last action>` or `No activity yet`. The chat active count is out of 5 (lead plus 4 subagents) and the swarm header says `N of 40 agents working now`. A lead row is clickable: click it, or focus it and press Enter or Space, to open a lead detail panel with the lead's status, current work, current card, last action and recent notes (or `No notes yet.`), like a subagent row. Each row shows a chat color, a plain description of what the agent is doing now and the card it works on (`Working on:` or `Doing now:` with its start age), or `Idle`/`Finished for now` with `Last seen <time>: <last action>` (or `No activity yet`), and how many cards are done. The page also shows the ready queue shared by all workers, tasks finished in the last 1, 2 or 24 hours, a recent activity feed (claims, finishes and pauses), a stall alert when a working agent or lead has no update for 10 minutes (rows show `updated X ago` and turn amber after 5 minutes without an update), park reasons, and card requests from `docs/agent-requests/`.
 - Each agent has a live line: `bun run board now --agent <name> --note "<short line>" [--card <ID>]` (80 characters, one line). Use plain words for what you are doing now. `--card` links the card you are working on. Update it at each new step and clear it when you report. A claim clears it, so set it again after you claim; park, submit, release and accept clear the live line for that card too, unless the agent holds another active claim. A live line expires after 15 minutes without a heartbeat; the page then shows the agent as idle with `Last seen ...`. The lead registers all 4 subagents of its chat at once right after spawning with `bun run board now --chat <n> --note "<plain task>"`; `bun run board now --chat <n> --clear` clears them.
 - Each chat lead has its own live line: `bun run board now --lead <n> --note "<plain line>" [--card <ID>]` (or `--agent lead-<n>`); `bun run board now --lead <n> --clear` clears it. A lead sets it when it works directly without subagents and clears it when done or only waiting. It shows as the lead row in its chat card, records last activity and `Last seen` like an agent line, and expires after 15 minutes without a heartbeat. `--lead` cannot be combined with `--chat` or `--agent`.
@@ -100,11 +100,11 @@ Run from the project root with Bun:
 - `bun run board submit <id> --agent <name> --note "<evidence>"`: submit your claimed card. The note must list the checks you ran.
 - `bun run commit-card <id> --agent <name> [--type <type>] [--no-push]`: taskmaster only. Commit one accepted card's write paths, the board state and `docs/agents/missions.md` when changed, then push to `origin` (see `docs/GIT_WORKFLOW.md`).
 - `bun run board release <id> --agent <name>`: release your claim. The claim owner or a taskmaster can release.
-- `bun run board accept <id> --agent <name> --note "<evidence>"`: taskmaster action. Accept a submitted card after checking the evidence and `bun run check`.
+- `bun run board accept <id> --agent <name> --note "<evidence>"`: taskmaster action. Accept a submitted card after checking the evidence and the taskmaster gate (Section 11).
 - `bun run board reopen <id> --agent <name> --note "<gap>"`: taskmaster action. Reopen accepted work with a real gap.
 - `bun run board add --lane <lane> --title "<title>" --agent <name> ...`: taskmaster action. Add an extra card with the next free ID in the lane.
 - `bun run board verify`: check the 160 planned cards, gate dependencies, card files and integration warnings.
-- `bun scripts/board-page.ts [--port <n>] [--no-open]`, `live-board.cmd` or `bun run board serve`: start the read-only live board page (local only). It updates by itself every 5 seconds and shows the 32 subagents plus 8 chat leads (40 board agents) with a simplified description and current card when known, finished tasks, activity feed, card requests, stall alerts and cards in four human status groups. Stop it with Ctrl+C when done.
+- `bun packages/board/board-page.ts [--port <n>] [--no-open]`, `live-board.cmd` or `bun run board serve`: start the read-only live board page (local only). It updates by itself every 5 seconds and shows the 32 subagents plus 8 chat leads (40 board agents) with a simplified description and current card when known, finished tasks, activity feed, card requests, stall alerts and cards in four human status groups. Stop it with Ctrl+C when done.
 
 ## 8. Swarm loop
 
@@ -116,7 +116,7 @@ Run from the project root with Bun:
 4. Keep working until the ready queue is empty: when a subagent reports a finished card, give it the next highest-unlock ready card. Subagents repeat until no ready card is left. Do not stop after one card.
 5. Only when there are not enough ready cards for the 4 subagents (or the user task needs work and no ready card is available for a slot), split the user's task into clear parts to fill the remaining slots. Name exact files and checks for each part. If a slot has no ready card and no user task part, give that subagent review, cleanup, search, test or docs work.
 6. Let subagents work in parallel. Do not edit code yourself.
-7. Collect reports. Ask a taskmaster subagent (Chat 1 or Chat 2) to run full `bun run check` and commit accepted cards. For worker swarms 1-6 (Chats 3-8), hand card commits to either taskmaster chat.
+7. Collect reports. Ask a taskmaster subagent (Chat 1 or Chat 2) to run the taskmaster gate and commit accepted cards. For worker swarms 1-6 (Chats 3-8), hand card commits to either taskmaster chat.
 8. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working. Agents stop only when no ready card is left and no blocked card can be unlocked.
 9. Report to the user. Re-check the spawn rule after compaction and on every new user message.
 
@@ -134,7 +134,7 @@ Run from the project root with Bun:
 ### Taskmaster subagent
 
 1. Use only your fixed board name (`taskmaster-1`..`taskmaster-4` in Chat 1, `taskmaster-5`..`taskmaster-8` in Chat 2) for claims, notes and live lines. Never use another chat's names or swap blocks. Use the exact board name given in your start prompt; if your start prompt has no board name, ask your lead before any board write and never guess or use another chat's name. Set your live line with `bun run board now --agent <name> --note "<plain task>" [--card <ID>]`, refresh it during long steps with `bun run board heartbeat --agent <name>`, and clear it when you report. A claim records the card and simplified description automatically.
-2. Do special work first: review and accept submitted cards, run full `bun run check`, commit and push with `bun run commit-card`, integrate shared-file and hot-file cards, split work and clear conflicts.
+2. Do special work first: review and accept submitted cards, run the taskmaster gate, commit and push with `bun run commit-card`, integrate shared-file and hot-file cards, split work and clear conflicts.
 3. Keep the ready pool full: when ready cards are fewer than active agents, add or split cards so every agent can keep working.
 4. Run `bun run check` and `commit-card` one at a time. The locks make them wait, not collide.
 5. When no special work is pending, claim the highest-unlock ready card like a worker.
@@ -157,7 +157,9 @@ If your card is code-complete but a full check fails only in another agent's act
 
 ## 11. Acceptance
 
-- A taskmaster accepts a submitted card only when full `bun run check` passes and the card's acceptance checks are met.
+- A taskmaster accepts a submitted card only when the taskmaster gate passes and the card's acceptance checks are met.
+- Taskmaster gate for a normal card: run `bun test tests/<area>/` for the changed area (or the folder that holds the card's tests) plus `bun run check:fast` (typecheck, build, board verify and all tests except `SLOW_TESTS`, about 35-40 s) before accepting and committing.
+- Run the full `bun run check` for cards that touch shared or hot files (`src/main.ts`, `index.html`, `src/style.css`, `src/save.ts`, `src/contracts/**`, `src/app/**`, `src/audio/audio.css`, `src/data/**`, `scripts/check.ts`, `package.json`), for integration cards, and when unsure. CI runs the full `bun run check` on every push.
 - A taskmaster may audit accepted work later and reopen the card if it finds a real gap.
 - A taskmaster does not edit files under an active claim unless the user says to go ahead.
 - Taskmasters do not change the 160 planned cards or gate dependencies without user approval.

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T11:30:24.451Z",
+  "updatedAt": "2026-12-19T12:14:32.637Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -7724,11 +7724,8 @@
       "acceptedBy": "worker-5"
     },
     "QA-025": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-19T11:15:45.370Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T10:28:43.485Z",
@@ -7746,8 +7743,27 @@
           "event": "note",
           "agent": "taskmaster-5",
           "note": "Docs for fast-gate rule written in working tree (AGENTS.md, docs/agent-protocol.md, docs/GIT_WORKFLOW.md, docs/handoff.md). Blocked on Taskmaster 1's check:fast commit (FND-030) before full check and commit-card, per user rule."
+        },
+        {
+          "at": "2026-12-19T12:01:58.545Z",
+          "event": "released",
+          "agent": "taskmaster-1",
+          "note": "Taking over stalled QA-025; blocker FND-030 is committed; landing docs before board move"
+        },
+        {
+          "at": "2026-12-19T12:01:58.605Z",
+          "event": "claimed",
+          "agent": "taskmaster-1"
+        },
+        {
+          "at": "2026-12-19T12:14:32.637Z",
+          "event": "accepted",
+          "agent": "taskmaster-1",
+          "note": "Full bun run check PASS: 1830 pass, 0 fail, 2267095 expect() calls, 258 files (144.36s); docs updated for fast gate and packages/board paths"
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T12:14:32.637Z",
+      "acceptedBy": "taskmaster-1"
     },
     "FND-030": {
       "status": "accepted",
@@ -8380,35 +8396,31 @@
       "doing": "Scanning visuals + audio gaps (read-only)"
     },
     "taskmaster-1": {
-      "at": "2026-12-19T10:29:12.856Z",
-      "kind": "live",
-      "doing": "Running full check for QA-024",
-      "cardId": "QA-024",
-      "cardTitle": "Test the Recently finished board page: lane chips, lane colors, tight rows and finish animation"
+      "at": "2026-12-19T12:14:32.637Z",
+      "kind": "submitted",
+      "doing": "Finished QA-025",
+      "cardId": "QA-025",
+      "cardTitle": "Use fast gate and per-area test runs in the taskmaster workflow"
     },
     "taskmaster-3": {
-      "at": "2026-12-19T09:52:57.077Z",
+      "at": "2026-12-19T11:55:42.522Z",
       "kind": "live",
-      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
+      "doing": "Checking board move status and planning fast full-team analysis"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T11:30:24.450Z",
-      "kind": "submitted",
-      "doing": "Finished FND-030",
-      "cardId": "FND-030",
-      "cardTitle": "Add fast check gate: bun run check:fast with shared SLOW_TESTS list"
+      "at": "2026-12-19T11:55:42.522Z",
+      "kind": "live",
+      "doing": "Checking board move status and planning fast full-team analysis"
     },
     "taskmaster-4": {
-      "at": "2026-12-19T09:52:57.077Z",
+      "at": "2026-12-19T11:55:42.522Z",
       "kind": "live",
-      "doing": "Fixing UI-030 keyboard focus bug and committing UI-032 and UI-033"
+      "doing": "Checking board move status and planning fast full-team analysis"
     },
     "worker-5": {
-      "at": "2026-12-19T10:04:06.120Z",
-      "kind": "submitted",
-      "doing": "Finished QA-024",
-      "cardId": "QA-024",
-      "cardTitle": "Test the Recently finished board page: lane chips, lane colors, tight rows and finish animation"
+      "at": "2026-12-19T11:40:31.837Z",
+      "kind": "live",
+      "doing": "Moving live board tooling to packages/board (Chat 4 #3)"
     },
     "taskmaster-6": {
       "at": "2026-12-19T10:54:23.289Z",
@@ -8438,29 +8450,29 @@
       "doing": "QA-024: fast gate docs for taskmasters"
     },
     "lead-1": {
-      "at": "2026-12-19T09:52:57.134Z",
+      "at": "2026-12-19T11:55:42.575Z",
       "kind": "live",
-      "doing": "Lead: commit UI-032/UI-033, then fix UI-030 keyboard focus guard"
+      "doing": "Lead: board move status, readiness for fast all-agent analysis, plan"
     },
     "worker-6": {
-      "at": "2026-12-19T09:48:15.945Z",
+      "at": "2026-12-19T11:40:31.837Z",
       "kind": "live",
-      "doing": "Checking board page test guards"
+      "doing": "Moving live board tooling to packages/board (Chat 4 #3)"
     },
     "worker-7": {
-      "at": "2026-12-19T09:48:19.610Z",
+      "at": "2026-12-19T11:40:31.837Z",
       "kind": "live",
-      "doing": "Reviewing board page re-render pitfalls"
+      "doing": "Moving live board tooling to packages/board (Chat 4 #3)"
     },
     "worker-8": {
-      "at": "2026-12-19T09:48:16.991Z",
+      "at": "2026-12-19T11:40:31.837Z",
       "kind": "live",
-      "doing": "Writing tests for Recently finished board features"
+      "doing": "Moving live board tooling to packages/board (Chat 4 #3)"
     },
     "lead-4": {
-      "at": "2026-12-19T10:56:05.924Z",
+      "at": "2026-12-19T11:40:31.898Z",
       "kind": "live",
-      "doing": "Waiting: Taskmaster 1 idle, ready FND-030 not claimed"
+      "doing": "Moving live board tooling to packages/board (#3)"
     },
     "lead-5": {
       "at": "2026-12-18T23:31:31.294Z",

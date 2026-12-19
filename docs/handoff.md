@@ -10,6 +10,7 @@ Short record for the next worker or the user. It says where the board stands, wh
 - Latest full check on this code: `bun run check` **PASS** — typecheck, build, board verify, **1763 pass, 0 fail, 2265599 expect() calls, 247 files** (~133 s, after FND-023 to FND-029).
 - `bun scripts/release-check.ts`: **PASS**, exit 0 (all evidence rules plus `bun run check`).
 - Automated gates: **PASS**. Release candidate sign-off: **WITHHELD** (see below).
+- Gates for new cards: normal cards use `bun test tests/<area>/` for the changed area (or the folder that holds the card's tests) plus `bun run check:fast` (typecheck, build, board verify and all tests except `SLOW_TESTS`, about 35-40 s). Cards that touch shared or hot files (`src/main.ts`, `index.html`, `src/style.css`, `src/save.ts`, `src/contracts/**`, `src/app/**`, `src/audio/audio.css`, `src/data/**`, `scripts/check.ts`, `package.json`), integration cards, and unsure cases use the full `bun run check`. CI runs the full `bun run check` on every push.
 
 ## Why sign-off is withheld
 
@@ -65,7 +66,7 @@ From `docs/qa/accessibility.md` (QA-009) and `docs/qa/browser-matrix.md` (QA-008
 1. Work in `C:/Users/Crimson/Desktop/Freebuff Projects/tycoon3d`. Read `AGENTS.md` first.
 2. Start: `git pull --ff-only`, `bun install` only if `bun.lock` changed, `bun run board status`, `bun run board next --agent <name> --limit 10`.
 3. New integration work needs new cards on the board (ask a taskmaster in Chat 1 or Chat 2), because most cards are already accepted (261 cards: 252 accepted, 7 ready, 2 blocked) and new work needs `integration: true` for `src/main.ts`, `src/contracts/**`, `src/app/**` and shared files. Taskmasters keep the ready pool full: when ready cards are fewer than active agents, they add or split cards.
-4. Gate command: `bun run check` takes ~110–140 s and passes at 1763 tests / 247 files. Redirect it to a log file and check the exit code.
+4. Gates: use the taskmaster gate in the State snapshot above (`bun test tests/<area>/` plus `bun run check:fast` for a normal card; full `bun run check` for shared or hot files, integration cards, or when unsure). Full `bun run check` takes ~110–140 s. Redirect it to a log file and check the exit code.
 5. Do not stop the shared dev server at `http://127.0.0.1:5173/`. Do not hand-edit `docs/backlog/`, `.agents/board/state.json` or `src/generated/`.
 6. Card flow: `bun run board claim <ID> --agent <name>` → set `bun run board now --agent <name> --note "..."` → edit only the card `write_paths` → run checks → `bun run board submit <ID> --agent <name> --note "..."` → `bun run commit-card <ID> --agent <name>`. Clear your live line with `bun run board now --agent <name> --clear`.
 7. Card requests go in `docs/agent-requests/<board-name>.md`; commit and push only that file.
