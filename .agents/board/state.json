@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-12-19T07:21:03.096Z",
+  "updatedAt": "2026-12-19T07:22:31.282Z",
   "tasks": {
     "AUD-001": {
       "status": "accepted",
@@ -6887,14 +6887,22 @@
       "acceptedBy": "taskmaster-7"
     },
     "UI-030": {
-      "status": "ready",
-      "claim": null,
+      "status": "claimed",
+      "claim": {
+        "agent": "taskmaster-2",
+        "at": "2026-12-19T07:21:40.196Z"
+      },
       "history": [
         {
           "at": "2026-12-18T20:07:02.232Z",
           "event": "added",
           "agent": "taskmaster-1",
           "note": "Add a keyboard tile cursor for keyboard-only map placement"
+        },
+        {
+          "at": "2026-12-19T07:21:40.196Z",
+          "event": "claimed",
+          "agent": "taskmaster-2"
         }
       ]
     },
@@ -7422,11 +7430,8 @@
       "acceptedBy": "taskmaster-6"
     },
     "QA-017": {
-      "status": "claimed",
-      "claim": {
-        "agent": "taskmaster-5",
-        "at": "2026-12-19T07:19:53.909Z"
-      },
+      "status": "accepted",
+      "claim": null,
       "history": [
         {
           "at": "2026-12-19T07:19:26.239Z",
@@ -7438,8 +7443,16 @@
           "at": "2026-12-19T07:19:53.909Z",
           "event": "claimed",
           "agent": "taskmaster-5"
+        },
+        {
+          "at": "2026-12-19T07:22:31.282Z",
+          "event": "accepted",
+          "agent": "taskmaster-5",
+          "note": "bun run check PASS: 1797 pass, 0 fail, 2266425 expects, 253 files; focused QA-006 test 8/8 pass x3. Replaced invalid meanMs >= p50Ms assertion with mean >= 0 and mean <= maxMs."
         }
-      ]
+      ],
+      "acceptedAt": "2026-12-19T07:22:31.282Z",
+      "acceptedBy": "taskmaster-5"
     }
   },
   "notes": [
@@ -8061,9 +8074,11 @@
       "doing": "Waiting for UI-030 before starting UI-031"
     },
     "taskmaster-2": {
-      "at": "2026-12-19T00:06:01.043Z",
+      "at": "2026-12-19T07:21:40.247Z",
       "kind": "live",
-      "doing": "Waiting for UI-029 commit, planning UI-030"
+      "doing": "Implementing UI-030 keyboard tile cursor",
+      "cardId": "UI-030",
+      "cardTitle": "Add a keyboard tile cursor for keyboard-only map placement"
     },
     "taskmaster-4": {
       "at": "2026-12-19T01:11:51.337Z",
@@ -8093,9 +8108,9 @@
       "doing": "Final read-only review of FLT-027 and VIS-028"
     },
     "taskmaster-5": {
-      "at": "2026-12-19T07:19:53.973Z",
-      "kind": "live",
-      "doing": "Fixing flaky QA-006 mean/median assertion",
+      "at": "2026-12-19T07:22:31.282Z",
+      "kind": "submitted",
+      "doing": "Finished QA-017",
       "cardId": "QA-017",
       "cardTitle": "Stabilize the flaky QA-006 mean/median perf assertion"
     },
@@ -8145,14 +8160,10 @@
       "since": "2026-12-19T07:19:53.270Z",
       "cardId": "UI-029"
     },
-    "taskmaster-5": {
-      "note": "Fixing flaky QA-006 mean/median assertion",
-      "since": "2026-12-19T07:19:53.973Z",
-      "cardId": "QA-017"
-    },
-    "taskmaster-6": {
-      "note": "Scanning tests for other flaky timing assertions",
-      "since": "2026-12-19T07:19:55.955Z"
+    "taskmaster-2": {
+      "note": "Implementing UI-030 keyboard tile cursor",
+      "since": "2026-12-19T07:21:40.247Z",
+      "cardId": "UI-030"
     }
   }
 }

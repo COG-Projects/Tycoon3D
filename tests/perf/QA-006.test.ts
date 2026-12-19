@@ -83,7 +83,10 @@ describe('QA-006 300-truck performance benchmark', () => {
     expect(ticks.samples).toBe(25);
     expect(ticks.p50Ms).toBeGreaterThanOrEqual(0);
     expect(ticks.p95Ms).toBeGreaterThanOrEqual(ticks.p50Ms);
-    expect(ticks.meanMs).toBeGreaterThanOrEqual(ticks.p50Ms - 1e-9);
+    // The mean can sit below the median when a few fast ticks and a few slightly slower
+    // ticks sit around it, so check the valid bounds instead of mean >= p50.
+    expect(ticks.meanMs).toBeGreaterThanOrEqual(0);
+    expect(ticks.meanMs).toBeLessThanOrEqual(ticks.maxMs + 1e-9);
     expect(ticks.maxMs).toBeGreaterThanOrEqual(ticks.p95Ms);
     expect(Number.isFinite(ticks.p95Ms)).toBe(true);
     // After the warmup and measured ticks the simulation still has all 300 trucks.
