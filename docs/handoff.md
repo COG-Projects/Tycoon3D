@@ -1,5 +1,7 @@
 # Handoff — Tycoon 3D final push (2026-12-18)
 
+> **Workflow update (v3, 2026-12-19):** the old 8-chat / 4-subagent swarm is retired. The team now uses 2 accounts × 7 slots (2 taskmasters + 5 agents), max 5 active chats per account, one chat = one agent, no subagents. One card = branch `card/<ID>-<agent>` = PR; the broker (`bun run board:server`) is the single writer and serves the redesigned live board at `http://127.0.0.1:5180/`; `main` is protected and merged through PRs. Start with `AGENTS.md`, `docs/agent-protocol.md`, `docs/GIT_WORKFLOW.md`, `docs/agents/REJOIN.md`. The text below is the historical 2026-12-18 snapshot and release-blocker list; for the live board use `bun run board status` / `bun run board swarm`. The old card flow lines (commit-card for taskmasters, Chat 1/2 references, push to main) are superseded by the PR flow.
+
 Short record for the next worker or the user. It says where the board stands, what is left, and how to pick up the work.
 
 ## State snapshot

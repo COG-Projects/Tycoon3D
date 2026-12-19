@@ -1,0 +1,99 @@
+// Board CLI client: forwards commands to the local board broker when one is
+// running, so every chat checkout mutates the same shared board state.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+export interface BoardClientConfig {
+  url: string;
+  pageUrl?: string;
+  port?: number;
+  pagePort?: number;
+  pid?: number;
+  root?: string;
+  startedAt?: string;
+}
+
+export interface ForwardResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export function clientConfigPath(root: string): string {
+  return path.join(root, '.agents', 'board', 'client.json');
+}
+
+export function readClientConfig(root: string): BoardClientConfig | null {
+  const envUrl = (process.env.TYCOON_BOARD_URL ?? '').trim();
+  if (envUrl) return { url: envUrl.replace(/\/+$/, '') };
+  const file = clientConfigPath(root);
+  if (!existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<BoardClientConfig>;
+    if (typeof parsed.url !== 'string' || !/^https?:\/\//.test(parsed.url)) return null;
+    return { ...parsed, url: parsed.url.replace(/\/+$/, '') };
+  } catch {
+    return null;
+  }
+}
+
+const LOCAL_COMMANDS = new Set(['help', '--help', '-h', 'serve', 'client']);
+
+/**
+ * Forward a board CLI command to the running broker. Returns null when no
+ * broker is configured or the command must run locally. Throws when a broker
+ * is configured but unreachable, so a chat never writes to a stale checkout
+ * state by accident.
+ */
+export async function forwardCliToBroker(
+  root: string,
+  argv: string[],
+  options: { agent?: string; timeoutMs?: number; internal?: boolean } = {},
+): Promise<ForwardResult | null> {
+  if (options.internal || process.env.TYCOON_BOARD_INTERNAL === '1') return null;
+  const command = argv[0];
+  if (!command || LOCAL_COMMANDS.has(command)) return null;
+  const config = readClientConfig(root);
+  if (!config) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30000);
+  try {
+    const response = await fetch(`${config.url}/command`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        argv,
+        agent: options.agent ?? process.env.BOARD_AGENT ?? undefined,
+        cwd: process.cwd(),
+        env: {
+          BOARD_AGENT: process.env.BOARD_AGENT ?? undefined,
+          TYCOON_CHAT_ID: process.env.TYCOON_CHAT_ID ?? undefined,
+          TYCOON_ACCOUNT: process.env.TYCOON_ACCOUNT ?? undefined,
+        },
+      }),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let body: { code?: number; stdout?: string; stderr?: string; error?: string };
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { code: 1, stderr: `Board broker returned HTTP ${response.status}: ${text.slice(0, 300)}` };
+    }
+    if (typeof body.error === 'string' && body.code === undefined) {
+      return { code: 1, stdout: '', stderr: `Error: ${body.error}\n` };
+    }
+    return {
+      code: typeof body.code === 'number' ? body.code : response.ok ? 0 : 1,
+      stdout: typeof body.stdout === 'string' ? body.stdout : '',
+      stderr: typeof body.stderr === 'string' ? body.stderr : '',
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Board broker at ${config.url} is not reachable (${reason}). Start it with \`bun run board:server\`, or remove .agents/board/client.json to use local state.`,
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}

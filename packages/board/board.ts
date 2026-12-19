@@ -25,28 +25,23 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOARD_ROOT } from './root';
+import { forwardCliToBroker } from './client';
 import {
-  buildBoardPageData,
-  DEFAULT_BOARD_PAGE_PORT,
-  parseBoardPageArgs,
-  runBoardPageCli,
-  startBoardPageServer,
-} from './board-page';
-import {
+  ACCOUNT_GROUPS,
+  ACCOUNTS,
   AGENT_IDS,
-  CHAT_GROUPS,
-  LEAD_AGENTS,
-  LEAD_IDS,
   LEGACY_AGENT_IDS,
   ROSTER_AGENTS,
+  accountGroup,
+  agentAccount,
   agentLabel,
   agentRole,
   isKnownAgent,
   isLeadAgent,
   isLegacyAgent,
   isRosterAgent,
-  leadAgent,
-  type LeadAgent,
+  rosterAgent,
+  type AccountGroup,
   type RosterAgent,
 } from './roster';
 import {
@@ -56,8 +51,8 @@ import {
   type AgentActivity,
 } from './board-activity';
 
-export { AGENT_IDS, CHAT_GROUPS, LEAD_AGENTS, LEAD_IDS, LEGACY_AGENT_IDS, ROSTER_AGENTS, isKnownAgent, isLeadAgent, isLegacyAgent, isRosterAgent };
-export type { LeadAgent, RosterAgent };
+export { ACCOUNT_GROUPS, ACCOUNTS, AGENT_IDS, LEGACY_AGENT_IDS, ROSTER_AGENTS, isKnownAgent, isLeadAgent, isLegacyAgent, isRosterAgent };
+export type { AccountGroup, RosterAgent };
 export { activityFor, simplifyCardTitle, simplifyText };
 export type { AgentActivity };
 
@@ -80,6 +75,11 @@ export const STALL_MS = 10 * 60 * 1000;
 export const LIVE_NOTE_MAX = 80;
 export const ALL_HANDS_NOTE_MAX = 160;
 export const DEFAULT_REQUIRED_EVIDENCE = 'bun run check';
+// An open chat slot stays active while it has activity. After 30 minutes with
+// no open/heartbeat refresh it releases its slot so a crashed chat cannot hold
+// one of the 5 active chat places forever.
+export const ACTIVE_SLOT_LEASE_MS = 30 * 60 * 1000;
+export const PR_URL_PATTERN = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/;
 
 export type LaneId =
   | 'foundation'
@@ -162,12 +162,11 @@ const HELD_LOCKS = new Set<string>();
 const STATUSES = ['blocked', 'ready', 'claimed', 'accepted'] as const;
 export type Status = (typeof STATUSES)[number];
 
-// Swarm model: 32 general agents in 8 chats (4 subagents each).
-// Chat 1 runs taskmaster-1..4 (Taskmaster 1). Chat 2 runs taskmaster-5..8 (Taskmaster 2).
-// Chats 3-8 run worker-1..24 (Worker Swarm 1..6).
+// Account model: 2 accounts, each with 7 slots (2 taskmasters + 5 agents).
+// Any 5 slots per account may be open at once. One chat = one main agent.
 // Any roster agent may claim any ready card. Lanes are topic labels only.
-// Legacy names (advisor, worker-systems, ...) stay valid for history, accepted
-// cards, notes, live lines and existing claims, but they cannot claim new cards.
+// Old 8-chat names stay valid for reading history, accepted cards and notes,
+// but they cannot claim new cards or write new live lines.
 
 export interface TaskCard {
   id: string;
@@ -205,6 +204,7 @@ export interface TaskState {
   claim: Claim | null;
   acceptedAt?: string;
   acceptedBy?: string;
+  prUrl?: string;
   history: HistoryEntry[];
 }
 
@@ -238,6 +238,7 @@ export interface BoardState {
   notes: BoardNote[];
   live?: Record<string, LiveLine>;
   activity?: Record<string, AgentActivity>;
+  activeSlots?: Record<string, string>;
   allHands?: AllHandsState;
 }
 
@@ -494,25 +495,17 @@ export function isIntegrationCard(card: TaskCard): boolean {
   return card.writePaths.some((writePath) => coversShared(writePath) !== null || coversIntegrationQueue(writePath) !== null);
 }
 
-/** Any current roster agent (worker or taskmaster) may claim any ready card. */
-export function workerAllowedFor(agent: string, _card?: TaskCard): boolean {
-  return isRosterAgent(agent);
-}
-
 /** Legacy all-hands flag kept readable for old state and the live page. */
 export function allHandsActive(state: BoardState): boolean {
   return state.allHands?.active === true;
 }
 
-export function workerCanClaim(agent: string, _card?: TaskCard, _state?: BoardState): boolean {
-  return isRosterAgent(agent);
-}
-
+/** Taskmaster override for notes/releases: current taskmasters and the historical advisor. */
 function isTaskmasterName(agent: string): boolean {
   return agentRole(agent) === 'taskmaster' || agent === 'advisor';
 }
 
-const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEAD_IDS, ...LEGACY_AGENT_IDS];
+const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEGACY_AGENT_IDS];
 
 function emptyState(ctx: Ctx): BoardState {
   return { version: 2, updatedAt: nowIso(ctx), tasks: {}, notes: [] };
@@ -643,7 +636,8 @@ export function loadState(ctx: Ctx, cards: TaskCard[] = loadCards(ctx)): BoardSt
   const released = releaseStale(ctx, cards, state, { quiet: true });
   const synced = syncState(cards, state);
   const pruned = pruneLive(state, ctx.now());
-  if (released || synced || pruned) writeState(ctx, state);
+  const slotsPruned = pruneActiveSlots(state, ctx.now());
+  if (released || synced || pruned || slotsPruned) writeState(ctx, state);
   return state;
 }
 
@@ -671,6 +665,7 @@ function readStateFile(ctx: Ctx, cards: TaskCard[]): BoardState {
   let changed = releaseStale(ctx, cards, state, { quiet: true });
   if (syncState(cards, state)) changed = true;
   if (pruneLive(state, ctx.now())) changed = true;
+  if (pruneActiveSlots(state, ctx.now())) changed = true;
   if (changed) writeState(ctx, state);
   return state;
 }
@@ -760,29 +755,90 @@ function requireAgent(ctx: Ctx, flags: Flags): string {
   return agent;
 }
 
-/** Like requireAgent, but rejects names that are not a roster or legacy agent name. */
+/** Like requireAgent, but rejects names that are not a roster or history name. */
 function requireKnownAgent(ctx: Ctx, flags: Flags): string {
   const agent = requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
-    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as agent-a1 or taskmaster-a1.`);
   }
   return agent;
 }
 
-/** Map --lead <1-8> to the lead-<n> board name. */
-function resolveLeadFlag(raw: unknown): string {
-  const text = typeof raw === 'string' ? raw.trim() : '';
-  const chat = Number(text);
-  if (!text || !Number.isInteger(chat) || chat < 1 || chat > 8) {
-    throw new Error(`Unknown chat: ${String(raw)}. Use a chat number from 1 to 8.`);
+/** New work must use a current account slot name, never an old history name. */
+function requireRosterAgent(ctx: Ctx, flags: Flags): string {
+  const agent = requireAgent(ctx, flags);
+  if (!isKnownAgent(agent)) {
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as agent-a1 or taskmaster-a1.`);
   }
-  return `lead-${chat}`;
+  if (isLeadAgent(agent)) {
+    throw new Error(`${agent} is an old lead name. One chat = one main agent now; use your account slot name such as agent-a1.`);
+  }
+  if (!isRosterAgent(agent)) {
+    throw new Error(`${agent} is a legacy history-only name. Use a current account slot name such as agent-a1 or taskmaster-a1.`);
+  }
+  return agent;
 }
 
-/** The right clear command for an agent or a chat lead name. */
+/** Accept, reopen and add are taskmaster-only actions on current slot names. */
+function requireTaskmaster(ctx: Ctx, flags: Flags): string {
+  const agent = requireRosterAgent(ctx, flags);
+  if (agentRole(agent) !== 'taskmaster') {
+    throw new Error(`${agent} is not a taskmaster. Only current taskmaster slots (taskmaster-a1/a2, taskmaster-b1/b2) can do this.`);
+  }
+  return agent;
+}
+
+/** The right clear command for a current roster agent. */
 function clearHint(agent: string): string {
-  const lead = leadAgent(agent);
-  return lead ? `bun run board now --lead ${lead.chat} --clear` : `bun run board now --agent ${agent} --clear`;
+  return `bun run board now --agent ${agent} --clear`;
+}
+
+/** Extract the first GitHub pull request URL from a note. */
+export function extractPrUrl(text: string): string | null {
+  const match = PR_URL_PATTERN.exec(text ?? '');
+  return match ? match[0] : null;
+}
+
+/** Open chat slots that are still fresh. Returns agent -> opened/last refreshed ISO time. */
+export function activeSlotEntries(state: BoardState, now: number): Array<{ agent: string; at: string }> {
+  const slots = state.activeSlots;
+  if (!slots || typeof slots !== 'object' || Array.isArray(slots)) return [];
+  const result: Array<{ agent: string; at: string }> = [];
+  for (const [agent, at] of Object.entries(slots)) {
+    if (!isRosterAgent(agent)) continue;
+    if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) continue;
+    if (now - Date.parse(at) > ACTIVE_SLOT_LEASE_MS) continue;
+    result.push({ agent, at });
+  }
+  return result.sort((a, b) => a.agent.localeCompare(b.agent));
+}
+
+/** Drop stale open-slot entries. Returns true if the state changed. */
+export function pruneActiveSlots(state: BoardState, now: number): boolean {
+  const slots = state.activeSlots;
+  if (!slots || typeof slots !== 'object' || Array.isArray(slots)) return false;
+  let changed = false;
+  for (const [agent, at] of Object.entries(slots)) {
+    if (!isRosterAgent(agent) || typeof at !== 'string' || !Number.isFinite(Date.parse(at)) || now - Date.parse(at) > ACTIVE_SLOT_LEASE_MS) {
+      delete slots[agent];
+      changed = true;
+    }
+  }
+  if (changed && Object.keys(slots).length === 0) delete state.activeSlots;
+  return changed;
+}
+
+function activeSlotCountForAccount(state: BoardState, accountId: string, now: number, ignoreAgent?: string): number {
+  return activeSlotEntries(state, now).filter((entry) => {
+    if (entry.agent === ignoreAgent) return false;
+    return agentAccount(entry.agent) === accountId;
+  }).length;
+}
+
+function openSlotForAgent(ctx: Ctx, state: BoardState, agent: string): void {
+  const at = nowIso(ctx);
+  if (!state.activeSlots || typeof state.activeSlots !== 'object' || Array.isArray(state.activeSlots)) state.activeSlots = {};
+  state.activeSlots[agent] = at;
 }
 
 /** Last update (heartbeat) time of a live line; older state without `at` uses `since`. */
@@ -1252,6 +1308,28 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     }
   }
 
+  if (state.activeSlots !== undefined) {
+    if (typeof state.activeSlots !== 'object' || state.activeSlots === null || Array.isArray(state.activeSlots)) {
+      errors.push('State: activeSlots must be an object keyed by agent name');
+    } else {
+      const perAccount = new Map<string, number>();
+      for (const [agent, at] of Object.entries(state.activeSlots)) {
+        if (!isRosterAgent(agent)) errors.push(`State: active slot for non-roster agent ${agent}`);
+        if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) {
+          errors.push(`State: active slot for ${agent} has an invalid time`);
+        }
+        const account = agentAccount(agent);
+        if (account) perAccount.set(account, (perAccount.get(account) ?? 0) + 1);
+      }
+      for (const group of ACCOUNT_GROUPS) {
+        const count = perAccount.get(group.account) ?? 0;
+        if (count > group.maxActiveChats) {
+          errors.push(`State: account ${group.account} has ${count} active slots (max ${group.maxActiveChats})`);
+        }
+      }
+    }
+  }
+
   if (state.allHands !== undefined) {
     const ah = state.allHands;
     if (!ah || typeof ah !== 'object' || Array.isArray(ah)) {
@@ -1311,10 +1389,6 @@ function validateCardInput(input: {
   return errors;
 }
 
-function statusLine(status: Status): string {
-  return status;
-}
-
 function formatNext(ready: TaskCard[], shown: TaskCard[], unlocks: Map<string, number>, agent = ''): string {
   if (shown.length === 0) {
     if (ready.length === 0) {
@@ -1351,13 +1425,13 @@ function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { re
   if (!Number.isFinite(limit)) throw new Error('--limit must be a number.');
   if (agent) {
     if (!isKnownAgent(agent)) {
-      throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+      throw new Error(`Unknown agent: ${agent}. Use a roster name such as agent-a1 or taskmaster-a1.`);
     }
     if (isLeadAgent(agent)) {
-      throw new Error(`${agent} is a chat lead name and cannot claim cards. Use a roster subagent name such as worker-1 or taskmaster-1.`);
+      throw new Error(`${agent} is an old lead name and cannot claim cards. Use your account slot name such as agent-a1.`);
     }
     if (!isRosterAgent(agent)) {
-      throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a roster name such as worker-1 or taskmaster-1.`);
+      throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a current slot name such as agent-a1 or taskmaster-a1.`);
     }
   }
   const active = activeTaskCards(cards, state);
@@ -1408,13 +1482,13 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   if (!id) throw new Error('Usage: bun run board claim <task-id> --agent <name>');
   const agent = requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
-    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+    throw new Error(`Unknown agent: ${agent}. Use a roster name such as agent-a1 or taskmaster-a1.`);
   }
   if (isLeadAgent(agent)) {
-    throw new Error(`${agent} is a chat lead name and cannot claim cards. Use a roster subagent name such as worker-1 or taskmaster-1.`);
+    throw new Error(`${agent} is an old lead name and cannot claim cards. Use your account slot name such as agent-a1.`);
   }
   if (!isRosterAgent(agent)) {
-    throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a roster name such as worker-1 or taskmaster-1.`);
+    throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a current slot name such as agent-a1 or taskmaster-a1.`);
   }
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
@@ -1509,6 +1583,10 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
 
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Submit needs evidence: use --note "<checks run and results>". This note is the audit trail for the accepted task.');
+  const fromFlag = typeof flags.pr === 'string' ? flags.pr.trim() : '';
+  const prUrl = fromFlag ? extractPrUrl(fromFlag) : null;
+  const finalPrUrl = prUrl ?? extractPrUrl(note);
+  if (finalPrUrl) task.prUrl = finalPrUrl;
   const at = nowIso(ctx);
   task.status = 'accepted';
   task.claim = null;
@@ -1531,7 +1609,75 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   console.log(`Accepted ${id} by ${agent} (self-certified with evidence).`);
   console.log(`Evidence: ${note}`);
   if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
-  console.log('A taskmaster in Chat 1 or Chat 2 may audit accepted work later; it will reopen the card if it finds a real gap.');
+  if (finalPrUrl) console.log(`PR: ${finalPrUrl}`);
+  console.log('A taskmaster on Account A or B may audit accepted work and merge the card PR; it will reopen the card if it finds a real gap.');
+}
+
+/** Open a chat slot on an account (max 5 active chats per account). */
+export function cmdOpen(ctx: Ctx, state: BoardState, flags: Flags): void {
+  const agent = requireRosterAgent(ctx, flags);
+  const now = ctx.now();
+  pruneActiveSlots(state, now);
+  const account = agentAccount(agent);
+  const group = ACCOUNT_GROUPS.find((item) => item.account === account);
+  if (!group) throw new Error(`Unknown account for ${agent}.`);
+  const alreadyOpen = activeSlotEntries(state, now).some((entry) => entry.agent === agent);
+  const count = activeSlotCountForAccount(state, account, now, agent);
+  if (!alreadyOpen && count >= group.maxActiveChats) {
+    const openIds = activeSlotEntries(state, now)
+      .filter((entry) => agentAccount(entry.agent) === account)
+      .map((entry) => entry.agent);
+    throw new Error(
+      `Account ${account} already has ${count}/${group.maxActiveChats} active chats (${openIds.join(', ')}). Close one first: bun run board close --agent <name>`,
+    );
+  }
+  openSlotForAgent(ctx, state, agent);
+  const at = nowIso(ctx);
+  if (!state.live) state.live = {};
+  const current = state.live[agent];
+  if (typeof flags.note === 'string' && flags.note.trim()) {
+    const note = validateLiveNote(flags.note);
+    const keepSince = current && liveUpdatedIso(current) ? liveStartedIso(current, at) : at;
+    state.live[agent] = { note, since: keepSince, at };
+    recordActivity(state, agent, at, 'live', note);
+  } else if (!current || now - Date.parse(liveUpdatedIso(current) ?? '') > LIVE_LEASE_MS) {
+    delete state.live[agent];
+  }
+  writeState(ctx, state);
+  const used = activeSlotCountForAccount(state, account, now);
+  console.log(`Opened ${agent} on ${group.label} (${used}/${group.maxActiveChats} active chats).`);
+  console.log(`Keep the slot fresh with: bun run board heartbeat --agent ${agent}`);
+  console.log(`Close it when the chat ends: bun run board close --agent ${agent}`);
+}
+
+/** Close a chat slot and clear its live line. A claim must be submitted or released first. */
+export function cmdClose(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const agent = requireRosterAgent(ctx, flags);
+  const now = ctx.now();
+  pruneActiveSlots(state, now);
+  const force = flags.force === true || flags.force === 'true';
+  const held = activeTaskCards(cards, state).filter((card) => state.tasks[card.id]?.claim?.agent === agent);
+  if (held.length > 0 && !force) {
+    throw new Error(
+      `${agent} still holds claimed card(s): ${held.map((card) => card.id).join(', ')}. Submit or release them first, or ask a taskmaster to take over.`,
+    );
+  }
+  const wasOpen = !!state.activeSlots && typeof state.activeSlots[agent] === 'string';
+  if (state.activeSlots) {
+    delete state.activeSlots[agent];
+    if (Object.keys(state.activeSlots).length === 0) delete state.activeSlots;
+  }
+  clearLiveLine(state, agent);
+  writeState(ctx, state);
+  const account = agentAccount(agent);
+  const group = ACCOUNT_GROUPS.find((item) => item.account === account);
+  const used = group ? activeSlotCountForAccount(state, account, now) : 0;
+  console.log(
+    wasOpen
+      ? `Closed ${agent} on ${group?.label ?? account} (${used}/${group?.maxActiveChats ?? 5} active chats).`
+      : `${agent} was not open (${used}/${group?.maxActiveChats ?? 5} active chats on ${group?.label ?? account}).`,
+  );
+  if (held.length > 0) console.log(`Warning: forced close while still holding ${held.map((card) => card.id).join(', ')}.`);
 }
 
 export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
@@ -1636,57 +1782,13 @@ function clearCardLiveLine(cards: TaskCard[], state: BoardState, agent: string, 
  */
 export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCard[] = []): void {
   const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
-  const rawChat = flags.chat;
-  const hasChat = rawChat !== undefined;
-  const rawLead = flags.lead;
-  const hasLead = rawLead !== undefined;
   const hasNote = flags.note !== undefined;
   const wantClear = flags.clear !== undefined && flags.clear !== false;
   if (wantClear && hasNote) throw new Error('Use --note "<short line>" or --clear, not both.');
-  if (hasLead) {
-    if (explicitAgent) throw new Error('Use --lead <1-8> or --agent <name>, not both.');
-    if (hasChat) throw new Error('Use --lead <1-8> or --chat <n>, not both.');
+  if (flags.lead !== undefined || flags.chat !== undefined) {
+    throw new Error('The 8-chat lead/swarm commands are gone. One chat = one main agent: use --agent agent-a1 (or your account slot name).');
   }
-  if (hasChat) {
-    if (explicitAgent) throw new Error('Use --chat <n> or --agent <name>, not both.');
-    if (flags.card !== undefined) {
-      throw new Error('--card works with --agent <name>, not with --chat <n>. Set the card on each agent with --agent.');
-    }
-    const chatText = typeof rawChat === 'string' ? rawChat.trim() : '';
-    const chat = Number(chatText);
-    if (!chatText || !Number.isInteger(chat) || chat < 1 || chat > 8) {
-      throw new Error(`Unknown chat: ${String(rawChat)}. Use a chat number from 1 to 8.`);
-    }
-    const group = CHAT_GROUPS.find((item) => item.chat === chat);
-    if (!group) throw new Error(`Unknown chat: ${chat}. Use a chat number from 1 to 8.`);
-    const agents = group.agents.map((agent) => agent.id);
-    if (wantClear) {
-      let cleared = 0;
-      for (const agent of agents) if (clearLiveLine(state, agent)) cleared += 1;
-      writeState(ctx, state);
-      console.log(
-        cleared > 0
-          ? `Live lines cleared for ${group.label}: ${agents.join(', ')} (${cleared} cleared).`
-          : `No live lines were set for ${group.label}: ${agents.join(', ')}.`,
-      );
-      return;
-    }
-    if (!hasNote) {
-      throw new Error('Usage: bun run board now --chat <1-8> --note "<short line>" | bun run board now --chat <1-8> --clear');
-    }
-    const note = validateLiveNote(flags.note);
-    const at = nowIso(ctx);
-    if (!state.live) state.live = {};
-    for (const agent of agents) {
-      state.live[agent] = { note, since: at, at };
-      recordActivity(state, agent, at, 'live', note);
-    }
-    writeState(ctx, state);
-    console.log(`Live lines set for ${group.label} (${agents.join(', ')}): ${note}`);
-    console.log(`The live page shows all ${agents.length} within 5 seconds. Clear them when done: bun run board now --chat ${chat} --clear`);
-    return;
-  }
-  if (!explicitAgent && !hasLead && !hasNote && !wantClear) {
+  if (!explicitAgent && !hasNote && !wantClear) {
     const entries = liveEntries(state);
     if (flags.json) {
       console.log(JSON.stringify(entries, null, 2));
@@ -1704,18 +1806,16 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
     }
     return;
   }
-  const agent = hasLead ? resolveLeadFlag(rawLead) : requireAgent(ctx, flags);
-  if (!isKnownAgent(agent)) {
-    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
-  }
+  const agent = requireRosterAgent(ctx, flags);
   if (wantClear) {
     const had = clearLiveLine(state, agent);
+    if (state.activeSlots && state.activeSlots[agent]) state.activeSlots[agent] = nowIso(ctx);
     writeState(ctx, state);
     console.log(had ? `Live line cleared for ${agent}.` : `No live line was set for ${agent}.`);
     return;
   }
   if (!hasNote) {
-    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now --lead <1-8> --note "<short line>" [--card <ID>] | bun run board now --lead <1-8> --clear | bun run board now --chat <1-8> --note "<short line>" | bun run board now --chat <1-8> --clear | bun run board now [--json]');
+    throw new Error('Usage: bun run board now --agent <name> --note "<short line>" | bun run board now --agent <name> --clear | bun run board now [--json]');
   }
   const note = validateLiveNote(flags.note);
   let card = resolveCardFlag(ctx, cards, flags.card);
@@ -1723,11 +1823,12 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
   const at = nowIso(ctx);
   if (!state.live) state.live = {};
   state.live[agent] = card ? { note, since: at, at, cardId: card.id } : { note, since: at, at };
+  if (state.activeSlots && state.activeSlots[agent]) state.activeSlots[agent] = at;
   recordActivity(state, agent, at, 'live', note, card?.id ?? null, card?.title ?? null);
   writeState(ctx, state);
   console.log(`Live line set for ${agent}: ${note}`);
   if (card) console.log(`Card: ${card.id} — ${card.title}`);
-  console.log(`The live page shows it within 5 seconds. Clear it when done: ${clearHint(agent)}`);
+  console.log(`The live page shows it live. Clear it when done: ${clearHint(agent)}`);
 }
 
 /**
@@ -1736,13 +1837,10 @@ export function cmdNow(ctx: Ctx, state: BoardState, flags: Flags, cards: TaskCar
  * refreshes since, so a long task stays visible as working.
  */
 export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
-  const rawLead = flags.lead;
-  const explicitAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
-  if (rawLead !== undefined && explicitAgent) throw new Error('Use --lead <1-8> or --agent <name>, not both.');
-  const agent = rawLead !== undefined ? resolveLeadFlag(rawLead) : requireAgent(ctx, flags);
-  if (!isKnownAgent(agent)) {
-    throw new Error(`Unknown agent: ${agent}. Use a roster name such as worker-1 or taskmaster-1.`);
+  if (flags.lead !== undefined || flags.chat !== undefined) {
+    throw new Error('The 8-chat lead/swarm commands are gone. One chat = one main agent: use --agent agent-a1 (or your account slot name).');
   }
+  const agent = requireRosterAgent(ctx, flags);
   const hasNote = flags.note !== undefined;
   let card = resolveCardFlag(ctx, cards, flags.card);
   let note: string;
@@ -1777,11 +1875,12 @@ export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, fla
   const previousLine = state.live[agent];
   const since = previousLine && liveUpdatedIso(previousLine) ? liveStartedIso(previousLine, at) : at;
   state.live[agent] = card ? { note, since, at, cardId: card.id } : { note, since, at };
+  if (state.activeSlots && state.activeSlots[agent]) state.activeSlots[agent] = at;
   recordActivity(state, agent, at, 'live', note, card?.id ?? null, card?.title ?? null);
   writeState(ctx, state);
   console.log(`Heartbeat for ${agent}: ${note}`);
   if (card) console.log(`Card: ${card.id} — ${card.title}`);
-  console.log(`The live page shows it within 5 seconds. Clear it when done: ${clearHint(agent)}`);
+  console.log(`The live page shows it live. Clear it when done: ${clearHint(agent)}`);
 }
 
 /**
@@ -1832,7 +1931,7 @@ export function cmdAllHands(ctx: Ctx, state: BoardState, positional: string[], f
 export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board accept <task-id> --agent <name> --note "<evidence>"');
-  const agent = requireKnownAgent(ctx, flags);
+  const agent = requireTaskmaster(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1894,7 +1993,7 @@ export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
 export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
   if (!id) throw new Error('Usage: bun run board reopen <task-id> --agent <name> --note "<why>"');
-  const agent = requireKnownAgent(ctx, flags);
+  const agent = requireTaskmaster(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
@@ -1945,11 +2044,7 @@ export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Fl
   const rawAccept = flags.accept;
   const acceptance = Array.isArray(rawAccept) ? rawAccept.map(String) : typeof rawAccept === 'string' ? rawAccept.split('|').map((s) => s.trim()).filter(Boolean) : [];
   const integration = flags.integration === true || flags.integration === 'true';
-  const rawAgent = typeof flags.agent === 'string' ? flags.agent.trim() : '';
-  if (rawAgent && !isKnownAgent(rawAgent)) {
-    throw new Error(`Unknown agent: ${rawAgent}. Use a roster name such as worker-1 or taskmaster-1.`);
-  }
-  const agent = rawAgent || 'unknown';
+  const agent = requireTaskmaster(ctx, flags);
 
   const input = { id, title, stage, lane, size, deps, writePaths, acceptance, integration };
   const errors = validateCardInput(input);
@@ -2171,37 +2266,65 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
 }
 
 export function cmdRoster(flags: Flags): void {
-  const chats = CHAT_GROUPS.map((group) => ({
-    chat: group.chat,
+  const accounts = ACCOUNT_GROUPS.map((group) => ({
+    account: group.account,
     label: group.label,
-    role: group.role,
-    agents: group.agents.map((agent) => ({
+    color: group.color,
+    maxActiveChats: group.maxActiveChats,
+    taskmasters: group.taskmasters.map((agent) => ({
       id: agent.id,
       label: agent.label,
+      shortLabel: agent.shortLabel,
       role: agent.role,
-      chat: agent.chat,
+      account: agent.account,
+      slot: agent.slot,
       color: agent.color,
     })),
+    agents: group.agents
+      .filter((agent) => agent.role === 'agent')
+      .map((agent) => ({
+        id: agent.id,
+        label: agent.label,
+        shortLabel: agent.shortLabel,
+        role: agent.role,
+        account: agent.account,
+        slot: agent.slot,
+        color: agent.color,
+      })),
   }));
   if (flags.json) {
-    console.log(JSON.stringify({ total: ROSTER_AGENTS.length, chats, leads: LEAD_AGENTS, legacy: LEGACY_AGENT_IDS }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          total: ROSTER_AGENTS.length,
+          accounts,
+          limits: {
+            slotsPerAccount: ACCOUNTS[0]?.taskmasterSlots + (ACCOUNTS[0]?.agentSlots ?? 0),
+            taskmasterSlots: ACCOUNTS[0]?.taskmasterSlots ?? 2,
+            agentSlots: ACCOUNTS[0]?.agentSlots ?? 5,
+            maxActiveChatsPerAccount: ACCOUNTS[0]?.maxActiveChats ?? 5,
+          },
+          legacy: LEGACY_AGENT_IDS,
+        },
+        null,
+        2,
+      ),
+    );
     return;
   }
-  console.log(`Tycoon 3D swarm roster: ${ROSTER_AGENTS.length} agents in ${CHAT_GROUPS.length} chats (4 subagents per chat)`);
-  for (const group of CHAT_GROUPS) {
+  const tm = ACCOUNTS[0]?.taskmasterSlots ?? 2;
+  const ag = ACCOUNTS[0]?.agentSlots ?? 5;
+  const max = ACCOUNTS[0]?.maxActiveChats ?? 5;
+  console.log(`Tycoon 3D roster: ${ROSTER_AGENTS.length} slots on ${ACCOUNT_GROUPS.length} accounts (${tm} taskmasters + ${ag} agents per account; max ${max} active chats per account)`);
+  for (const group of ACCOUNT_GROUPS) {
     console.log('');
-    console.log(`Chat ${group.chat}: ${group.label}`);
+    console.log(`${group.label} (${group.account}): max ${group.maxActiveChats} active chats`);
     for (const agent of group.agents) {
-      console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${agent.role.padEnd(10)} chat ${agent.chat}`);
+      console.log(`  ${agent.id.padEnd(16)} ${agent.role.padEnd(10)} slot ${agent.slot.padEnd(7)} ${agent.label}`);
     }
   }
   console.log('');
-  console.log('Chat leads (live lines and activity only, no card claims):');
-  for (const lead of LEAD_AGENTS) {
-    console.log(`  ${lead.label.padEnd(22)} ${lead.id.padEnd(8)} chat ${lead.chat}`);
-  }
-  console.log('');
-  console.log(`Legacy names (history only, no new claims): ${LEGACY_AGENT_IDS.join(', ')}`);
+  console.log('Old 8-chat names are history only: they can be read in old state and notes but cannot claim cards or write new live lines.');
 }
 
 function validLiveLine(state: BoardState, agent: string, now: number): LiveEntry | null {
@@ -2236,31 +2359,16 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
     claimedByAgent.set(agent, list);
   }
 
-  const chats = CHAT_GROUPS.map((group) => {
-    const leadId = `lead-${group.chat}`;
-    const leadLive = validLiveLine(state, leadId, now);
-    const leadStored = activityFor(state, leadId) ?? null;
-    const leadSince = leadLive?.since ?? null;
-    const leadUpdatedAt = leadLive?.at ?? null;
-    const leadLastSeenAt = leadUpdatedAt ?? leadStored?.at ?? null;
-    const leadStalled = !!leadLive && now - Date.parse(leadLive.at) > STALL_MS;
-    const leadQuiet = !!leadLive && now - Date.parse(leadLive.at) > LIVE_QUIET_MS;
+  const openAgents = new Set(activeSlotEntries(state, now).map((entry) => entry.agent));
+  const accounts = ACCOUNT_GROUPS.map((group) => {
+    const openIds = group.agents.map((agent) => agent.id).filter((id) => openAgents.has(id));
     return {
-    chat: group.chat,
+    account: group.account,
     label: group.label,
-    lead: {
-      id: leadId,
-      label: agentLabel(leadId),
-      status: leadLive ? 'working' : 'idle',
-      stalled: leadStalled,
-      quiet: leadQuiet,
-      live: leadLive?.note ?? null,
-      plainDoing: leadLive ? leadLive.note : leadStored?.doing ?? null,
-      lastSeenAt: leadLastSeenAt,
-      since: leadSince,
-      updatedAt: leadUpdatedAt,
-      age: leadLastSeenAt ? ageMinutes(leadLastSeenAt, now) : null,
-    },
+    color: group.color,
+    maxActiveChats: group.maxActiveChats,
+    openCount: openIds.length,
+    activeCount: openIds.length,
     agents: group.agents.map((agent) => {
       const claimed = claimedByAgent.get(agent.id) ?? [];
       const activeClaim = claimed.find((card) => state.tasks[card.id]?.claim?.parked !== true) ?? null;
@@ -2313,8 +2421,11 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
       return {
         id: agent.id,
         label: agent.label,
+        shortLabel: agent.shortLabel,
         role: agent.role,
-        chat: agent.chat,
+        account: agent.account,
+        slot: agent.slot,
+        open: openAgents.has(agent.id),
         color: agent.color,
         status,
         stalled,
@@ -2336,39 +2447,32 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
     };
   });
 
-  const allAgents = chats.flatMap((group) => group.agents);
+  const allAgents = accounts.flatMap((group) => group.agents);
   const counts = {
     working: allAgents.filter((agent) => agent.status === 'working').length,
     parked: allAgents.filter((agent) => agent.status === 'parked').length,
     idle: allAgents.filter((agent) => agent.status === 'idle').length,
     stalled: allAgents.filter((agent) => agent.stalled).length,
     total: allAgents.length,
-  };
-  const leadCounts = {
-    working: chats.filter((group) => group.lead.status === 'working').length,
-    idle: chats.filter((group) => group.lead.status === 'idle').length,
-    stalled: chats.filter((group) => group.lead.stalled).length,
+    open: allAgents.filter((agent) => agent.open).length,
+    openLimit: accounts.reduce((sum, group) => sum + group.maxActiveChats, 0),
   };
   if (flags.json) {
-    console.log(JSON.stringify({ now: new Date(now).toISOString(), counts, leads: leadCounts, chats }, null, 2));
+    console.log(JSON.stringify({ now: new Date(now).toISOString(), counts, accounts }, null, 2));
     return;
   }
-  console.log(`Swarm: ${counts.total} agents in ${chats.length} chats | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled} | leads working ${leadCounts.working}${leadCounts.stalled > 0 ? ` | leads stalled ${leadCounts.stalled}` : ''}`);
-  for (const group of chats) {
+  console.log(`Accounts: ${accounts.length} accounts, ${counts.total} slots | open chats ${counts.open}/${counts.openLimit} | working ${counts.working} | parked ${counts.parked} | idle ${counts.idle} | stalled ${counts.stalled}`);
+  for (const group of accounts) {
     console.log('');
-    console.log(`Chat ${group.chat}: ${group.label}`);
-    const lead = group.lead;
-    const leadDetail = lead.plainDoing ? (lead.status === 'working' ? lead.plainDoing : `last: ${lead.plainDoing}`) : '-';
-    const leadAge = lead.age ? ` (updated ${lead.age} ago)` : '';
-    const leadTag = lead.stalled ? 'STALLED' : lead.status;
-    console.log(`  ${'Lead'.padEnd(14)} ${lead.id.padEnd(14)} ${leadTag.padEnd(8)} ${leadDetail}${leadAge}`);
+    console.log(`${group.label}: ${group.openCount}/${group.maxActiveChats} active chats`);
     for (const agent of group.agents) {
       const tag = agent.stalled ? 'STALLED' : agent.status;
+      const open = agent.open ? 'open' : 'closed';
       const detail = agent.doing || '-';
       const age = agent.age ? ` (updated ${agent.age} ago)` : '';
       const plain = agent.plainDoing && !detail.includes(agent.plainDoing) ? ` — ${agent.plainDoing}` : '';
       const card = agent.cardId ? ` — card ${agent.cardId}` : '';
-      console.log(`  ${agent.label.padEnd(14)} ${agent.id.padEnd(14)} ${tag.padEnd(8)} ${detail}${plain}${card}${age}`);
+      console.log(`  ${agent.id.padEnd(16)} ${agent.role.padEnd(10)} ${open.padEnd(6)} ${tag.padEnd(8)} ${detail}${plain}${card}${age}`);
     }
   }
 }
@@ -2401,63 +2505,61 @@ export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): v
 }
 
 export function printHelp(): void {
-  console.log(`Tycoon 3D board (v2)
+  console.log(`Tycoon 3D board (v3, account model)
 
 Usage:
-  bun run board serve [--port 5180]
+  bun run board server [--port 5181] [--page-port 5180]
   bun run board roster [--json]
   bun run board swarm [--json]
   bun run board status [--json]
+  bun run board open --agent <name> [--note "<short line>"]
+  bun run board close --agent <name> [--force]
   bun run board next [--agent <name>] [--lane <lane>] [--stage <0-4>] [--limit <n>] [--json]
   bun run board claim <task-id> --agent <name>
   bun run board park <task-id> --agent <name> --note "<why>"
-  bun run board submit <task-id> --agent <name> --note "<evidence>"
+  bun run board submit <task-id> --agent <name> --note "<evidence>" [--pr <url>]
   bun run board note [<task-id>] --agent <name> --note "<text>"
   bun run board now --agent <name> --note "<short line>" [--card <ID>]
   bun run board now --agent <name> --clear
-  bun run board now --lead <1-8> --note "<short line>" [--card <ID>]
-  bun run board now --lead <1-8> --clear
-  bun run board now --chat <1-8> --note "<short line>"
-  bun run board now --chat <1-8> --clear
   bun run board now [--json]
   bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]
-  bun run board heartbeat --lead <1-8> [--note "<short line>"] [--card <ID>]
   bun run board accept <task-id> --agent <name> --note "<evidence>"
   bun run board release <task-id> --agent <name> [--note <text>]
   bun run board reopen <task-id> --agent <name> --note "<why>"
-  bun run board allhands on|off --agent advisor [--note "<why>"]
-  bun run board allhands [status]
   bun run board add --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration]
   bun run board verify [--json]
+  bun run board help
 
-Swarm roster: 32 general agents in 8 chats (4 subagents per chat).
-Chat 1 runs taskmaster-1..4 (Taskmaster 1). Chat 2 runs taskmaster-5..8 (Taskmaster 2).
-Chats 3-8 run worker-1..24 (Worker Swarm 1..6).
-Any roster agent may claim any ready card. Card lanes are topic labels only.
-Legacy names (advisor, worker-systems, worker-audio, worker-industry,
-worker-graphics, worker-fleet) stay valid for history, notes and existing
-claims, but they cannot claim new cards.
+Account roster: 2 accounts x 7 slots (2 taskmasters + 5 agents).
+Account A: taskmaster-a1, taskmaster-a2, agent-a1..agent-a5.
+Account B: taskmaster-b1, taskmaster-b2, agent-b1..agent-b5.
+Max 5 active chats per account. Open a slot before work, keep it fresh with
+heartbeat, and close it when the chat ends. One chat = one main agent; there
+are no subagents and no separate lead rows. New accounts are added in
+packages/board/roster.ts only.
+Any current slot may claim any ready card. Card lanes are topic labels only.
+Old 8-chat names (taskmaster-1..8, worker-1..24, lead-1..8, advisor,
+worker-systems, worker-audio, worker-industry, worker-graphics, worker-fleet)
+are history only: they can still be read in old state and notes, but they
+cannot claim new cards or write new live lines. --lead and --chat are removed.
 
 Flow: blocked -> ready -> claimed -> accepted.
-Claim a card, edit only its write paths, run checks, then submit with evidence.
-Submit accepts the task and unblocks dependents at once. Keep one active claim
-plus at most one parked claim. File overlap locks still apply.
-If your work is done but check fails only in another active card, park your
-claim (\`park\`) and submit it when check is green. A claim with no note for
-90 minutes is released by the board. Any roster agent can post a short live
-line for work off the cards with the 'now' command: 80 characters, one line.
-Add --card <ID> to link the card; heartbeat refreshes the line without a new note.
-A live line expires after 15 minutes without a heartbeat. A lead registers all
-4 subagents of its chat at once with \`now --chat <n> --note "<plain task>"\`.
-A chat lead (lead-1..lead-8) shows its own work with \`now --lead <n> --note "..."\`,
-heartbeat \`--lead <n>\`; lead names cannot claim cards.
-Taskmasters handle integration, review, accept, commit and conflicts first; when
-that queue is empty they claim ready cards like workers.
-\`bun run board roster\` lists the 32 names. \`bun run board swarm\` shows what
-each chat and agent is doing now.
-State lives in .agents/board/state.json. Task cards in docs/backlog/ are read-only.
-\`serve\` starts a read-only live page at http://127.0.0.1:5180/ that refreshes every 5 seconds.
-For a single-file launcher, double-click live-board.cmd or run: bun packages/board/board-page.ts`);
+Claim a card, edit only its write paths in your own checkout/branch, run
+checks, then submit with evidence and the PR URL. Submit accepts the task and
+unblocks dependents at once. Keep one active claim plus at most one parked
+claim. File overlap locks still apply. A claim with no note for 90 minutes is
+released by the board. A live line is 80 characters, one line, and expires
+after 15 minutes without a heartbeat. An open slot expires after 30 minutes
+without any open/heartbeat/activity refresh.
+Taskmasters handle integration, review, PR merge and conflicts first; when that
+queue is empty they claim ready cards like agents.
+\`bun run board roster\` lists the 14 slot names. \`bun run board swarm\` shows
+account slots and what each agent is doing now.
+State lives in .agents/board/state.json on the canonical main checkout. With
+the board server running, CLI commands from any chat checkout forward to the
+broker (POST http://127.0.0.1:5181/command) and the live board is at
+http://127.0.0.1:5180/ with instant SSE updates.
+Task cards in docs/backlog/ are read-only for agents.`);
 }
 
 const outputBuffers = new WeakMap<object, string[]>();
@@ -2499,14 +2601,8 @@ export function run(
   }
   const { positional, flags } = parseArgs(rest);
   if (command === 'serve') {
-    const args = parseBoardPageArgs(rest);
-    const port = args.port ?? DEFAULT_BOARD_PAGE_PORT;
-    const server = startBoardPageServer({ port, getData: () => buildBoardPageData(root) });
-    if (!options.quiet) {
-      console.log(`Live board page: http://127.0.0.1:${server.port}/`);
-      console.log('Read-only. Refreshes every 5 seconds. Press Ctrl+C to stop.');
-    }
-    return 0;
+    // The CLI entry handles `serve` before calling run(); callers of run() use `server` via the CLI too.
+    throw new Error('Use `bun run board server --no-open` (or `bun run board:server`) to start the board broker and live page.');
   }
   const cards = loadCards(ctx);
   let exitCode = 0;
@@ -2531,6 +2627,12 @@ export function run(
           captureOutput(text);
           break;
         }
+        case 'open':
+          cmdOpen(ctx, state, flags);
+          break;
+        case 'close':
+          cmdClose(ctx, cards, state, flags);
+          break;
         case 'claim':
           cmdClaim(ctx, cards, state, positional, flags);
           break;
@@ -2591,10 +2693,22 @@ if (isCli) {
   try {
     const argv = process.argv.slice(2);
     if (argv[0] === 'serve') {
+      const { runBoardPageCli } = await import('./board-page');
       const code = await runBoardPageCli(argv.slice(1));
       if (code !== 0) process.exit(code);
+    } else if (argv[0] === 'server') {
+      const { runBoardBrokerCli } = await import('./board-server');
+      const code = await runBoardBrokerCli(argv.slice(1));
+      if (code !== 0) process.exit(code);
     } else {
-      const code = run(ROOT, argv);
+      const cliRoot = (process.env.TYCOON_BOARD_ROOT ?? '').trim() || ROOT;
+      const forwarded = await forwardCliToBroker(cliRoot, argv);
+      if (forwarded) {
+        if (forwarded.stdout) process.stdout.write(forwarded.stdout);
+        if (forwarded.stderr) process.stderr.write(forwarded.stderr);
+        process.exit(forwarded.code);
+      }
+      const code = run(cliRoot, argv);
       process.exit(code);
     }
   } catch (error) {
