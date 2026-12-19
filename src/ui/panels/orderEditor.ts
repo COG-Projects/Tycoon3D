@@ -21,7 +21,7 @@ import {
 } from '../../sim/routes/plans';
 import type { RoutePlan } from '../../sim/routes/plans';
 import { isOrderLoadRule } from '../../sim/routes/types';
-import type { OrderLoadRule, Route, RouteOrder } from '../../sim/routes/types';
+import type { OrderLoadRule, OrderTargetKind, Route, RouteOrder } from '../../sim/routes/types';
 import type { OrderStatus, TileCoord } from '../../sim/types';
 
 // UI-003 order editor with full load rules. Plain TypeScript and DOM APIs only, no Three.js.
@@ -60,6 +60,8 @@ export interface OrderEditorOrderView {
   readonly stopId: number;
   readonly stopName: string;
   readonly tile: TileCoord;
+  readonly target: OrderTargetKind;
+  readonly isDepot: boolean;
   readonly status: OrderStatus;
   readonly load: OrderLoadRule;
   readonly loadLabel: string;
@@ -87,9 +89,13 @@ export interface OrderEditorView {
   // includeTransfer is true, and any rule already used by an order is always listed.
   readonly ruleOptions: readonly OrderRuleOption[];
   readonly stops: readonly OrderEditorStopOption[];
+  // Depot targets that can be added with a Go To depot order.
+  readonly depots: readonly OrderEditorStopOption[];
   readonly cargoOptions: readonly OrderEditorCargoOption[];
   // True when the stop picker has at least one stop to add.
   readonly canAdd: boolean;
+  // True when the depot picker has at least one depot target to add.
+  readonly canAddDepot: boolean;
   readonly valid: boolean;
   readonly errors: readonly string[];
 }
@@ -97,6 +103,7 @@ export interface OrderEditorView {
 export interface OrderEditorViewInput {
   readonly route: RoutePlan | Route;
   readonly stops?: readonly OrderEditorStopOption[];
+  readonly depots?: readonly OrderEditorStopOption[];
   readonly cargoOptions?: readonly OrderEditorCargoOption[];
   readonly includeTransfer?: boolean;
 }
@@ -124,7 +131,7 @@ function clonePlan(raw: unknown): RoutePlan {
   const orders = rawOrders.map((item) => {
     const order = isRecord(item) ? item : {};
     const tile = isRecord(order.tile) ? order.tile : {};
-    return {
+    const copy: Record<string, unknown> = {
       id: order.id,
       stopId: order.stopId,
       tile: { x: tile.x, y: tile.y },
@@ -133,7 +140,9 @@ function clonePlan(raw: unknown): RoutePlan {
       ghostTicks: order.ghostTicks,
       waitTicks: order.waitTicks,
       cargoId: order.cargoId === undefined ? null : order.cargoId,
-    } as unknown as RouteOrder;
+    };
+    if (order.target !== undefined) copy.target = order.target;
+    return copy as unknown as RouteOrder;
   });
   return {
     id: raw.id,
@@ -197,6 +206,7 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
   const plan = clonePlan(input.route);
   const planCheck = validateRoutePlan(plan);
   const stops = copyStops(input.stops);
+  const depots = copyStops(input.depots);
   const cargoOptions = copyCargoOptions(input.cargoOptions);
   const includeTransfer = input.includeTransfer === true;
 
@@ -218,11 +228,17 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
 
   const orders: OrderEditorOrderView[] = plan.orders.map((rawOrder, index) => {
     const raw: Record<string, unknown> = isRecord(rawOrder) ? rawOrder : {};
+    const isDepot = raw.target === 'depot';
     const errors = orderRuleErrors(rawOrder);
-    const load: OrderLoadRule = isOrderLoadRule(raw.load) ? raw.load : DEFAULT_ORDER_RULE;
+    if (isDepot && raw.load !== 'noLoad') {
+      errors.push('Depot orders cannot be combined with load rules.');
+    }
+    const load: OrderLoadRule = isDepot ? 'noLoad' : isOrderLoadRule(raw.load) ? raw.load : DEFAULT_ORDER_RULE;
     const info = getOrderRuleInfo(load);
     let summary: string;
-    if (errors.length === 0) {
+    if (isDepot) {
+      summary = 'Go to depot';
+    } else if (errors.length === 0) {
       try {
         summary = orderRuleSummary(rawOrder);
       } catch {
@@ -240,8 +256,14 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
       cargoName = cargoOptions.find((cargo) => cargo.id === cargoId)?.name ?? cargoId;
     }
     const stopId = typeof raw.stopId === 'number' ? raw.stopId : 0;
-    const stop = stops.find((option) => option.id === stopId);
-    const stopName = stop ? stop.name : `Stop #${describe(raw.stopId)}`;
+    const stop = isDepot
+      ? depots.find((option) => option.id === stopId)
+      : stops.find((option) => option.id === stopId);
+    const stopName = stop
+      ? stop.name
+      : isDepot
+        ? `Depot #${describe(raw.stopId)}`
+        : `Stop #${describe(raw.stopId)}`;
     const tileRaw = isRecord(raw.tile) ? raw.tile : {};
     const tile: TileCoord = {
       x: typeof tileRaw.x === 'number' ? tileRaw.x : 0,
@@ -258,13 +280,15 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
       stopId,
       stopName,
       tile,
+      target: isDepot ? 'depot' : 'stop',
+      isDepot,
       status,
       load,
-      loadLabel: info.label,
-      description: info.description,
+      loadLabel: isDepot ? 'Depot' : info.label,
+      description: isDepot ? 'Drive to this depot and park.' : info.description,
       summary,
-      usesWaitTicks: info.usesWaitTicks,
-      allowsCargoFilter: info.allowsCargoFilter,
+      usesWaitTicks: isDepot ? false : info.usesWaitTicks,
+      allowsCargoFilter: isDepot ? false : info.allowsCargoFilter,
       waitTicks,
       cargoId,
       cargoName,
@@ -284,8 +308,10 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
     count: orders.length,
     ruleOptions: ruleOptions.map((option) => ({ ...option })),
     stops: stops.map((stop) => ({ ...stop, tile: { x: stop.tile.x, y: stop.tile.y } })),
+    depots: depots.map((depot) => ({ ...depot, tile: { x: depot.tile.x, y: depot.tile.y } })),
     cargoOptions: cargoOptions.map((cargo) => ({ ...cargo })),
     canAdd: stops.length > 0,
+    canAddDepot: depots.length > 0,
     valid,
     errors: [...planCheck.errors],
   };
@@ -346,6 +372,7 @@ export interface OrderEditorActions {
 export interface OrderEditorInput {
   readonly route: RoutePlan | Route;
   readonly stops?: readonly OrderEditorStopOption[];
+  readonly depots?: readonly OrderEditorStopOption[];
   readonly cargoOptions?: readonly OrderEditorCargoOption[];
   readonly includeTransfer?: boolean;
   // Rule for a newly added stop. Default: 'load'.
@@ -380,11 +407,13 @@ export class OrderEditorPanel {
   private view: OrderEditorView | null = null;
   private message: OrderEditorMessage | null = null;
   private stops: OrderEditorStopOption[] = [];
+  private depots: OrderEditorStopOption[] = [];
   private cargoOptions: OrderEditorCargoOption[] = [];
   private includeTransfer = false;
   private defaultRule: OrderLoadRule = DEFAULT_ORDER_RULE;
   private allocateOrderId: (() => number) | null = null;
   private selectedStopId: number | null = null;
+  private selectedDepotId: number | null = null;
 
   constructor(actions: OrderEditorActions = {}) {
     this.actions = { ...actions };
@@ -430,11 +459,13 @@ export class OrderEditorPanel {
     if (!isRecord(input)) throw new TypeError('Order editor needs a route plan.');
     this.plan = clonePlan(input.route);
     this.stops = copyStops(input.stops);
+    this.depots = copyStops(input.depots);
     this.cargoOptions = copyCargoOptions(input.cargoOptions);
     this.includeTransfer = input.includeTransfer === true;
     this.defaultRule = isOrderLoadRule(input.defaultRule) ? input.defaultRule : DEFAULT_ORDER_RULE;
     this.allocateOrderId = typeof input.allocateOrderId === 'function' ? input.allocateOrderId : null;
     this.selectedStopId = null;
+    this.selectedDepotId = null;
     this.message = null;
     this.render();
   }
@@ -453,6 +484,10 @@ export class OrderEditorPanel {
 
   getSelectedStopId(): number | null {
     return this.selectedStopId;
+  }
+
+  getSelectedDepotId(): number | null {
+    return this.selectedDepotId;
   }
 
   // --- Edits ---
@@ -512,6 +547,67 @@ export class OrderEditorPanel {
       request,
       'No add action is connected.',
       'Add order failed.',
+      result.plan,
+    );
+  }
+
+  // Add a Go To depot order for the chosen depot, appended at the end unless index is given.
+  // Depot orders carry no load rule: load is 'noLoad', waitTicks 0 and cargoId null.
+  addDepot(depotId?: number, index?: number): boolean {
+    if (!this.plan) {
+      this.fail(['Order editor has no route.']);
+      return false;
+    }
+    if (this.depots.length === 0) {
+      this.fail(['No depot targets available to add.']);
+      return false;
+    }
+    const chosenId = depotId ?? this.selectedDepotId ?? this.depots[0].id;
+    const depot = this.depots.find((option) => option.id === chosenId);
+    if (!depot) {
+      this.fail([`Unknown depot: ${describe(chosenId)}.`]);
+      return false;
+    }
+    const at = index === undefined ? this.plan.orders.length : index;
+    const plan = this.plan;
+    const allocate = this.allocateOrderId ?? (() => nextOrderId(plan));
+    let result;
+    try {
+      result = addPlanOrder(
+        plan,
+        {
+          stopId: depot.id,
+          tile: { x: depot.tile.x, y: depot.tile.y },
+          target: 'depot',
+          load: 'noLoad',
+        },
+        index,
+        allocate,
+      );
+    } catch (error) {
+      this.fail([error instanceof Error ? error.message : String(error)]);
+      return false;
+    }
+    if (!result.ok) {
+      this.fail(result.errors);
+      return false;
+    }
+    const added = result.plan.orders[at];
+    if (!added) {
+      this.fail(['Add depot order failed.']);
+      return false;
+    }
+    const request: OrderAddRequest = {
+      routeId: this.plan.id,
+      index: at,
+      order: copyRouteOrder(added),
+      plan: result.plan,
+    };
+    return this.dispatch(
+      this.actions.onAddOrder,
+      request,
+      'No add action is connected.',
+      'Add depot order failed.',
       result.plan,
     );
   }
@@ -610,6 +706,10 @@ export class OrderEditorPanel {
       return false;
     }
     const order = plan.orders[index];
+    if (order.target === 'depot') {
+      this.fail(['Depot orders cannot be combined with load rules.']);
+      return false;
+    }
     const ruleResult = updateOrderRule(order, patch);
     if (!ruleResult.ok) {
       this.fail(ruleResult.errors);
@@ -694,6 +794,10 @@ export class OrderEditorPanel {
       this.addStop();
       return;
     }
+    if (action === 'add-depot') {
+      this.addDepot();
+      return;
+    }
     const index = Number(button.dataset.index);
     if (action === 'move-up') this.moveOrderUp(index);
     else if (action === 'move-down') this.moveOrderDown(index);
@@ -708,6 +812,11 @@ export class OrderEditorPanel {
     if (role === 'stop') {
       const id = Number(value);
       if (Number.isInteger(id) && id > 0) this.selectedStopId = id;
+      return;
+    }
+    if (role === 'depot') {
+      const id = Number(value);
+      if (Number.isInteger(id) && id > 0) this.selectedDepotId = id;
       return;
     }
     const index = Number(target.dataset.index);
@@ -733,6 +842,7 @@ export class OrderEditorPanel {
     const view = buildOrderEditorView({
       route: this.plan,
       stops: this.stops,
+      depots: this.depots,
       cargoOptions: this.cargoOptions,
       includeTransfer: this.includeTransfer,
     });
@@ -786,6 +896,7 @@ export class OrderEditorPanel {
     row.dataset.index = String(order.index);
     row.dataset.orderId = String(order.orderId);
     row.dataset.rule = order.load;
+    row.dataset.target = order.target;
 
     const head = el('div', 'order-editor-order-head');
     const num = el('span', 'order-editor-order-num');
@@ -803,74 +914,82 @@ export class OrderEditorPanel {
 
     if (order.status !== 'active') {
       const status = el('p', `order-editor-order-status ${order.status}`);
-      status.textContent = order.status === 'ghost' ? 'Ghost stop' : 'Invalid stop';
+      status.textContent = order.isDepot
+        ? order.status === 'ghost'
+          ? 'Ghost depot'
+          : 'Invalid depot'
+        : order.status === 'ghost'
+          ? 'Ghost stop'
+          : 'Invalid stop';
       row.append(status);
     }
 
     const fields = el('div', 'order-editor-fields');
 
-    const ruleField = el('label', 'order-editor-field order-editor-rule-field');
-    const ruleLabel = el('span', 'order-editor-field-label');
-    ruleLabel.textContent = 'Rule';
-    const ruleSelect = el('select', 'order-editor-rule');
-    ruleSelect.dataset.role = 'rule';
-    ruleSelect.dataset.index = String(order.index);
-    ruleSelect.title = order.description;
-    for (const option of view.ruleOptions) {
-      const node = el('option', '');
-      node.value = option.rule;
-      node.textContent = option.label;
-      ruleSelect.append(node);
-    }
-    ruleSelect.value = order.load;
-    ruleField.append(ruleLabel, ruleSelect);
-    fields.append(ruleField);
-
-    if (order.usesWaitTicks) {
-      const waitField = el('label', 'order-editor-field order-editor-wait-field');
-      const waitLabel = el('span', 'order-editor-field-label');
-      waitLabel.textContent = 'Wait ticks';
-      const waitInput = el('input', 'order-editor-wait-ticks');
-      waitInput.type = 'number';
-      waitInput.min = '1';
-      waitInput.step = '1';
-      waitInput.value = String(order.waitTicks);
-      waitInput.dataset.role = 'waitTicks';
-      waitInput.dataset.index = String(order.index);
-      waitInput.title = 'Ticks to stay at this stop.';
-      waitField.append(waitLabel, waitInput);
-      fields.append(waitField);
-    }
-
-    if (order.allowsCargoFilter) {
-      const cargoField = el('label', 'order-editor-field order-editor-cargo-field');
-      const cargoLabel = el('span', 'order-editor-field-label');
-      cargoLabel.textContent = 'Cargo';
-      const cargoSelect = el('select', 'order-editor-cargo');
-      cargoSelect.dataset.role = 'cargoFilter';
-      cargoSelect.dataset.index = String(order.index);
-      const any = el('option', '');
-      any.value = '';
-      any.textContent = 'Any compatible cargo';
-      cargoSelect.append(any);
-      let known = false;
-      for (const cargo of view.cargoOptions) {
+    if (!order.isDepot) {
+      const ruleField = el('label', 'order-editor-field order-editor-rule-field');
+      const ruleLabel = el('span', 'order-editor-field-label');
+      ruleLabel.textContent = 'Rule';
+      const ruleSelect = el('select', 'order-editor-rule');
+      ruleSelect.dataset.role = 'rule';
+      ruleSelect.dataset.index = String(order.index);
+      ruleSelect.title = order.description;
+      for (const option of view.ruleOptions) {
         const node = el('option', '');
-        node.value = cargo.id;
-        node.textContent = cargo.name;
-        cargoSelect.append(node);
-        if (cargo.id === order.cargoId) known = true;
+        node.value = option.rule;
+        node.textContent = option.label;
+        ruleSelect.append(node);
       }
-      // Keep a saved cargo id visible even when it is not in the option list.
-      if (order.cargoId !== null && !known) {
-        const extra = el('option', '');
-        extra.value = order.cargoId;
-        extra.textContent = order.cargoId;
-        cargoSelect.append(extra);
+      ruleSelect.value = order.load;
+      ruleField.append(ruleLabel, ruleSelect);
+      fields.append(ruleField);
+
+      if (order.usesWaitTicks) {
+        const waitField = el('label', 'order-editor-field order-editor-wait-field');
+        const waitLabel = el('span', 'order-editor-field-label');
+        waitLabel.textContent = 'Wait ticks';
+        const waitInput = el('input', 'order-editor-wait-ticks');
+        waitInput.type = 'number';
+        waitInput.min = '1';
+        waitInput.step = '1';
+        waitInput.value = String(order.waitTicks);
+        waitInput.dataset.role = 'waitTicks';
+        waitInput.dataset.index = String(order.index);
+        waitInput.title = 'Ticks to stay at this stop.';
+        waitField.append(waitLabel, waitInput);
+        fields.append(waitField);
       }
-      cargoSelect.value = order.cargoId ?? '';
-      cargoField.append(cargoLabel, cargoSelect);
-      fields.append(cargoField);
+
+      if (order.allowsCargoFilter) {
+        const cargoField = el('label', 'order-editor-field order-editor-cargo-field');
+        const cargoLabel = el('span', 'order-editor-field-label');
+        cargoLabel.textContent = 'Cargo';
+        const cargoSelect = el('select', 'order-editor-cargo');
+        cargoSelect.dataset.role = 'cargoFilter';
+        cargoSelect.dataset.index = String(order.index);
+        const any = el('option', '');
+        any.value = '';
+        any.textContent = 'Any compatible cargo';
+        cargoSelect.append(any);
+        let known = false;
+        for (const cargo of view.cargoOptions) {
+          const node = el('option', '');
+          node.value = cargo.id;
+          node.textContent = cargo.name;
+          cargoSelect.append(node);
+          if (cargo.id === order.cargoId) known = true;
+        }
+        // Keep a saved cargo id visible even when it is not in the option list.
+        if (order.cargoId !== null && !known) {
+          const extra = el('option', '');
+          extra.value = order.cargoId;
+          extra.textContent = order.cargoId;
+          cargoSelect.append(extra);
+        }
+        cargoSelect.value = order.cargoId ?? '';
+        cargoField.append(cargoLabel, cargoSelect);
+        fields.append(cargoField);
+      }
     }
     row.append(fields);
 
@@ -946,6 +1065,35 @@ export class OrderEditorPanel {
       const hint = el('p', 'order-editor-add-hint');
       hint.textContent = 'No stops available to add.';
       add.append(hint);
+    }
+
+    // Depot targets: add a Go To depot order that drives to the depot and parks.
+    if (view.depots.length > 0) {
+      const depotSelect = el('select', 'order-editor-depot-picker');
+      depotSelect.dataset.role = 'depot';
+      depotSelect.title = 'Depot target';
+      depotSelect.disabled = view.depots.length === 0;
+      for (const depot of view.depots) {
+        const node = el('option', '');
+        node.value = String(depot.id);
+        node.textContent = depot.name;
+        depotSelect.append(node);
+      }
+      const selectedDepot =
+        this.selectedDepotId !== null && view.depots.some((depot) => depot.id === this.selectedDepotId)
+          ? this.selectedDepotId
+          : view.depots.length > 0
+            ? view.depots[0].id
+            : null;
+      depotSelect.value = selectedDepot === null ? '' : String(selectedDepot);
+
+      const depotButton = el('button', 'order-editor-add-depot');
+      depotButton.type = 'button';
+      depotButton.dataset.action = 'add-depot';
+      depotButton.textContent = 'Add depot target';
+      depotButton.title = 'Add a Go To depot order';
+      depotButton.disabled = !view.canAddDepot;
+      add.append(depotSelect, depotButton);
     }
     return add;
   }

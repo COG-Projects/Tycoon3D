@@ -169,6 +169,7 @@ export interface VehicleMachineState {
   plannedOrderId: RouteOrderId | null;
   plannedOrderTile: TileCoord | null;
   plannedStopId: StopId | null;
+  plannedOrderTarget: string | null;
   plannedOrderStatus: string | null;
   plannedStopActive: boolean | null;
   // Stop entry tile the planned path ends at.
@@ -196,6 +197,7 @@ function createMachine(vehicleId: VehicleId): VehicleMachineState {
     plannedOrderId: null,
     plannedOrderTile: null,
     plannedStopId: null,
+    plannedOrderTarget: null,
     plannedOrderStatus: null,
     plannedStopActive: null,
     plannedTarget: null,
@@ -351,6 +353,22 @@ export function tickVehicle(
   }
 
   const stop = findStop(world, order.stopId);
+
+  // A vehicle that reached its depot order parks there in status idle. Keep it parked until
+  // the order list changes instead of planning the same leg again every tick.
+  if (
+    isDepotOrder(order) &&
+    vehicle.status === 'idle' &&
+    stop !== null &&
+    stop.active !== false &&
+    sameTile(vehicle.tile, stop.entryTile)
+  ) {
+    clearDwell(vehicle);
+    clearMovement(vehicle);
+    clearPlannedLeg(machine);
+    machine.plannedVersion = version;
+    return;
+  }
 
   if (resolution.changed || (vehicle.status !== 'driving' && vehicle.status !== 'dwelling')) {
     if (!resolution.changed && vehicle.status === 'waitingForRoute') {
@@ -623,6 +641,7 @@ function orderTargetChanged(
 ): boolean {
   if (machine.plannedOrderId !== order.id) return true;
   if (machine.plannedStopId !== order.stopId) return true;
+  if ((machine.plannedOrderTarget ?? 'stop') !== orderTarget(order)) return true;
   if (!sameTile(machine.plannedOrderTile, order.tile)) return true;
   if (stop === null) return machine.plannedTarget !== null;
   if (!sameTile(machine.plannedTarget, stop.entryTile)) return true;
@@ -770,9 +789,11 @@ function planLeg(
   const version = typeof world.version === 'number' ? world.version : 0;
   machine.planCount += 1;
   machine.plannedVersion = version;
+  const depot = isDepotOrder(order);
   machine.plannedOrderId = order.id;
   machine.plannedOrderTile = copyTile(order.tile);
   machine.plannedStopId = order.stopId;
+  machine.plannedOrderTarget = depot ? 'depot' : 'stop';
   machine.plannedOrderStatus = order.status;
   machine.plannedStopActive = stop !== null && stop.active !== false;
   machine.plannedTarget = stop && isTile(stop.entryTile) ? copyTile(stop.entryTile) : null;
@@ -780,20 +801,37 @@ function planLeg(
   if (order.status === 'ghost') {
     setWaiting(
       vehicle,
-      `Stop removed at (${order.tile.x},${order.tile.y}). Waiting for it to be rebuilt.`,
+      depot
+        ? `Depot removed at (${order.tile.x},${order.tile.y}). Waiting for it to be rebuilt.`
+        : `Stop removed at (${order.tile.x},${order.tile.y}). Waiting for it to be rebuilt.`,
     );
     return;
   }
   if (stop === null) {
-    setWaiting(vehicle, `Stop missing at (${order.tile.x},${order.tile.y}). Waiting for a stop.`);
+    setWaiting(
+      vehicle,
+      depot
+        ? `Depot missing at (${order.tile.x},${order.tile.y}). Waiting for a depot.`
+        : `Stop missing at (${order.tile.x},${order.tile.y}). Waiting for a stop.`,
+    );
     return;
   }
   if (!isTile(stop.entryTile)) {
-    setWaiting(vehicle, `Stop ${stop.id} has no entry tile. Waiting for a stop.`);
+    setWaiting(
+      vehicle,
+      depot
+        ? `Depot ${stop.id} has no entry tile. Waiting for a depot.`
+        : `Stop ${stop.id} has no entry tile. Waiting for a stop.`,
+    );
     return;
   }
   if (stop.active === false) {
-    setWaiting(vehicle, `Stop ${stop.id} is not connected. Waiting for it to open.`);
+    setWaiting(
+      vehicle,
+      depot
+        ? `Depot ${stop.id} is not connected. Waiting for it to open.`
+        : `Stop ${stop.id} is not connected. Waiting for it to open.`,
+    );
     return;
   }
   if (!isTile(vehicle.tile)) {
@@ -816,7 +854,7 @@ function planLeg(
     const alert =
       typeof result.alert === 'string' && result.alert.length > 0
         ? result.alert
-        : `No route to stop ${stop.id} at (${stop.entryTile.x},${stop.entryTile.y}). Waiting for a route.`;
+        : `No route to ${depot ? 'depot' : 'stop'} ${stop.id} at (${stop.entryTile.x},${stop.entryTile.y}). Waiting for a route.`;
     setWaiting(vehicle, alert);
     return;
   }
@@ -870,6 +908,16 @@ function arriveAtStop(
 ): void {
   if (vehicleHasCargo(vehicle) && Array.isArray(vehicle.path) && vehicle.path.length >= 2) {
     vehicle.tripDistance = (vehicle.tripDistance ?? 0) + (vehicle.path.length - 1);
+  }
+  if (isDepotOrder(order)) {
+    // Depot orders park the vehicle at the depot: no stop service, dwell or order advance.
+    clearMovement(vehicle);
+    clearDwell(vehicle);
+    updateAlert(vehicle, null);
+    vehicle.status = 'idle';
+    clearPlannedLeg(machine);
+    machine.plannedVersion = version;
+    return;
   }
   clearMovement(vehicle);
   clearDwell(vehicle);
@@ -933,6 +981,21 @@ function dwellTick(
     clearMovement(vehicle);
     clearPlannedLeg(machine);
     planLeg(vehicle, order, stop, route, world, handler, machine, options);
+    return;
+  }
+
+  // A depot order never dwells at a stop: park when the target is reachable, otherwise plan
+  // the depot leg again so the waiting alert reflects the missing or closed depot.
+  if (isDepotOrder(order)) {
+    clearDwell(vehicle);
+    clearMovement(vehicle);
+    clearPlannedLeg(machine);
+    if (stop === null || stop.active === false || order.status !== 'active') {
+      planLeg(vehicle, order, stop, route, world, handler, machine, options);
+      return;
+    }
+    vehicle.status = 'idle';
+    machine.plannedVersion = typeof world.version === 'number' ? world.version : 0;
     return;
   }
 
@@ -1147,6 +1210,7 @@ function clearPlannedLeg(machine: VehicleMachineState): void {
   machine.plannedOrderId = null;
   machine.plannedOrderTile = null;
   machine.plannedStopId = null;
+  machine.plannedOrderTarget = null;
   machine.plannedOrderStatus = null;
   machine.plannedStopActive = null;
   machine.plannedTarget = null;
@@ -1160,6 +1224,16 @@ function resetMachinePlan(machine: VehicleMachineState): void {
 function findRoute(fleet: FleetLike, routeId: RouteId | null): Route | null {
   if (routeId === null || routeId === undefined) return null;
   return fleet.routes.find((route) => route.id === routeId) ?? null;
+}
+
+// A depot order targets a depot instead of a stop. stopId holds the depot id and tile holds
+// the depot tile. Depot orders never run stop service or load rules.
+function isDepotOrder(order: RouteOrder): boolean {
+  return order.target === 'depot';
+}
+
+function orderTarget(order: RouteOrder): 'stop' | 'depot' {
+  return isDepotOrder(order) ? 'depot' : 'stop';
 }
 
 function findStop(world: StateMachineWorld, stopId: StopId): StopInfo | null {

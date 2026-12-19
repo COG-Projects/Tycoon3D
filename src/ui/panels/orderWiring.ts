@@ -31,6 +31,7 @@ import type {
 import { setRouteConditionalOrders } from '../../sim/routes/plans';
 import type { OrderLoadRule, Route, RouteGroup, RouteOrder } from '../../sim/routes/types';
 import type { Simulation } from '../../sim/simulation';
+import { collectFleetDepots } from './buyVehicle';
 import type { LoadCondition, TruckOrder } from '../../sim/types';
 import {
   OrderEditorPanel,
@@ -84,7 +85,7 @@ function firstError(errors: readonly string[] | undefined, fallback: string): st
 }
 
 function routeOrderInput(order: RouteOrder): OrderInput {
-  return {
+  const input: OrderInput = {
     id: order.id,
     stopId: order.stopId,
     tile: { x: order.tile.x, y: order.tile.y },
@@ -94,6 +95,8 @@ function routeOrderInput(order: RouteOrder): OrderInput {
     waitTicks: order.waitTicks,
     cargoId: order.cargoId,
   };
+  if (order.target === 'depot') input.target = 'depot';
+  return input;
 }
 
 function rulePatch(rule: OrderUpdateRequest['rule']): {
@@ -366,6 +369,7 @@ export class OrderWiringController {
     return {
       route: plan,
       stops: this.stopOptions(),
+      depots: this.depotOptions(),
       includeTransfer: true,
       allocateOrderId: () => this.sim.state.nextId++,
     };
@@ -378,6 +382,21 @@ export class OrderWiringController {
       id: station.id,
       name: this.sim.stationName(station),
       tile: { x: station.tile.x, y: station.tile.y },
+    }));
+  }
+
+  // Depot targets the player can add: every live depot of a transport kind.
+  private depotOptions(): OrderEditorStopOption[] {
+    const labels: Record<string, string> = {
+      road_depot: 'Road depot',
+      rail_depot: 'Rail depot',
+      boatyard: 'Boatyard',
+      hangar: 'Hangar',
+    };
+    return collectFleetDepots(this.sim.state).map((depot) => ({
+      id: depot.id,
+      name: `${labels[depot.kind] ?? 'Depot'} (${depot.tile.x},${depot.tile.y})`,
+      tile: { x: depot.tile.x, y: depot.tile.y },
     }));
   }
 
@@ -418,6 +437,10 @@ export class OrderWiringController {
     const route = this.findRoute(request.routeId);
     if (!route) return { ok: false, error: `Unknown route: ${request.routeId}.` };
     const input = routeOrderInput(request.order);
+    if (request.order.target === 'depot') {
+      const depotError = this.checkDepot(request.order.stopId);
+      if (depotError) return { ok: false, error: depotError };
+    }
     const group = this.sharedGroup(route);
     if (group) {
       const result = addGroupOrder(this.sim.fleet, group.id, input, request.index, () =>
@@ -425,7 +448,7 @@ export class OrderWiringController {
       );
       return this.commitGroupEdit(result, 'Add order failed.');
     }
-    const stopError = this.checkStop(request.order.stopId);
+    const stopError = request.order.target === 'depot' ? null : this.checkStop(request.order.stopId);
     if (stopError) return { ok: false, error: stopError };
     let result: PlanEditResult;
     try {
@@ -544,6 +567,9 @@ export class OrderWiringController {
     if (this.truckMirrorRouteId() !== route.id) return null;
     const mapped: TruckOrder[] = [];
     for (const order of nextOrders) {
+      if (order.target === 'depot') {
+        return 'The single truck does not support depot orders.';
+      }
       const load = legacyTruckLoad(order);
       if (load === null) {
         return 'The single truck supports only Load if available and Full load orders.';
@@ -583,6 +609,14 @@ export class OrderWiringController {
     const stations = Array.isArray(this.sim.state.stations) ? this.sim.state.stations : [];
     if (stations.some((station) => station.id === stopId)) return null;
     return `Unknown stop: ${stopId}.`;
+  }
+
+  private checkDepot(depotId: number): string | null {
+    if (typeof depotId !== 'number' || !Number.isInteger(depotId) || depotId <= 0) {
+      return `Unknown depot: ${String(depotId)}.`;
+    }
+    if (collectFleetDepots(this.sim.state).some((depot) => depot.id === depotId)) return null;
+    return `Unknown depot: ${depotId}.`;
   }
 
   private afterEdit(): void {
