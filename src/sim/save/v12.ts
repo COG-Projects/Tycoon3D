@@ -1,4 +1,3 @@
-import { SAVE_VERSION } from '../simulation';
 import { sanitizeDocksState } from '../water/docks';
 import type { GameState } from '../types';
 import { isRecord, type SaveRecord } from './schema';
@@ -17,7 +16,7 @@ export function migrateV11ToV12(data: unknown): SaveRecord {
   if (!isRecord(data)) throw new Error('v11 save must be an object.');
   return {
     ...data,
-    version: SAVE_VERSION,
+    version: 12,
   };
 }
 
