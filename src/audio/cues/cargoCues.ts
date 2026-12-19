@@ -61,6 +61,9 @@ export interface CargoCueEvent {
   capacity: number;
   startUnit: number;
   full: boolean;
+  // Optional vehicle id: each vehicle gets its own cooldown key so two vehicles
+  // picking up the same cargo in one frame both play their cue.
+  vehicleId?: number;
 }
 
 export interface CargoCueEngine {
@@ -339,7 +342,8 @@ export class CargoCuePlayer {
     if (this.engine.isMuted?.() || this.engine.isHidden?.()) return null;
     if (event.amount <= 0) return null;
 
-    const key = `${event.kind}:${event.cargoTypeId}`;
+    const vehicleKey = event.vehicleId === undefined ? '' : `${event.vehicleId}:`;
+    const key = `${vehicleKey}${event.kind}:${event.cargoTypeId}`;
     const now = this.now();
     const last = this.lastPlayed.get(key);
     if (last !== undefined && now - last < this.cooldownMs) return null;

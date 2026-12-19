@@ -1,3 +1,4 @@
+import { validateRivalWorldSave } from './sim/rivals/runtime';
 import { migrateSave } from './sim/save/migrate';
 import { FIRST_SAVE_VERSION, SAVE_KEY_PREFIX } from './sim/save/schema';
 import { validateV14GameState } from './sim/save/v14';
@@ -6,12 +7,22 @@ import type { GameState } from './sim/types';
 
 const STORAGE_KEY = `${SAVE_KEY_PREFIX}${SAVE_VERSION}`;
 
+// Validate a v14-shaped save plus the optional live rival world root fields
+// (difficulty, rivals, rivalMarket and scenarioRun) added by RIV-012. The fields stay
+// optional so older saves still load; malformed values reject the save.
+function validateCurrentGameState(data: unknown): GameState | null {
+  const state = validateV14GameState(data);
+  if (!state) return null;
+  if (validateRivalWorldSave(data).length > 0) return null;
+  return state;
+}
+
 // Entry point for save validation. Current v14 saves are validated directly.
 // Valid v5 to v13 saves are migrated to v14 first and then validated.
 export function validateGameState(data: unknown): GameState | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const version = (data as { version?: unknown }).version;
-  if (version === SAVE_VERSION) return validateV14GameState(data);
+  if (version === SAVE_VERSION) return validateCurrentGameState(data);
   if (
     typeof version === 'number' &&
     Number.isInteger(version) &&
@@ -20,7 +31,7 @@ export function validateGameState(data: unknown): GameState | null {
   ) {
     const migrated = migrateSave(data);
     if (migrated === null) return null;
-    return validateV14GameState(migrated);
+    return validateCurrentGameState(migrated);
   }
   return null;
 }
