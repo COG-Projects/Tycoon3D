@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { SETTINGS } from '../../src/data/settings';
 import { hasSave, loadGame, saveGame, validateGameState } from '../../src/save';
+import { borrowLoan } from '../../src/sim/economy/loans';
+import { migrateV13ToV14, validateV14GameState } from '../../src/sim/save/v14';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
-import type { TileCoord } from '../../src/sim/types';
+import type { GameState, TileCoord } from '../../src/sim/types';
 
 const SEED = 2024;
 const STORAGE_KEY = `tycoon3d.save.v${SAVE_VERSION}`;
@@ -234,5 +236,89 @@ describe('save and load', () => {
       badCargo.truck.cargo = { typeId: 'grain', amount: 1e6 };
       expect(validateGameState(badCargo)).toBeNull();
     }
+  });
+});
+
+describe('QA-037 hardened money, seed and loan validation', () => {
+  const baseState = () => JSON.parse(JSON.stringify(buildPlayedGame(SEED).state)) as GameState;
+  const withField = (patch: Record<string, unknown>) => ({ ...baseState(), ...patch });
+
+  test('money and company.cash must be finite cent-precision numbers', () => {
+    expect(validateV14GameState(baseState())).not.toBeNull();
+    // Negative dollars and fractional cents from running costs are legal.
+    expect(validateV14GameState(withField({ money: -250 }))).not.toBeNull();
+    expect(validateV14GameState(withField({ money: 9791.5 }))).not.toBeNull();
+    expect(validateV14GameState(withField({ money: -0.01 }))).not.toBeNull();
+
+    for (const bad of [Number.NaN, Infinity, -Infinity, 1e20, Number.MAX_SAFE_INTEGER + 1, '100', null]) {
+      expect(validateV14GameState(withField({ money: bad }))).toBeNull();
+      expect(validateGameState(withField({ money: bad }))).toBeNull();
+    }
+
+    const base = baseState();
+    for (const bad of [1e20, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Infinity, -Infinity]) {
+      const company = { ...base.company, cash: bad };
+      expect(validateV14GameState({ ...base, company })).toBeNull();
+      expect(validateGameState({ ...base, company })).toBeNull();
+    }
+    expect(validateV14GameState({ ...base, company: { ...base.company, cash: -500 } })).not.toBeNull();
+    expect(validateV14GameState({ ...base, company: { ...base.company, cash: 123.45 } })).not.toBeNull();
+  });
+
+  test('seed must be a non-negative safe integer', () => {
+    expect(validateV14GameState(withField({ seed: 0 }))).not.toBeNull();
+    expect(validateV14GameState(withField({ seed: SEED }))).not.toBeNull();
+    for (const bad of [1.5, -1, -SEED, 1e20, Number.MAX_SAFE_INTEGER + 1, Number.NaN, Infinity, '2024', null]) {
+      expect(validateV14GameState(withField({ seed: bad }))).toBeNull();
+      expect(validateGameState(withField({ seed: bad }))).toBeNull();
+    }
+  });
+
+  test('a valid loan save passes and garbage loans are rejected', () => {
+    const state = baseState();
+    const borrowed = borrowLoan(state, { amount: 2_000 });
+    expect(borrowed.ok).toBe(true);
+    expect(validateV14GameState(state)).not.toBeNull();
+    expect(validateGameState(JSON.parse(JSON.stringify(state)))).not.toBeNull();
+
+    // Garbage loan shapes.
+    expect(validateV14GameState({ ...baseState(), loans: 'not-a-list' })).toBeNull();
+    expect(validateV14GameState({ ...baseState(), loans: [null] })).toBeNull();
+    expect(validateV14GameState({ ...baseState(), loans: [{ id: 'x', principal: 100 }] })).toBeNull();
+    expect(validateV14GameState({ ...baseState(), loans: [42] })).toBeNull();
+    // Debt without a matching loan is corrupt.
+    const debtOnly = baseState();
+    debtOnly.company.debt = 5_000;
+    expect(validateV14GameState(debtOnly)).toBeNull();
+    // A loan amount that disagrees with the tracked debt is corrupt.
+    const badDebt = JSON.parse(JSON.stringify(state)) as GameState & { loans?: unknown[] };
+    badDebt.company.debt = 1;
+    expect(validateV14GameState(badDebt)).toBeNull();
+    const badLoan = JSON.parse(JSON.stringify(state)) as GameState & { loans?: Array<Record<string, unknown>> };
+    badLoan.loans![0].status = 'open';
+    expect(validateV14GameState(badLoan)).toBeNull();
+  });
+
+  test('a v13 save with loans migrates to v14 and passes validation', () => {
+    const state = baseState();
+    expect(borrowLoan(state, { amount: 3_000 }).ok).toBe(true);
+    const v13 = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    v13.version = 13;
+    delete v13.fleetViews;
+
+    const migrated = migrateV13ToV14(v13);
+    expect(migrated.version).toBe(14);
+    expect(migrated.fleetViews).toEqual([]);
+    expect(migrated.loans).toEqual((state as unknown as Record<string, unknown>).loans);
+    const checked = validateGameState(v13);
+    expect(checked).not.toBeNull();
+    expect(checked?.loans).toEqual((state as unknown as Record<string, unknown>).loans);
+    expect(checked?.company.debt).toBe(state.company.debt);
+
+    // Corrupt loans in the v13 save are still refused after migration.
+    const badLoans = { ...v13, loans: 'garbage' };
+    expect(validateGameState(badLoans)).toBeNull();
+    const badSeed = { ...v13, seed: 1.5 };
+    expect(validateGameState(badSeed)).toBeNull();
   });
 });
