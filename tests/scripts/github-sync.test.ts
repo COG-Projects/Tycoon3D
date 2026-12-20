@@ -17,6 +17,10 @@ import {
   ensureGitHubMap,
   githubMapPath,
   loadGitHubMap,
+  loadOpenPrs,
+  openPrsPath,
+  parseOpenPrsJson,
+  refreshOpenPrs,
   runGitHubSync,
   saveGitHubMap,
 } from '../../packages/board/github-sync';
@@ -398,5 +402,52 @@ describe('GitHubSyncScheduler', () => {
     stopped.stop();
     await new Promise((resolve) => setTimeout(resolve, 25));
     expect(ran).toBe(false);
+  });
+});
+
+describe('open PR cache for Review & merge', () => {
+  test('one gh pr list call fills the cache and failures keep the old cache', () => {
+    const dir = tmpDir();
+    const gh = fakeGh(() =>
+      ok(JSON.stringify([
+        { number: 111, title: 'FND-038: boundary', headRefName: 'card/FND-038-agent-a3' },
+        { number: '110', title: 'FLT-032' },
+        { title: 'no number' },
+      ])),
+    );
+    const res = refreshOpenPrs({ root: dir, repo: 'CrimsonOnGit/Tycoon3D', runner: gh.runner, now: () => T0 });
+    expect(res.ok).toBe(true);
+    expect(res.count).toBe(2);
+    expect(gh.calls.length).toBe(1);
+    expect(gh.calls[0].slice(0, 4)).toEqual(['pr', 'list', '--repo', 'CrimsonOnGit/Tycoon3D']);
+    const cached = loadOpenPrs(dir);
+    expect(existsSync(openPrsPath(dir))).toBe(true);
+    expect(cached?.updatedAt).toBe(new Date(T0).toISOString());
+    expect(cached?.prs.map((pr) => pr.number)).toEqual([111, 110]);
+
+    const failed = refreshOpenPrs({
+      root: dir,
+      repo: 'CrimsonOnGit/Tycoon3D',
+      runner: () => ({ status: 1, stdout: '', stderr: 'rate limited' }),
+      now: () => T0 + 60_000,
+    });
+    expect(failed.ok).toBe(false);
+    expect(failed.skipped).toBe('error');
+    expect(loadOpenPrs(dir)?.updatedAt).toBe(new Date(T0).toISOString());
+    expect(parseOpenPrsJson('not json')).toBeNull();
+  });
+
+  test('skips without a repo and never calls gh', () => {
+    const dir = tmpDir();
+    const gh = fakeGh(() => ok('[]'));
+    const res = refreshOpenPrs({
+      root: dir,
+      runner: gh.runner,
+      gitRunner: () => ({ status: 1, stdout: '', stderr: 'no remote' }),
+      now: () => T0,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.skipped).toBe('no-repo');
+    expect(gh.calls.length).toBe(0);
   });
 });

@@ -102,7 +102,7 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -0.01em; }
 .conn.live .dot { background: var(--green); animation: livePulse 2.2s infinite; }
 .conn.offline { color: #fecdd3; border-color: rgba(251, 113, 133, 0.35); background: rgba(251, 113, 133, 0.08); }
 .conn.offline .dot { background: var(--red); }
-.updated { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.updated { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 112px; text-align: right; }
 .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--line); background: rgba(148, 163, 184, 0.06); cursor: pointer; color: var(--muted); font-size: 15px; transition: color .15s ease, border-color .15s ease, transform .2s var(--ease), background .15s ease; }
 .icon-btn:hover { color: var(--text); border-color: var(--line-2); background: rgba(148, 163, 184, 0.12); }
 .icon-btn:active { transform: rotate(40deg) scale(0.94); }
@@ -121,7 +121,7 @@ main { padding-top: 20px; }
 .foot { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--dim); }
 
 /* Live: top row (progress + team) */
-.live-top { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; margin-bottom: 18px; }
+.live-top { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
 .progress-card { display: flex; align-items: center; gap: 16px; padding: 16px 18px; position: relative; overflow: hidden; }
 .progress-card::after { content: ""; position: absolute; inset: 0; background: radial-gradient(240px 160px at 12% 0%, rgba(52, 211, 153, 0.10), transparent 70%); pointer-events: none; }
 .ring-wrap { position: relative; width: 92px; height: 92px; flex: none; }
@@ -149,34 +149,37 @@ main { padding-top: 20px; }
 .meter-dots i { width: 12px; height: 5px; border-radius: 999px; background: rgba(148, 163, 184, 0.18); transition: background .3s ease; }
 .meter-dots i.on { background: var(--accent, var(--blue)); }
 .meter-text { font-size: 11.5px; font-weight: 750; color: var(--muted); font-variant-numeric: tabular-nums; }
-.slot-list { display: flex; flex-direction: column; gap: 3px; }
+.slot-list { display: flex; flex-direction: column; gap: 2px; }
 .slot-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
-  border: 1px solid transparent; background: transparent; border-radius: 9px; padding: 6px 8px;
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+  border: 1px solid transparent; background: transparent; border-radius: 9px; padding: 5px 8px 5px 7px;
   cursor: pointer; transition: background .15s ease, border-color .15s ease, transform .18s var(--ease);
-  animation: none;
 }
 .slot-row:hover { background: rgba(148, 163, 184, 0.08); border-color: var(--line); }
 .slot-row:active { transform: scale(0.995); }
-.slot-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--dim); position: relative; }
-.slot-row.working .slot-dot { background: var(--green); box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14); }
-.slot-row.quiet .slot-dot { background: var(--amber); box-shadow: 0 0 0 3px rgba(246, 183, 60, 0.13); }
-.slot-row.parked .slot-dot { background: var(--violet); }
-.slot-row.idle .slot-dot { background: transparent; border: 2px solid var(--blue); }
-.slot-row.offline { opacity: .55; }
-.slot-row.offline .slot-dot { background: var(--dim); }
+.slot-row.has-lane { background: color-mix(in srgb, var(--lane) 7%, transparent); }
+.slot-row.has-lane:hover { background: color-mix(in srgb, var(--lane) 14%, transparent); border-color: color-mix(in srgb, var(--lane) 30%, transparent); }
+.slot-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--dim); }
+.slot-row.has-lane .slot-dot { background: var(--lane); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lane) 22%, transparent); }
+.slot-row.idle .slot-dot, .slot-row.closed .slot-dot { background: transparent; border: 1.5px solid var(--dim); box-shadow: none; }
+.slot-row.quiet.has-lane .slot-dot { opacity: .8; }
+.slot-row.parked .slot-dot { background: var(--violet); box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.18); }
+.slot-row.closed { opacity: .64; }
+.slot-row.closed:hover { opacity: .9; }
 .slot-main { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
-.slot-name { font-size: 12.5px; font-weight: 750; white-space: nowrap; }
+.slot-name { font-size: 12.5px; font-weight: 750; white-space: nowrap; min-width: 44px; }
 .slot-task { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slot-row.working .slot-task, .slot-row.quiet .slot-task { color: #cdd8ea; }
+.slot-cat { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 118px; padding: 2px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--lane) 32%, transparent); background: color-mix(in srgb, var(--lane) 10%, transparent); font-size: 10px; font-weight: 700; color: #dbe4f3; white-space: nowrap; overflow: hidden; }
+.slot-cat i { width: 6px; height: 6px; border-radius: 2px; background: var(--lane); flex: none; }
+.slot-cat .cat-name { overflow: hidden; text-overflow: ellipsis; }
 .slot-side { display: flex; align-items: center; gap: 7px; flex: none; }
-.slot-tag { font-size: 10px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); background: rgba(148, 163, 184, 0.07); }
+.slot-tag { font-size: 9.5px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); background: rgba(148, 163, 184, 0.07); white-space: nowrap; }
 .slot-row.working .slot-tag { color: #86efac; border-color: rgba(52, 211, 153, 0.3); background: rgba(52, 211, 153, 0.08); }
 .slot-row.quiet .slot-tag { color: #fcd34d; border-color: rgba(246, 183, 60, 0.3); background: rgba(246, 183, 60, 0.08); }
-.slot-age { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 30px; text-align: right; }
-.slot-empty { font-size: 12px; color: var(--dim); padding: 6px 8px; }
-.reserve-toggle { margin-top: 4px; border: 0; background: transparent; color: var(--dim); font-size: 11px; font-weight: 650; cursor: pointer; padding: 4px 8px; border-radius: 6px; }
-.reserve-toggle:hover { color: var(--muted); background: rgba(148, 163, 184, 0.07); text-decoration: none; }
+.slot-row.parked .slot-tag { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.3); background: rgba(167, 139, 250, 0.08); }
+.slot-row.idle .slot-tag { color: #93c5fd; border-color: rgba(91, 157, 255, 0.3); background: rgba(91, 157, 255, 0.08); }
+.slot-time { font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; white-space: nowrap; }
 .slot-row.flash-start { animation: flashStart 1.5s var(--ease); }
 .slot-row.flash-stop { animation: flashStop 1.5s var(--ease); }
 .slot-row.flash-quiet { animation: flashQuiet 1.5s var(--ease); }
@@ -194,6 +197,7 @@ main { padding-top: 20px; }
 .col-count { margin-left: auto; font-size: 11px; font-weight: 750; color: var(--col-color); background: color-mix(in srgb, var(--col-color) 12%, transparent); border: 1px solid color-mix(in srgb, var(--col-color) 28%, transparent); border-radius: 999px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
 .col-body { display: flex; flex-direction: column; gap: 8px; }
 .col-empty { border: 1px dashed var(--line); border-radius: 10px; padding: 16px 10px; text-align: center; font-size: 11.5px; color: var(--dim); }
+.col-foot { margin-top: 2px; padding: 5px 4px 2px; font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; line-height: 1.35; }
 .card {
   position: relative; display: block; width: 100%; text-align: left; cursor: pointer;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px 9px 13px;
@@ -217,6 +221,7 @@ main { padding-top: 20px; }
 .owner { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); }
 .owner i { width: 6px; height: 6px; border-radius: 50%; background: var(--owner, var(--dim)); display: inline-block; }
 .card-note { margin-top: 6px; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-time { margin-top: 5px; font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-wait { color: #fcd34d; }
 .card.enter { animation: popIn .32s var(--ease) both; }
 .card.flash-done { animation: flashDone 2.2s var(--ease); }
@@ -250,7 +255,10 @@ main { padding-top: 20px; }
   height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text);
   font: inherit; font-size: 12px; font-weight: 600; padding: 0 10px; cursor: pointer; outline: none;
 }
-.lanes-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.lanes-strip, .lane-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.lanes-strip { margin-bottom: 14px; }
+.lane-overview { padding: 12px 14px 14px; margin-bottom: 18px; }
+.lane-overview .section-head { margin: 0 0 10px; }
 .lane-stat { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 10px; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .18s var(--ease); }
 .lane-stat:hover { border-color: var(--line-2); background: var(--surface-2); transform: translateY(-1px); }
 .lane-stat.on { border-color: color-mix(in srgb, var(--lane) 55%, transparent); background: color-mix(in srgb, var(--lane) 9%, var(--surface)); }
@@ -262,7 +270,7 @@ main { padding-top: 20px; }
 .lib-group-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); background: rgba(148, 163, 184, 0.045); border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); }
 .lib-group-head:first-child { border-top: 0; }
 .lib-group-head .n { color: var(--dim); font-weight: 700; letter-spacing: 0; text-transform: none; }
-.lib-row { display: grid; grid-template-columns: 82px minmax(0, 1fr) 120px 120px 92px; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 9px 14px; cursor: pointer; transition: background .12s ease; }
+.lib-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) 118px 104px 104px; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 9px 14px; cursor: pointer; transition: background .12s ease; }
 .lib-row:last-child { border-bottom: 0; }
 .lib-row:hover { background: rgba(148, 163, 184, 0.06); }
 .lib-row.enter { animation: popIn .3s var(--ease) both; }
@@ -350,7 +358,7 @@ main { padding-top: 20px; }
 .pill.st-working { color: #86efac; border-color: rgba(52, 211, 153, 0.3); background: rgba(52, 211, 153, 0.08); }
 .pill.st-parked { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.3); background: rgba(167, 139, 250, 0.08); }
 .pill.st-idle { color: #93c5fd; border-color: rgba(91, 157, 255, 0.3); background: rgba(91, 157, 255, 0.08); }
-.pill.st-offline { color: var(--dim); }
+.pill.st-offline, .pill.st-closed { color: var(--dim); }
 .d-section { margin-top: 16px; }
 .d-section h4 { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 7px; }
 .d-section p { margin: 0; font-size: 12.5px; color: #cdd8ea; }
@@ -408,8 +416,12 @@ main { padding-top: 20px; }
   .live-top { grid-template-columns: minmax(0, 1fr); }
   .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activity-grid { grid-template-columns: minmax(0, 1fr); }
-  .lib-row { grid-template-columns: 74px minmax(0, 1fr) 104px 88px; }
+  .lib-row { grid-template-columns: 74px minmax(0, 1fr) 104px 108px; }
   .lib-lane { display: none; }
+}
+@media (max-width: 1000px) {
+  .slot-cat { padding: 4px 5px; }
+  .slot-cat .cat-name { display: none; }
 }
 @media (max-width: 760px) {
   .topbar { padding: 0 14px; gap: 10px; height: auto; min-height: 54px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
@@ -471,6 +483,13 @@ main { padding-top: 20px; }
         </section>
         <section class="accounts reveal reveal-1" id="accounts" aria-label="Team"></section>
       </div>
+      <section class="panel lane-overview reveal reveal-1" id="lane-overview" aria-label="Progress by category">
+        <div class="section-head">
+          <h2>Categories</h2>
+          <span class="count">Accepted cards per category, color coded · select one to open it in the Library</span>
+        </div>
+        <div class="lane-grid" id="lane-overview-grid"></div>
+      </section>
       <section class="pipeline reveal reveal-2" id="board" aria-label="Work pipeline">
         <div class="section-head">
           <h2>Work pipeline</h2>
@@ -551,7 +570,6 @@ main { padding-top: 20px; }
     filterLane: 'all',
     search: '',
     eventFilter: 'all',
-    showReserves: {},
     libLimit: 80,
     drawer: null,
     lastFocus: null,
@@ -574,7 +592,15 @@ main { padding-top: 20px; }
     eventSource: null,
     pollTimer: null,
     clockTimer: null,
-    tabPillReady: false
+    tabPillReady: false,
+    sigProgress: '',
+    sigAccounts: '',
+    sigLaneOverview: '',
+    sigPipeline: '',
+    sigLanes: '',
+    sigStatusFilter: '',
+    sigLibrary: '',
+    sigActivity: ''
   };
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, cls, text) {
@@ -604,6 +630,38 @@ main { padding-top: 20px; }
     var t = new Date(iso);
     if (isNaN(t.getTime())) return '';
     return pad2(t.getHours()) + ':' + pad2(t.getMinutes()) + ':' + pad2(t.getSeconds());
+  }
+  function dayClock(iso) {
+    if (!iso) return '';
+    var t = new Date(iso);
+    if (isNaN(t.getTime())) return '';
+    var clock = pad2(t.getHours()) + ':' + pad2(t.getMinutes());
+    var now = new Date();
+    if (t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth() && t.getDate() === now.getDate()) return clock;
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return t.getDate() + ' ' + months[t.getMonth()] + ' ' + clock;
+  }
+  function fmtStamp(iso) {
+    if (!iso) return '';
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return '';
+    var base = dayClock(iso);
+    if (!base) return '';
+    var rel = formatAge(Math.max(0, Date.now() - t));
+    return base + (rel ? ' · ' + rel : '');
+  }
+  function fmtShort(iso) {
+    if (!iso) return '';
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return '';
+    var now = new Date();
+    var d = new Date(t);
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+      var rel = formatAge(Math.max(0, Date.now() - t));
+      if (rel === 'just now') rel = 'now';
+      return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + (rel ? ' · ' + rel : '');
+    }
+    return dayClock(iso);
   }
   function shortAgent(id) {
     if (!id) return '';
@@ -717,11 +775,11 @@ main { padding-top: 20px; }
       if (!latest || String(card.acceptedAt) > String(latest.acceptedAt)) latest = card;
     });
     var note = $('progress-note');
-    if (latest) note.textContent = 'Latest done: ' + latest.id + ' · ' + latest.title;
+    if (latest) note.textContent = 'Latest done: ' + latest.id + ' · ' + latest.title + (latest.acceptedAt ? ' · ' + fmtStamp(latest.acceptedAt) : '');
     else note.textContent = 'No cards accepted yet';
   }
 
-  /* Team band */
+  /* Team band: every slot of both accounts, color coded by card category */
   function slotPresence(slot) {
     if (slot.status === 'working') {
       if (slot.quiet || slot.stalled) return { cls: 'quiet', tag: 'Quiet', pill: 'st-quiet', age: slot.ageMs };
@@ -729,33 +787,52 @@ main { padding-top: 20px; }
     }
     if (slot.status === 'parked') return { cls: 'parked', tag: 'Parked', pill: 'st-parked', age: slot.ageMs };
     if (slot.open) return { cls: 'idle', tag: 'Open', pill: 'st-idle', age: null };
-    return { cls: 'offline', tag: 'Offline', pill: 'st-offline', age: null };
+    return { cls: 'closed', tag: 'Closed', pill: 'st-closed', age: null };
   }
   function slotTaskText(slot) {
     if (slot.cardId) return slot.cardId + (slot.cardTitle ? ' · ' + slot.cardTitle : '');
     if (slot.plainDoing) return slot.plainDoing;
-    if (slot.open) return 'Waiting for a card';
-    if (slot.parkedCard) return 'Parked · ' + slot.parkedCard;
-    return 'Closed';
+    if (slot.lastActionText) return slot.lastActionText;
+    if (slot.open) return 'Open · waiting for a card';
+    return 'No recent activity';
+  }
+  function slotStampIso(slot, pres) {
+    if (pres.cls === 'closed') return slot.lastSeenAt || (slot.recentNotes[0] && slot.recentNotes[0].at) || slot.updatedAt || null;
+    if (pres.cls === 'idle') return slot.openedAt || slot.lastSeenAt || null;
+    return slot.updatedAt || slot.lastSeenAt || null;
   }
   function slotRowNode(slot) {
     var pres = slotPresence(slot);
-    var row = el('button', 'slot-row ' + pres.cls);
+    var card = slot.cardId ? cardById(slot.cardId) : null;
+    var laneId = card && card.lane ? card.lane : null;
+    var row = el('button', 'slot-row ' + pres.cls + (laneId ? ' has-lane' : ''));
     row.type = 'button';
     row.setAttribute('data-flip', 'slot-' + slot.id);
     row.setAttribute('data-slot', slot.id);
+    if (laneId) row.style.setProperty('--lane', laneColor(laneId));
     row.title = pres.cls === 'quiet'
       ? 'Quiet: no board update for a while. This does not mean the agent stopped.'
-      : (slot.label || slot.id);
+      : (slot.label || slot.id) + (slot.open ? '' : ' (closed)');
     if (state.flashSlots[slot.id]) row.classList.add(state.flashSlots[slot.id]);
     row.appendChild(el('span', 'slot-dot'));
     var main = el('span', 'slot-main');
     main.appendChild(el('span', 'slot-name', slot.shortLabel || slot.id));
     main.appendChild(el('span', 'slot-task', slotTaskText(slot)));
     row.appendChild(main);
+    if (laneId) {
+      var cat = el('span', 'slot-cat');
+      cat.title = 'Category: ' + (card.laneLabel || laneLabel(laneId));
+      cat.appendChild(el('i'));
+      cat.appendChild(el('span', 'cat-name', card.laneLabel || laneLabel(laneId)));
+      row.appendChild(cat);
+    }
     var side = el('span', 'slot-side');
     side.appendChild(el('span', 'slot-tag', pres.tag));
-    if (pres.age !== null && pres.age !== undefined) side.appendChild(el('span', 'slot-age', formatAge(pres.age)));
+    var iso = slotStampIso(slot, pres);
+    var timeText = iso ? fmtShort(iso) : (slot.ageMs !== null && slot.ageMs !== undefined ? formatAge(slot.ageMs) : '');
+    var timeNode = el('span', 'slot-time', timeText);
+    if (iso) timeNode.title = dateTime(iso) + (ago(iso) ? ' · ' + ago(iso) : '');
+    side.appendChild(timeNode);
     row.appendChild(side);
     row.addEventListener('click', function () { openSlotDrawer(slot.id); });
     return row;
@@ -764,14 +841,14 @@ main { padding-top: 20px; }
     var host = $('accounts');
     clear(host);
     state.data.accounts.forEach(function (acc, ai) {
-      var box = el('section', 'account reveal reveal-' + (ai + 1));
+      var box = el('section', 'account');
       box.style.setProperty('--accent', acc.color || (ai === 0 ? '#5b9dff' : '#f6b73c'));
       var head = el('div', 'account-head');
-      var letter = String(acc.label || acc.account || 'A').replace(/^Account\\s+/i, '').slice(0, 2) || 'A';
+      var letter = String(acc.account || 'a').toUpperCase().slice(0, 1);
       head.appendChild(el('div', 'account-badge', letter));
       var nameWrap = el('div');
       nameWrap.appendChild(el('div', 'account-name', acc.label || acc.account));
-      nameWrap.appendChild(el('div', 'account-meta', acc.openCount + ' of ' + acc.maxActiveChats + ' chat slots open'));
+      nameWrap.appendChild(el('div', 'account-meta', acc.openCount + ' of ' + acc.maxActiveChats + ' chat slots open · ' + acc.slots.length + ' slots'));
       head.appendChild(nameWrap);
       var meter = el('div', 'slot-meter');
       meter.title = acc.openCount + ' open of ' + acc.maxActiveChats + ' chat slots';
@@ -781,24 +858,8 @@ main { padding-top: 20px; }
       head.appendChild(meter);
       box.appendChild(head);
       var list = el('div', 'slot-list');
-      var openSlots = acc.slots.filter(function (s) { return s.open; });
-      var closedSlots = acc.slots.filter(function (s) { return !s.open; });
-      openSlots.forEach(function (s) { list.appendChild(slotRowNode(s)); });
-      if (openSlots.length === 0) list.appendChild(el('div', 'slot-empty', 'No open chats on this account right now.'));
-      var expanded = !!state.showReserves[acc.account];
-      if (expanded) closedSlots.forEach(function (s) { list.appendChild(slotRowNode(s)); });
+      acc.taskmasters.concat(acc.agents).forEach(function (s) { list.appendChild(slotRowNode(s)); });
       box.appendChild(list);
-      if (closedSlots.length > 0) {
-        var toggle = el('button', 'reserve-toggle', (expanded ? '▾ Hide ' : '▸ Show ') + closedSlots.length + ' closed slot' + (closedSlots.length === 1 ? '' : 's'));
-        toggle.type = 'button';
-        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-        toggle.addEventListener('click', function () {
-          state.showReserves[acc.account] = !expanded;
-          renderAccounts();
-          positionTabPill(true);
-        });
-        box.appendChild(toggle);
-      }
       host.appendChild(box);
     });
   }
@@ -853,13 +914,25 @@ main { padding-top: 20px; }
     tile.appendChild(el('div', 'card-title', card.title));
     var meta = el('div', 'card-meta');
     meta.appendChild(laneChip(card));
-    if (card.claimAgent) meta.appendChild(ownerChip(card.claimAgent, ago(card.claimedAt)));
+    if (card.claimAgent) meta.appendChild(ownerChip(card.claimAgent));
     tile.appendChild(meta);
     if (colId === 'blocked' && card.blockedBy && card.blockedBy.length) {
       tile.appendChild(el('div', 'card-note card-wait', 'Waiting on ' + card.blockedBy.join(', ')));
     } else if (colId === 'claimed' && card.latestNote) {
       tile.appendChild(el('div', 'card-note', card.latestNote));
     }
+    var timeText = '';
+    if (colId === 'claimed' && card.claimedAt) timeText = 'Claimed ' + fmtStamp(card.claimedAt);
+    else if (colId === 'ready' || colId === 'blocked') {
+      if (card.lastEventAt) {
+        var evLabel = String(card.lastEvent || 'updated').replace(/-/g, ' ');
+        evLabel = evLabel.charAt(0).toUpperCase() + evLabel.slice(1);
+        timeText = evLabel + ' ' + fmtStamp(card.lastEventAt);
+      } else if (card.acceptedAt) {
+        timeText = 'Accepted ' + fmtStamp(card.acceptedAt);
+      }
+    }
+    if (timeText) tile.appendChild(el('div', 'card-time', timeText));
     return tile;
   }
   function queueTile(item, index) {
@@ -892,9 +965,10 @@ main { padding-top: 20px; }
     tile.appendChild(el('div', 'card-title', item.title));
     var meta = el('div', 'card-meta');
     if (card) meta.appendChild(laneChip(card));
-    meta.appendChild(ownerChip(item.agent, ago(item.acceptedAt)));
+    meta.appendChild(ownerChip(item.agent));
     tile.appendChild(meta);
     if (card && card.latestNote) tile.appendChild(el('div', 'card-note', card.latestNote));
+    if (item.acceptedAt) tile.appendChild(el('div', 'card-time', 'Submitted ' + fmtStamp(item.acceptedAt)));
     return tile;
   }
   function renderPipeline() {
@@ -925,13 +999,17 @@ main { padding-top: 20px; }
       c.appendChild(head);
       var body = el('div', 'col-body');
       if (list.length === 0) {
-        var emptyText = col.id === 'blocked' ? 'Nothing blocked' : col.id === 'ready' ? 'Shared queue is empty' : col.id === 'claimed' ? 'No one is working right now' : 'Nothing to review';
+        var emptyText = col.id === 'blocked' ? 'Nothing blocked' : col.id === 'ready' ? 'Shared queue is empty' : col.id === 'claimed' ? 'No one is working right now' : 'No open pull requests right now';
         body.appendChild(el('div', 'col-empty', emptyText));
       }
       list.forEach(function (item, i) {
         body.appendChild(col.id === 'review' ? queueTile(item, i) : cardTile(item, col.id, i));
       });
       c.appendChild(body);
+      if (col.id === 'review') {
+        var checkedAt = state.data.openPrs && state.data.openPrs.updatedAt;
+        c.appendChild(el('div', 'col-foot', checkedAt ? 'Open PRs checked ' + fmtStamp(checkedAt) : 'Open PR list not checked yet'));
+      }
       host.appendChild(c);
     });
   }
@@ -1026,34 +1104,47 @@ main { padding-top: 20px; }
     });
     sel.value = state.filterLane;
   }
+  function laneTileNode(lane, fromLive) {
+    var b = el('button', 'lane-stat' + (state.filterLane === lane.id ? ' on' : ''));
+    b.type = 'button';
+    b.style.setProperty('--lane', laneColor(lane.id));
+    b.title = fromLive ? 'Open ' + lane.label + ' cards in the Library' : 'Show only ' + lane.label + ' cards';
+    b.setAttribute('aria-pressed', state.filterLane === lane.id ? 'true' : 'false');
+    var top = el('div', 'lane-stat-top');
+    top.appendChild(el('span', 'lane-dot'));
+    top.appendChild(el('span', '', lane.label));
+    top.appendChild(el('span', 'n', lane.accepted + '/' + lane.total));
+    b.appendChild(top);
+    var bar = el('div', 'lane-bar');
+    var fill = el('i');
+    fill.style.width = (lane.total > 0 ? Math.max(2, lane.percent) : 0) + '%';
+    bar.appendChild(fill);
+    b.appendChild(bar);
+    b.addEventListener('click', function () {
+      if (fromLive) {
+        state.filterLane = lane.id;
+        state.libLimit = 80;
+        $('lane-filter').value = state.filterLane;
+        switchTab('library');
+        return;
+      }
+      state.filterLane = state.filterLane === lane.id ? 'all' : lane.id;
+      $('lane-filter').value = state.filterLane;
+      state.libLimit = 80;
+      render();
+    });
+    return b;
+  }
+  function renderLaneOverview() {
+    var host = $('lane-overview-grid');
+    if (!host) return;
+    clear(host);
+    state.data.progress.byCategory.forEach(function (lane) { host.appendChild(laneTileNode(lane, true)); });
+  }
   function renderLaneProgress() {
     var host = $('lane-progress');
     clear(host);
-    state.data.progress.byCategory.forEach(function (lane) {
-      var b = el('button', 'lane-stat' + (state.filterLane === lane.id ? ' on' : ''));
-      b.type = 'button';
-      b.style.setProperty('--lane', laneColor(lane.id));
-      b.title = 'Show only ' + lane.label + ' cards';
-      b.setAttribute('aria-pressed', state.filterLane === lane.id ? 'true' : 'false');
-      var top = el('div', 'lane-stat-top');
-      top.appendChild(el('span', 'lane-dot'));
-      top.appendChild(el('span', '', lane.label));
-      top.appendChild(el('span', 'n', lane.accepted + '/' + lane.total));
-      b.appendChild(top);
-      var bar = el('div', 'lane-bar');
-      var fill = el('i');
-      fill.style.width = (lane.total > 0 ? Math.max(2, lane.percent) : 0) + '%';
-      bar.appendChild(fill);
-      b.appendChild(bar);
-      b.addEventListener('click', function () {
-        state.filterLane = state.filterLane === lane.id ? 'all' : lane.id;
-        $('lane-filter').value = state.filterLane;
-        state.libLimit = 80;
-        renderLaneProgress();
-        renderLibrary();
-      });
-      host.appendChild(b);
-    });
+    state.data.progress.byCategory.forEach(function (lane) { host.appendChild(laneTileNode(lane, false)); });
   }
   function renderStatusFilter() {
     var host = $('status-filter');
@@ -1066,8 +1157,7 @@ main { padding-top: 20px; }
       b.addEventListener('click', function () {
         state.filterStatus = f.id;
         state.libLimit = 80;
-        renderStatusFilter();
-        renderLibrary();
+        render();
       });
       host.appendChild(b);
     });
@@ -1091,10 +1181,7 @@ main { padding-top: 20px; }
     var title = el('span', 'lib-title');
     title.appendChild(el('span', '', card.title));
     var ownerId = card.claimAgent || card.acceptedBy || (it.q ? it.q.agent : null);
-    if (ownerId) {
-      var t = card.claimAgent ? card.claimedAt : card.acceptedAt;
-      title.appendChild(el('span', 'sub', shortAgent(ownerId) + (t ? ' · ' + ago(t) : '')));
-    }
+    if (ownerId) title.appendChild(el('span', 'sub', shortAgent(ownerId)));
     row.appendChild(title);
     var lane = el('span', 'lib-lane lane-chip');
     var ld = el('span', 'lane-dot');
@@ -1104,9 +1191,10 @@ main { padding-top: 20px; }
     row.appendChild(lane);
     row.appendChild(el('span', 'lib-status', statusText(st)));
     var meta = '';
-    if (st === 'done' || st === 'review') meta = ago(card.acceptedAt);
-    else if (st === 'claimed') meta = ago(card.claimedAt);
-    else if (st === 'ready' && card.unlocks > 0) meta = '+' + card.unlocks + ' unlock' + (card.unlocks === 1 ? '' : 's');
+    if (st === 'done' || st === 'review') meta = fmtShort(card.acceptedAt);
+    else if (st === 'claimed') meta = fmtShort(card.claimedAt);
+    else if (st === 'ready') meta = card.unlocks > 0 ? '+' + card.unlocks + ' unlock' + (card.unlocks === 1 ? '' : 's') : (card.lastEventAt ? fmtShort(card.lastEventAt) : '');
+    else if (st === 'blocked' && card.lastEventAt) meta = fmtShort(card.lastEventAt);
     row.appendChild(el('span', 'lib-meta', meta));
     return row;
   }
@@ -1168,7 +1256,7 @@ main { padding-top: 20px; }
       more.type = 'button';
       more.addEventListener('click', function () {
         state.libLimit += 100;
-        renderLibrary();
+        render();
       });
       host.appendChild(more);
     }
@@ -1188,7 +1276,7 @@ main { padding-top: 20px; }
       b.setAttribute('aria-pressed', state.eventFilter === f.id ? 'true' : 'false');
       b.addEventListener('click', function () {
         state.eventFilter = f.id;
-        renderActivity();
+        render();
       });
       fhost.appendChild(b);
     });
@@ -1212,8 +1300,8 @@ main { padding-top: 20px; }
       var meta = el('div', 't-meta');
       meta.appendChild(el('span', '', ev.agentLabel || shortAgent(ev.agent)));
       if (ev.kind && ev.kind !== 'activity') meta.appendChild(el('span', 't-tag', ev.kind));
-      var tm = el('span', 't-time', ago(ev.at));
-      tm.title = dateTime(ev.at);
+      var tm = el('span', 't-time', fmtStamp(ev.at));
+      tm.title = dateTime(ev.at) + (ago(ev.at) ? ' · ' + ago(ev.at) : '');
       meta.appendChild(tm);
       if (ev.cardId) {
         var link = el('button', 't-link', ev.cardId + ' →');
@@ -1239,8 +1327,8 @@ main { padding-top: 20px; }
       body.appendChild(el('div', 't-text', n.note));
       var meta = el('div', 't-meta');
       meta.appendChild(el('span', '', n.agentLabel || shortAgent(n.agent)));
-      var tm = el('span', 't-time', ago(n.at));
-      tm.title = dateTime(n.at);
+      var tm = el('span', 't-time', fmtStamp(n.at));
+      tm.title = dateTime(n.at) + (ago(n.at) ? ' · ' + ago(n.at) : '');
       meta.appendChild(tm);
       body.appendChild(meta);
       item.appendChild(body);
@@ -1440,7 +1528,7 @@ main { padding-top: 20px; }
         var top = el('div', 'd-tl-top');
         top.appendChild(el('span', 'd-tl-event', String(h.event || 'event').replace(/-/g, ' ')));
         if (h.agentLabel || h.agent) top.appendChild(el('span', 'd-tl-meta', h.agentLabel || shortAgent(h.agent)));
-        var tm = el('span', 'd-tl-meta', dateTime(h.at));
+        var tm = el('span', 'd-tl-meta', dateTime(h.at) + (ago(h.at) ? ' · ' + ago(h.at) : ''));
         tm.title = h.at;
         top.appendChild(tm);
         hb.appendChild(top);
@@ -1498,10 +1586,10 @@ main { padding-top: 20px; }
     cur.appendChild(kvList([
       ['Status', pres.tag + (pres.age !== null && pres.age !== undefined ? ' · last update ' + formatAge(pres.age) + ' ago' : '')],
       ['Open', slot.open ? 'Yes' : 'No'],
-      ['Open since', slot.openedAt ? dateTime(slot.openedAt) : ''],
+      ['Open since', slot.openedAt ? dateTime(slot.openedAt) + (ago(slot.openedAt) ? ' · ' + ago(slot.openedAt) : '') : ''],
       ['Live line', slot.live || ''],
       ['Activity', slot.plainDoing || ''],
-      ['Last seen', slot.lastSeenAt ? ago(slot.lastSeenAt) + ' ago' : '']
+      ['Last seen', slot.lastSeenAt ? dateTime(slot.lastSeenAt) + ' · ' + ago(slot.lastSeenAt) : '']
     ]));
     body.appendChild(cur);
     var notes = slot.recentNotes || [];
@@ -1516,7 +1604,7 @@ main { padding-top: 20px; }
         var b = el('div', 'd-tl-body');
         var top = el('div', 'd-tl-top');
         top.appendChild(el('span', 'd-tl-event', String(n.kind || 'update').replace(/-/g, ' ')));
-        top.appendChild(el('span', 'd-tl-meta', dateTime(n.at)));
+        top.appendChild(el('span', 'd-tl-meta', dateTime(n.at) + (ago(n.at) ? ' · ' + ago(n.at) : '')));
         b.appendChild(top);
         b.appendChild(el('div', 'd-tl-note', n.text));
         it.appendChild(b);
@@ -1658,6 +1746,45 @@ main { padding-top: 20px; }
       state.freshEvents = {};
     }, 3000);
   }
+  /* Render signatures: rebuild a section only when its data, filter or minute changes. */
+  function minuteBucket() { return Math.floor(Date.now() / 60000); }
+  function progressSig() {
+    var d = state.data;
+    var latest = null;
+    d.cards.forEach(function (card) {
+      if (card.status !== 'accepted' || !card.acceptedAt) return;
+      if (!latest || String(card.acceptedAt) > String(latest.acceptedAt)) latest = card;
+    });
+    return minuteBucket() + '|' + d.progress.total.percent + '|' + d.progress.total.accepted + '|' + d.progress.total.total + '|' + d.progress.byCategory.length + '|' + (latest ? latest.id + latest.acceptedAt : '');
+  }
+  function lanesSig(prefix) {
+    return prefix + '|' + state.filterLane + '|' + state.data.progress.byCategory.map(function (l) { return l.id + ':' + l.accepted + '/' + l.total; }).join(',');
+  }
+  function accountsSig() {
+    var d = state.data;
+    return minuteBucket() + '|' + d.accounts.map(function (a) {
+      return a.account + ':' + a.openCount + ':' + a.taskmasters.concat(a.agents).map(function (s) {
+        var note = s.recentNotes && s.recentNotes[0] ? s.recentNotes[0].at + s.recentNotes[0].text : '';
+        return [s.id, s.open ? 1 : 0, s.status, s.quiet ? 1 : 0, s.stalled ? 1 : 0, s.cardId || '', s.cardTitle || '', s.plainDoing || '', s.lastActionText || '', s.updatedAt || '', s.lastSeenAt || '', s.openedAt || '', note].join('~');
+      }).join(';');
+    }).join('|');
+  }
+  function pipelineSig() {
+    var d = state.data;
+    return minuteBucket() + '|' + (d.openPrs && d.openPrs.updatedAt ? d.openPrs.updatedAt : '') + '|' + d.cards.map(function (c) {
+      return [c.id, c.status, c.claimedAt || '', c.acceptedAt || '', c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title].join('~');
+    }).join(';') + '|' + d.taskmasterQueue.map(function (q) { return q.id + ':' + q.acceptedAt + ':' + (q.prUrl ? 1 : 0) + ':' + q.kind; }).join(';');
+  }
+  function librarySig() {
+    var d = state.data;
+    return minuteBucket() + '|' + state.filterStatus + '|' + state.filterLane + '|' + state.search + '|' + state.libLimit + '|' + d.cards.map(function (c) {
+      return [c.id, c.status, c.lane, c.title, c.claimedAt || '', c.acceptedAt || '', c.unlocks, c.claimAgent || '', c.acceptedBy || '', c.lastEventAt || '', c.latestNote || ''].join('~');
+    }).join(';') + '|' + d.taskmasterQueue.map(function (q) { return q.id; }).join(',');
+  }
+  function activitySig() {
+    var d = state.data;
+    return minuteBucket() + '|' + state.eventFilter + '|' + (d.events || []).map(function (e) { return e.at + e.agent + e.kind + e.text; }).join(';') + '|' + (d.notes || []).map(function (n) { return n.at + n.agent + n.note; }).join(';');
+  }
   function render() {
     if (!state.data) return;
     var flip = captureRects();
@@ -1666,9 +1793,14 @@ main { padding-top: 20px; }
     $('view-activity').hidden = state.tab !== 'activity';
     renderTabs();
     if (state.tab === 'live') {
-      renderProgress();
-      renderAccounts();
-      renderPipeline();
+      var pSig = progressSig();
+      if (pSig !== state.sigProgress) { renderProgress(); state.sigProgress = pSig; }
+      var aSig = accountsSig();
+      if (aSig !== state.sigAccounts) { renderAccounts(); state.sigAccounts = aSig; }
+      var loSig = lanesSig('live');
+      if (loSig !== state.sigLaneOverview) { renderLaneOverview(); state.sigLaneOverview = loSig; }
+      var piSig = pipelineSig();
+      if (piSig !== state.sigPipeline) { renderPipeline(); state.sigPipeline = piSig; }
       var counts = { blocked: 0, ready: 0, claimed: 0, review: state.data.taskmasterQueue.length };
       state.data.cards.forEach(function (c) {
         if (c.status === 'blocked') counts.blocked++;
@@ -1678,11 +1810,14 @@ main { padding-top: 20px; }
       state.lastColCounts = counts;
     } else if (state.tab === 'library') {
       populateLaneFilter();
-      renderLaneProgress();
-      renderStatusFilter();
-      renderLibrary();
+      var lSig = lanesSig('lib');
+      if (lSig !== state.sigLanes) { renderLaneProgress(); state.sigLanes = lSig; }
+      if (state.filterStatus !== state.sigStatusFilter) { renderStatusFilter(); state.sigStatusFilter = state.filterStatus; }
+      var lbSig = librarySig();
+      if (lbSig !== state.sigLibrary) { renderLibrary(); state.sigLibrary = lbSig; }
     } else {
-      renderActivity();
+      var acSig = activitySig();
+      if (acSig !== state.sigActivity) { renderActivity(); state.sigActivity = acSig; }
     }
     animateRects(flip);
     if (state.drawer) renderDrawer();
@@ -1761,13 +1896,12 @@ main { padding-top: 20px; }
     $('lane-filter').addEventListener('change', function (ev) {
       state.filterLane = ev.target.value;
       state.libLimit = 80;
-      renderLaneProgress();
-      renderLibrary();
+      render();
     });
     $('search').addEventListener('input', function (ev) {
       state.search = ev.target.value || '';
       state.libLimit = 80;
-      renderLibrary();
+      render();
     });
     window.addEventListener('resize', function () { positionTabPill(true); });
     document.addEventListener('keydown', function (ev) {
