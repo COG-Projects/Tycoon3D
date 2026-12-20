@@ -271,6 +271,16 @@ describe('route plans', () => {
     expect(validateRouteOrder({ ...base, load: 'skip', cargoId: 'grain' }).join(' ')).toContain(
       'cargoId is only allowed on load or transfer orders.',
     );
+    expect(validateRouteOrder({ ...base, load: 'noUnload' })).toEqual([]);
+    expect(validateRouteOrder({ ...base, load: 'skipAlways' })).toEqual([]);
+    for (const rule of ['noUnload', 'skipAlways'] as const) {
+      expect(validateRouteOrder({ ...base, load: rule, cargoId: 'grain' }).join(' ')).toContain(
+        'cargoId is only allowed on load or transfer orders.',
+      );
+      expect(validateRouteOrder({ ...base, load: rule, waitTicks: 2 }).join(' ')).toContain(
+        'waitTicks must be 0 unless load is wait.',
+      );
+    }
     expect(validateRouteOrder({ ...base, load: 'transfer', cargoId: 'grain' })).toEqual([]);
     expect(validateRouteOrder({ ...base, load: 'load', cargoId: 'grain' })).toEqual([]);
     expect(validateRouteOrder({ ...base, status: 'gone' }).join(' ')).toContain(
@@ -1684,6 +1694,78 @@ describe('fleet state machine', () => {
     expect(machine.currentOrderId).toBe(40);
     expect(machine.planCount).toBe(planCount);
     expect(truck.ticksActive).toBeGreaterThan(0);
+  });
+
+  test('skipAlways passes a stop without stop service or dwell, noUnload still uses service', () => {
+    const mapSize = 10;
+    const roads = roadLine(mapSize, 1, 7, 1);
+    const stops = [stop(1, 2, 1), stop(2, 4, 1), stop(3, 6, 1)];
+    const plan = createRoutePlan({
+      id: 21,
+      name: 'Skip line',
+      transport: 'truck',
+      orders: [
+        { id: 50, stopId: 1, tile: { x: 2, y: 1 }, load: 'skipAlways' },
+        { id: 51, stopId: 2, tile: { x: 4, y: 1 }, load: 'noUnload' },
+        { id: 52, stopId: 3, tile: { x: 6, y: 1 }, load: 'noLoad' },
+      ],
+    });
+    const fleet = createFleetState();
+    fleet.routes.push(plan);
+    let next = 500;
+    const truck = addVehicle(
+      fleet,
+      {
+        name: 'Skip truck',
+        transport: 'truck',
+        typeId: 'small_truck',
+        routeId: 21,
+        tile: { x: 1, y: 1 },
+        currentOrder: 0,
+      },
+      () => next++,
+    );
+    const machines = createMachineStore();
+    const world: TestWorld = { mapSize, roads, stops, version: 0 };
+    const arrivals: number[] = [];
+    const dwells: number[] = [];
+    const options: StateMachineOptions = {
+      handlers: DEFAULT_MOVEMENT_HANDLERS,
+      stopService: {
+        arrive(request) {
+          arrivals.push(request.stop.id);
+          return { dwellTicks: 3, dwellReason: 'dwell' };
+        },
+        dwell(request) {
+          dwells.push(request.stop.id);
+          return undefined;
+        },
+      },
+    };
+
+    // The first order is skipAlways: the truck advances at the stop with no service or dwell.
+    let guard = 0;
+    while ((truck.currentOrder !== 1 || truck.status !== 'driving') && guard++ < 40) {
+      tickVehicle(truck, fleet, machines, world, options);
+    }
+    expect(guard).toBeLessThan(40);
+    expect(arrivals).toEqual([]);
+    expect(dwells).toEqual([]);
+    expect(truck.currentOrder).toBe(1);
+    expect(truck.status).toBe('driving');
+    expect(truck.dwellTicks).toBe(0);
+    expect(truck.tile).toEqual({ x: 2, y: 1 });
+
+    // The second order is noUnload: it still reaches stop service and dwells normally.
+    guard = 0;
+    while (!arrivals.includes(2) && guard++ < 40) {
+      tickVehicle(truck, fleet, machines, world, options);
+    }
+    expect(guard).toBeLessThan(40);
+    expect(arrivals).toEqual([2]);
+    expect(truck.currentOrder).toBe(1);
+    expect(truck.status).toBe('dwelling');
+    expect(truck.dwellTicks).toBe(3);
   });
 
   test('plan and state machine modules are plain TypeScript and do not import Three.js or render code', () => {

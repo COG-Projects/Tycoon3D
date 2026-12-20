@@ -1,15 +1,20 @@
 import type { Simulation } from '../../sim/simulation';
 import type { TileCoord } from '../../sim/types';
 import { IndustryInfoPanel } from './industryInfo';
-import { TownInfoPanel } from './townInfo';
+import {
+  TownInfoPanel,
+  type TownInfoActionResult,
+  type TownInfoPanelActions,
+} from './townInfo';
 import { VehicleInfoPanel } from './vehicleInfo';
 
 // UI-026 click selection for the live HUD.
 //
 // A click on the map resolves to a town, an industry or a fleet vehicle. The matching info
 // panel (UI-023, UI-024, UI-025) opens in one shared host element. A click on empty space or
-// Escape closes the open panel. The panels only read simulation state through their view
-// builders; this controller never writes game state.
+// Escape closes the open panel. The read-only panels only read simulation state through
+// their view builders. The town panel's TWN-015 buttons call the injected action seam
+// callbacks; this controller never writes game state itself.
 
 export type SelectionKind = 'town' | 'industry' | 'vehicle';
 
@@ -18,12 +23,22 @@ export interface SelectionTarget {
   readonly id: number;
 }
 
+export interface TownSelectionActionSeam {
+  plantTrees?(townId: number): TownInfoActionResult;
+  fundTownBuildings?(townId: number): TownInfoActionResult;
+}
+
 export interface SelectionHost {
   readonly sim: Simulation;
   // A vehicle at the clicked screen point, or null. The live renderer projects vehicle meshes.
   readonly pickVehicle?: (tile: TileCoord | null, clientX: number, clientY: number) => number | null;
   // Called when the selected vehicle changes, so the map can show its selection marker.
   readonly onVehicleSelected?: (vehicleId: number | null) => void;
+  // TWN-015: callbacks for the Plant trees and Fund buildings buttons in the town panel.
+  readonly townPanelActions?: TownInfoPanelActions;
+  readonly townActions?: TownInfoPanelActions;
+  // Optional action seam form; plantTrees and fundTownBuildings are used when present.
+  readonly actions?: TownSelectionActionSeam;
 }
 
 function isTile(tile: TileCoord | null | undefined): tile is TileCoord {
@@ -74,7 +89,21 @@ export class SelectionController {
     if (!host || !host.sim) throw new TypeError('Selection needs a simulation.');
     this.host = host;
     this.sim = host.sim;
-    this.townPanel = new TownInfoPanel();
+    let townPanelActions = host.townPanelActions ?? host.townActions;
+    if (!townPanelActions && host.actions) {
+      const seam = host.actions;
+      const onPlantTrees = seam.plantTrees
+        ? (townId: number): TownInfoActionResult => seam.plantTrees!(townId)
+        : undefined;
+      const onFundBuildings = seam.fundTownBuildings
+        ? (townId: number): TownInfoActionResult => seam.fundTownBuildings!(townId)
+        : undefined;
+      townPanelActions = {
+        ...(onPlantTrees ? { onPlantTrees } : {}),
+        ...(onFundBuildings ? { onFundBuildings } : {}),
+      };
+    }
+    this.townPanel = new TownInfoPanel(townPanelActions);
     this.industryPanel = new IndustryInfoPanel();
     this.vehiclePanel = new VehicleInfoPanel();
   }

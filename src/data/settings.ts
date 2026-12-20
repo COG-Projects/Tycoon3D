@@ -17,6 +17,10 @@ export const SETTINGS = {
   ticksPerDay: 20,
   // How many ticks a truck waits at a stop after it finishes loading or unloading.
   stationDwellTicks: 4,
+  // FLT-038: extra dwell ticks per moved cargo unit (fractions round up) and per vehicle
+  // unit that extends past the stop platform.
+  loadingTicksPerCargoUnit: 0.25,
+  loadingTicksPerOverflowUnit: 2,
   // A deleted stop stays as a ghost in truck orders for this many ticks (300 = 30 s at 1x).
   ghostGraceTicks: 300,
   // Most cargo that can wait at one truck stop for a truck to take it (one truckload).

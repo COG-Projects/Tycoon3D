@@ -26,6 +26,7 @@ import {
 import type { GameState, LedgerEntry } from '../../../src/sim/types';
 import {
   HUB_RADIUS_TILES,
+  ORDER_LOAD_LABELS,
   RouteFinanceManager,
   aggregateRouteFinance,
   buildRouteManagerView,
@@ -486,6 +487,8 @@ describe('FLT-008 route manager and route P&L', () => {
     expect(route1.stops[0].name).toBe('Town Yard');
     expect(route1.stops[0].kind).toBe('truck_stop');
     expect(route1.stops[0].kindLabel).toBe('Truck stop');
+    expect(ORDER_LOAD_LABELS.noUnload).toBe('No unload');
+    expect(ORDER_LOAD_LABELS.skipAlways).toBe('Skip always');
     expect(route1.stops[0].loadLabel).toBe('Load if available');
     expect(route1.stops[0].cargoWaiting).toBe(7);
     expect(route1.stops[1].loadLabel).toBe('Full load');

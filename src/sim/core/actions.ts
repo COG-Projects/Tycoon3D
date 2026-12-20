@@ -23,6 +23,10 @@ import {
 } from './queries';
 import type { SimContext } from './state';
 import * as systems from './systems';
+import {
+  fundTownBuildings as fundTownBuildingsSystem,
+  plantTrees as plantTreesSystem,
+} from '../towns/authority';
 import { tick as tickCore } from './tick';
 
 // Actions are the only write path into simulation state for UI, render, audio and AI.
@@ -103,6 +107,8 @@ export interface SimActions {
   setOrderLoad(index: number, load: LoadCondition): ActionResult;
   toggleOrderLoad(index: number): ActionResult;
   clearOrders(): ActionResult;
+  plantTrees(townId: number): ActionResult;
+  fundTownBuildings(townId: number): ActionResult;
 
   // Advance one fixed tick and emit delivery events for cargo paid in that tick.
   tick(): void;
@@ -578,6 +584,31 @@ export function createActions(
     return { ok: true };
   };
 
+  const checkTownAction = (townId: number): ActionResult | null => {
+    if (!isInt(townId) || townId < 1) {
+      return { ok: false, error: 'Town id must be a positive integer.' };
+    }
+    if (!Array.isArray(ctx.state.towns) || !ctx.state.towns.some((town) => town.id === townId)) {
+      return { ok: false, error: `Unknown town: ${townId}.` };
+    }
+    return null;
+  };
+
+  // TWN-015: local authority actions go through the action seam. They spend money, book a
+  // ledger expense, update authority or funded days, add town news and fail cleanly when
+  // money is short.
+  const plantTrees = (townId: number): ActionResult => {
+    const invalid = checkTownAction(townId);
+    if (invalid) return invalid;
+    return plantTreesSystem(ctx.state, townId);
+  };
+
+  const fundTownBuildings = (townId: number): ActionResult => {
+    const invalid = checkTownAction(townId);
+    if (invalid) return invalid;
+    return fundTownBuildingsSystem(ctx.state, townId);
+  };
+
   const invalidPayload = (type: string): ActionResult => ({
     ok: false,
     error: `Invalid payload for action: ${type}.`,
@@ -668,6 +699,14 @@ export function createActions(
       }
       case 'clearOrders':
         return clearOrders();
+      case 'plantTrees': {
+        if (!isRecord(payload) || !isInt(payload.townId)) return invalidPayload(type);
+        return plantTrees(payload.townId);
+      }
+      case 'fundTownBuildings': {
+        if (!isRecord(payload) || !isInt(payload.townId)) return invalidPayload(type);
+        return fundTownBuildings(payload.townId);
+      }
       default:
         return { ok: false, error: `Unknown action: ${type}.` };
     }
@@ -715,6 +754,8 @@ export function createActions(
     setOrderLoad,
     toggleOrderLoad,
     clearOrders,
+    plantTrees,
+    fundTownBuildings,
     tick: () => tickWithEvents(ctx, events),
     dispatch,
   };

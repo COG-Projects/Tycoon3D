@@ -57,6 +57,15 @@ export interface CargoAmount {
   amount: number;
 }
 
+export interface LoadingDwellOptions {
+  // Extra dwell ticks per cargo unit that moves at the stop. Fractions round up.
+  ticksPerCargoUnit?: number;
+  // Vehicle length and stop platform length in units. Units past the platform add dwell.
+  vehicleLength?: number;
+  platformLength?: number;
+  ticksPerExtraLength?: number;
+}
+
 export interface HubStopOptions {
   // RouteOrder or order rule fields: load, waitTicks, cargoId.
   order: unknown;
@@ -72,6 +81,8 @@ export interface HubStopOptions {
   localSupply?: readonly CargoLot[];
   // Extra cargo units that can still arrive while a full-load order waits.
   refill?: Readonly<Record<string, number>>;
+  // Optional loading-time scaling. Omit it to keep the base station dwell.
+  loading?: LoadingDwellOptions;
 }
 
 export interface HubStopResult {
@@ -284,6 +295,61 @@ export function lotTripTotals(world: TransferWorld, lotId: number) {
   return tripTotals(world.trips[lotId]?.legs ?? [], world.trips[lotId]?.storageTicks ?? 0);
 }
 
+function loadingOptionErrors(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!isRecord(value)) return ['loading must be an object.'];
+  const errors: string[] = [];
+  const rate = value.ticksPerCargoUnit;
+  if (rate !== undefined && (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0)) {
+    errors.push('loading.ticksPerCargoUnit must be a non-negative number.');
+  }
+  if (value.vehicleLength !== undefined && !isPositiveInt(value.vehicleLength)) {
+    errors.push('loading.vehicleLength must be a positive whole number.');
+  }
+  if (value.platformLength !== undefined && !isPositiveInt(value.platformLength)) {
+    errors.push('loading.platformLength must be a positive whole number.');
+  }
+  const overflowRate = value.ticksPerExtraLength;
+  if (
+    overflowRate !== undefined &&
+    (typeof overflowRate !== 'number' || !Number.isFinite(overflowRate) || overflowRate < 0)
+  ) {
+    errors.push('loading.ticksPerExtraLength must be a non-negative number.');
+  }
+  return errors;
+}
+
+function totalCargoAmount(list: readonly CargoAmount[]): number {
+  return list.reduce((sum, entry) => sum + entry.amount, 0);
+}
+
+function loadingDwellTicks(
+  base: number,
+  movedUnits: number,
+  loading: LoadingDwellOptions | undefined,
+): number {
+  if (!loading || base <= 0 || movedUnits <= 0) return base;
+  let extra = 0;
+  const cargoRate = loading.ticksPerCargoUnit;
+  if (typeof cargoRate === 'number' && Number.isFinite(cargoRate) && cargoRate > 0) {
+    extra += Math.ceil(movedUnits * cargoRate);
+  }
+  const length = loading.vehicleLength;
+  const platform = loading.platformLength;
+  const overflowRate = loading.ticksPerExtraLength;
+  if (
+    isPositiveInt(length) &&
+    isPositiveInt(platform) &&
+    length > platform &&
+    typeof overflowRate === 'number' &&
+    Number.isFinite(overflowRate) &&
+    overflowRate > 0
+  ) {
+    extra += Math.ceil((length - platform) * overflowRate);
+  }
+  return base + extra;
+}
+
 function allowedCargo(
   cargoId: string,
   rule: SavedOrderRule,
@@ -348,6 +414,8 @@ export function serveHubStop(
       }
     }
   }
+  const loadingErrors = loadingOptionErrors(options.loading);
+  if (loadingErrors.length > 0) return fail(loadingErrors, world, vehicle);
 
   let nextWorld = cloneWorld(world);
   let nextVehicle = cloneVehicle(vehicle);
@@ -384,6 +452,13 @@ export function serveHubStop(
     hubStore: hub ? hubStoreTotals(nextWorld.lots, hubStopIds, nextWorld.companyId) : {},
   });
 
+  // skipAlways: pass every stop without service, dwell, unloading or loading.
+  if (rule.load === 'skipAlways') {
+    skipped = true;
+    dwellTicks = 0;
+    return result();
+  }
+
   // transfer: unload matching cargo into the shared hub store, no payment.
   if (rule.load === 'transfer') {
     if (!hub) return fail(['Transfer order needs a stop in a hub.'], world, vehicle);
@@ -405,7 +480,11 @@ export function serveHubStop(
       addAmount(transferred, stored.cargoId, stored.amount);
     }
     nextVehicle.lots = keep;
-    dwellTicks = SETTINGS.stationDwellTicks;
+    dwellTicks = loadingDwellTicks(
+      SETTINGS.stationDwellTicks,
+      totalCargoAmount(transferred),
+      options.loading,
+    );
     return result();
   }
 
@@ -615,7 +694,12 @@ export function serveHubStop(
     }
   }
 
-  dwellTicks = info.usesWaitTicks ? rule.waitTicks : waitingForFullLoad ? 0 : SETTINGS.stationDwellTicks;
+  const movedUnits = totalCargoAmount(loaded) + totalCargoAmount(sold) + totalCargoAmount(transferred);
+  dwellTicks = info.usesWaitTicks
+    ? rule.waitTicks
+    : waitingForFullLoad
+      ? 0
+      : loadingDwellTicks(SETTINGS.stationDwellTicks, movedUnits, options.loading);
   if (skipped) dwellTicks = 0;
   return result();
 }

@@ -10,6 +10,10 @@
 // - Growth: each delivery also feeds TWN-001 town growth. A town that met all demand on
 //   the last settled day grows 25% faster (6 points per building); a town with shortage
 //   grows 50% slower (16 points per building); no demand history is neutral (8 points).
+//   TWN-013 adds a daily growth cargo goal per town kind (city: goods; town: food;
+//   village: none). Meeting the goal today multiplies growth by 1.25 (fast growth);
+//   an unmet goal keeps the neutral 1x pace. The goal counter resets when each game day
+//   settles.
 // - Rating: a 0..100 local demand rating combines cumulative satisfaction (60%) and the
 //   last settled day (40%). Full service gives 100, total shortage gives 0.
 // - Payments: town deliveries pay 20% more at rating 100, 20% less at rating 0 and the
@@ -22,7 +26,12 @@ import {
   getCargo,
   type TownDemandCategory,
 } from '../../data/cargo/catalog';
-import { getTownType, type TownKind } from '../../data/towns';
+import {
+  getTownType,
+  townGrowthGoalFor,
+  type TownGrowthGoal,
+  type TownKind,
+} from '../../data/towns';
 import { computeStopCoverage } from '../cargo/catchment';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
@@ -33,6 +42,7 @@ import {
   deliverTownCargo,
   type TownDeliveryResult,
 } from './growth';
+import { deliverToRatedTown } from './rating';
 import type { GameState, StationState, TownState } from '../types';
 
 export const TOWN_DEMAND_CATEGORIES: readonly TownDemandCategory[] = ['food', 'goods', 'fuel', 'mail'];
@@ -58,6 +68,11 @@ export const TOWN_DEMAND_RULES = Object.freeze({
   /** Weight of lifetime satisfaction in the demand rating; the rest is the last day. */
   lifetimeRatingWeight: 0.6,
   lastDayRatingWeight: 0.4,
+  /** Growth multiplier on days that meet the kind growth cargo goal (TWN-013). */
+  goalMetGrowthFactor: 1.25,
+  /** Growth multiplier on days that miss the kind growth cargo goal (TWN-013).
+   * Keeps the neutral pace so town/city growth without the goal cargo still works. */
+  goalUnmetGrowthFactor: 1,
 });
 
 export interface TownDemandProgress {
@@ -85,6 +100,10 @@ export interface TownDemandProgress {
   lastDayShortage: number;
   /** Demand met share on the last settled day, 0..1 (1 before any day settles). */
   lastSatisfaction: number;
+  /** Goal category units delivered in the current day (TWN-013, goal towns only). */
+  goalDelivered?: number;
+  /** Whether the last settled day met the town kind growth goal (goal towns only). */
+  lastDayGoalMet?: boolean;
 }
 
 export interface TownDemandState {
@@ -359,6 +378,12 @@ export function validateTownDemandState(
     ) {
       errors.push(`${where}: lastSatisfaction must be a number from 0 to 1.`);
     }
+    if (value.goalDelivered !== undefined && !isNonNegativeInt(value.goalDelivered)) {
+      errors.push(`${where}: goalDelivered must be a whole number that is zero or more.`);
+    }
+    if (value.lastDayGoalMet !== undefined && typeof value.lastDayGoalMet !== 'boolean') {
+      errors.push(`${where}: lastDayGoalMet must be true or false.`);
+    }
   }
   return errors;
 }
@@ -483,9 +508,39 @@ export function townGrowthFactor(state: GameState, townId: number): number {
   return TOWN_DEMAND_RULES.growthFactorMin + 0.75 * progress.lastSatisfaction;
 }
 
-/** Growth points TWN-001 growth spends per building, adjusted by demand. */
+/** Daily growth cargo goal for one town, or null for a village (TWN-013). */
+export function townGrowthGoalForTown(state: GameState, townId: number): TownGrowthGoal | null {
+  const town = requireTown(state, townId);
+  return townGrowthGoalFor(town.kind);
+}
+
+/** Goal cargo category units delivered so far in the current day. */
+export function townGrowthGoalDelivered(state: GameState, townId: number): number {
+  const goal = townGrowthGoalForTown(state, townId);
+  if (!goal) return 0;
+  const progress = getTownDemandProgress(state, townId);
+  return progress.goalDelivered ?? 0;
+}
+
+/** True when today's growth goal is met. A town kind with no goal is never gated. */
+export function townGrowthGoalMet(state: GameState, townId: number): boolean {
+  const goal = townGrowthGoalForTown(state, townId);
+  if (!goal) return true;
+  return townGrowthGoalDelivered(state, townId) >= goal.amount;
+}
+
+/** Growth multiplier from today's growth goal (TWN-013). */
+export function townGrowthGoalFactor(state: GameState, townId: number): number {
+  const goal = townGrowthGoalForTown(state, townId);
+  if (!goal) return 1;
+  return townGrowthGoalMet(state, townId)
+    ? TOWN_DEMAND_RULES.goalMetGrowthFactor
+    : TOWN_DEMAND_RULES.goalUnmetGrowthFactor;
+}
+
+/** Growth points TWN-001 growth spends per building, adjusted by demand and the goal. */
 export function townGrowthPointsPerBuilding(state: GameState, townId: number): number {
-  const factor = townGrowthFactor(state, townId);
+  const factor = townGrowthFactor(state, townId) * townGrowthGoalFactor(state, townId);
   return Math.max(1, Math.round(TOWN_GROWTH_RULES.growthPointsPerBuilding / factor));
 }
 
@@ -561,6 +616,10 @@ export function deliverToTownDemand(
     progress.stock[category] += amount;
     progress.delivered[category] += amount;
     progress.deliveredByCargo[cargoId] = (progress.deliveredByCargo[cargoId] ?? 0) + amount;
+    const goal = townGrowthGoalFor(town.kind);
+    if (goal && category === goal.category) {
+      progress.goalDelivered = (progress.goalDelivered ?? 0) + amount;
+    }
   }
   const growthThreshold = townGrowthPointsPerBuilding(state, town.id);
   const growth = deliverTownCargo(state, town.id, cargoId, amount, {
@@ -625,6 +684,11 @@ export function advanceTownDemand(
     progress.lastDayShortage = dayShortage;
     const satisfaction = dayDemand > 0 ? dayConsumed / dayDemand : 1;
     progress.lastSatisfaction = satisfaction;
+    const goal = townGrowthGoalFor(town.kind);
+    if (goal) {
+      progress.lastDayGoalMet = (progress.goalDelivered ?? 0) >= goal.amount;
+      progress.goalDelivered = 0;
+    }
     if (dayShortage === 0) progress.fullDays += 1;
     else if (dayConsumed === 0) progress.shortageDays += 1;
     else progress.partialDays += 1;
@@ -780,7 +844,10 @@ export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult
     }
     const result = advanceTownDemand(state, town.id, 1);
     for (const day of result.days) {
-      advanceTownNaturalGrowth(state, town.id, 1, { fullDemand: day.satisfaction >= 1 });
+      const goal = townGrowthGoalFor(town.kind);
+      const progress = getTownDemandProgress(state, town.id);
+      const goalMet = goal ? progress.lastDayGoalMet === true : true;
+      advanceTownNaturalGrowth(state, town.id, 1, { fullDemand: day.satisfaction >= 1 && goalMet });
     }
     results.push(result);
   }
@@ -788,8 +855,9 @@ export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult
 }
 
 /**
- * Record a live delivery of cargo into a town's demand stock. Stock, growth, rating and the
- * payment factor use the existing TWN-003 town rules.
+ * Record a live delivery of cargo into a town's demand stock. Stock and growth use the
+ * rated TWN-005 delivery path, so the local town rating and funded days set the growth
+ * threshold. The town demand rating and payment factor keep the TWN-003 rules.
  */
 export function recordLiveTownDelivery(
   state: GameState,
@@ -797,7 +865,19 @@ export function recordLiveTownDelivery(
   cargoId: string,
   amount: number,
 ): LiveTownDelivery {
-  const delivery = deliverToTownDemand(state, townId, cargoId, amount);
+  const rated = deliverToRatedTown(state, townId, cargoId, amount);
+  const progress = getTownDemandProgress(state, rated.townId);
+  const delivery: TownDemandDeliveryResult = {
+    townId: rated.townId,
+    cargoId: rated.cargoId,
+    category: rated.category,
+    amount: rated.amount,
+    stock: rated.stock,
+    delivered: rated.delivered,
+    stockByCategory: { ...progress.stock },
+    growthThreshold: rated.growthThreshold,
+    growth: rated.growth,
+  };
   return {
     ...delivery,
     rating: townDemandRating(state, delivery.townId),

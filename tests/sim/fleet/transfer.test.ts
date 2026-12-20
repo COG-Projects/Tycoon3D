@@ -631,6 +631,42 @@ describe('FLT-021 transfer orders and shared hub store', () => {
     expect(noLoad.payments[0].distanceTiles).toBe(5);
     expect(noLoad.payments[0].tripTicks).toBe(10);
 
+    // noUnload unloads nothing and loads nothing, even when the stop accepts and offers cargo.
+    const noUnload = serveHubStop(world, mixed, {
+      order: { load: 'noUnload', waitTicks: 0, cargoId: null },
+      stopId: 1,
+      hubs,
+      acceptFromVehicle: ['grain'],
+      paymentVehicle: truck,
+    });
+    expect(noUnload.ok).toBe(true);
+    expect(noUnload.skipped).toBe(false);
+    expect(noUnload.sold).toEqual([]);
+    expect(noUnload.loaded).toEqual([]);
+    expect(noUnload.transferred).toEqual([]);
+    expect(noUnload.payment).toBe(0);
+    expect(noUnload.payments).toEqual([]);
+    expect(noUnload.vehicle.lots.map((lot) => lot.cargoId)).toEqual(['grain', 'flour']);
+    expect(noUnload.dwellTicks).toBe(SETTINGS.stationDwellTicks);
+    expect(noUnload.hubStore).toEqual({ grain: 4 });
+
+    // skipAlways passes a stop without service, even a stop that is not in a hub.
+    const skipAlways = serveHubStop(world, mixed, {
+      order: { load: 'skipAlways', waitTicks: 0, cargoId: null },
+      stopId: 3,
+      hubs,
+      acceptFromVehicle: ['grain'],
+      paymentVehicle: truck,
+    });
+    expect(skipAlways.ok).toBe(true);
+    expect(skipAlways.skipped).toBe(true);
+    expect(skipAlways.dwellTicks).toBe(0);
+    expect(skipAlways.sold).toEqual([]);
+    expect(skipAlways.loaded).toEqual([]);
+    expect(skipAlways.transferred).toEqual([]);
+    expect(skipAlways.payment).toBe(0);
+    expect(skipAlways.vehicle.lots.map((lot) => lot.cargoId)).toEqual(['grain', 'flour']);
+
     // Skip passes an empty vehicle without stopping.
     const skipped = serveHubStop(world, vehicle([], 10), {
       order: { load: 'skip', waitTicks: 0, cargoId: null },

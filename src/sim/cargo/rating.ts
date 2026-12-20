@@ -16,6 +16,7 @@
 
 import type { StopHub } from './catchment';
 import type { CargoLot, StopId } from '../fleet/types';
+import type { GameState } from '../types';
 import { lotValueFactor } from './lots';
 import { TICKS_PER_DAY } from './recipes';
 
@@ -61,6 +62,22 @@ export interface StationRatingState {
   /** Visits, oldest first. Tick values never decrease. */
   visits: StationVisit[];
 }
+
+/** Saved service histories for all rated stops, kept in an extra root field. */
+export interface StationRatingSave {
+  version: number;
+  stops: Record<string, StationRatingState>;
+}
+
+export type GameStateWithStationRating = GameState & { stationRating?: StationRatingSave };
+
+declare module '../types' {
+  interface GameState {
+    stationRating?: StationRatingSave;
+  }
+}
+
+export const STATION_RATING_SAVE_VERSION = 1;
 
 /** Plain rating data for one stop or one hub, ready for the UI. */
 export interface StationRating {
@@ -125,6 +142,118 @@ function assertVisitsList(visits: unknown): asserts visits is StationVisit[] {
 export function createStationRatingState(stopId: StopId): StationRatingState {
   assertStopId(stopId);
   return { stopId, visits: [] };
+}
+
+/** Fresh root rating save with no rated stops. */
+export function createStationRatingSave(): StationRatingSave {
+  return { version: STATION_RATING_SAVE_VERSION, stops: {} };
+}
+
+/** Validate a station rating save. Returns one message per problem, or an empty list. */
+export function validateStationRatingSave(raw: unknown): string[] {
+  const errors: string[] = [];
+  if (!isRecord(raw)) return ['Station rating state must be an object.'];
+  if (raw.version !== STATION_RATING_SAVE_VERSION) {
+    errors.push(`Station rating version must be ${STATION_RATING_SAVE_VERSION}.`);
+  }
+  if (!isRecord(raw.stops)) {
+    errors.push('Station rating stops must be an object.');
+    return errors;
+  }
+  for (const [key, value] of Object.entries(raw.stops)) {
+    const stopId = Number(key);
+    if (!/^[1-9][0-9]*$/.test(key) || !Number.isSafeInteger(stopId)) {
+      errors.push(`Station rating stop key ${key} must be a positive whole number.`);
+      continue;
+    }
+    if (!isRecord(value)) {
+      errors.push(`Station rating stop ${key} must be an object.`);
+      continue;
+    }
+    if (value.stopId !== stopId) {
+      errors.push(`Station rating stop ${key} must have stopId ${stopId}.`);
+    }
+    if (!Array.isArray(value.visits)) {
+      errors.push(`Station rating stop ${key} visits must be a list.`);
+      continue;
+    }
+    let lastTick = -1;
+    for (const visit of value.visits) {
+      if (!isRecord(visit) || !isNonNegInt(visit.tick)) {
+        errors.push(`Station rating stop ${key} visit tick must be a whole number that is zero or more.`);
+        continue;
+      }
+      if (typeof visit.reliability !== 'number' || !Number.isFinite(visit.reliability) || visit.reliability < 0 || visit.reliability > 1) {
+        errors.push(`Station rating stop ${key} visit reliability must be a number from 0 to 1.`);
+      }
+      if (visit.tick < lastTick) {
+        errors.push(`Station rating stop ${key} visits must be in tick order.`);
+      }
+      lastTick = visit.tick;
+    }
+  }
+  return errors;
+}
+
+/** Root station rating state, created lazily in an extra save root field. */
+export function getStationRatingSave(state: GameState): StationRatingSave {
+  if (!isRecord(state)) throw new Error('Station rating needs a game state.');
+  const holder = state as GameStateWithStationRating;
+  if (holder.stationRating !== undefined && validateStationRatingSave(holder.stationRating).length === 0) {
+    return holder.stationRating;
+  }
+  const fresh = createStationRatingSave();
+  holder.stationRating = fresh;
+  return fresh;
+}
+
+/** Service history for one stop. Creates an empty history when the stop has no visits yet. */
+export function getStationRatingState(state: GameState, stopId: StopId): StationRatingState {
+  assertStopId(stopId);
+  const save = getStationRatingSave(state);
+  const key = String(stopId);
+  let entry = save.stops[key];
+  if (!entry) {
+    entry = createStationRatingState(stopId);
+    save.stops[key] = entry;
+  }
+  return entry;
+}
+
+/** Record one live vehicle arrival at a stop and prune old visits outside the window. */
+export function recordLiveStationVisit(
+  state: GameState,
+  stopId: StopId,
+  tick: number,
+  reliability: number,
+): StationVisit {
+  return recordStationVisit(getStationRatingState(state, stopId), tick, reliability);
+}
+
+/**
+ * Rating of one stop from its saved live visits at a tick. A live stop with no visits in the
+ * rolling window has rating 0 and 0.5 supply. Waiting cargo age only counts after a visit.
+ */
+export function stationRatingForStop(
+  state: GameState,
+  stopId: StopId,
+  tick: number,
+  waitingLots: readonly CargoLot[] = [],
+): StationRating {
+  const rating = stationRating(getStationRatingState(state, stopId), tick, waitingLots);
+  if (rating.visitsInWindow > 0) return rating;
+  return {
+    ...rating,
+    rating: RATING_RULES.minRating,
+    label: ratingLabel(RATING_RULES.minRating),
+    cargoAgeScore: 0,
+    supplyMultiplier: supplyMultiplier(RATING_RULES.minRating),
+  };
+}
+
+/** Supply rate multiplier of one stop at a tick. A stop with no visits gets 0.5. */
+export function stationSupplyMultiplier(state: GameState, stopId: StopId, tick: number): number {
+  return stationRatingForStop(state, stopId, tick).supplyMultiplier;
 }
 
 /**

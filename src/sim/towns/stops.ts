@@ -8,10 +8,17 @@
 //   covered towns/industries);
 // - townStopsForTown / townStopsServingTown list stops for a town;
 // - deliverToTownStop delivers food, goods, fuel or mail through a connected stop that
-//   covers its town, feeding TWN-003 town demand and TWN-001 town growth.
+//   covers its town, feeding TWN-003 town demand and TWN-001 town growth through the
+//   TWN-005 rated delivery path;
+// - liveTownStopInfo and deliverToTownStop enforce the TWN-014 3-building gate for live
+//   deliveries.
 
 import { getOrientation } from '../../data/orientation';
-import { deliverToTownDemand, type TownDemandDeliveryResult } from './demand';
+import {
+  getTownDemandProgress,
+  type TownDemandDeliveryResult,
+} from './demand';
+import { deliverToRatedTown } from './rating';
 import {
   TOWN_STOP_RULES,
   addTownStopBay,
@@ -76,6 +83,21 @@ export interface TownStopDeliveryResult {
   demand: TownDemandDeliveryResult;
 }
 
+export interface TownStopDeliveryOptions {
+  /** Minimum covered town buildings required before the stop accepts town cargo.
+   * Defaults to 1 for the original TWN-006 town stop rules. Live deliveries use 3. */
+  minCoveredBuildings?: number;
+}
+
+/** Live delivery gate for a town-linked stop (TWN-014). */
+export interface LiveTownStopInfo {
+  stopId: number;
+  townId: number;
+  coveredTownBuildings: number;
+  /** True when the stop is road connected and covers at least 3 buildings of its town. */
+  acceptsTownDemand: boolean;
+}
+
 export interface TownStopTownSummary {
   townId: number;
   stopCount: number;
@@ -98,16 +120,7 @@ function requireTown(state: GameState, townId: number): TownState {
   return town;
 }
 
-function tileKey(tile: { x: number; y: number }): string {
-  return `${tile.x},${tile.y}`;
-}
 
-function coveredTownBuildingCount(town: TownState, coverage: TownStopCoverage): number {
-  const covered = new Set(
-    coverage.coverage.catchment.tiles.map((tile) => tileKey(tile)),
-  );
-  return town.buildings.filter((building) => covered.has(tileKey(building.tile))).length;
-}
 
 /** Quote a town stop placement using the shared town stop rules. */
 export function quoteTownStop(
@@ -178,7 +191,7 @@ export function townStopView(state: GameState, stopId: number): TownStopView {
     roadConnected: coverage.roadConnected,
     servesTown: coverage.servesTown,
     coveredTileCount: tiles.length,
-    coveredTownBuildingCount: coveredTownBuildingCount(town, coverage),
+    coveredTownBuildingCount: coverage.coveredTownBuildingCount,
     coveredTownIds: [...coverage.townIds],
     coveredIndustryIds: [...coverage.industryIds],
     roadAccessTiles: coverage.coverage.catchment.accessTiles.map((tile) => ({
@@ -219,18 +232,45 @@ export function townStopSummary(state: GameState, townId: number): TownStopTownS
 }
 
 /**
+ * Building coverage and live delivery acceptance for a town-linked stop. Returns null when
+ * the stop is not a linked town stop. Does not change state.
+ */
+export function liveTownStopInfo(state: GameState, stopId: number): LiveTownStopInfo | null {
+  if (!state || !Array.isArray(state.towns) || !state.townStops) return null;
+  const record = getTownStopRecord(state, stopId);
+  if (!record) return null;
+  const coverage = townStopCoverage(state, stopId);
+  return {
+    stopId,
+    townId: record.link.townId,
+    coveredTownBuildings: coverage.coveredTownBuildingCount,
+    acceptsTownDemand:
+      coverage.roadConnected &&
+      coverage.servesTown &&
+      coverage.coveredTownBuildingCount >= TOWN_STOP_RULES.minTownBuildings,
+  };
+}
+
+/**
  * Deliver food, goods, fuel or mail to a town through a town stop. The stop must exist,
- * be connected to a road (its entry tile is a road tile) and cover its town in the
- * catchment. The delivery feeds TWN-003 town demand and TWN-001 growth.
+ * be connected to a road (its entry tile is a road tile), cover its town in the catchment
+ * and meet the requested covered-building minimum. Every town cargo feeds TWN-003 town
+ * demand and TWN-001 growth through deliverToRatedTown, so the local rating changes the
+ * growth threshold.
  */
 export function deliverToTownStop(
   state: GameState,
   stopId: number,
   cargoId: string,
   amount: number,
+  options: TownStopDeliveryOptions = {},
 ): TownStopDeliveryResult {
   const record = getTownStopRecord(state, stopId);
   if (!record) throw new Error(`Unknown town stop: ${stopId}.`);
+  const minCoveredBuildings = options.minCoveredBuildings ?? 1;
+  if (!Number.isInteger(minCoveredBuildings) || minCoveredBuildings < 1) {
+    throw new Error('Minimum covered buildings must be a positive whole number.');
+  }
   const coverage = townStopCoverage(state, stopId);
   if (!coverage.roadConnected) {
     throw new Error('Town stop is not connected to a road.');
@@ -238,10 +278,26 @@ export function deliverToTownStop(
   if (!coverage.servesTown) {
     throw new Error('Town stop does not cover its town.');
   }
-  const delivery = deliverToTownDemand(state, record.link.townId, cargoId, amount);
+  if (coverage.coveredTownBuildingCount < minCoveredBuildings) {
+    throw new Error(`Town stop covers fewer than ${minCoveredBuildings} town buildings.`);
+  }
+  const townId = record.link.townId;
+  const rated = deliverToRatedTown(state, townId, cargoId, amount);
+  const progress = getTownDemandProgress(state, townId);
+  const delivery: TownDemandDeliveryResult = {
+    townId: rated.townId,
+    cargoId: rated.cargoId,
+    category: rated.category,
+    amount: rated.amount,
+    stock: rated.stock,
+    delivered: rated.delivered,
+    stockByCategory: { ...progress.stock },
+    growthThreshold: rated.growthThreshold,
+    growth: rated.growth,
+  };
   return {
     stopId,
-    townId: record.link.townId,
+    townId,
     cargoId,
     amount,
     demand: delivery,

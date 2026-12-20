@@ -440,12 +440,22 @@ export function fundTownBuildings(state: GameState, townId: number): TownAuthori
     note: `Funded town buildings in ${town.name}`,
   });
   progress.fundBuildingsDays = TOWN_AUTHORITY_RULES.fundBuildingsDays;
+  const news = addTownNewsItem(state, {
+    kind: 'growth',
+    townId: town.id,
+    title: `Buildings funded in ${town.name}`,
+    message: `${town.name} will grow faster for ${TOWN_AUTHORITY_RULES.fundBuildingsDays} days.`,
+    severity: 'good',
+    dedupeKey: `fund:${town.id}:${currentDay(state)}`,
+    data: { fundBuildingsDays: progress.fundBuildingsDays },
+  });
   return {
     ok: true,
     townId: town.id,
     cost,
     authorityRating: progress.authorityRating,
     fundBuildingsDays: progress.fundBuildingsDays,
+    newsItemId: news ? news.id : null,
   };
 }
 
