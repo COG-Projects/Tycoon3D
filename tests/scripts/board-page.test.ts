@@ -46,7 +46,7 @@ describe('live board HTML (mission control redesign)', () => {
   test('shows a color-coded category overview on the Live view', () => {
     for (const marker of [
       'id="lane-overview"', 'id="lane-overview-grid"', 'renderLaneOverview', 'laneTileNode(lane, true)',
-      'lane-overview reveal reveal-1', "switchTab('library')", 'Accepted cards per category, color coded',
+      'lane-overview reveal reveal-1', "switchTab('library')", 'Completed cards per category, color coded',
     ]) {
       expect(html).toContain(marker);
     }
@@ -56,7 +56,8 @@ describe('live board HTML (mission control redesign)', () => {
     for (const marker of [
       'function fmtStamp(iso)', 'function fmtShort(iso)', 'dayClock(iso)', 'slot-time', 'card-time',
       "'Claimed '", "'Submitted '", "'Open PRs checked '", 'openPrs', 'col-foot', 'fmtStamp(ev.at)', 'fmtStamp(n.at)',
-      'Latest done: ', 'd-tl-meta', 'minuteBucket', 'sigAccounts', 'sigPipeline',
+      'Latest done: ', 'd-tl-meta', 'minuteBucket', 'sigAccounts', 'sigPipeline', 'cards completed',
+      'Completed by this slot', 'No completed cards from this slot yet', 'eventLabel', "'accepted' ? 'completed'",
     ]) {
       expect(html).toContain(marker);
     }
