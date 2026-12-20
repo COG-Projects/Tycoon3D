@@ -19,12 +19,14 @@
     "commit-card": "bun packages/board/commit-card.ts",
     "ci:scope": "bun scripts/ci-scope.ts",
     "check": "bun scripts/check.ts",
-    "check:fast": "bun scripts/check.ts --fast"
+    "check:fast": "bun scripts/check.ts --fast",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"

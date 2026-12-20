@@ -55,5 +55,10 @@ Thumbs.db
 .agents/board/open-prs.json.tmp-*
 .agents/board/github-map.json.corrupt-*
 
+# Playwright test output
+playwright-report/
+test-results/
+blob-report/
+
 # per-chat git worktrees
 .worktrees/
