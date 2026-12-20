@@ -166,13 +166,16 @@ main { padding-top: 20px; }
 .slot-row.parked .slot-dot { background: var(--violet); box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.18); }
 .slot-row.closed { opacity: .64; }
 .slot-row.closed:hover { opacity: .9; }
-.slot-main { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
-.slot-name { font-size: 12.5px; font-weight: 750; white-space: nowrap; min-width: 44px; }
-.slot-task { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot-main { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 10px; }
+.slot-name { font-size: 12.5px; font-weight: 750; white-space: nowrap; flex: none; min-width: 60px; }
+.slot-task { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot-sep { display: flex; align-items: center; gap: 8px; margin: 7px 4px 4px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+.slot-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .slot-row.working .slot-task, .slot-row.quiet .slot-task { color: #cdd8ea; }
 .slot-cat { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 118px; padding: 2px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--lane) 32%, transparent); background: color-mix(in srgb, var(--lane) 10%, transparent); font-size: 10px; font-weight: 700; color: #dbe4f3; white-space: nowrap; overflow: hidden; }
 .slot-cat i { width: 6px; height: 6px; border-radius: 2px; background: var(--lane); flex: none; }
 .slot-cat .cat-name { overflow: hidden; text-overflow: ellipsis; }
+.slot-cat.last { background: transparent; opacity: .88; }
 .slot-side { display: flex; align-items: center; gap: 7px; flex: none; }
 .slot-tag { font-size: 9.5px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); background: rgba(148, 163, 184, 0.07); white-space: nowrap; }
 .slot-row.working .slot-tag { color: #86efac; border-color: rgba(52, 211, 153, 0.3); background: rgba(52, 211, 153, 0.08); }
@@ -804,7 +807,9 @@ main { padding-top: 20px; }
   function slotRowNode(slot) {
     var pres = slotPresence(slot);
     var card = slot.cardId ? cardById(slot.cardId) : null;
-    var laneId = card && card.lane ? card.lane : null;
+    var cardLane = card && card.lane ? card.lane : null;
+    var laneId = cardLane || slot.lastLane || null;
+    var isLastLane = !!laneId && !cardLane;
     var row = el('button', 'slot-row ' + pres.cls + (laneId ? ' has-lane' : ''));
     row.type = 'button';
     row.setAttribute('data-flip', 'slot-' + slot.id);
@@ -820,10 +825,11 @@ main { padding-top: 20px; }
     main.appendChild(el('span', 'slot-task', slotTaskText(slot)));
     row.appendChild(main);
     if (laneId) {
-      var cat = el('span', 'slot-cat');
-      cat.title = 'Category: ' + (card.laneLabel || laneLabel(laneId));
+      var laneText = cardLane ? (card.laneLabel || laneLabel(laneId)) : laneLabel(laneId);
+      var cat = el('span', 'slot-cat' + (isLastLane ? ' last' : ''));
+      cat.title = (isLastLane ? 'Last category: ' : 'Category: ') + laneText;
       cat.appendChild(el('i'));
-      cat.appendChild(el('span', 'cat-name', card.laneLabel || laneLabel(laneId)));
+      cat.appendChild(el('span', 'cat-name', laneText));
       row.appendChild(cat);
     }
     var side = el('span', 'slot-side');
@@ -858,7 +864,13 @@ main { padding-top: 20px; }
       head.appendChild(meter);
       box.appendChild(head);
       var list = el('div', 'slot-list');
-      acc.taskmasters.concat(acc.agents).forEach(function (s) { list.appendChild(slotRowNode(s)); });
+      acc.taskmasters.forEach(function (s) { list.appendChild(slotRowNode(s)); });
+      if (acc.taskmasters.length && acc.agents.length) {
+        var sep = el('div', 'slot-sep');
+        sep.appendChild(el('span', '', 'Agents'));
+        list.appendChild(sep);
+      }
+      acc.agents.forEach(function (s) { list.appendChild(slotRowNode(s)); });
       box.appendChild(list);
       host.appendChild(box);
     });
@@ -1765,7 +1777,7 @@ main { padding-top: 20px; }
     return minuteBucket() + '|' + d.accounts.map(function (a) {
       return a.account + ':' + a.openCount + ':' + a.taskmasters.concat(a.agents).map(function (s) {
         var note = s.recentNotes && s.recentNotes[0] ? s.recentNotes[0].at + s.recentNotes[0].text : '';
-        return [s.id, s.open ? 1 : 0, s.status, s.quiet ? 1 : 0, s.stalled ? 1 : 0, s.cardId || '', s.cardTitle || '', s.plainDoing || '', s.lastActionText || '', s.updatedAt || '', s.lastSeenAt || '', s.openedAt || '', note].join('~');
+        return [s.id, s.open ? 1 : 0, s.status, s.quiet ? 1 : 0, s.stalled ? 1 : 0, s.cardId || '', s.cardTitle || '', s.lastLane || '', s.plainDoing || '', s.lastActionText || '', s.updatedAt || '', s.lastSeenAt || '', s.openedAt || '', note].join('~');
       }).join(';');
     }).join('|');
   }

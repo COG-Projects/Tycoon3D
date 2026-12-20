@@ -7,6 +7,13 @@ import type { GameState } from './sim/types';
 
 const STORAGE_KEY = `${SAVE_KEY_PREFIX}${SAVE_VERSION}`;
 
+// Storage keys for the other two save channels. They live here so hasSave() can check
+// the legacy save, the three manual slots and the rolling autosave without importing UI
+// modules (the menu and save panel re-export these names).
+export const SAVE_SLOT_COUNT = 3;
+export const SAVE_SLOT_KEY_PREFIX = 'tycoon3d.save.slot.';
+export const AUTOSAVE_KEY = 'tycoon3d.autosave.v1';
+
 // Validate a v14-shaped save plus the optional live rival world root fields
 // (difficulty, rivals, rivalMarket and scenarioRun) added by RIV-012. The fields stay
 // optional so older saves still load; malformed values reject the save.
@@ -46,8 +53,18 @@ function legacyKeys(): string[] {
 }
 
 export function saveGame(state: GameState): { ok: true } | { ok: false; error: string } {
+  // Validate a JSON copy the same way slots and autosave do. The live state object is
+  // never mutated, and an invalid state must not replace a good save in storage.
+  let validated: GameState | null = null;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const plain: unknown = JSON.parse(JSON.stringify(state));
+    validated = validateGameState(plain);
+  } catch {
+    validated = null;
+  }
+  if (!validated) return { ok: false, error: 'This game state cannot be saved.' };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(validated));
     return { ok: true };
   } catch {
     return { ok: false, error: 'Could not save the game in this browser.' };
@@ -72,7 +89,9 @@ export function loadGame(): { ok: true; state: GameState } | { ok: false; error:
     }
   }
 
-  // No current save: look for an older v5 to v13 save and migrate it.
+  // No current save: look for an older v5 to v13 save and migrate it. A corrupt or
+  // unreadable newest key must not block a valid older backup, so keep trying older keys.
+  let sawInvalidLegacy = false;
   for (const key of legacyKeys()) {
     let oldRaw: string | null = null;
     try {
@@ -81,28 +100,38 @@ export function loadGame(): { ok: true; state: GameState } | { ok: false; error:
       return { ok: false, error: 'Could not read browser storage.' };
     }
     if (oldRaw === null) continue;
+    let parsed: unknown;
+    let state: GameState | null = null;
     try {
-      const parsed: unknown = JSON.parse(oldRaw);
-      const state = validateGameState(parsed);
-      if (!state) return { ok: false, error: 'Saved game is not valid.' };
-      // Keep the upgraded save under the v14 key. The old key stays as a backup.
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {
-        // The game still loads even when the migrated save cannot be stored.
-      }
-      return { ok: true, state };
+      parsed = JSON.parse(oldRaw);
+      state = validateGameState(parsed);
     } catch {
-      return { ok: false, error: 'Saved game is not valid.' };
+      state = null;
     }
+    if (!state) {
+      sawInvalidLegacy = true;
+      continue;
+    }
+    // Keep the upgraded save under the v14 key. The old key stays as a backup.
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // The game still loads even when the migrated save cannot be stored.
+    }
+    return { ok: true, state };
   }
+  if (sawInvalidLegacy) return { ok: false, error: 'Saved game is not valid.' };
   return { ok: false, error: 'No saved game found.' };
 }
 
 export function hasSave(): boolean {
   try {
     if (localStorage.getItem(STORAGE_KEY) !== null) return true;
-    return legacyKeys().some((key) => localStorage.getItem(key) !== null);
+    if (legacyKeys().some((key) => localStorage.getItem(key) !== null)) return true;
+    for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
+      if (localStorage.getItem(`${SAVE_SLOT_KEY_PREFIX}${slot}`) !== null) return true;
+    }
+    return localStorage.getItem(AUTOSAVE_KEY) !== null;
   } catch {
     return false;
   }
