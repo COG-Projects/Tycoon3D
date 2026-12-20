@@ -54,7 +54,7 @@ export function readClientConfig(root: string): BoardClientConfig | null {
   }
 }
 
-const LOCAL_COMMANDS = new Set(['help', '--help', '-h', 'serve', 'client']);
+const LOCAL_COMMANDS = new Set(['help', '--help', '-h', 'serve', 'client', 'cpu-watch']);
 
 /**
  * Forward a board CLI command to the running broker. Returns null when no

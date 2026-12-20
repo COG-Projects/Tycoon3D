@@ -63,6 +63,16 @@ describe('live board HTML (mission control redesign)', () => {
     }
   });
 
+  test('shows a slim CPU meter per account (PC) fed by the board server and the PC 2 reporter', () => {
+    for (const marker of [
+      'cpu-meter', 'cpu-label', 'cpu-bar', 'cpu-val', 'cpuMeterNode', 'updateCpuMeter', 'renderCpuMeters',
+      'cpuSig', 'sigCpu', 'acc.cpu', 'account-head-right', 'cpu-watch --account',
+    ]) {
+      expect(html).toContain(marker);
+    }
+    expect(html).not.toContain('innerHTML');
+  });
+
   test('labels quiet slots calmly instead of alarming stalled panels', () => {
     expect(html).toContain("tag: 'Quiet'");
     expect(html).toContain('does not mean the agent stopped');
