@@ -298,7 +298,7 @@ function milestoneLabel(progress: MilestoneProgress): string {
 // Compute unlock progress for one type. Pure: reads state and returns a new object.
 export function computeUnlockProgress(type: VehicleType, state: UnlockState, year: number): UnlockProgress {
   const rule = type.unlock;
-  const currentYear = Math.floor(year);
+  const currentYear = Number.isFinite(year) ? Math.floor(year) : 0;
   const requiredYear = rule.year;
   const yearMet = requiredYear === null || currentYear >= requiredYear;
   const yearRemaining = requiredYear === null || yearMet ? 0 : requiredYear - currentYear;
@@ -315,10 +315,12 @@ export function computeUnlockProgress(type: VehicleType, state: UnlockState, yea
     };
   });
 
-  // A rule with only a contract has no year or milestone requirements to meet.
-  const hasRequirements = requiredYear !== null || milestones.length > 0;
-  const requirementsMet = hasRequirements && yearMet && milestones.every((m) => m.met);
+  // A contract with no milestones is contract-only: its year is the model's intro year,
+  // not an unlock path, so only the contract can open it (VEH-020).
   const contractId = rule.contract;
+  const contractOnly = contractId !== null && milestones.length === 0;
+  const hasRequirements = !contractOnly && (requiredYear !== null || milestones.length > 0);
+  const requirementsMet = hasRequirements && yearMet && milestones.every((m) => m.met);
   const contractDone = contractId !== null && state.completedContracts.includes(contractId);
   const granted = state.unlockedTypeIds.includes(type.id);
 
@@ -340,11 +342,15 @@ export function computeUnlockProgress(type: VehicleType, state: UnlockState, yea
 
   const remainingNeeds: string[] = [];
   if (!unlocked) {
-    if (!yearMet && requiredYear !== null) remainingNeeds.push(yearLabel(requiredYear, yearRemaining));
-    for (const progress of milestones) {
-      if (!progress.met) remainingNeeds.push(milestoneLabel(progress));
+    if (contractOnly) {
+      remainingNeeds.push(`or complete contract ${contractId}`);
+    } else {
+      if (!yearMet && requiredYear !== null) remainingNeeds.push(yearLabel(requiredYear, yearRemaining));
+      for (const progress of milestones) {
+        if (!progress.met) remainingNeeds.push(milestoneLabel(progress));
+      }
+      if (contractId !== null && !contractDone) remainingNeeds.push(`or complete contract ${contractId}`);
     }
-    if (contractId !== null && !contractDone) remainingNeeds.push(`or complete contract ${contractId}`);
   }
 
   return {

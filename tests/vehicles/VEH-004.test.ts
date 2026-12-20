@@ -366,10 +366,7 @@ describe('VEH-004 dealership cards', () => {
       completed: false,
       text: 'Contract Fuel Run (not completed)',
     });
-    expect(fuel.unlock.remainingNeeds).toEqual([
-      'Reach year 2005 (5 years to go)',
-      'or complete contract fuel_run',
-    ]);
+    expect(fuel.unlock.remainingNeeds).toEqual(['or complete contract fuel_run']);
 
     // Without a name map the contract ID is the name; with progress the card unlocks.
     const unnamed = buildDealershipView({ unlockState: unlock, year: 2000, registry: REGISTRY });
@@ -1378,7 +1375,6 @@ describe('VEH-004 dealership panel', () => {
     expect(one(fuel, 'dealership-unlock-contract').dataset.completed).toBe('false');
     expect(byClass(fuel, 'dealership-milestone')).toHaveLength(0);
     expect(byClass(fuel, 'dealership-need').map((node) => node.textContent)).toEqual([
-      'Reach year 2005 (5 years to go)',
       'or complete contract fuel_run',
     ]);
     const fuelBuy = buttonEl(fuel, 'buy', { typeId: 'fuel_tanker' });

@@ -41,8 +41,12 @@ describe('VEH-012 dealership filters and comparison', () => {
     // Availability: only small_truck is available at the start.
     const available = filterDealershipVehicles(ALL, UNLOCK, 2000, { availability: 'available' });
     expect(available.map((type) => type.id)).toEqual(['small_truck']);
+    // Contract-only types stay locked at their intro year and later without their contract.
     const locked = filterDealershipVehicles(ALL, UNLOCK, YEAR, { availability: 'locked' });
-    expect(locked.length).toBe(20);
+    expect(locked.length).toBe(23);
+    expect(locked.map((type) => type.id)).toEqual(
+      expect.arrayContaining(['fuel_tanker', 'chem_tanker', 'e_tanker']),
+    );
     expect(dealershipAvailability(ALL[0], UNLOCK, YEAR)).toBe('available');
     expect(dealershipAvailability(ALL[1], UNLOCK, YEAR)).toBe('locked');
 
