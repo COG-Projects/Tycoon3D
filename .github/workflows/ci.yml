@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, workflow/v4]
   workflow_dispatch:
 
 concurrency:
@@ -19,7 +19,7 @@ jobs:
     name: PR check
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,28 +31,18 @@ jobs:
           bun-version: 1.4.5
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Choose gate (fast, full for shared/hot files)
-        id: gate
+      - name: Fetch base branch
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin "$BASE_REF" --depth=1 || true
-          CHANGED="$(git diff --name-only "origin/$BASE_REF"...HEAD || true)"
-          echo "$CHANGED"
-          if echo "$CHANGED" | grep -Eq '^(\.github/|scripts/|packages/board/|docs/backlog/|tests/scripts/|AGENTS\.md|package\.json|bun\.lockb?|tsconfig\.json|\.gitattributes|src/main\.ts|src/save\.ts|index\.html|src/style\.css|src/data/|src/contracts/|src/app/|src/render/renderer\.ts|src/render/terrain\.ts|src/render/towns\.ts|src/ui/hud\.ts|src/audio/music\.ts|src/audio/director\.ts)'; then
-            echo "mode=full" >> "$GITHUB_OUTPUT"
-          else
-            echo "mode=fast" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Run check gate
-        run: |
-          if [ "${{ steps.gate.outputs.mode }}" = "full" ]; then
-            echo "Shared/hot files changed: running full bun run check."
-            bun run check
-          else
-            echo "Normal card PR: running bun run check:fast."
-            bun run check:fast
-          fi
+          PR_BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags origin "refs/heads/$PR_BASE_REF:refs/remotes/origin/$PR_BASE_REF"
+      - name: Check PR scope
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_BASE_REF: ${{ github.base_ref }}
+        run: bun run ci:scope
+      - name: Run full check gate
+        run: bun run check
 
   full-check:
     name: Full check (main)
