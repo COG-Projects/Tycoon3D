@@ -11,30 +11,14 @@ import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, wri
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SLOW_TEST_FILES as SLOW_TESTS } from '../packages/board/policy';
+
+export { SLOW_TESTS };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHECK_LOCK_PATH = path.join(ROOT, '.agents', 'board', 'check.lock');
 export const CHECK_LOCK_STALE_MS = 30 * 60 * 1000;
 export const CHECK_LOCK_WAIT_MS = 15 * 60 * 1000;
-
-/** Slow test files skipped by `bun run check:fast` (from the newest full check log). */
-export const SLOW_TESTS: readonly string[] = Object.freeze([
-  'tests/save/RD-022.test.ts',
-  'tests/fleet/FLT-013.test.ts',
-  'tests/fleet/QA-003.test.ts',
-  'tests/fleet/FLT-023.test.ts',
-  'tests/scripts/board.test.ts',
-  'tests/headless/FND-011.test.ts',
-  'tests/cargo/CRG-023.test.ts',
-  'tests/sim/roads/trafficSoak.test.ts',
-  'tests/audio/AUD-008.test.ts',
-  'tests/world/mapPicker.test.ts',
-  'tests/scripts/commit-card.test.ts',
-  'tests/world/starts.test.ts',
-  'tests/world/generators.test.ts',
-  'tests/world/features.test.ts',
-  'tests/world/regression.test.ts',
-]);
 
 export type CheckMode = 'full' | 'fast';
 
