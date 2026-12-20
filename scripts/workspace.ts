@@ -259,6 +259,8 @@ Usage:
 Second PC: start the broker with --lan (or start-cluster.cmd) on PC 1, copy the
 join code (http://<PC-1-IP>:5181#<token>), then on PC 2 run:
   bun run workspace join "<join code>" --account b
+Then keep the PC 2 CPU meter running on PC 2:
+  bun run board cpu-watch --account b
 
 Slots:
 ${ACCOUNT_GROUPS.map((group) => `  ${group.label}: ${group.agents.map((a) => a.id).join(', ')}`).join('\n')}
@@ -320,6 +322,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Work
       const details = readJoinCode(target ?? options.root ?? process.cwd());
       console.log(`Join code:     ${details.code}`);
       console.log(`PC 2 setup:    bun run workspace join "${details.code}" --account b`);
+      console.log('PC 2 CPU meter: on PC 2 keep running: bun run board cpu-watch --account b');
       if (details.pageUrl) console.log(`LAN live page: ${details.pageUrl}`);
       return 0;
     }
@@ -333,6 +336,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Work
           console.log(`${item.created ? 'Created' : 'Existing'} worktree: ${item.dir} (branch ${item.branch})`);
         }
         console.log(`Account ${result.account.toUpperCase()} is ready: ${result.worktrees.length} worktrees. Open chats in those folders.`);
+        console.log(`CPU meter: keep this running on PC 2 in another window: bun run board cpu-watch --account ${result.account}`);
       } else {
         console.log('Next: create worktrees with `bun run workspace add <slot>` or `bun run workspace add-account b`.');
       }

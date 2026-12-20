@@ -64,5 +64,8 @@ if errorlevel 1 (
 )
 echo.
 echo Worktrees are under %~dp0.worktrees
+echo.
+echo To show this PC CPU on the live board, keep this running in another window:
+echo   "%BUN_EXE%" "%~dp0packages/board/board.ts" cpu-watch --account %ACCOUNT%
 echo Open chats in those folders. Paste the slot first message from docs\agents\prompts\first-message.md
 pause

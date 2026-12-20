@@ -144,7 +144,19 @@ main { padding-top: 20px; }
 .account-badge { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-weight: 900; font-size: 12.5px; color: #081120; background: var(--accent, var(--blue)); }
 .account-name { font-size: 13px; font-weight: 800; }
 .account-meta { font-size: 11px; color: var(--dim); }
-.slot-meter { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.account-head-right { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.slot-meter { display: flex; align-items: center; gap: 8px; }
+.cpu-meter { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: rgba(15, 23, 42, 0.5); font-size: 11px; font-weight: 750; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cpu-label { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--dim); }
+.cpu-bar { width: 44px; height: 4px; border-radius: 999px; background: rgba(148, 163, 184, 0.18); overflow: hidden; flex: none; }
+.cpu-bar i { display: block; height: 100%; width: 0%; border-radius: 999px; background: var(--accent, var(--blue)); transition: width .6s var(--ease); }
+.cpu-val { min-width: 28px; text-align: right; color: var(--text); }
+.cpu-meter.warm .cpu-val { color: var(--amber); }
+.cpu-meter.warm .cpu-bar i { background: var(--amber); }
+.cpu-meter.off { color: var(--dim); }
+.cpu-meter.off .cpu-val { color: var(--dim); }
+.cpu-meter.off .cpu-bar { opacity: .5; }
+.cpu-meter.off .cpu-bar i { width: 0 !important; }
 .meter-dots { display: flex; gap: 4px; }
 .meter-dots i { width: 12px; height: 5px; border-radius: 999px; background: rgba(148, 163, 184, 0.18); transition: background .3s ease; }
 .meter-dots i.on { background: var(--accent, var(--blue)); }
@@ -598,6 +610,7 @@ main { padding-top: 20px; }
     tabPillReady: false,
     sigProgress: '',
     sigAccounts: '',
+    sigCpu: '',
     sigLaneOverview: '',
     sigPipeline: '',
     sigLanes: '',
@@ -847,6 +860,50 @@ main { padding-top: 20px; }
     row.addEventListener('click', function () { openSlotDrawer(slot.id); });
     return row;
   }
+  /* CPU meter per account (PC): one number from the broker or the PC 2 reporter */
+  function updateCpuMeter(node, acc) {
+    var cpu = acc.cpu || null;
+    var fresh = !!(cpu && cpu.fresh && typeof cpu.percent === 'number');
+    var pct = fresh ? Math.max(0, Math.min(100, cpu.percent)) : 0;
+    var local = !!(cpu && cpu.source === 'local') || acc.account === (state.data.accounts[0] && state.data.accounts[0].account);
+    node.className = 'cpu-meter' + (fresh ? (pct >= 85 ? ' warm' : '') : ' off');
+    var fill = node.querySelector('.cpu-bar i');
+    var val = node.querySelector('.cpu-val');
+    if (fill) fill.style.width = (fresh ? pct : 0) + '%';
+    if (val) val.textContent = fresh ? Math.round(pct) + '%' : '—';
+    var name = acc.label || acc.account || 'Account';
+    node.setAttribute('aria-label', name + ' CPU usage');
+    var hint = local
+      ? 'This PC is sampled by the board server.'
+      : 'On PC 2, keep this running: bun run board cpu-watch --account ' + (acc.account || 'b') + '.';
+    if (fresh) {
+      var ageSec = cpu.ageMs !== null && cpu.ageMs !== undefined ? Math.max(0, Math.round(cpu.ageMs / 1000)) : 0;
+      node.title = name + ' CPU ' + pct + '% of ' + cpu.cores + ' cores' + (cpu.host ? ' on ' + cpu.host : '') + ' · updated ' + ageSec + ' s ago';
+    } else if (cpu && cpu.updatedAt) {
+      node.title = name + ' CPU data is stale. ' + hint;
+    } else {
+      node.title = 'No CPU data yet for ' + name + '. ' + hint;
+    }
+  }
+  function cpuMeterNode(acc) {
+    var node = el('div', 'cpu-meter');
+    node.setAttribute('role', 'status');
+    node.appendChild(el('span', 'cpu-label', 'CPU'));
+    var bar = el('span', 'cpu-bar');
+    bar.appendChild(el('i'));
+    node.appendChild(bar);
+    node.appendChild(el('span', 'cpu-val', '—'));
+    updateCpuMeter(node, acc);
+    return node;
+  }
+  function renderCpuMeters() {
+    var boxes = $('accounts').children;
+    state.data.accounts.forEach(function (acc, ai) {
+      var box = boxes[ai];
+      var node = box ? box.querySelector('.cpu-meter') : null;
+      if (node) updateCpuMeter(node, acc);
+    });
+  }
   function renderAccounts() {
     var host = $('accounts');
     clear(host);
@@ -860,12 +917,15 @@ main { padding-top: 20px; }
       nameWrap.appendChild(el('div', 'account-name', acc.label || acc.account));
       nameWrap.appendChild(el('div', 'account-meta', acc.openCount + ' of ' + acc.maxActiveChats + ' chat slots open · ' + acc.slots.length + ' slots'));
       head.appendChild(nameWrap);
+      var right = el('div', 'account-head-right');
+      right.appendChild(cpuMeterNode(acc));
       var meter = el('div', 'slot-meter');
       meter.title = acc.openCount + ' open of ' + acc.maxActiveChats + ' chat slots';
       var dots = el('div', 'meter-dots');
       for (var i = 0; i < acc.maxActiveChats; i++) dots.appendChild(el('i', i < acc.openCount ? 'on' : ''));
       meter.appendChild(dots);
-      head.appendChild(meter);
+      right.appendChild(meter);
+      head.appendChild(right);
       box.appendChild(head);
       var list = el('div', 'slot-list');
       acc.taskmasters.forEach(function (s) { list.appendChild(slotRowNode(s)); });
@@ -1785,6 +1845,12 @@ main { padding-top: 20px; }
       }).join(';');
     }).join('|');
   }
+  function cpuSig() {
+    return state.data.accounts.map(function (a) {
+      var c = a.cpu || {};
+      return a.account + ':' + (c.fresh ? 1 : 0) + ':' + (typeof c.percent === 'number' ? Math.round(c.percent) : '-') + ':' + (c.updatedAt || '');
+    }).join('|');
+  }
   function pipelineSig() {
     var d = state.data;
     return minuteBucket() + '|' + (d.openPrs && d.openPrs.updatedAt ? d.openPrs.updatedAt : '') + '|' + d.cards.map(function (c) {
@@ -1813,6 +1879,8 @@ main { padding-top: 20px; }
       if (pSig !== state.sigProgress) { renderProgress(); state.sigProgress = pSig; }
       var aSig = accountsSig();
       if (aSig !== state.sigAccounts) { renderAccounts(); state.sigAccounts = aSig; }
+      var cSig = cpuSig();
+      if (cSig !== state.sigCpu) { renderCpuMeters(); state.sigCpu = cSig; }
       var loSig = lanesSig('live');
       if (loSig !== state.sigLaneOverview) { renderLaneOverview(); state.sigLaneOverview = loSig; }
       var piSig = pipelineSig();
