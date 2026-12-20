@@ -6,6 +6,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,8 +36,10 @@ export const SLOW_TESTS: readonly string[] = Object.freeze([
 
 export type CheckMode = 'full' | 'fast';
 
-/** Worker processes for the full test step. 16 stayed green on timing tests in repeated 16-core runs. */
-export const CHECK_TEST_PARALLEL = 16;
+/** Upper cap for full-check test workers. 16 stayed green on timing tests in repeated 16-core runs. */
+export const MAX_CHECK_TEST_PARALLEL = 16;
+/** Worker processes for the full test step: available CPU cores, capped at 16 (4 on a 4-core CI runner). */
+export const CHECK_TEST_PARALLEL = Math.max(1, Math.min(MAX_CHECK_TEST_PARALLEL, os.availableParallelism()));
 
 export function buildTestCommand(mode: CheckMode = 'full'): string[] {
   if (mode === 'fast') {
