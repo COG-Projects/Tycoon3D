@@ -12,8 +12,9 @@ import {
   createTrainMovementHandler,
   vehicleCapacity,
 } from './liveMovement';
+import { isRailCrossing, releaseCrossing, requestCrossing, type CrossingTraffic } from '../rail/crossings';
 import type { Route, RouteGroup, RouteOrder } from '../routes/types';
-import type { Dir, DwellReason, TileCoord } from '../types';
+import type { Dir, DwellReason, GameState, TileCoord } from '../types';
 import type {
   RouteId,
   RouteOrderId,
@@ -762,16 +763,115 @@ function driveTick(
     return;
   }
 
-  vehicle.progress = result.progress;
-  vehicle.pathIndex = result.pathIndex;
-  vehicle.tile = copyTile(result.tile);
-  vehicle.lastDir = copyDir(result.lastDir);
-  if (typeof result.alert === 'string') updateAlert(vehicle, result.alert);
-  else if (result.alert === null) updateAlert(vehicle, null);
+  // RD-031: rail crossings are one-block locks. A road or rail vehicle may only move onto a
+  // crossing tile while it holds the crossing; the other kind waits on the tile before it.
+  const accepted = applyRailCrossingGate(world, vehicle, result);
+  vehicle.progress = accepted.progress;
+  vehicle.pathIndex = accepted.pathIndex;
+  vehicle.tile = copyTile(accepted.tile);
+  vehicle.lastDir = copyDir(accepted.lastDir);
+  if (typeof accepted.alert === 'string') updateAlert(vehicle, accepted.alert);
+  else if (accepted.alert === null) updateAlert(vehicle, null);
 
-  if (result.arrived) {
+  if (accepted.arrived) {
     arriveAtStop(vehicle, order, stop, route, world, options, machine, version);
   }
+}
+
+// Traffic kind of a vehicle for RD-017 crossings: trucks use the road side, trains the rail
+// side. Boats and planes never use a crossing tile.
+function crossingTrafficFor(vehicle: VehicleState): CrossingTraffic | null {
+  if (vehicle.transport === 'truck') return 'road';
+  if (vehicle.transport === 'train') return 'rail';
+  return null;
+}
+
+function liveStateFromWorld(world: StateMachineWorld): GameState | null {
+  const data = world.data as { state?: GameState } | null | undefined;
+  if (!data || typeof data !== 'object') return null;
+  const state = data.state;
+  if (!state || typeof state !== 'object') return null;
+  if (!Number.isInteger(state.mapSize) || state.mapSize < 1) return null;
+  return state;
+}
+
+// Apply the RD-017 crossing lock to one drive step (RD-031). Without a live game state in
+// world.data the drive result passes through unchanged. The vehicle keeps the lock of the
+// crossing it stands on; it requests the lock before moving onto each crossing tile ahead.
+// The first crossing held by other traffic stops it on the tile before the crossing with an
+// alert and places it in the crossing queue. Locks are released when the vehicle moves off
+// the crossing or arrives at its stop.
+function applyRailCrossingGate(
+  world: StateMachineWorld,
+  vehicle: VehicleState,
+  result: DriveResult,
+): DriveResult {
+  const state = liveStateFromWorld(world);
+  if (!state) return result;
+  const kind = crossingTrafficFor(vehicle);
+  if (!kind) return result;
+  const path = vehicle.path;
+  if (!Array.isArray(path) || path.length < 2) return result;
+  const vehicleKey = String(vehicle.id);
+  const tick = Number.isFinite(vehicle.ticksActive) ? vehicle.ticksActive : 0;
+  const startIndex = Math.max(0, Math.min(vehicle.pathIndex, path.length - 1));
+  const endIndex = Math.max(startIndex, Math.min(result.pathIndex, path.length - 1));
+  const crossingAt = (tile: TileCoord | undefined): boolean =>
+    !!tile && isTile(tile) && isRailCrossing(state, tile.x, tile.y);
+
+  // A vehicle that is already on a crossing must own its lock before it moves further.
+  let blockedIndex: number | null = null;
+  const startTile = path[startIndex];
+  if (crossingAt(startTile)) {
+    const own = requestCrossing(state, startTile.x, startTile.y, kind, vehicleKey, tick);
+    if (!own.granted) blockedIndex = startIndex;
+  }
+
+  // Walk the tiles this step would enter; the first crossing that refuses the vehicle stops
+  // it on the tile just before it.
+  if (blockedIndex === null) {
+    for (let i = startIndex + 1; i <= endIndex; i++) {
+      const tile = path[i];
+      if (!crossingAt(tile)) continue;
+      const request = requestCrossing(state, tile.x, tile.y, kind, vehicleKey, tick);
+      if (!request.granted) {
+        blockedIndex = i - 1;
+        break;
+      }
+    }
+  }
+
+  let accepted: DriveResult = result;
+  if (blockedIndex !== null) {
+    const before = path[blockedIndex];
+    const next = path[Math.min(blockedIndex + 1, path.length - 1)];
+    accepted = {
+      progress: 0,
+      pathIndex: blockedIndex,
+      tile: copyTile(before),
+      lastDir: { dx: next.x - before.x, dy: next.y - before.y },
+      arrived: false,
+      alert: `Waiting at the crossing at (${next.x},${next.y}).`,
+    };
+  }
+
+  // Release every crossing this vehicle used in this step that it is not standing on after
+  // the step. Arriving at a stop also releases a crossing under the vehicle.
+  const finalTile = accepted.tile;
+  const released = new Set<string>();
+  for (let i = startIndex; i <= endIndex; i++) {
+    const tile = path[i];
+    if (!crossingAt(tile)) continue;
+    const key = `${tile.x},${tile.y}`;
+    if (released.has(key)) continue;
+    released.add(key);
+    if (sameTile(tile, finalTile)) continue;
+    releaseCrossing(state, tile.x, tile.y, kind, vehicleKey);
+  }
+  if (accepted.arrived && crossingAt(finalTile)) {
+    releaseCrossing(state, finalTile.x, finalTile.y, kind, vehicleKey);
+  }
+  return accepted;
 }
 
 // Move the vehicle back onto the tile its current leg starts from before a replan. While driving
