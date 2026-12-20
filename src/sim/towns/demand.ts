@@ -25,7 +25,13 @@ import {
 import { getTownType, type TownKind } from '../../data/towns';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
-import { TOWN_GROWTH_RULES, deliverTownCargo, type TownDeliveryResult } from './growth';
+import {
+  TOWN_GROWTH_RULES,
+  advanceTownNaturalGrowth,
+  deliverTownCargo,
+  type TownDeliveryResult,
+  type TownNaturalGrowthResult,
+} from './growth';
 import type { GameState, TownState } from '../types';
 
 export const TOWN_DEMAND_CATEGORIES: readonly TownDemandCategory[] = ['food', 'goods', 'fuel', 'mail'];
@@ -480,6 +486,29 @@ export function townGrowthFactor(state: GameState, townId: number): number {
 export function townGrowthPointsPerBuilding(state: GameState, townId: number): number {
   const factor = townGrowthFactor(state, townId);
   return Math.max(1, Math.round(TOWN_GROWTH_RULES.growthPointsPerBuilding / factor));
+}
+
+/** True when the town met all daily demand on its last settled day (TWN-003 rules). */
+export function townDemandFullyMet(state: GameState, townId: number): boolean {
+  const town = requireTown(state, townId);
+  const progress = getTownDemandProgress(state, town.id);
+  return progress.settledDays > 0 && progress.lastDayDemand > 0 && progress.lastDayShortage === 0;
+}
+
+/**
+ * Advance the slow natural town growth timer by whole days using the town demand state
+ * (TWN-011). A town that met all demand on its last settled day advances two timer steps
+ * per day, which speeds natural growth; other towns advance one step per day.
+ */
+export function advanceLiveTownGrowth(
+  state: GameState,
+  townId: number,
+  days = 1,
+): TownNaturalGrowthResult {
+  const town = requireTown(state, townId);
+  return advanceTownNaturalGrowth(state, town.id, days, {
+    fullDemand: townDemandFullyMet(state, town.id),
+  });
 }
 
 /**

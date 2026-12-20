@@ -20,7 +20,7 @@
 // id, building count and tile coordinates. There is no wall clock and no unseeded random.
 
 import { CARGO_BY_ID, TOWN_DEMAND_TYPES, getCargo } from '../../data/cargo/catalog';
-import { getTownType } from '../../data/towns';
+import { getTownType, type TownKind } from '../../data/towns';
 import {
   createTownSupplyState,
   deliverToTown,
@@ -40,6 +40,16 @@ export const TOWN_GROWTH_RULES = Object.freeze({
   maxBuildingsPerCall: 64,
 });
 
+// Slow natural growth (TWN-011): towns grow even without deliveries. An unserved town
+// adds one building every 30 (village), 20 (town) or 10 (city) days. A town that met all
+// its demand on the last settled day counts two timer steps per day, which speeds growth.
+// New buildings use the same connected tiles, appearance and kind radius cap as delivery
+// growth. The timer lives in TownGrowthProgress.naturalDays and saves with the growth state.
+export const TOWN_NATURAL_GROWTH_RULES = Object.freeze({
+  daysByKind: Object.freeze({ village: 30, town: 20, city: 10 } as const),
+  fullDemandStepsPerDay: 2,
+});
+
 export interface TownGrowthProgress {
   townId: number;
   /** Delivery totals for this town, with the shared CRG-016 town supply shape. */
@@ -48,6 +58,8 @@ export interface TownGrowthProgress {
   spentGrowthPoints: number;
   /** Buildings added to this town by growth. */
   buildingsAdded: number;
+  /** Natural growth timer steps earned toward the next natural building (TWN-011). */
+  naturalDays?: number;
 }
 
 export interface TownGrowthState {
@@ -166,6 +178,9 @@ export function validateTownGrowthState(
     if (!isNonNegativeInt(value.buildingsAdded)) {
       errors.push(`${where}: buildingsAdded must be a whole number that is zero or more.`);
     }
+    if (value.naturalDays !== undefined && !isNonNegativeInt(value.naturalDays)) {
+      errors.push(`${where}: naturalDays must be a whole number that is zero or more.`);
+    }
     if (!isFiniteNonNegative(value.spentGrowthPoints)) {
       errors.push(`${where}: spentGrowthPoints must be a finite number that is zero or more.`);
     }
@@ -232,12 +247,13 @@ export function getTownGrowthProgress(
   const key = String(town.id);
   let progress = growth.towns[key];
   if (!progress) {
-    progress = {
-      townId: town.id,
-      supply: createTownSupplyState(),
-      spentGrowthPoints: 0,
-      buildingsAdded: 0,
-    };
+          progress = {
+        townId: town.id,
+        supply: createTownSupplyState(),
+        spentGrowthPoints: 0,
+        buildingsAdded: 0,
+        naturalDays: 0,
+      };
     growth.towns[key] = progress;
   }
   return progress;
@@ -397,6 +413,95 @@ export function growTown(
     added.push(building);
   }
   return added;
+}
+
+export interface TownNaturalGrowthOptions {
+  /** True when the town met all its demand on the last settled day. */
+  fullDemand?: boolean;
+}
+
+export interface TownNaturalGrowthResult {
+  townId: number;
+  kind: TownKind;
+  /** Whole days advanced in this call. */
+  days: number;
+  /** Timer steps added by this call (days or twice the days with full demand). */
+  steps: number;
+  stepsPerDay: number;
+  /** Days between natural buildings for this town kind at normal speed. */
+  intervalDays: number;
+  /** Timer steps left toward the next natural building. */
+  naturalDays: number;
+  buildingsAdded: TownBuilding[];
+  naturalBuildings: number;
+  totalBuildings: number;
+  /** True when no free tile remains inside the kind radius. */
+  capped: boolean;
+}
+
+/** Days between natural buildings for a town kind with no served demand. */
+export function naturalGrowthDaysFor(kind: string): number {
+  const type = getTownType(kind);
+  return TOWN_NATURAL_GROWTH_RULES.daysByKind[type.id];
+}
+
+function naturalTimerDays(progress: TownGrowthProgress): number {
+  return isNonNegativeInt(progress.naturalDays) ? progress.naturalDays : 0;
+}
+
+/**
+ * Advance the slow natural growth timer for one town by whole days (TWN-011). A town with
+ * no served demand adds one building every 30 (village), 20 (town) or 10 (city) days. A
+ * town that met all its demand on the last settled day counts two timer steps per day, so
+ * full demand speeds growth. New buildings use the same connected free tiles and the same
+ * kind radius cap as delivery growth; at the cap the timer stays at zero and adds nothing.
+ */
+export function advanceTownNaturalGrowth(
+  state: GameState,
+  townId: number,
+  days = 1,
+  options: TownNaturalGrowthOptions = {},
+): TownNaturalGrowthResult {
+  if (!isNonNegativeInt(days)) {
+    throw new Error('Natural growth days must be a whole number that is zero or more.');
+  }
+  if (!isRecord(options)) throw new Error('Natural growth options must be an object.');
+  const town = requireTown(state, townId);
+  const type = getTownType(town.kind);
+  const intervalDays = TOWN_NATURAL_GROWTH_RULES.daysByKind[type.id];
+  const stepsPerDay =
+    options.fullDemand === true ? TOWN_NATURAL_GROWTH_RULES.fullDemandStepsPerDay : 1;
+  const steps = days * stepsPerDay;
+  const progress = getTownGrowthProgress(state, town.id);
+  let timer = naturalTimerDays(progress) + steps;
+  const buildingsAdded: TownBuilding[] = [];
+  while (buildingsAdded.length < TOWN_GROWTH_RULES.maxBuildingsPerCall && timer >= intervalDays) {
+    const tile = findGrowthTile(state, town);
+    if (!tile) {
+      // The town reached its kind radius cap: hold the timer at zero and stop growing.
+      timer = 0;
+      break;
+    }
+    const building = makeBuilding(town, tile, town.buildings.length);
+    town.buildings.push(building);
+    progress.buildingsAdded += 1;
+    buildingsAdded.push(building);
+    timer -= intervalDays;
+  }
+  progress.naturalDays = timer;
+  return {
+    townId: town.id,
+    kind: type.id,
+    days,
+    steps,
+    stepsPerDay,
+    intervalDays,
+    naturalDays: timer,
+    buildingsAdded,
+    naturalBuildings: buildingsAdded.length,
+    totalBuildings: town.buildings.length,
+    capped: findGrowthTile(state, town) === null,
+  };
 }
 
 /**
