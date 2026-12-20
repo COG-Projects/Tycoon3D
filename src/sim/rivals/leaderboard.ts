@@ -17,6 +17,15 @@ import {
   companyValueBreakdown,
   type CompanyValueInput,
 } from '../economy/companyValue';
+import { ledgerTotals } from '../economy/ledger';
+import { getTotalDebt } from '../economy/loans';
+import type { GameState, LedgerEntry } from '../types';
+import {
+  marketCargoName,
+  marketShareView,
+  type MarketCargoTotalRow,
+  type RivalMarketState,
+} from './market';
 
 export const LEADERBOARD_METRICS = ['value', 'profit', 'cargo', 'contracts'] as const;
 export type LeaderboardMetric = (typeof LEADERBOARD_METRICS)[number];
@@ -359,5 +368,240 @@ export function comparePlayer(
     ties: rows.filter((row) => row.status === 'tied'),
     gaps: rows.filter((row) => row.status === 'gap'),
     rows,
+  };
+}
+
+// --- RIV-015 live data ---------------------------------------------------------------
+
+/** One cargo in the market share display: every company, including zero-unit companies. */
+export interface RivalsMarketShareCargo {
+  cargoId: string;
+  cargoName: string;
+  totalUnits: number;
+  rows: MarketCargoTotalRow[];
+}
+
+/** Live state snapshot for the Rivals panel: leaderboards and market share by cargo. */
+export interface LiveRivalsView {
+  day: number;
+  companies: LeaderboardCompanyInput[];
+  leaderboards: Record<LeaderboardMetric, Leaderboard>;
+  marketShare: RivalsMarketShareCargo[];
+}
+
+const INFRASTRUCTURE_CATEGORIES = new Set([
+  'road_build',
+  'depot_build',
+  'station_build',
+  'infrastructure_build',
+]);
+
+function finiteOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function nonNegativeNumber(value: unknown): number {
+  return Math.max(0, finiteOrZero(value));
+}
+
+function round2(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
+function infrastructureFromLedger(ledger: readonly LedgerEntry[] | undefined): number {
+  let total = 0;
+  for (const entry of ledger ?? []) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.category !== 'string' || !INFRASTRUCTURE_CATEGORIES.has(entry.category)) continue;
+    if (typeof entry.amount === 'number' && entry.amount < 0) total += -entry.amount;
+  }
+  return round2(total);
+}
+
+function deliveredUnitsForCompany(market: RivalMarketState | null, companyId: number): number {
+  if (!market || !isRecord(market.delivered)) return 0;
+  let total = 0;
+  for (const regions of Object.values(market.delivered)) {
+    if (!isRecord(regions)) continue;
+    for (const companies of Object.values(regions)) {
+      if (!isRecord(companies)) continue;
+      const units = companies[String(companyId)];
+      if (typeof units === 'number' && Number.isFinite(units) && units > 0) total += units;
+    }
+  }
+  return Math.trunc(total);
+}
+
+function completedAwardsForCompany(market: RivalMarketState | null, companyId: number): number {
+  if (!market || !Array.isArray(market.awards)) return 0;
+  let count = 0;
+  for (const award of market.awards) {
+    if (isRecord(award) && award.companyId === companyId && award.status === 'completed') count += 1;
+  }
+  return count;
+}
+
+function marketStateOf(state: GameState): RivalMarketState | null {
+  const raw = (state as { rivalMarket?: unknown }).rivalMarket;
+  if (!isRecord(raw) || !isRecord(raw.delivered) || !Array.isArray(raw.companies)) return null;
+  return raw as unknown as RivalMarketState;
+}
+
+function playerDebt(state: GameState, companyDebt: unknown): number {
+  let loansDebt = 0;
+  try {
+    loansDebt = getTotalDebt(state);
+  } catch {
+    loansDebt = 0;
+  }
+  return Math.max(nonNegativeNumber(loansDebt), nonNegativeNumber(companyDebt));
+}
+
+/**
+ * Build the live leaderboard input for the player company and every rival company on a
+ * game state. Values use ECO-003 (cash, vehicle resale, infrastructure build spend and
+ * debt), profit uses the ledger net, cargo uses market deliveries and contracts use market
+ * awards (plus the player unlock contract list). Missing rival fields fall back safely.
+ */
+export function buildLiveLeaderboardCompanies(state: GameState): LeaderboardCompanyInput[] {
+  if (!isRecord(state)) throw new Error('Game state must be an object.');
+  const company: { id?: unknown; name?: unknown; debt?: unknown } = isRecord(state.company)
+    ? state.company
+    : {};
+  const playerId =
+    typeof company.id === 'number' && Number.isInteger(company.id) && company.id >= 1
+      ? company.id
+      : 1;
+  const playerName =
+    typeof company.name === 'string' && company.name.trim().length > 0 ? company.name : 'Player';
+  const market = marketStateOf(state);
+  const playerLedger = Array.isArray(state.ledger) ? state.ledger : [];
+  const playerVehicles = Array.isArray(state.vehicles) ? state.vehicles : [];
+  const unlocks = isRecord((state as { unlocks?: unknown }).unlocks)
+    ? ((state as { unlocks?: { completedContracts?: unknown } }).unlocks ?? {})
+    : {};
+  const completedContractIds = Array.isArray(unlocks.completedContracts)
+    ? unlocks.completedContracts.length
+    : 0;
+  const playerContracts = Math.max(
+    completedAwardsForCompany(market, playerId),
+    completedContractIds,
+  );
+  const companies: LeaderboardCompanyInput[] = [
+    {
+      id: playerId,
+      name: playerName,
+      isPlayer: true,
+      cash: finiteOrZero(state.money),
+      debt: playerDebt(state, company.debt),
+      vehicles: playerVehicles,
+      infrastructure: infrastructureFromLedger(playerLedger),
+      profit: ledgerTotals(playerLedger).net,
+      cargoDelivered: deliveredUnitsForCompany(market, playerId),
+      contractsCompleted: playerContracts,
+    },
+  ];
+  const seen = new Set<number>([playerId]);
+  const rivals = Array.isArray((state as { rivals?: unknown }).rivals)
+    ? ((state as { rivals?: unknown[] }).rivals ?? [])
+    : [];
+  for (const raw of rivals) {
+    if (!isRecord(raw)) continue;
+    const id = raw.id;
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || seen.has(id)) continue;
+    seen.add(id);
+    const name = typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name : `Rival ${id}`;
+    const ledger = Array.isArray(raw.ledger) ? (raw.ledger as LedgerEntry[]) : [];
+    const vehicles = Array.isArray(raw.vehicles) ? (raw.vehicles as CompanyValueInput['vehicles']) : [];
+    companies.push({
+      id,
+      name,
+      isPlayer: false,
+      cash: finiteOrZero(raw.cash),
+      debt: nonNegativeNumber(raw.debt),
+      vehicles,
+      infrastructure: infrastructureFromLedger(ledger),
+      profit: ledgerTotals(ledger).net,
+      cargoDelivered: deliveredUnitsForCompany(market, id),
+      contractsCompleted: completedAwardsForCompany(market, id),
+    });
+  }
+  return companies;
+}
+
+/**
+ * Market share by cargo for every company from the live market state. Each cargo that has
+ * at least one delivered unit lists every company in the leaderboard input, with zero
+ * units when that company has no share. Rows are sorted by units high to low, then id.
+ */
+export function buildLiveMarketShare(
+  state: GameState,
+  companies: readonly LeaderboardCompanyInput[] = buildLiveLeaderboardCompanies(state),
+): RivalsMarketShareCargo[] {
+  const market = marketStateOf(state);
+  if (!market) return [];
+  const view = marketShareView(market);
+  const byCargo = new Map<string, Map<number, number>>();
+  for (const row of view.cargoTotals) {
+    let bucket = byCargo.get(row.cargoId);
+    if (!bucket) {
+      bucket = new Map<number, number>();
+      byCargo.set(row.cargoId, bucket);
+    }
+    bucket.set(row.companyId, (bucket.get(row.companyId) ?? 0) + row.units);
+  }
+  const result: RivalsMarketShareCargo[] = [];
+  for (const cargoId of [...byCargo.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const bucket = byCargo.get(cargoId)!;
+    const known = new Map<number, LeaderboardCompanyInput>();
+    for (const company of companies) known.set(company.id, company);
+    for (const row of view.cargoTotals) {
+      if (row.cargoId !== cargoId || known.has(row.companyId)) continue;
+      known.set(row.companyId, {
+        id: row.companyId,
+        name: row.companyName,
+        isPlayer: row.isPlayer,
+        profit: 0,
+        cargoDelivered: 0,
+        contractsCompleted: 0,
+      });
+    }
+    let totalUnits = 0;
+    for (const units of bucket.values()) totalUnits += units;
+    if (totalUnits <= 0) continue;
+    const rows: MarketCargoTotalRow[] = [];
+    for (const company of known.values()) {
+      const units = bucket.get(company.id) ?? 0;
+      const share = units / totalUnits;
+      rows.push({
+        cargoId,
+        companyId: company.id,
+        companyName: company.name,
+        isPlayer: company.isPlayer === true,
+        units,
+        share,
+        sharePercent: round2(share * 100),
+      });
+    }
+    rows.sort((a, b) => b.units - a.units || a.companyId - b.companyId);
+    result.push({
+      cargoId,
+      cargoName: marketCargoName(cargoId),
+      totalUnits,
+      rows,
+    });
+  }
+  return result;
+}
+
+/** Build the full live Rivals panel snapshot from a game state. */
+export function buildLiveRivalsView(state: GameState): LiveRivalsView {
+  const companies = buildLiveLeaderboardCompanies(state);
+  return {
+    day: Math.max(0, Math.floor(finiteOrZero(state.day))),
+    companies,
+    leaderboards: allLeaderboards(companies),
+    marketShare: buildLiveMarketShare(state, companies),
   };
 }
