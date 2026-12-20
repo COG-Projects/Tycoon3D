@@ -1,7 +1,7 @@
 import { getIndustryType } from '../../data/industries';
 import { SETTINGS } from '../../data/settings';
 import { getTruckType } from '../../data/truckTypes';
-import { tickIndustryRuntime } from '../cargo/runtime';
+import { runtimeOutputCargos, tickIndustryRuntime } from '../cargo/runtime';
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveFleet } from '../fleet/liveTick';
 import { syncFleetFromTruck } from '../fleet/state';
@@ -30,8 +30,9 @@ export function tick(ctx: SimContext): void {
     }
   }
 
-  // Production runs every tick. Producers make output from nothing; processors turn input
-  // into output, one unit at a time. A full stock cap pauses production.
+  // Legacy stock cache: producers make output from nothing; processors turn input into
+  // output. Kept in step with the single-cargo legacy truck and old saves; live stations
+  // and stops read recipe runtime stock (outputs and by-products) via stationRecipeSupply.
   for (const ind of s.industries) {
     const type = getIndustryType(ind.typeId);
     if (!type.outputCargoId || type.productionPerDay <= 0) continue;
@@ -50,13 +51,16 @@ export function tick(ctx: SimContext): void {
   // Recipe runtime state and consumer demand advance once per tick, deterministically.
   tickIndustryRuntime(s);
 
-  // An active stop linked to an industry with output moves cargo into the stop, up to the cap.
+  // Legacy stop cache for the single legacy truck: an active stop linked to an industry
+  // moves its primary recipe output cache (legacy stock) into waiting, up to the cap.
+  // Live fleet stops load recipe outputs and by-products from recipe stock in liveTick.
   for (const st of s.stations) {
     if (st.industryId === null) continue;
     const ind = s.industries.find((v) => v.id === st.industryId);
     if (!ind) continue;
     const type = getIndustryType(ind.typeId);
-    if (!type.outputCargoId || type.maxStock <= 0) continue;
+    const recipeOutputs = runtimeOutputCargos(ind.typeId);
+    if (!type.outputCargoId || !recipeOutputs.includes(type.outputCargoId) || type.maxStock <= 0) continue;
     if (!isStationActive(ctx, st)) continue;
     const room = SETTINGS.stopCargoCap - st.waiting;
     if (room <= 0) continue;

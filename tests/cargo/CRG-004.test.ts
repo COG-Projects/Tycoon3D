@@ -1,13 +1,24 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { CARGO_CATALOG } from '../../src/data/cargo/catalog';
 import {
   getIndustry,
   getRecipe,
   INDUSTRY_CATALOG,
+  inputCargosForIndustry,
+  outputCargosForIndustry,
   RECIPE_CATALOG,
   recipesForIndustry,
 } from '../../src/data/industries/catalog';
+import {
+  runtimeInputCargos,
+  runtimeOutputCargos,
+  stationRecipeSupply,
+  takeProductionOutput,
+} from '../../src/sim/cargo/runtime';
+import { Simulation } from '../../src/sim/simulation';
+import type { StationState } from '../../src/sim/types';
 import {
   advanceRecipeState,
   canRunRecipe,
@@ -257,5 +268,52 @@ describe('CRG-004 recipe engine', () => {
     expect(source).not.toMatch(/\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/);
     const farm = getIndustry('farm');
     expect(farm.kind).toBe('producer');
+  });
+});
+
+describe('CRG-004 live recipe supply', () => {
+  test('recipe outputs, inputs and by-products cover all 19 cargos', () => {
+    const cargoIds = CARGO_CATALOG.map((cargo) => cargo.id);
+    expect(cargoIds).toHaveLength(19);
+    const produced = new Set<string>();
+    const consumed = new Set<string>();
+    for (const industry of INDUSTRY_CATALOG) {
+      for (const cargoId of outputCargosForIndustry(industry.id)) produced.add(cargoId);
+      for (const cargoId of inputCargosForIndustry(industry.id)) consumed.add(cargoId);
+    }
+    for (const cargoId of cargoIds) {
+      expect(produced.has(cargoId), `${cargoId} is produced`).toBe(true);
+      expect(consumed.has(cargoId), `${cargoId} is consumed`).toBe(true);
+    }
+  });
+
+  test('live stop supply lists recipe outputs and by-products and withdraws whole units', () => {
+    expect(runtimeInputCargos('steel_mill')).toEqual(['iron_ore', 'stone']);
+    expect(runtimeOutputCargos('refinery')).toEqual(['fuel', 'chemicals']);
+    expect(runtimeOutputCargos('post_office')).toEqual(['mail', 'parcels']);
+    expect(runtimeOutputCargos('market')).toEqual([]);
+
+    const sim = Simulation.newGame(2024);
+    const refinery = sim.state.industries.find((ind) => ind.typeId === 'refinery');
+    expect(refinery).toBeDefined();
+    if (!refinery) return;
+    const station: StationState = {
+      id: sim.state.nextId++,
+      tile: { x: 0, y: 0 },
+      orientation: 0,
+      industryId: refinery.id,
+      waiting: 0,
+    };
+    sim.state.stations.push(station);
+    sim.state.recipes.refinery.stock = { crude_oil: 4, fuel: 3, chemicals: 2 };
+
+    expect(stationRecipeSupply(sim.state, station.id)).toEqual([
+      { cargoId: 'fuel', amount: 3 },
+      { cargoId: 'chemicals', amount: 2 },
+    ]);
+    expect(takeProductionOutput(sim.state, 'refinery', 'chemicals', 2)).toBe(2);
+    expect(sim.state.recipes.refinery.stock).toEqual({ crude_oil: 4, fuel: 3 });
+    expect(takeProductionOutput(sim.state, 'refinery', 'fuel', 5)).toBe(3);
+    expect(sim.state.recipes.refinery.stock.fuel).toBeUndefined();
   });
 });
