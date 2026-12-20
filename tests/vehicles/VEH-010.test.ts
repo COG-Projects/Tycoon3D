@@ -498,7 +498,8 @@ describe('VEH-010 Stage 2 truck roster', () => {
       expect(later.year.met).toBe(true);
     }
 
-    // Chem Tanker: Year 2010 or the Chem contract (chem_run) early, no milestone stats.
+    // Chem Tanker: contract-only (chem_run) with no milestones. Year 2010 is its intro year,
+    // not an unlock path, so only the completed contract opens it.
     const chem = truck('chem_tanker');
     expect(chem.unlock).toEqual({
       starter: false,
@@ -508,7 +509,7 @@ describe('VEH-010 Stage 2 truck roster', () => {
     });
     const chemEarly = computeUnlockProgress(chem, createUnlockState(), 2009);
     expect(chemEarly.unlocked).toBe(false);
-    expect(chemEarly.remainingNeeds).toEqual(['Reach year 2010 (1 year to go)', 'or complete contract chem_run']);
+    expect(chemEarly.remainingNeeds).toEqual(['or complete contract chem_run']);
     expect(chemEarly.contract).toEqual({ id: 'chem_run', completed: false });
 
     const chemContract = completeContract(createUnlockState(), 'chem_run');
@@ -519,10 +520,13 @@ describe('VEH-010 Stage 2 truck roster', () => {
     expect(chemByContract.contract).toEqual({ id: 'chem_run', completed: true });
     expect(chemByContract.remainingNeeds).toEqual([]);
 
-    const chemYear = computeUnlockProgress(chem, createUnlockState(), 2010);
-    expect(chemYear.unlocked).toBe(true);
-    expect(chemYear.via).toBe('requirements');
-    expect(chemYear.requirementsMet).toBe(true);
+    for (const year of [2010, 2030]) {
+      const chemYear = computeUnlockProgress(chem, createUnlockState(), year);
+      expect(chemYear.unlocked).toBe(false);
+      expect(chemYear.via).toBeNull();
+      expect(chemYear.requirementsMet).toBe(false);
+      expect(chemYear.remainingNeeds).toEqual(['or complete contract chem_run']);
+    }
 
     // A grant unlocks any Stage 2 type early without moving the year or milestones.
     const granted = grantVehicleType(createUnlockState(), 'e_box');
