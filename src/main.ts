@@ -1583,6 +1583,9 @@ menu = new MenuController({
     resetViewForState(state, 'Game loaded.');
   },
   onSaveSlot: () => sim.state,
+  onSaved: () => {
+    hud.setLoadAvailable(hasSave());
+  },
   onResume: () => {
     updateHoverVisual();
   },
@@ -1615,6 +1618,9 @@ menu = new MenuController({
 saveUi = new SaveUiController({
   getState: () => sim.state,
   onLoadState: (state, message) => resetViewForState(state, message),
+  onSaved: () => {
+    hud.setLoadAvailable(hasSave());
+  },
   notify: (text, kind) => hud.toast(text, kind ?? 'info'),
 });
 document.getElementById('btn-saves')?.addEventListener(
