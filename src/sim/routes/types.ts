@@ -12,12 +12,26 @@ export function isOrderLoadRule(v: unknown): v is OrderLoadRule {
   return typeof v === 'string' && (ORDER_LOAD_RULES as readonly string[]).includes(v);
 }
 
-// One stop order in a route plan.
+// Order target kinds.
+// 'stop' (the default when target is missing) is a stop call with a load rule.
+// 'depot' is a Go To depot order: stopId is the depot id, tile is the depot tile and the order
+// carries no load rule (load stays 'noLoad', waitTicks 0 and cargoId null).
+export const ORDER_TARGETS = ['stop', 'depot'] as const;
+export type OrderTargetKind = (typeof ORDER_TARGETS)[number];
+
+export function isOrderTargetKind(v: unknown): v is OrderTargetKind {
+  return typeof v === 'string' && (ORDER_TARGETS as readonly string[]).includes(v);
+}
+
+// One stop or depot order in a route plan.
 export interface RouteOrder {
   id: RouteOrderId;
   stopId: StopId;
-  // Stop tile. A stop rebuilt on this tile takes over a ghost order.
+  // Stop tile. A stop rebuilt on this tile takes over a ghost order. For a depot order this is
+  // the depot tile.
   tile: TileCoord;
+  // Target kind. Missing or 'stop' targets a stop; 'depot' targets a depot.
+  target?: OrderTargetKind;
   load: OrderLoadRule;
   status: OrderStatus;
   // Ticks left before a ghost order becomes invalid.

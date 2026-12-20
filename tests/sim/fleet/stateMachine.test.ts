@@ -1608,6 +1608,84 @@ describe('fleet state machine', () => {
     expect(truck.path).toHaveLength(5);
   });
 
+  test('a depot order drives to the depot and parks without stop service or advancing', () => {
+    const mapSize = 12;
+    const roads = roadLine(mapSize, 1, 7, 1);
+    const stops = [stop(30, 5, 1), stop(31, 7, 1)];
+    const plan = createRoutePlan({
+      id: 20,
+      name: 'Depot line',
+      transport: 'truck',
+      orders: [
+        { id: 40, stopId: 30, tile: { x: 4, y: 1 }, target: 'depot' },
+        { id: 41, stopId: 31, tile: { x: 7, y: 1 } },
+      ],
+    });
+    expect(plan.orders[0]).toMatchObject({ target: 'depot', load: 'noLoad' });
+    const fleet = createFleetState();
+    fleet.routes.push(plan);
+    let next = 500;
+    const truck = addVehicle(
+      fleet,
+      {
+        name: 'Depot truck',
+        transport: 'truck',
+        typeId: 'small_truck',
+        routeId: 20,
+        tile: { x: 1, y: 1 },
+        currentOrder: 0,
+      },
+      () => next++,
+    );
+    const machines = createMachineStore();
+    const world: TestWorld = { mapSize, roads, stops, version: 0 };
+    let arrivals = 0;
+    let dwells = 0;
+    const options: StateMachineOptions = {
+      handlers: DEFAULT_MOVEMENT_HANDLERS,
+      stopService: {
+        arrive() {
+          arrivals++;
+          return { dwellTicks: 12, dwellReason: 'dwell' as const };
+        },
+        dwell() {
+          dwells++;
+          return { leave: true };
+        },
+      },
+    };
+
+    tickVehicle(truck, fleet, machines, world, options);
+    expect(truck.status).toBe('driving');
+    expect(truck.path[truck.path.length - 1]).toEqual({ x: 5, y: 1 });
+    let guard = 0;
+    while (truck.status === 'driving' && guard++ < 100) {
+      tickVehicle(truck, fleet, machines, world, options);
+    }
+    expect(guard).toBeLessThan(100);
+    expect(truck.status).toBe('idle');
+    expect(truck.tile).toEqual({ x: 5, y: 1 });
+    expect(truck.currentOrder).toBe(0);
+    expect(truck.path).toEqual([]);
+    expect(truck.dwellTicks).toBe(0);
+    expect(truck.dwellReason).toBeNull();
+    expect(truck.alert).toBeNull();
+    expect(arrivals).toBe(0);
+    expect(dwells).toBe(0);
+
+    // The vehicle stays parked at the depot order instead of replaying or advancing it.
+    const machine = machines.get(truck.id)!;
+    const planCount = machine.planCount;
+    for (let i = 0; i < 5; i++) tickVehicle(truck, fleet, machines, world, options);
+    expect(truck.status).toBe('idle');
+    expect(truck.tile).toEqual({ x: 5, y: 1 });
+    expect(truck.currentOrder).toBe(0);
+    expect(truck.path).toEqual([]);
+    expect(machine.currentOrderId).toBe(40);
+    expect(machine.planCount).toBe(planCount);
+    expect(truck.ticksActive).toBeGreaterThan(0);
+  });
+
   test('plan and state machine modules are plain TypeScript and do not import Three.js or render code', () => {
     for (const file of ['../../../src/sim/routes/plans.ts', '../../../src/sim/fleet/stateMachine.ts']) {
       const source = readFileSync(new URL(file, import.meta.url), 'utf8');

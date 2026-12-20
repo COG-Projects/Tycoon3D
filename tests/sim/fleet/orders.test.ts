@@ -29,7 +29,16 @@ import {
   type SavedOrderRule,
   type StopGoods,
 } from '../../../src/sim/fleet/orders';
-import type { OrderLoadRule } from '../../../src/sim/routes/types';
+import {
+  addPlanOrder,
+  copyRouteOrder,
+  createRoutePlan,
+  getRoutePlan,
+  updatePlanOrder,
+  validateRouteOrder,
+  validateRoutePlan,
+} from '../../../src/sim/routes/plans';
+import type { OrderLoadRule, Route, RouteOrder } from '../../../src/sim/routes/types';
 
 const DWELL = SETTINGS.stationDwellTicks;
 
@@ -1047,6 +1056,134 @@ describe('stop service execution', () => {
     const badExecution = executeOrderService({ load: 'wait' }, truck(10), {});
     expect(badExecution.ok).toBe(false);
     if (!badExecution.ok) expect(badExecution.errors).toContain('Wait orders need waitTicks of at least 1.');
+  });
+});
+
+describe('depot order targets', () => {
+  const depotTile = { x: 4, y: 6 };
+  const depotOrder = (overrides: Record<string, unknown> = {}): RouteOrder =>
+    ({
+      id: 31,
+      stopId: 77,
+      tile: { ...depotTile },
+      target: 'depot',
+      load: 'noLoad',
+      status: 'active',
+      ghostTicks: 0,
+      waitTicks: 0,
+      cargoId: null,
+      ...overrides,
+    }) as RouteOrder;
+
+  test('createRoutePlan and addPlanOrder build depot orders with no load rule', () => {
+    let next = 200;
+    const plan = createRoutePlan(
+      {
+        id: 9,
+        name: 'Depot run',
+        transport: 'truck',
+        orders: [{ id: 210, stopId: 77, tile: depotTile, target: 'depot' }],
+      },
+      () => next++,
+    );
+    expect(plan.orders[0]).toEqual({
+      id: 210,
+      stopId: 77,
+      tile: depotTile,
+      target: 'depot',
+      load: 'noLoad',
+      status: 'active',
+      ghostTicks: 0,
+      waitTicks: 0,
+      cargoId: null,
+    });
+    expect(validateRouteOrder(plan.orders[0])).toEqual([]);
+    expect(validateRoutePlan(plan)).toEqual({ ok: true, errors: [] });
+
+    const added = addPlanOrder(plan, { stopId: 78, tile: { x: 8, y: 6 }, target: 'depot' }, undefined, () => next++);
+    expect(added.ok).toBe(true);
+    if (added.ok) {
+      expect(added.plan.orders[1]).toMatchObject({ target: 'depot', load: 'noLoad', stopId: 78 });
+      expect(validateRoutePlan(added.plan).ok).toBe(true);
+    }
+
+    // Stop orders keep their old shape with no target field.
+    const stopPlan = createRoutePlan(
+      { id: 10, name: 'Stop run', transport: 'truck', orders: [{ stopId: 1, tile: { x: 1, y: 1 } }] },
+      () => 300,
+    );
+    expect(Object.keys(stopPlan.orders[0]).sort()).not.toContain('target');
+  });
+
+  test('depot orders cannot be combined with load rules or load fields', () => {
+    for (const load of ['load', 'full', 'skip', 'wait', 'transfer'] as const) {
+      const errors = validateRouteOrder(depotOrder({ load, waitTicks: load === 'wait' ? 40 : 0 }));
+      expect(errors.join(' ')).toContain('depot orders cannot be combined with load rules.');
+    }
+    expect(validateRouteOrder(depotOrder({ waitTicks: 3 })).join(' ')).toContain(
+      'depot orders cannot use wait ticks.',
+    );
+    expect(validateRouteOrder(depotOrder({ cargoId: 'grain' })).join(' ')).toContain(
+      'depot orders cannot use a cargo filter.',
+    );
+    expect(validateRouteOrder(depotOrder({ target: 'waypoint' })).join(' ')).toContain(
+      'target must be stop or depot.',
+    );
+
+    const plan = createRoutePlan({
+      id: 11,
+      name: 'Stop run',
+      transport: 'truck',
+      orders: [{ id: 1, stopId: 1, tile: { x: 1, y: 1 }, load: 'noLoad' }],
+    });
+    const badAdd = addPlanOrder(
+      plan,
+      { stopId: 77, tile: depotTile, target: 'depot', load: 'load' },
+      undefined,
+      () => 2,
+    );
+    expect(badAdd.ok).toBe(false);
+    if (!badAdd.ok) expect(badAdd.errors.join(' ')).toContain('depot orders cannot be combined with load rules.');
+
+    expect(() =>
+      createRoutePlan(
+        {
+          id: 12,
+          name: 'Bad depot',
+          transport: 'truck',
+          orders: [{ id: 1, stopId: 77, tile: depotTile, target: 'depot', load: 'load' }],
+        },
+      ),
+    ).toThrow('depot orders cannot be combined with load rules.');
+
+    const converted = updatePlanOrder(plan, 0, { target: 'depot', waitTicks: 0 });
+    expect(converted.ok).toBe(true);
+    if (converted.ok) expect(converted.plan.orders[0]).toMatchObject({ target: 'depot', load: 'noLoad' });
+    const badUpdate = updatePlanOrder(plan, 0, { target: 'depot', load: 'full' });
+    expect(badUpdate.ok).toBe(false);
+    if (!badUpdate.ok) expect(badUpdate.errors.join(' ')).toContain('depot orders cannot be combined with load rules.');
+  });
+
+  test('copy and JSON save round-trip keep the depot order', () => {
+    const route: Route = {
+      id: 13,
+      name: 'Depot line',
+      transport: 'truck',
+      groupId: null,
+      orders: [depotOrder()],
+    };
+    const saved = JSON.parse(JSON.stringify({ routes: [route] })) as { routes: unknown[] };
+    expect(validateRoutePlan(saved.routes[0])).toEqual({ ok: true, errors: [] });
+    const loaded = getRoutePlan(saved.routes[0]);
+    expect(loaded.orders[0]).toEqual(route.orders[0]);
+    expect(loaded.orders[0]?.target).toBe('depot');
+    expect(loaded.orders[0]?.load).toBe('noLoad');
+
+    const copy = copyRouteOrder(route.orders[0]);
+    expect(copy).toEqual(route.orders[0]);
+    expect(copy).not.toBe(route.orders[0]);
+    expect(copy.target).toBe('depot');
+    expect(copy.tile).not.toBe(route.orders[0].tile);
   });
 });
 

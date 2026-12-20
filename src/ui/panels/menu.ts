@@ -1,5 +1,10 @@
 import { SETTINGS } from '../../data/settings';
-import { validateGameState } from '../../save';
+import {
+  hasSave,
+  SAVE_SLOT_COUNT,
+  SAVE_SLOT_KEY_PREFIX,
+  validateGameState,
+} from '../../save';
 import { formatDate } from '../../sim/date';
 import type { GameState } from '../../sim/types';
 import { formatMoney } from '../core/widgets';
@@ -14,8 +19,7 @@ import { formatMoney } from '../core/widgets';
 // - Settings are small UI preferences stored in their own key; the sound panel keeps
 //   its own volume and mute settings.
 
-export const SAVE_SLOT_COUNT = 3;
-export const SAVE_SLOT_KEY_PREFIX = 'tycoon3d.save.slot.';
+export { SAVE_SLOT_COUNT, SAVE_SLOT_KEY_PREFIX } from '../../save';
 export const SAVE_SLOT_RECORD_VERSION = 1;
 export const UI_SETTINGS_KEY = 'tycoon3d.ui.settings.v1';
 
@@ -58,6 +62,7 @@ export interface MenuCallbacks {
   readonly onNewGame: () => void;
   readonly onLoadGame: (state: GameState, slot: number) => void;
   readonly onSaveSlot: (slot: number) => GameState | null;
+  readonly onSaved?: () => void;
   readonly onResume: () => void;
   readonly onQuitToMenu: () => void;
 }
@@ -380,7 +385,7 @@ export class MenuController {
   // Main menu status line: never leave the menu with an empty message.
   private updateMainStatus(): void {
     if (!this.statusEl) return;
-    const saved = listSaveSlots().some((slot) => slot.occupied);
+    const saved = hasSave();
     if (this.inGame) {
       this.statusEl.textContent = 'Game in progress. Resume to continue, or start a new game.';
     } else if (saved) {
@@ -664,6 +669,7 @@ export class MenuController {
       return;
     }
     this.slotsMessage.textContent = `Saved slot ${slot}.`;
+    this.callbacks.onSaved?.();
     this.renderSlots();
   }
 

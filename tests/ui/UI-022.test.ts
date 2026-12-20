@@ -7,6 +7,7 @@ import { buyVehicle } from '../../src/sim/fleet/actions';
 import { findTruckMirror } from '../../src/sim/fleet/state';
 import type { VehicleState } from '../../src/sim/fleet/types';
 import { DEFAULT_WAIT_TICKS } from '../../src/sim/fleet/orders';
+import { validateRoutePlan } from '../../src/sim/routes/plans';
 import { Simulation } from '../../src/sim/simulation';
 import { FleetWiringController } from '../../src/ui/panels/fleetWiring';
 import { OrderWiringController } from '../../src/ui/panels/orderWiring';
@@ -550,6 +551,103 @@ describe('UI-022 order editor validation, legacy truck and reopening', () => {
     order.sync();
     expect(order.getCurrentRouteId()).toBeNull();
     expect(order.getSource()).toBeNull();
+  });
+});
+
+describe('UI-022 depot order targets', () => {
+  test('offers a Depot target and creates a Go To depot order without load rules', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    const { order, root } = makeWiring(sim);
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+
+    const view = order.editor.getView();
+    expect(view?.stops.map((stop) => stop.id)).toEqual([701, 702]);
+    expect(view?.depots.map((depot) => depot.id)).toEqual([1]);
+    expect(view?.depots[0]?.name).toBe('Road depot (10,10)');
+    expect(view?.canAddDepot).toBe(true);
+    expect(allText(root)).toContain('Add depot target');
+    expect(allText(root)).toContain('Road depot (10,10)');
+
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.addDepot(1)).toBe(true);
+    expect(route.orders).toHaveLength(2);
+    expect(route.orders[1]).toMatchObject({
+      stopId: 1,
+      tile: { x: 10, y: 10 },
+      target: 'depot',
+      load: 'noLoad',
+      waitTicks: 0,
+      cargoId: null,
+      status: 'active',
+    });
+
+    const after = order.editor.getView();
+    expect(after?.orders[1]?.target).toBe('depot');
+    expect(after?.orders[1]?.isDepot).toBe(true);
+    expect(after?.orders[1]?.stopName).toBe('Road depot (10,10)');
+    expect(after?.orders[1]?.loadLabel).toBe('Depot');
+    expect(after?.orders[1]?.summary).toBe('Go to depot');
+    expect(after?.orders[1]?.usesWaitTicks).toBe(false);
+    expect(after?.orders[1]?.allowsCargoFilter).toBe(false);
+    expect(allText(root)).toContain('Go to depot');
+
+    // Depot orders cannot be combined with load rules.
+    expect(order.editor.setRule(1, 'full')).toBe(false);
+    expect(order.editor.getMessage()?.text).toContain('Depot orders cannot be combined with load rules.');
+    expect(route.orders[1]?.load).toBe('noLoad');
+
+    // Save-style JSON round-trip keeps the depot order and its target.
+    const saved = JSON.parse(JSON.stringify({ routes: sim.state.routes })) as { routes: unknown[] };
+    expect(validateRoutePlan(saved.routes[0])).toEqual({ ok: true, errors: [] });
+    const savedRoute = saved.routes[0] as { orders: Array<Record<string, unknown>> };
+    expect(savedRoute.orders[1]).toMatchObject({ target: 'depot', stopId: 1, load: 'noLoad' });
+  });
+
+  test('a live truck with a depot order drives to the depot and parks idle', () => {
+    const sim = makeSim();
+    const size = sim.state.mapSize;
+    sim.state.depots.push({ id: 2, tile: { x: 15, y: 10 }, orientation: 3 });
+    for (const x of [12, 13, 14]) sim.state.roads[10 * size + x] = true;
+    const route = addRoute(sim, 901, 'Depot trip');
+    route.orders.push({
+      id: 801,
+      stopId: 2,
+      tile: { x: 15, y: 10 },
+      target: 'depot',
+      load: 'noLoad',
+      status: 'active',
+      ghostTicks: 0,
+      waitTicks: 0,
+      cargoId: null,
+    });
+    const truck = addTruck(sim);
+    truck.routeId = 901;
+    truck.currentOrder = 0;
+    expect(truck.tile).toEqual({ x: 11, y: 10 });
+
+    sim.tick();
+    expect(truck.status).toBe('driving');
+    let guard = 0;
+    while (truck.status === 'driving' && guard++ < 100) sim.tick();
+    expect(guard).toBeLessThan(100);
+    expect(truck.status).toBe('idle');
+    expect(truck.tile).toEqual({ x: 14, y: 10 });
+    expect(truck.path).toEqual([]);
+    expect(truck.dwellTicks).toBe(0);
+    expect(truck.dwellReason).toBeNull();
+    expect(truck.currentOrder).toBe(0);
+    expect(truck.alert).toBeNull();
+
+    const machine = sim.liveFleetRuntime.machines.get(truck.id);
+    const planCount = machine?.planCount ?? 0;
+    for (let i = 0; i < 5; i++) sim.tick();
+    expect(truck.status).toBe('idle');
+    expect(truck.tile).toEqual({ x: 14, y: 10 });
+    expect(sim.liveFleetRuntime.machines.get(truck.id)?.planCount).toBe(planCount);
   });
 });
 

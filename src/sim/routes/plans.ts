@@ -7,8 +7,8 @@ import type {
   ConditionalTarget,
 } from '../fleet/conditionalOrders';
 import type { OrderStatus } from '../types';
-import { isOrderLoadRule } from './types';
-import type { OrderLoadRule, Route, RouteGroup, RouteOrder } from './types';
+import { isOrderLoadRule, isOrderTargetKind } from './types';
+import type { OrderLoadRule, OrderTargetKind, Route, RouteGroup, RouteOrder } from './types';
 
 // FLT-003 shared route plans. A route holds one shared order plan (a list of RouteOrder) and
 // each vehicle keeps its own progress in VehicleState. These helpers validate and copy plans,
@@ -42,6 +42,8 @@ export interface OrderInput {
   id?: RouteOrderId;
   stopId: StopId;
   tile: RouteOrder['tile'];
+  // Target kind. Omitted or 'stop' targets a stop; 'depot' targets a depot tile.
+  target?: OrderTargetKind;
   load?: OrderLoadRule;
   status?: OrderStatus;
   ghostTicks?: number;
@@ -65,9 +67,30 @@ function validateOrder(raw: unknown, label: string): string[] {
   if (!isPositiveInt(raw.id)) errors.push(`${label} id must be a positive integer.`);
   if (!isPositiveInt(raw.stopId)) errors.push(`${label} stopId must be a positive integer.`);
   if (!isTile(raw.tile)) errors.push(`${label} tile needs integer x and y.`);
+  const target = raw.target === undefined ? 'stop' : raw.target;
+  if (!isOrderTargetKind(target)) {
+    errors.push(`${label} target must be stop or depot.`);
+  }
+  const depot = target === 'depot';
   const load = raw.load;
   if (!isOrderLoadRule(load)) {
     errors.push(`${label} has unknown load rule ${String(load)}.`);
+  } else if (depot) {
+    // A depot order is a Go To depot target, not a stop call: no load rule applies.
+    if (load !== 'noLoad') {
+      errors.push(`${label} depot orders cannot be combined with load rules.`);
+    }
+    if (!isNonNegInt(raw.waitTicks)) {
+      errors.push(`${label} waitTicks must be a non-negative integer.`);
+    } else if (raw.waitTicks !== 0) {
+      errors.push(`${label} depot orders cannot use wait ticks.`);
+    }
+    const cargoId = raw.cargoId;
+    if (cargoId !== null && (typeof cargoId !== 'string' || cargoId.trim().length === 0)) {
+      errors.push(`${label} cargoId must be a non-empty string or null.`);
+    } else if (cargoId !== null) {
+      errors.push(`${label} depot orders cannot use a cargo filter.`);
+    }
   } else {
     if (!isNonNegInt(raw.waitTicks)) {
       errors.push(`${label} waitTicks must be a non-negative integer.`);
@@ -135,7 +158,7 @@ export function isValidRoutePlan(route: unknown): boolean {
 // --- Copies ---
 
 export function copyRouteOrder(order: RouteOrder): RouteOrder {
-  return {
+  const copy: RouteOrder = {
     id: order.id,
     stopId: order.stopId,
     tile: { x: order.tile.x, y: order.tile.y },
@@ -145,6 +168,8 @@ export function copyRouteOrder(order: RouteOrder): RouteOrder {
     waitTicks: order.waitTicks,
     cargoId: order.cargoId,
   };
+  if (order.target !== undefined) copy.target = order.target;
+  return copy;
 }
 
 export function copyRouteOrders(orders: readonly RouteOrder[]): RouteOrder[] {
@@ -285,6 +310,7 @@ export function movePlanOrder(plan: unknown, fromIndex: number, toIndex: number)
 export const PLAN_ORDER_PATCH_FIELDS = [
   'stopId',
   'tile',
+  'target',
   'load',
   'status',
   'ghostTicks',
@@ -556,11 +582,14 @@ function remapConditionalTarget(
 
 function orderFromInput(input: OrderInput, id: RouteOrderId | undefined): Record<string, unknown> {
   const raw = input as unknown as Record<string, unknown>;
+  const target = raw.target;
+  const depot = target === 'depot';
   return {
     id,
     stopId: raw.stopId,
     tile: raw.tile,
-    load: raw.load ?? 'load',
+    target,
+    load: raw.load ?? (depot ? 'noLoad' : 'load'),
     status: raw.status ?? 'active',
     ghostTicks: raw.ghostTicks ?? 0,
     waitTicks: raw.waitTicks ?? 0,
