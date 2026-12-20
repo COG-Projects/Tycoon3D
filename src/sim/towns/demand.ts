@@ -25,6 +25,7 @@ import {
 import { getTownType, type TownKind } from '../../data/towns';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
+import { townStopCoverage, townStopLinks } from '../roads/townStops';
 import { TOWN_GROWTH_RULES, deliverTownCargo, type TownDeliveryResult } from './growth';
 import type { GameState, TownState } from '../types';
 
@@ -758,4 +759,128 @@ export function calculateTownDeliveryPayment(
     basePayment: base.payment,
     demandFactor: factor,
   };
+}
+
+// --- Live tick wiring (TWN-009) ---
+
+/** Live delivery into a town: the TWN-003 delivery result plus the current town factors. */
+export interface LiveTownDelivery extends TownDemandDeliveryResult {
+  /** Town demand rating 0..100 after this delivery. */
+  rating: number;
+  /** Town payment factor after this delivery from the existing TWN-003 rules. */
+  paymentFactor: number;
+}
+
+/** Live delivery through a town-linked stop, with the stop and town identifiers. */
+export interface LiveTownStopDelivery {
+  stopId: number;
+  townId: number;
+  cargoId: string;
+  category: TownDemandCategory;
+  amount: number;
+  demand: LiveTownDelivery;
+  rating: number;
+  paymentFactor: number;
+}
+
+/** CRG-010 payment for a town-linked stop with the town demand adjustment applied. */
+export interface LiveTownStopPayment extends TownPaymentResult {
+  stopId: number;
+}
+
+/**
+ * Advance town demand by one live tick for every town. tick.ts calls this once per live
+ * tick, so each town follows the live day clock and settles its day once on the live day
+ * rollover. A town with no saved demand progress starts in step with the live clock:
+ * state.tickInDay ticks of the current day have already passed before this tick.
+ */
+export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult[] {
+  if (!isRecord(state) || !Array.isArray(state.towns)) {
+    throw new Error('Town demand needs a game state with towns.');
+  }
+  if (state.towns.length === 0) return [];
+  const demand = getTownDemand(state);
+  const tickInDay =
+    typeof state.tickInDay === 'number' && Number.isInteger(state.tickInDay) && state.tickInDay >= 0
+      ? state.tickInDay % TICKS_PER_DAY
+      : 0;
+  const results: TownDemandAdvanceResult[] = [];
+  for (const town of state.towns) {
+    const key = String(town.id);
+    if (!demand.towns[key]) {
+      const progress = createTownDemandProgress(town.id);
+      progress.ticksIntoDay = tickInDay;
+      demand.towns[key] = progress;
+    }
+    results.push(advanceTownDemand(state, town.id, 1));
+  }
+  return results;
+}
+
+/**
+ * Record a live delivery of cargo into a town's demand stock. Stock, growth, rating and the
+ * payment factor use the existing TWN-003 town rules.
+ */
+export function recordLiveTownDelivery(
+  state: GameState,
+  townId: number,
+  cargoId: string,
+  amount: number,
+): LiveTownDelivery {
+  const delivery = deliverToTownDemand(state, townId, cargoId, amount);
+  return {
+    ...delivery,
+    rating: townDemandRating(state, delivery.townId),
+    paymentFactor: townPaymentFactor(state, delivery.townId),
+  };
+}
+
+function requireLiveTownStop(state: GameState, stopId: number): number {
+  if (!Number.isInteger(stopId) || stopId < 1) {
+    throw new Error('Town stop id must be a positive integer.');
+  }
+  const link = townStopLinks(state).find((entry) => entry.stopId === stopId);
+  if (!link) throw new Error(`Unknown town stop: ${String(stopId)}.`);
+  const coverage = townStopCoverage(state, stopId);
+  if (!coverage.roadConnected) throw new Error('Town stop is not connected to a road.');
+  if (!coverage.servesTown) throw new Error('Town stop does not cover its town.');
+  return link.townId;
+}
+
+/**
+ * Record a live delivery of cargo to a stop linked to a town. The stop must be road connected
+ * and cover its town, as in the TWN-006 town stop rules. Stock, growth, rating and the
+ * payment factor use the existing TWN-003 town rules.
+ */
+export function recordLiveTownStopDelivery(
+  state: GameState,
+  stopId: number,
+  cargoId: string,
+  amount: number,
+): LiveTownStopDelivery {
+  const townId = requireLiveTownStop(state, stopId);
+  const demand = recordLiveTownDelivery(state, townId, cargoId, amount);
+  return {
+    stopId,
+    townId,
+    cargoId,
+    category: demand.category,
+    amount: demand.amount,
+    demand,
+    rating: demand.rating,
+    paymentFactor: demand.paymentFactor,
+  };
+}
+
+/**
+ * Full CRG-010 payment for a delivery to a town-linked stop, adjusted by the town payment
+ * factor from the existing TWN-003 town rules.
+ */
+export function calculateLiveTownStopPayment(
+  state: GameState,
+  stopId: number,
+  input: PaymentInput,
+): LiveTownStopPayment {
+  const townId = requireLiveTownStop(state, stopId);
+  return { ...calculateTownDeliveryPayment(state, townId, input), stopId };
 }
