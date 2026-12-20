@@ -1017,3 +1017,31 @@ export function getChain(id: string): IndustryChainDef {
 export function recipesForIndustry(id: string): RecipeDef[] {
   return getIndustry(id).recipeIds.map((recipeId) => getRecipe(recipeId));
 }
+
+/** Cargo ids the recipes of one industry take as inputs, in catalog order without repeats. */
+export function inputCargosForIndustry(id: string): string[] {
+  const seen = new Set<string>();
+  const cargos: string[] = [];
+  for (const recipe of recipesForIndustry(id)) {
+    for (const io of recipe.inputs) {
+      if (seen.has(io.cargoId)) continue;
+      seen.add(io.cargoId);
+      cargos.push(io.cargoId);
+    }
+  }
+  return cargos;
+}
+
+/** Cargo ids the recipes of one industry make as outputs or by-products, in catalog order without repeats. */
+export function outputCargosForIndustry(id: string): string[] {
+  const seen = new Set<string>();
+  const cargos: string[] = [];
+  for (const recipe of recipesForIndustry(id)) {
+    for (const io of [...recipe.outputs, ...recipe.byproducts]) {
+      if (seen.has(io.cargoId)) continue;
+      seen.add(io.cargoId);
+      cargos.push(io.cargoId);
+    }
+  }
+  return cargos;
+}
