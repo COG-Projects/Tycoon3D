@@ -1,6 +1,7 @@
+import type { Orientation } from '../../data/orientation';
 import type { GameState, TileCoord } from '../types';
 import { getRailGraph } from './graph';
-import { STOP_BAY_RULES } from '../roads/stops';
+import { getStopLayout, STOP_BAY_RULES } from '../roads/stops';
 
 // RD-018 rail stations. Plain TypeScript, no Three.js.
 //
@@ -194,36 +195,25 @@ export function getRailTrackTiles(state: GameState): TileCoord[] {
   return tiles;
 }
 
+// Use the same rail station layout math as the generic stop bay module: the platform runs
+// perpendicular to the facing direction on the track side, and the entry and exit tiles sit
+// at the two ends of the facing edge (anchor + facing +/- platform).
+function stationLayout(anchor: TileCoord, orientation: number) {
+  return getStopLayout('rail_station', anchor, orientation as Orientation);
+}
+
 function stationFootprint(anchor: TileCoord, orientation: number): TileCoord[] {
-  const direction = orientation % 4;
-  // orientation points at the track side; platform runs perpendicular to it.
-  const dx = direction === 1 ? 1 : direction === 3 ? -1 : 0;
-  const dy = direction === 2 ? 1 : direction === 0 ? -1 : 0;
-  const px = -dy;
-  const py = dx;
-  const x = anchor.x;
-  const y = anchor.y;
-  const tiles = [
-    { x, y },
-    { x: x + px, y: y + py },
-    { x: x - px, y: y - py },
-  ];
-  tiles.sort(compareTiles);
-  return tiles;
+  return stationLayout(anchor, orientation).tiles.map(copyTile);
 }
 
 function stationEntryExit(anchor: TileCoord, orientation: number): {
   entry: TileCoord;
   exit: TileCoord;
 } {
-  const direction = orientation % 4;
-  const dx = direction === 1 ? 1 : direction === 3 ? -1 : 0;
-  const dy = direction === 2 ? 1 : direction === 0 ? -1 : 0;
-  const x = anchor.x;
-  const y = anchor.y;
+  const layout = stationLayout(anchor, orientation);
   return {
-    entry: { x: x + dx, y: y + dy },
-    exit: { x: x + dx, y: y + dy },
+    entry: copyTile(layout.entry),
+    exit: copyTile(layout.exit),
   };
 }
 
@@ -338,6 +328,14 @@ export function quoteRailStationPlacement(
     }
   }
   if (!touchesTrack) return failQuote('Rail stations need an adjacent track tile.');
+  // The platform must face rail on its entry/exit edge. The entry tile is the canonical
+  // facing edge start; a track that reaches the exit end of the same edge can also serve
+  // the station (for example a rival line that ends at the platform edge).
+  const entryHasTrack = trackSet.has(`${entry.x},${entry.y}`);
+  const exitHasTrack = trackSet.has(`${exit.x},${exit.y}`);
+  if (!entryHasTrack && !exitHasTrack) {
+    return failQuote('Rail station entry tile must carry rail track.');
+  }
   const cost = RAIL_STATION_RULES.baseCost + (bays - 1) * RAIL_STATION_RULES.extraBayCost;
   const adjacentTracks: TileCoord[] = [];
   for (const tile of tiles) {
