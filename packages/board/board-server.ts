@@ -79,9 +79,13 @@ export function isAuthorizedRequest(req: Request, token: string): boolean {
 const ALLOWED_COMMANDS = new Set([
   'status', 'roster', 'swarm', 'next', 'claim', 'park', 'submit', 'note', 'now', 'heartbeat',
   'accept', 'release', 'reopen', 'add', 'open', 'close', 'allhands', 'verify', 'help',
+  'propose', 'suggest', 'dismiss', 'approve', 'decline',
 ]);
 const READ_ONLY_COMMANDS = new Set(['status', 'roster', 'swarm', 'next', 'verify', 'help']);
-const CARD_MUTATION_COMMANDS = new Set(['claim', 'park', 'submit', 'accept', 'release', 'reopen', 'add', 'note', 'allhands']);
+const CARD_MUTATION_COMMANDS = new Set([
+  'claim', 'park', 'submit', 'accept', 'release', 'reopen', 'add', 'note', 'allhands',
+  'propose', 'suggest', 'dismiss', 'approve', 'decline',
+]);
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ARGS = 48;
 const MAX_ARG_LEN = 4_000;

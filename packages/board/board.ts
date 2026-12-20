@@ -199,12 +199,44 @@ export interface HistoryEntry {
   note?: string;
 }
 
+export interface Proposal {
+  /** Current roster slot that proposed the card. */
+  by: string;
+  /** Proposal time (ISO). */
+  at: string;
+  /** Reason and source card or PR. */
+  why: string;
+}
+
+export interface Decline {
+  /** Taskmaster that declined the proposal. */
+  by: string;
+  at: string;
+  note: string;
+}
+
+export interface Suggestion {
+  /** Current roster slot that suggested the change. */
+  agent: string;
+  at: string;
+  note: string;
+  dismissedAt?: string;
+  dismissedBy?: string;
+  dismissNote?: string;
+}
+
 export interface TaskState {
   status: Status;
   claim: Claim | null;
   acceptedAt?: string;
   acceptedBy?: string;
   prUrl?: string;
+  /** Pending (or declined) proposal flag. Proposed cards reuse blocked status. */
+  proposal?: Proposal;
+  /** Set when a taskmaster declines a proposal. Declined cards stay blocked and cannot be claimed. */
+  decline?: Decline;
+  /** Suggestions from any current roster slot. Never change the card status. */
+  suggestions?: Suggestion[];
   history: HistoryEntry[];
 }
 
@@ -505,6 +537,21 @@ function isTaskmasterName(agent: string): boolean {
   return agentRole(agent) === 'taskmaster' || agent === 'advisor';
 }
 
+/** True for a pending proposal: a proposal flag with no decline. */
+export function isPendingProposal(task: TaskState | undefined): boolean {
+  return !!task && !!task.proposal && !task.decline;
+}
+
+/** True for a declined proposal. Declined cards stay blocked and cannot be claimed or approved. */
+export function isDeclinedProposal(task: TaskState | undefined): boolean {
+  return !!task && !!task.decline;
+}
+
+/** True for proposed or declined cards: out of counts, next, unlocks, locks and the GitHub mirror. */
+export function isProposalCard(task: TaskState | undefined): boolean {
+  return !!task && (!!task.proposal || !!task.decline);
+}
+
 const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEGACY_AGENT_IDS];
 
 function emptyState(ctx: Ctx): BoardState {
@@ -591,6 +638,14 @@ function syncState(cards: TaskCard[], state: BoardState): boolean {
   for (const card of cards) {
     const task = state.tasks[card.id];
     if (task.status === 'accepted' || task.status === 'claimed') continue;
+    if (isProposalCard(task)) {
+      // Proposed and declined cards reuse blocked status and never become ready on their own.
+      if (task.status !== 'blocked') {
+        task.status = 'blocked';
+        changed = true;
+      }
+      continue;
+    }
     const next: Status = depsAccepted(card, state) ? 'ready' : 'blocked';
     if (task.status !== next) {
       task.status = next;
@@ -910,7 +965,8 @@ function compareTasks(a: TaskCard, b: TaskCard): number {
 function unlockCounts(cards: TaskCard[], state: BoardState): Map<string, number> {
   const counts = new Map<string, number>();
   for (const card of cards) {
-    if (state.tasks[card.id]?.status !== 'blocked') continue;
+    const task = state.tasks[card.id];
+    if (task?.status !== 'blocked' || isProposalCard(task)) continue;
     const unmet = card.deps.filter((dep) => state.tasks[dep]?.status !== 'accepted');
     if (unmet.length === 1) counts.set(unmet[0], (counts.get(unmet[0]) ?? 0) + 1);
   }
@@ -942,10 +998,24 @@ function cardSummary(card: TaskCard, unlocks = 0): Record<string, unknown> {
 function statusCounts(cards: TaskCard[], state: BoardState): Record<Status, number> {
   const counts: Record<Status, number> = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
   for (const card of cards) {
-    const status = state.tasks[card.id]?.status;
+    const task = state.tasks[card.id];
+    if (!task || isProposalCard(task)) continue;
+    const status = task.status;
     if (status && (STATUSES as readonly string[]).includes(status)) counts[status]++;
   }
   return counts;
+}
+
+function proposalCounts(cards: TaskCard[], state: BoardState): { proposed: number; declined: number } {
+  let proposed = 0;
+  let declined = 0;
+  for (const card of cards) {
+    const task = state.tasks[card.id];
+    if (!task) continue;
+    if (isDeclinedProposal(task)) declined++;
+    else if (isPendingProposal(task)) proposed++;
+  }
+  return { proposed, declined };
 }
 
 function activeTaskCards(cards: TaskCard[], state: BoardState): TaskCard[] {
@@ -1225,8 +1295,55 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
     } else if (task.status === 'blocked') {
-      if (depsOk) errors.push(`State: blocked task ${card.id} has all dependencies completed`);
+      if (!isProposalCard(task) && depsOk) errors.push(`State: blocked task ${card.id} has all dependencies completed`);
       if (task.claim) errors.push(`State: blocked task ${card.id} has a claim`);
+    }
+    if (isProposalCard(task) && task.status !== 'blocked') {
+      errors.push(`State: proposed or declined task ${card.id} must stay blocked`);
+    }
+    if (task.proposal !== undefined) {
+      const proposal = task.proposal as unknown;
+      if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal)) {
+        errors.push(`State: ${card.id} proposal must be an object`);
+      } else {
+        const p = proposal as Partial<Proposal>;
+        if (typeof p.by !== 'string' || !isKnownAgent(p.by)) errors.push(`State: ${card.id} proposal has unknown proposer ${String(p.by)}`);
+        if (typeof p.at !== 'string' || !Number.isFinite(Date.parse(p.at))) errors.push(`State: ${card.id} proposal has an invalid time`);
+        if (typeof p.why !== 'string' || !p.why.trim()) errors.push(`State: ${card.id} proposal has no reason`);
+      }
+    }
+    if (task.decline !== undefined) {
+      const decline = task.decline as unknown;
+      if (!decline || typeof decline !== 'object' || Array.isArray(decline)) {
+        errors.push(`State: ${card.id} decline must be an object`);
+      } else {
+        const d = decline as Partial<Decline>;
+        if (typeof d.by !== 'string' || !isKnownAgent(d.by)) errors.push(`State: ${card.id} decline has unknown taskmaster ${String(d.by)}`);
+        if (typeof d.at !== 'string' || !Number.isFinite(Date.parse(d.at))) errors.push(`State: ${card.id} decline has an invalid time`);
+        if (typeof d.note !== 'string' || !d.note.trim()) errors.push(`State: ${card.id} decline has no note`);
+      }
+    }
+    if (task.suggestions !== undefined) {
+      if (!Array.isArray(task.suggestions)) {
+        errors.push(`State: ${card.id} suggestions must be a list`);
+      } else {
+        task.suggestions.forEach((raw, index) => {
+          const label = `State: ${card.id} suggestion ${index + 1}`;
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            errors.push(`${label} is invalid`);
+            return;
+          }
+          if (typeof raw.agent !== 'string' || !isKnownAgent(raw.agent)) errors.push(`${label} has unknown author ${String(raw.agent)}`);
+          if (typeof raw.at !== 'string' || !Number.isFinite(Date.parse(raw.at))) errors.push(`${label} has an invalid time`);
+          if (typeof raw.note !== 'string' || !raw.note.trim()) errors.push(`${label} is empty`);
+          if (raw.dismissedAt !== undefined && (typeof raw.dismissedAt !== 'string' || !Number.isFinite(Date.parse(raw.dismissedAt)))) {
+            errors.push(`${label} has an invalid dismissed time`);
+          }
+          if (raw.dismissedBy !== undefined && (typeof raw.dismissedBy !== 'string' || !isKnownAgent(raw.dismissedBy))) {
+            errors.push(`${label} has an invalid dismisser`);
+          }
+        });
+      }
     }
     if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be completed`);
   }
@@ -1438,7 +1555,8 @@ function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { re
   const unlocks = unlockCounts(cards, state);
   const base = cards
     .filter((card) => {
-      if (state.tasks[card.id]?.status !== 'ready') return false;
+      const task = state.tasks[card.id];
+      if (task?.status !== 'ready' || isProposalCard(task)) return false;
       if (lane && card.lane !== lane) return false;
       if (stage !== null && card.stage !== stage) return false;
       return findClaimConflict(card, active) === null;
@@ -1495,6 +1613,10 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
 
+  if (isDeclinedProposal(task)) throw new Error(`Task ${id} is a declined proposal and cannot be claimed.`);
+  if (isPendingProposal(task)) {
+    throw new Error(`Task ${id} is a pending proposal and cannot be claimed. A taskmaster must approve it first: bun run board approve ${id} --agent taskmaster-a1`);
+  }
   if (task.status === 'blocked') {
     const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
     throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
@@ -2126,8 +2248,354 @@ export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Fl
   return id;
 }
 
+const TITLE_STOP_WORDS = new Set(['a', 'an', 'the', 'and', 'or', 'for', 'of', 'to', 'in', 'on', 'with', 'via', 'from', 'by', 'at', 'new']);
+
+function titleTokens(title: string): string[] {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .map((token) => token.trim())
+    .filter((token) => token.length > 1 && !TITLE_STOP_WORDS.has(token));
+}
+
+/** Word overlap score (Jaccard) between two card titles, 0..1. */
+export function titleSimilarity(a: string, b: string): number {
+  const ta = new Set(titleTokens(a));
+  const tb = new Set(titleTokens(b));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let common = 0;
+  for (const token of ta) if (tb.has(token)) common++;
+  return common / (ta.size + tb.size - common);
+}
+
+/** True when two titles are the same or nearly the same (shared words, not spelling). */
+export function titlesNearlySame(a: string, b: string): boolean {
+  const na = a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const nb = b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  return titleSimilarity(a, b) >= 0.6;
+}
+
+function nextCardId(cards: TaskCard[], lane: LaneDef): string {
+  let max = 0;
+  const pattern = new RegExp(`^${lane.prefix}-(\\d+)$`);
+  for (const card of cards) {
+    const match = pattern.exec(card.id);
+    if (match) max = Math.max(max, Number.parseInt(match[1], 10));
+  }
+  return `${lane.prefix}-${String(max + 1).padStart(3, '0')}`;
+}
+
+function findProposalDuplicate(
+  cards: TaskCard[],
+  candidate: { id: string; title: string; writePaths: string[] },
+): { card: TaskCard; reason: string } | null {
+  const sameId = cards.find((card) => card.id === candidate.id);
+  if (sameId) return { card: sameId, reason: `same ID ${candidate.id}` };
+  for (const card of cards) {
+    for (const mine of candidate.writePaths) {
+      for (const theirs of card.writePaths) {
+        if (pathsOverlap(mine, theirs)) return { card, reason: `same write paths (${mine} vs ${theirs})` };
+      }
+    }
+  }
+  let best: { card: TaskCard; score: number } | null = null;
+  for (const card of cards) {
+    if (!titlesNearlySame(candidate.title, card.title)) continue;
+    const score = titleSimilarity(candidate.title, card.title);
+    if (!best || score > best.score) best = { card, score };
+  }
+  if (best) return { card: best.card, reason: 'nearly the same title' };
+  return null;
+}
+
+/**
+ * Propose a new card. Any current roster slot may propose. The card is saved
+ * as a blocked card with a proposal flag (proposer, time, why) in state and
+ * docs/backlog. Duplicates (same write paths, ID or a nearly same title)
+ * create nothing and point to `board suggest <CARD-ID>` instead.
+ */
+export function cmdPropose(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): string {
+  const agent = requireRosterAgent(ctx, flags);
+  const title = typeof flags.title === 'string' ? flags.title.trim() : '';
+  const laneId = typeof flags.lane === 'string' ? flags.lane.trim() : '';
+  const why = typeof flags.why === 'string' ? flags.why.trim() : '';
+  if (!title) throw new Error('Propose needs a title: use --title "<text>".');
+  if (/[\r\n]/.test(title)) throw new Error('Keep the title on one line.');
+  const lane = LANE_BY_ID.get(laneId);
+  if (!lane) throw new Error(`Unknown lane: ${laneId || '(missing)'}. Use --lane <lane>.`);
+  if (!why) throw new Error('Propose needs a reason: use --why "<reason and source card or PR>".');
+  if (/[\r\n]/.test(why)) throw new Error('Keep --why on one line.');
+  const stage = flags.stage === undefined ? 4 : Number(flags.stage);
+  const size = flags.size === undefined ? 'M' : String(flags.size).trim();
+  const rawWrite = flags.write;
+  const writePaths = Array.isArray(rawWrite)
+    ? rawWrite.map(String)
+    : typeof rawWrite === 'string' && rawWrite.trim()
+      ? rawWrite.split(',').map((item) => item.trim()).filter(Boolean)
+      : [];
+  const rawAccept = flags.accept;
+  const acceptance = Array.isArray(rawAccept)
+    ? rawAccept.map(String)
+    : typeof rawAccept === 'string' && rawAccept.trim()
+      ? rawAccept.split('|').map((item) => item.trim()).filter(Boolean)
+      : [];
+  const requestedId = typeof flags.id === 'string' ? flags.id.trim() : '';
+  const id = requestedId || nextCardId(cards, lane);
+  const effectiveWrite = writePaths.length > 0 ? writePaths : [`docs/design/${id}.md`];
+  const effectiveAccept = acceptance.length > 0 ? acceptance : ['Taskmaster reviews the proposal and the card scope'];
+  const integration =
+    flags.integration === true ||
+    flags.integration === 'true' ||
+    effectiveWrite.some((writePath) => coversShared(writePath) !== null || coversIntegrationQueue(writePath) !== null);
+
+  const input = { id, title, stage, lane: laneId, size, deps: [], writePaths: effectiveWrite, acceptance: effectiveAccept, integration };
+  const errors = validateCardInput(input);
+  if (errors.length > 0) throw new Error(`Cannot propose card:\n  - ${errors.join('\n  - ')}`);
+
+  const duplicate = findProposalDuplicate(cards, { id, title, writePaths: effectiveWrite });
+  if (duplicate) {
+    throw new Error(
+      `Propose rejected: ${duplicate.card.id} (${duplicate.card.title}) already covers this (${duplicate.reason}). No card was created.\n` +
+        `Use instead: bun run board suggest ${duplicate.card.id} --agent ${agent} --note "<change>"`,
+    );
+  }
+
+  const at = nowIso(ctx);
+  const fm: string[] = [
+    '---',
+    `id: ${id}`,
+    `title: ${title}`,
+    `stage: ${stage}`,
+    `lane: ${laneId}`,
+    `size: ${size}`,
+    'planned: false',
+    'deps: []',
+    'write_paths:',
+    ...effectiveWrite.map((item) => `  - ${item}`),
+    'acceptance:',
+    ...effectiveAccept.map((item) => `  - ${item}`),
+  ];
+  if (integration) fm.push('integration: true');
+  fm.push('---', '');
+  const first = title.charAt(0).toUpperCase();
+  const sentence = `${first}${title.slice(1)}${/[.!?]$/.test(title) ? '' : '.'}`;
+  const body = [
+    `# ${id} — ${title}`,
+    '',
+    '## Summary',
+    '',
+    sentence,
+    '',
+    '## Proposal',
+    '',
+    `- Proposer: ${agent}`,
+    `- Proposed: ${at}`,
+    `- Why: ${why}`,
+    '',
+    '## Scope',
+    '',
+    `- Stage: ${stage}`,
+    `- Lane: ${laneId}`,
+    `- Size: ${size}`,
+    '- Dependencies: none',
+    `- Write paths: ${effectiveWrite.join(', ')}`,
+    ...(integration ? ['- Integration task: yes (shared file, shared area or integration queue file)'] : []),
+    '',
+    '## Acceptance checks',
+    '',
+    ...effectiveAccept.map((check) => `- ${check}`),
+    '',
+    '## Notes',
+    '',
+    `Proposed by ${agent}. This card stays blocked and cannot be claimed until a taskmaster approves it: \`bun run board approve ${id} --agent <taskmaster>\`. A taskmaster can decline it with \`bun run board decline ${id} --agent <taskmaster> --note "<why>"\`. Do not edit task cards or board state.`,
+    '',
+  ].join('\n');
+  const file = path.join(ctx.backlogDir, `${id}.md`);
+  if (!existsSync(ctx.backlogDir)) throw new Error(`Backlog folder not found: ${ctx.backlogDir}`);
+  writeFileSync(file, `${fm.join('\n')}\n${body}`, 'utf8');
+
+  const card: TaskCard = {
+    id, title, stage, lane: laneId as LaneId, size: size as 'S' | 'M' | 'L', deps: [],
+    writePaths: effectiveWrite, acceptance: effectiveAccept, integration, seed: false, planned: false, file: `${id}.md`,
+  };
+  cards.push(card);
+  state.tasks[id] = {
+    status: 'blocked',
+    claim: null,
+    proposal: { by: agent, at, why },
+    history: [{ at, event: 'proposed', agent, note: why }],
+  };
+  recordActivity(state, agent, at, 'note', simplifyText(`Proposed ${id}`), id, title);
+  writeState(ctx, state);
+  return id;
+}
+
+/** Save a suggestion on any open card. Never changes the card status. */
+export function cmdSuggest(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board suggest <task-id> --agent <name> --note "<change>"');
+  const agent = requireRosterAgent(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status === 'accepted') throw new Error(`Task ${id} is completed; suggestions only work on open cards.`);
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Suggest needs text: use --note "<change>".');
+  if (/[\r\n]/.test(note)) throw new Error('Keep the suggestion on one line.');
+  const at = nowIso(ctx);
+  if (!Array.isArray(task.suggestions)) task.suggestions = [];
+  task.suggestions.push({ at, agent, note });
+  task.history.push({ at, event: 'suggested', agent, note });
+  recordActivity(state, agent, at, 'note', simplifyText(`Suggested a change to ${id}`), id, card.title);
+  writeState(ctx, state);
+  console.log(`Suggestion saved on ${id} by ${agent}. The card status did not change.`);
+  console.log(`Note: ${note}`);
+}
+
+/** Dismiss a suggestion on a card. Taskmaster-only. */
+export function cmdDismiss(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board dismiss <task-id> --agent <taskmaster> [--index <n>] [--note "<why>"]');
+  const agent = requireTaskmaster(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  const list = Array.isArray(task.suggestions) ? task.suggestions : [];
+  if (list.length === 0) throw new Error(`Task ${id} has no suggestions to dismiss.`);
+  let index = -1;
+  if (flags.index !== undefined) {
+    const wanted = Number(flags.index);
+    if (!Number.isInteger(wanted) || wanted < 1 || wanted > list.length) {
+      throw new Error(`--index must be a suggestion number from 1 to ${list.length} (1 = oldest).`);
+    }
+    if (list[wanted - 1].dismissedAt) throw new Error(`Suggestion ${wanted} on ${id} is already dismissed.`);
+    index = wanted - 1;
+  } else {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (!list[i].dismissedAt) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) throw new Error(`Task ${id} has no open suggestions to dismiss.`);
+  }
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  const at = nowIso(ctx);
+  const suggestion = list[index];
+  suggestion.dismissedAt = at;
+  suggestion.dismissedBy = agent;
+  if (note) suggestion.dismissNote = note;
+  task.history.push({
+    at,
+    event: 'dismissed',
+    agent,
+    note: `Dismissed suggestion ${index + 1} from ${suggestion.agent}${note ? `: ${note}` : ''}`,
+  });
+  recordActivity(state, agent, at, 'note', simplifyText(`Dismissed a suggestion on ${id}`), id, card.title);
+  writeState(ctx, state);
+  console.log(`Dismissed suggestion ${index + 1} on ${id} by ${suggestion.agent} for ${agent}.`);
+}
+
+/**
+ * Approve a pending proposal. Taskmaster-only. Checks lane prefix, deps and
+ * write-path overlap with active cards, clears the proposal flag, recomputes
+ * ready or blocked from deps, records history and makes the card claimable.
+ */
+export function cmdApprove(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board approve <task-id> --agent <taskmaster>');
+  const agent = requireTaskmaster(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (isDeclinedProposal(task)) throw new Error(`Task ${id} was declined and cannot be approved.`);
+  if (!isPendingProposal(task)) throw new Error(`Task ${id} is not a pending proposal.`);
+
+  const lane = LANE_BY_ID.get(card.lane);
+  if (!lane) throw new Error(`Cannot approve ${id}: unknown lane ${card.lane}.`);
+  if (!card.id.startsWith(`${lane.prefix}-`)) {
+    throw new Error(`Cannot approve ${id}: lane ${card.lane} needs an id with prefix ${lane.prefix}-.`);
+  }
+  const errors = validateCardInput({
+    id: card.id,
+    title: card.title,
+    stage: card.stage,
+    lane: card.lane,
+    size: card.size,
+    deps: card.deps,
+    writePaths: card.writePaths,
+    acceptance: card.acceptance,
+    integration: isIntegrationCard(card),
+  });
+  if (errors.length > 0) throw new Error(`Cannot approve ${id}:\n  - ${errors.join('\n  - ')}`);
+  const unknownDeps = card.deps.filter((dep) => !cards.some((item) => item.id === dep));
+  if (unknownDeps.length > 0) throw new Error(`Cannot approve ${id}: unknown dependency ${unknownDeps.join(', ')}.`);
+  for (const depId of card.deps) {
+    const dep = cards.find((item) => item.id === depId)!;
+    if (dep.stage > card.stage) {
+      throw new Error(`Cannot approve ${id} (stage ${card.stage}): dependency ${depId} is in a later stage (${dep.stage}).`);
+    }
+  }
+  const active = activeTaskCards(cards, state);
+  const conflict = findClaimConflict(card, active);
+  if (conflict) {
+    throw new Error(`Cannot approve ${id}: write path overlap with active task ${conflict.other.id}: ${conflict.pa} vs ${conflict.pb}`);
+  }
+  if (!card.integration) {
+    for (const other of cards) {
+      if (other.id === id || other.integration) continue;
+      // Proposed and declined cards do not lock write paths.
+      if (isProposalCard(state.tasks[other.id])) continue;
+      const overlap = findPathOverlap(card, other);
+      if (overlap) {
+        throw new Error(`Cannot approve ${id}: write-path overlap with ${other.id}: ${overlap.pa} vs ${overlap.pb}`);
+      }
+    }
+  }
+
+  const proposer = task.proposal?.by ?? 'unknown';
+  const at = nowIso(ctx);
+  delete task.proposal;
+  task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  task.history.push({ at, event: 'approved', agent, note: `Approved proposal from ${proposer}` });
+  recordActivity(state, agent, at, 'note', simplifyText(`Approved ${id}`), id, card.title);
+  writeState(ctx, state);
+  console.log(`Approved ${id} for ${agent}. Card is now ${task.status} and can be claimed when ready.`);
+}
+
+/** Decline a pending proposal. Taskmaster-only. Declined cards cannot be claimed or approved. */
+export function cmdDecline(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board decline <task-id> --agent <taskmaster> --note "<why>"');
+  const agent = requireTaskmaster(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (isDeclinedProposal(task)) throw new Error(`Task ${id} is already declined.`);
+  if (!isPendingProposal(task)) throw new Error(`Task ${id} is not a pending proposal.`);
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Decline needs a reason: use --note "<why>".');
+  if (/[\r\n]/.test(note)) throw new Error('Keep the decline note on one line.');
+  const at = nowIso(ctx);
+  task.decline = { by: agent, at, note };
+  task.status = 'blocked';
+  task.claim = null;
+  task.history.push({ at, event: 'declined', agent, note });
+  recordActivity(state, agent, at, 'note', simplifyText(`Declined ${id}`), id, card.title);
+  writeState(ctx, state);
+  console.log(`Declined ${id} by ${agent}. It cannot be claimed or approved and stays out of ready and blocked counts.`);
+}
+
 export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): void {
   const counts = statusCounts(cards, state);
+  const proposalTotals = proposalCounts(cards, state);
   const planned = cards.filter((card) => card.planned).length;
   const extra = cards.length - planned;
   const byStage: Record<number, Record<Status, number>> = {};
@@ -2135,7 +2603,9 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     byStage[stage] = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
     for (const card of cards) {
       if (card.stage !== stage) continue;
-      const status = state.tasks[card.id]?.status;
+      const task = state.tasks[card.id];
+      if (!task || isProposalCard(task)) continue;
+      const status = task.status;
       if (status && (STATUSES as readonly string[]).includes(status)) byStage[stage][status]++;
     }
   }
@@ -2144,7 +2614,9 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     byLane[lane.id] = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
     for (const card of cards) {
       if (card.lane !== lane.id) continue;
-      const status = state.tasks[card.id]?.status;
+      const task = state.tasks[card.id];
+      if (!task || isProposalCard(task)) continue;
+      const status = task.status;
       if (status && (STATUSES as readonly string[]).includes(status)) byLane[lane.id][status]++;
     }
   }
@@ -2170,6 +2642,8 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
           extra,
           total: cards.length,
           counts,
+          proposed: proposalTotals.proposed,
+          declined: proposalTotals.declined,
           byStage,
           byLane,
           activeClaims: active,
@@ -2189,7 +2663,10 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   }
 
   console.log(`Tycoon 3D board: ${cards.length} cards (${planned} planned, ${extra} added)`);
-  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | completed ${counts.accepted} | blocked ${counts.blocked}`);
+  const proposalBits = proposalTotals.proposed > 0 || proposalTotals.declined > 0
+    ? ` | proposed ${proposalTotals.proposed} | declined ${proposalTotals.declined}`
+    : '';
+  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | completed ${counts.accepted} | blocked ${counts.blocked}${proposalBits}`);
   if (allHands && state.allHands) {
     console.log(`All-hands legacy flag: ON since ${state.allHands.since} by ${state.allHands.by}${state.allHands.note ? ` — ${state.allHands.note}` : ''}. Claims are always open to every roster agent.`);
   }
@@ -2245,6 +2722,17 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     }
   }
   console.log('');
+  const pendingProposals = cards
+    .filter((card) => isPendingProposal(state.tasks[card.id]))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (pendingProposals.length > 0) {
+    console.log(`Pending proposals (${pendingProposals.length}; blocked, not claimable, out of ready and blocked counts):`);
+    for (const card of pendingProposals) {
+      const proposal = state.tasks[card.id].proposal!;
+      console.log(`  ${card.id}  ${card.title}  — by ${proposal.by} at ${proposal.at}: ${proposal.why}`);
+    }
+    console.log('');
+  }
   const readyWithUnlocks = (ids: string[]): string => ids.map((id) => `${id} (unlocks ${unlocks.get(id) ?? 0})`).join(', ');
   console.log(`Ready queue (${claimableIds.length} claimable by any roster agent; unlock-first order): ${claimableIds.length > 0 ? readyWithUnlocks(claimableIds) : 'none'}`);
   console.log('');
@@ -2527,6 +3015,11 @@ Usage:
   bun run board release <task-id> --agent <name> [--note <text>]
   bun run board reopen <task-id> --agent <name> --note "<why>"
   bun run board add --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration]
+  bun run board propose --agent <slot> --title "<text>" --lane <lane> --why "<reason and source card or PR>" [--stage <0-4>] [--size S|M|L] [--write "a,b"] [--accept "check|check"]
+  bun run board suggest <task-id> --agent <slot> --note "<change>"
+  bun run board dismiss <task-id> --agent <taskmaster> [--index <n>] [--note "<why>"]
+  bun run board approve <task-id> --agent <taskmaster>
+  bun run board decline <task-id> --agent <taskmaster> --note "<why>"
   bun run board verify [--json]
   bun run board help
 
@@ -2544,6 +3037,19 @@ are history only: they can still be read in old state and notes, but they
 cannot claim new cards or write new live lines. --lead and --chat are removed.
 
 Flow: blocked -> ready -> claimed -> completed.
+Any current slot can propose new work with \`propose\`; a proposed card reuses
+blocked status, carries a proposal flag (proposer, time, why), stays out of
+next and ready/blocked counts, adds no unlocks, locks no write paths and cannot
+be claimed. Propose checks the whole card pool first: if a card already covers
+the same write paths, ID or a nearly same title, it creates nothing and offers
+\`bun run board suggest <CARD-ID> --agent <slot> --note "<change>"\` instead.
+\`suggest\` saves a suggestion with author and time on any open card and never
+changes its status; taskmasters can dismiss a suggestion with \`dismiss\`.
+Taskmasters approve a proposal with \`approve\` (lane prefix, deps and active
+write-path overlap checked; flag cleared; ready or blocked from deps) or
+reject it with \`decline --note\`; declined cards cannot be claimed or approved
+and stay out of ready and blocked counts. Proposed and declined cards are not
+mirrored to GitHub Issues.
 Claim a card, edit only its write paths in your own checkout/branch, run
 checks, then submit with evidence and the PR URL. Submit completes the task and
 unblocks dependents at once. Keep one active claim plus at most one parked
@@ -2671,6 +3177,26 @@ export function run(
           }
           break;
         }
+        case 'propose': {
+          const id = cmdPropose(ctx, cards, state, flags);
+          if (!options.quiet) {
+            console.log(`Proposed ${id} in docs/backlog/${id}.md; it stays blocked until a taskmaster approves it.`);
+            console.log(`Approve: bun run board approve ${id} --agent <taskmaster> | Decline: bun run board decline ${id} --agent <taskmaster> --note "<why>"`);
+          }
+          break;
+        }
+        case 'suggest':
+          cmdSuggest(ctx, cards, state, positional, flags);
+          break;
+        case 'dismiss':
+          cmdDismiss(ctx, cards, state, positional, flags);
+          break;
+        case 'approve':
+          cmdApprove(ctx, cards, state, positional, flags);
+          break;
+        case 'decline':
+          cmdDecline(ctx, cards, state, positional, flags);
+          break;
         case 'status':
           cmdStatus(cards, state, flags);
           break;

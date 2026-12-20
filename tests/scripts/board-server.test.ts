@@ -69,6 +69,9 @@ describe('broker request validation and CLI args', () => {
     expect(() => validateCommandRequest({ argv: [1] })).toThrow(/string/);
     expect(() => validateCommandRequest({ argv: ['status', 'x'.repeat(5000)] })).toThrow(/too long/);
     expect(() => validateCommandRequest({ argv: Array.from({ length: 60 }, () => 'x') })).toThrow(/Too many/);
+    for (const command of ['propose', 'suggest', 'dismiss', 'approve', 'decline']) {
+      expect(validateCommandRequest({ argv: [command, '--agent', 'agent-a1'] }).argv[0]).toBe(command);
+    }
   });
 
   test('parses broker CLI arguments', () => {
@@ -224,6 +227,35 @@ describe('board broker end to end (real child CLI, loopback HTTP)', () => {
         agents.slice(0, 5).map((agent, index) => forwardCliToBroker(root, ['claim', `FND-1${10 + index}`, '--agent', agent])),
       );
       expect(claimResults.every((result) => result?.code === 0)).toBe(true);
+    } finally {
+      if (prevInternal === undefined) delete process.env.TYCOON_BOARD_INTERNAL;
+      else process.env.TYCOON_BOARD_INTERNAL = prevInternal;
+    }
+  }, 30_000);
+
+  test('proposal commands work through the broker CLI and update the canonical state', async () => {
+    const root = miniBoard();
+    const broker = start(root);
+    expect(broker.commandPort).toBeGreaterThan(0);
+    const prevInternal = process.env.TYCOON_BOARD_INTERNAL;
+    delete process.env.TYCOON_BOARD_INTERNAL;
+    try {
+      const propose = await forwardCliToBroker(root, ['propose', '--agent', 'agent-a1', '--title', 'Broker proposal card', '--lane', 'foundation', '--why', 'Gap from broker test', '--write', 'src/sim/brokerProp.ts']);
+      expect(propose?.code).toBe(0);
+      expect(propose?.stdout).toContain('Proposed FND-093');
+      expect(existsSync(path.join(root, 'docs', 'backlog', 'FND-093.md'))).toBe(true);
+      expect(readState(root).tasks['FND-093'].proposal.by).toBe('agent-a1');
+      expect(readState(root).tasks['FND-093'].status).toBe('blocked');
+      const suggest = await forwardCliToBroker(root, ['suggest', 'FND-090', '--agent', 'agent-b2', '--note', 'Check the edge case']);
+      expect(suggest?.code).toBe(0);
+      expect(readState(root).tasks['FND-090'].suggestions.length).toBe(1);
+      const approve = await forwardCliToBroker(root, ['approve', 'FND-093', '--agent', 'taskmaster-b1']);
+      expect(approve?.code).toBe(0);
+      expect(readState(root).tasks['FND-093'].proposal).toBeUndefined();
+      expect(readState(root).tasks['FND-093'].status).toBe('ready');
+      const decline = await forwardCliToBroker(root, ['decline', 'FND-093', '--agent', 'taskmaster-b1', '--note', 'No longer needed']);
+      expect(decline?.code).toBe(1);
+      expect(decline?.stderr).toContain('not a pending proposal');
     } finally {
       if (prevInternal === undefined) delete process.env.TYCOON_BOARD_INTERNAL;
       else process.env.TYCOON_BOARD_INTERNAL = prevInternal;

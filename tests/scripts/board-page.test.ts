@@ -162,6 +162,18 @@ describe('live board HTML (mission control redesign)', () => {
     expect(html).not.toContain('createContextualFragment');
   });
 
+  test('shows pending proposals separately and lists suggestions in the card drawer', () => {
+    for (const marker of [
+      'id="proposed-panel"', 'id="proposed-list"', 'id="proposed-count"', 'renderProposed', 'proposedSig',
+      'd.proposed', 'proposed-why', 'st-proposed', 'st-declined', 'card.proposed', 'card.declined',
+      'card.proposal', 'Suggestions · ', 'suggest-author', 'suggest-time', 'suggest-note', 'suggest-hint',
+      'bun run board dismiss', 'No suggestions on this card',
+    ]) {
+      expect(html).toContain(marker);
+    }
+    expect(html).not.toContain('innerHTML');
+  });
+
   test('is single-language and never shows old lead/worker slot names', () => {
     expect(html).not.toContain('worker-1');
     expect(html).not.toContain('taskmaster-1');
