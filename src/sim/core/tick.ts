@@ -2,6 +2,7 @@ import { getIndustryType } from '../../data/industries';
 import { SETTINGS } from '../../data/settings';
 import { getTruckType } from '../../data/truckTypes';
 import { tickIndustryRuntime } from '../cargo/runtime';
+import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveFleet } from '../fleet/liveTick';
 import { syncFleetFromTruck } from '../fleet/state';
 import { isStationActive } from './queries';
@@ -11,6 +12,11 @@ import { advanceTruck } from './systems';
 // One fixed simulation step (1 / ticksPerSecond seconds).
 export function tick(ctx: SimContext): void {
   const s = ctx.state;
+
+  // Town demand follows the live day clock: every town gets one tick per live tick and
+  // settles its daily demand once on the live day rollover (TWN-009).
+  advanceLiveTownDemand(s);
+
   let dayRolled = false;
   s.tickInDay++;
   if (s.tickInDay >= SETTINGS.ticksPerDay) {
