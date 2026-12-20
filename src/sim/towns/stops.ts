@@ -8,18 +8,17 @@
 //   covered towns/industries);
 // - townStopsForTown / townStopsServingTown list stops for a town;
 // - deliverToTownStop delivers food, goods, fuel or mail through a connected stop that
-//   covers its town, feeding TWN-003 town demand and TWN-001 town growth;
+//   covers its town, feeding TWN-003 town demand and TWN-001 town growth through the
+//   TWN-005 rated delivery path;
 // - liveTownStopInfo and deliverToTownStop enforce the TWN-014 3-building gate for live
-//   deliveries, and mail or parcels go through deliverMailToTown.
+//   deliveries.
 
-import { isMailCargoId } from '../../data/cargo/mail';
 import { getOrientation } from '../../data/orientation';
 import {
-  deliverToTownDemand,
   getTownDemandProgress,
   type TownDemandDeliveryResult,
 } from './demand';
-import { deliverMailToTown } from './mail';
+import { deliverToRatedTown } from './rating';
 import {
   TOWN_STOP_RULES,
   addTownStopBay,
@@ -255,8 +254,9 @@ export function liveTownStopInfo(state: GameState, stopId: number): LiveTownStop
 /**
  * Deliver food, goods, fuel or mail to a town through a town stop. The stop must exist,
  * be connected to a road (its entry tile is a road tile), cover its town in the catchment
- * and meet the requested covered-building minimum. Mail and parcels go through
- * deliverMailToTown; other town cargo feeds TWN-003 town demand and TWN-001 growth.
+ * and meet the requested covered-building minimum. Every town cargo feeds TWN-003 town
+ * demand and TWN-001 growth through deliverToRatedTown, so the local rating changes the
+ * growth threshold.
  */
 export function deliverToTownStop(
   state: GameState,
@@ -282,24 +282,19 @@ export function deliverToTownStop(
     throw new Error(`Town stop covers fewer than ${minCoveredBuildings} town buildings.`);
   }
   const townId = record.link.townId;
-  let delivery: TownDemandDeliveryResult;
-  if (isMailCargoId(cargoId)) {
-    const mail = deliverMailToTown(state, townId, cargoId, amount);
-    const progress = getTownDemandProgress(state, townId);
-    delivery = {
-      townId: mail.townId,
-      cargoId: mail.cargoId,
-      category: mail.category,
-      amount: mail.amount,
-      stock: mail.stock,
-      delivered: mail.delivered,
-      stockByCategory: { ...progress.stock },
-      growthThreshold: mail.growthThreshold,
-      growth: mail.growth,
-    };
-  } else {
-    delivery = deliverToTownDemand(state, townId, cargoId, amount);
-  }
+  const rated = deliverToRatedTown(state, townId, cargoId, amount);
+  const progress = getTownDemandProgress(state, townId);
+  const delivery: TownDemandDeliveryResult = {
+    townId: rated.townId,
+    cargoId: rated.cargoId,
+    category: rated.category,
+    amount: rated.amount,
+    stock: rated.stock,
+    delivered: rated.delivered,
+    stockByCategory: { ...progress.stock },
+    growthThreshold: rated.growthThreshold,
+    growth: rated.growth,
+  };
   return {
     stopId,
     townId,

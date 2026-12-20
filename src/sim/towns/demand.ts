@@ -42,6 +42,7 @@ import {
   deliverTownCargo,
   type TownDeliveryResult,
 } from './growth';
+import { deliverToRatedTown } from './rating';
 import type { GameState, StationState, TownState } from '../types';
 
 export const TOWN_DEMAND_CATEGORIES: readonly TownDemandCategory[] = ['food', 'goods', 'fuel', 'mail'];
@@ -854,8 +855,9 @@ export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult
 }
 
 /**
- * Record a live delivery of cargo into a town's demand stock. Stock, growth, rating and the
- * payment factor use the existing TWN-003 town rules.
+ * Record a live delivery of cargo into a town's demand stock. Stock and growth use the
+ * rated TWN-005 delivery path, so the local town rating and funded days set the growth
+ * threshold. The town demand rating and payment factor keep the TWN-003 rules.
  */
 export function recordLiveTownDelivery(
   state: GameState,
@@ -863,7 +865,19 @@ export function recordLiveTownDelivery(
   cargoId: string,
   amount: number,
 ): LiveTownDelivery {
-  const delivery = deliverToTownDemand(state, townId, cargoId, amount);
+  const rated = deliverToRatedTown(state, townId, cargoId, amount);
+  const progress = getTownDemandProgress(state, rated.townId);
+  const delivery: TownDemandDeliveryResult = {
+    townId: rated.townId,
+    cargoId: rated.cargoId,
+    category: rated.category,
+    amount: rated.amount,
+    stock: rated.stock,
+    delivered: rated.delivered,
+    stockByCategory: { ...progress.stock },
+    growthThreshold: rated.growthThreshold,
+    growth: rated.growth,
+  };
   return {
     ...delivery,
     rating: townDemandRating(state, delivery.townId),

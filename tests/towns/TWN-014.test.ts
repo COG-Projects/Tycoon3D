@@ -11,6 +11,7 @@ import {
 } from '../../src/sim/towns/demand';
 import { getTownGrowthProgress } from '../../src/sim/towns/growth';
 import { deliverMailToTown } from '../../src/sim/towns/mail';
+import { townRatingGrowthPointsPerBuilding } from '../../src/sim/towns/rating';
 import {
   deliverToTownStop,
   liveTownStopInfo,
@@ -242,7 +243,7 @@ describe('TWN-014 live town stops and building coverage', () => {
     expect(state.townDemand).toBeUndefined();
   });
 
-  test('mail unloaded at a town stop goes through deliverMailToTown', () => {
+  test('mail unloaded at a town stop feeds mail demand and rated growth', () => {
     const directState = makeWorld(coveredThree());
     const direct = deliverMailToTown(directState, 1, 'mail', 3);
 
@@ -256,7 +257,11 @@ describe('TWN-014 live town stops and building coverage', () => {
     expect(delivered.demand.delivered).toBe(direct.delivered);
     expect(delivered.demand.stockByCategory).toEqual(getTownDemandProgress(directState, 1).stock);
     expect(delivered.demand.growth).toEqual(direct.growth);
-    expect(delivered.demand.growthThreshold).toBe(direct.growthThreshold);
+    // TWN-015: the stop path uses deliverToRatedTown (fresh rating 30 -> threshold 9),
+    // while the direct mail helper keeps the unrated town demand threshold (8).
+    expect(direct.growthThreshold).toBe(8);
+    expect(delivered.demand.growthThreshold).toBe(townRatingGrowthPointsPerBuilding(stopState, 1));
+    expect(delivered.demand.growthThreshold).toBe(9);
     expect(getTownGrowthProgress(stopState, 1).supply.delivered).toEqual({ mail: 3 });
     expect(getTownGrowthProgress(directState, 1).supply.delivered).toEqual({ mail: 3 });
 

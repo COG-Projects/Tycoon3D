@@ -21,6 +21,7 @@ import {
   validateTownDemandState,
 } from '../../src/sim/towns/demand';
 import { TOWN_GROWTH_RULES } from '../../src/sim/towns/growth';
+import { townRatingGrowthPointsPerBuilding } from '../../src/sim/towns/rating';
 import type { GameState, TileCoord, TownBuilding, TownKind, TownState } from '../../src/sim/types';
 import { createUnlockState } from '../../src/sim/unlocks/registry';
 
@@ -196,7 +197,10 @@ describe('TWN-009 live town demand', () => {
     expect(bread.demand.delivered).toBe(4);
     expect(bread.demand.stockByCategory).toEqual({ food: 4, goods: 0, fuel: 0, mail: 0 });
     expect(bread.demand.growth.growthPointsEarned).toBe(4);
-    expect(bread.demand.growthThreshold).toBe(TOWN_GROWTH_RULES.growthPointsPerBuilding);
+    // TWN-015: the live delivery uses the rated threshold from the fresh rating 30
+    // (8 / 0.9 = 8.89 -> 9), not the unrated 8 point threshold.
+    expect(bread.demand.growthThreshold).toBe(townRatingGrowthPointsPerBuilding(state, 1));
+    expect(bread.demand.growthThreshold).toBeGreaterThan(TOWN_GROWTH_RULES.growthPointsPerBuilding);
     expect(bread.rating).toBe(100);
     expect(bread.paymentFactor).toBe(1);
     expect(bread.demand.rating).toBe(townDemandRating(state, 1));
