@@ -1,4 +1,5 @@
 import { COSTS, ECONOMY } from '../../data/costs';
+import { isMailCargoId } from '../../data/cargo/mail';
 import { getCargoType } from '../../data/cargoTypes';
 import { getIndustryType } from '../../data/industries';
 import type { Orientation } from '../../data/orientation';
@@ -16,6 +17,7 @@ import {
   recordLiveTownDelivery,
   townDemandPayment,
 } from '../towns/demand';
+import { deliverMailToTown } from '../towns/mail';
 import type {
   ActionResult,
   IndustryState,
@@ -296,7 +298,11 @@ function unloadAtTown(ctx: SimContext, t: TruckState, st: StationState): void {
   if (!target) return;
   const accepted = Math.floor(cargo.amount + 1e-9);
   if (accepted <= 0) return;
-  recordLiveTownDelivery(ctx.state, target.townId, cargo.typeId, accepted);
+  if (isMailCargoId(cargo.typeId)) {
+    deliverMailToTown(ctx.state, target.townId, cargo.typeId, accepted);
+  } else {
+    recordLiveTownDelivery(ctx.state, target.townId, cargo.typeId, accepted);
+  }
   payDelivery(ctx, t, accepted, cargo.typeId, target.townId);
   cargo.amount -= accepted;
   if (cargo.amount <= 1e-9) t.cargo = null;

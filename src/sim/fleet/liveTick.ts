@@ -3,6 +3,7 @@ import { AIRPORT_KIND_DEFS } from '../air/airports';
 import type { Orientation } from '../../data/orientation';
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
+import { getSimCargo } from '../cargo/types';
 import { recordDeliveryIncome } from '../economy/ledger';
 import {
   recordRuntimeDelivery,
@@ -59,6 +60,9 @@ import {
   requestBay,
   syncStopQueues,
 } from '../roads/queues';
+import { TOWN_STOP_RULES, townStopRecords } from '../roads/townStops';
+import { townDemandPayment } from '../towns/demand';
+import { deliverToTownStop, liveTownStopInfo } from '../towns/stops';
 import { STOP_KIND_FOR_TRANSPORT } from './drafts';
 import { MilestoneUnlockHooks, applyLiveDeliveryMilestones } from './milestoneHooks';
 import type { CargoLot, Stop, VehicleState } from './types';
@@ -221,6 +225,31 @@ export function collectLiveStops(state: GameState): LiveStops {
       bays: 1,
       industryId: st.industryId,
     });
+  }
+
+  // TWN-014: town-linked stops live in RD-008 stopBays. Only linked town stops join the live
+  // stop list; plain RD-008 stops keep their existing non-town behavior.
+  if (Array.isArray(state.towns) && state.townStops) {
+    for (const record of townStopRecords(state)) {
+      const stopRecord = record.stop;
+      infos.push({
+        id: stopRecord.id,
+        kind: 'truck_stop',
+        tile: copyTile(stopRecord.tile),
+        entryTile: copyTile(stopRecord.entry),
+        active: true,
+      });
+      definitions.push({
+        id: stopRecord.id,
+        kind: 'truck_stop',
+        name: stopRecord.name.trim().length > 0 ? stopRecord.name : `Town stop ${stopRecord.id}`,
+        tile: copyTile(stopRecord.tile),
+        orientation: stopRecord.orientation,
+        tiles: stopRecord.tiles.map(copyTile),
+        bays: stopRecord.bays,
+        industryId: stopRecord.industryId,
+      });
+    }
   }
 
   for (const record of state.railStations?.stations ?? []) {
@@ -620,9 +649,21 @@ function serveLiveStopCore(
     }
   }
 
+  // TWN-014: linked town stops only accept town cargo when they cover at least 3 buildings
+  // of their town. Below that gate nothing is sold and the cargo stays on the vehicle.
+  let townStop: ReturnType<typeof liveTownStopInfo> = null;
+  if (Array.isArray(state.towns) && state.townStops) {
+    try {
+      townStop = liveTownStopInfo(state, stop.id);
+    } catch {
+      townStop = null;
+    }
+  }
+
   const worldBeforeService = runtime.transferWorld;
   let acceptFromVehicle: readonly string[] | null = isDwell ? [] : null;
   let deliveryTypeId: string | null = null;
+  let townDeliveryTownId: number | null = null;
   if (!isDwell && supply.typeId !== null) {
     const typeId = supply.typeId;
     deliveryTypeId = typeId;
@@ -634,6 +675,14 @@ function serveLiveStopCore(
           runtimeRoom(state, typeId, entry.cargoId) >= entry.amount,
       )
       .map((entry) => entry.cargoId);
+  } else if (!isDwell && townStop !== null) {
+    townDeliveryTownId = townStop.acceptsTownDemand ? townStop.townId : null;
+    const carried = aggregateLots(carriedLots);
+    acceptFromVehicle = townStop.acceptsTownDemand
+      ? carried
+          .filter((entry) => getSimCargo(entry.cargoId).townDemand !== null)
+          .map((entry) => entry.cargoId)
+      : [];
   }
 
   const hub = hubForStop(stop.id, hubs);
@@ -669,6 +718,15 @@ function serveLiveStopCore(
       recordRuntimeDelivery(state, deliveryTypeId, sold.cargoId, sold.amount);
     }
   }
+  // Cargo sold at a linked town stop feeds town demand. Mail and parcels go through
+  // deliverMailToTown inside deliverToTownStop; other cargo uses TWN-003 town demand.
+  if (townDeliveryTownId !== null && result.sold.length > 0) {
+    for (const sold of result.sold) {
+      deliverToTownStop(state, stop.id, sold.cargoId, sold.amount, {
+        minCoveredBuildings: TOWN_STOP_RULES.minTownBuildings,
+      });
+    }
+  }
 
   runtime.transferVehicles.set(vehicle.id, result.vehicle);
   runtime.transferWorld = result.world;
@@ -685,10 +743,14 @@ function serveLiveStopCore(
       }
     }
   }
-  const payable = result.payments.reduce(
+  let payable = result.payments.reduce(
     (sum, paid, index) => sum + (drivenFlags[index] === false ? 0 : paid.payment),
     0,
   );
+  // Town deliveries apply the TWN-003 town payment factor to the driven base payment.
+  if (townDeliveryTownId !== null && payable > 0) {
+    payable = townDemandPayment(state, townDeliveryTownId, payable).payment;
+  }
   bookDelivery(state, vehicle, payable, stop);
   // A booked delivery updates company milestone counters and applies unlocks right away.
   if (payable > 0) applyLiveDeliveryMilestones(state, runtime.milestones);

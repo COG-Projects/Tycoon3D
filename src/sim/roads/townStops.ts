@@ -43,6 +43,8 @@ export const TOWN_STOP_RULES = Object.freeze({
   radiusSlack: 0.4,
   defaultBays: 1,
   maxBays: 4,
+  // Live town stops need at least this many covered buildings of their town.
+  minTownBuildings: 3,
 });
 
 export interface TownStopLink {
@@ -99,6 +101,8 @@ export interface TownStopCoverage {
   roadConnected: boolean;
   /** True when the stop catchment covers at least one building of its town. */
   servesTown: boolean;
+  /** Number of buildings of the linked town whose tiles are in the stop catchment. */
+  coveredTownBuildingCount: number;
   townIds: number[];
   industryIds: number[];
 }
@@ -400,12 +404,25 @@ export function townStopCoverage(state: GameState, stopId: number): TownStopCove
     state.industries ?? [],
     state.towns,
   );
+  const town = Array.isArray(state.towns)
+    ? state.towns.find((item) => item.id === record.link.townId) ?? null
+    : null;
+  let coveredTownBuildingCount = 0;
+  if (town && Array.isArray(town.buildings)) {
+    const covered = new Set(
+      coverage.catchment.tiles.map((tile) => `${tile.x},${tile.y}`),
+    );
+    for (const building of town.buildings) {
+      if (covered.has(`${building.tile.x},${building.tile.y}`)) coveredTownBuildingCount += 1;
+    }
+  }
   return {
     stopId,
     townId: record.link.townId,
     coverage,
     roadConnected: coverage.catchment.roadConnected,
     servesTown: coverage.townIds.includes(record.link.townId),
+    coveredTownBuildingCount,
     townIds: coverage.townIds,
     industryIds: coverage.industryIds,
   };
