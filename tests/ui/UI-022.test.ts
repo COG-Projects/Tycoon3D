@@ -7,7 +7,7 @@ import { buyVehicle } from '../../src/sim/fleet/actions';
 import { findTruckMirror } from '../../src/sim/fleet/state';
 import type { VehicleState } from '../../src/sim/fleet/types';
 import { DEFAULT_WAIT_TICKS } from '../../src/sim/fleet/orders';
-import { validateRoutePlan } from '../../src/sim/routes/plans';
+import { getRouteConditionalOrders, validateRoutePlan } from '../../src/sim/routes/plans';
 import { Simulation } from '../../src/sim/simulation';
 import { FleetWiringController } from '../../src/ui/panels/fleetWiring';
 import { OrderWiringController } from '../../src/ui/panels/orderWiring';
@@ -648,6 +648,216 @@ describe('UI-022 depot order targets', () => {
     expect(truck.status).toBe('idle');
     expect(truck.tile).toEqual({ x: 14, y: 10 });
     expect(sim.liveFleetRuntime.machines.get(truck.id)?.planCount).toBe(planCount);
+  });
+});
+
+describe('UI-022 conditional order authoring', () => {
+  test('shows a Conditional section and adds, edits and deletes rules with branch rows', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    const { order, root, log } = makeWiring(sim);
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.addStop(702)).toBe(true);
+
+    const click = root.listeners.find((listener) => listener.type === 'click')?.fn;
+    const change = root.listeners.find((listener) => listener.type === 'change')?.fn;
+    expect(typeof click).toBe('function');
+    expect(typeof change).toBe('function');
+    const clickTarget = (dataset: Record<string, string>): unknown => {
+      const target: Record<string, unknown> = { dataset, disabled: false };
+      target.closest = () => target;
+      return target;
+    };
+    const routeProgram = () => getRouteConditionalOrders(route as never);
+
+    // The Conditional section is visible before any rule exists.
+    let text = allText(root);
+    expect(text).toContain('Conditional orders');
+    expect(text).toContain('No conditional rules.');
+    expect(text).toContain('Add rule');
+
+    // Click Add rule in the DOM: a rule appears for the first order with one branch row.
+    click?.({ target: clickTarget({ action: 'conditional-add-rule' }) });
+    let program = order.editor.getConditionalOrders();
+    expect(program).not.toBeNull();
+    expect(program?.orderCount).toBe(2);
+    expect(program?.rules[0]?.id).toBe('rule-1');
+    expect(program?.rules[0]?.orderIndex).toBe(0);
+    expect(program?.rules[0]?.branches[0]?.when[0]).toEqual({ field: 'needsService', value: true });
+    expect(routeProgram()).toEqual(program);
+    expect(order.conditionalOrderRows().length).toBe(2);
+    text = allText(root);
+    expect(text).toContain('If needs service -> next order');
+    expect(text).toContain('Otherwise');
+    expect(text).toContain('Next order (default)');
+    expect(text).toContain('Add branch');
+    expect(text).toContain('Delete rule');
+    expect(text).toContain('Add condition');
+    expect(text).toContain('Otherwise');
+
+    // Change the condition field in the DOM to vehicle age and edit its value and target.
+    change?.({
+      target: {
+        dataset: {
+          role: 'conditionalField',
+          ruleId: 'rule-1',
+          branchIndex: '0',
+          conditionIndex: '0',
+        },
+        value: 'age',
+      },
+    });
+    program = order.editor.getConditionalOrders();
+    expect(program?.rules[0]?.branches[0]?.when[0]).toEqual({
+      field: 'age',
+      op: 'atLeast',
+      value: 0,
+    });
+    expect(routeProgram()).toEqual(program);
+
+    change?.({
+      target: {
+        dataset: {
+          role: 'conditionalValue',
+          ruleId: 'rule-1',
+          branchIndex: '0',
+          conditionIndex: '0',
+        },
+        value: '1500',
+      },
+    });
+    change?.({
+      target: {
+        dataset: { role: 'conditionalTarget', ruleId: 'rule-1', branchIndex: '0' },
+        value: '1',
+      },
+    });
+    expect(order.editor.getConditionalOrders()?.rules[0]?.branches[0]).toEqual({
+      when: [{ field: 'age', op: 'atLeast', value: 1500 }],
+      target: 1,
+    });
+    expect(allText(root)).toContain('If vehicle age at least 1500 ticks -> order 2');
+
+    // Add a branch, set reliability/condition/needs-service tests and otherwise target.
+    expect(order.editor.addConditionalBranch('rule-1')).toBe(true);
+    expect(
+      order.editor.updateConditionalCondition('rule-1', 1, 0, {
+        field: 'reliability',
+        op: 'lessThan',
+        value: 0.5,
+      }),
+    ).toBe(true);
+    expect(order.editor.setConditionalTarget('rule-1', 1, 'end')).toBe(true);
+    expect(order.editor.updateConditionalCondition('rule-1', 1, 0, { field: 'condition', op: 'atMost', value: 0.4 })).toBe(true);
+    expect(order.editor.setConditionalOtherwise('rule-1', 0)).toBe(true);
+    expect(order.editor.addConditionalCondition('rule-1', 0)).toBe(true);
+    expect(order.editor.updateConditionalCondition('rule-1', 0, 1, { field: 'needsService', value: false })).toBe(true);
+    program = order.editor.getConditionalOrders();
+    expect(program?.rules[0]?.branches).toHaveLength(2);
+    expect(program?.rules[0]?.branches[1]).toEqual({
+      when: [{ field: 'condition', op: 'atMost', value: 0.4 }],
+      target: 'end',
+    });
+    expect(program?.rules[0]?.branches[0]?.when[1]).toEqual({ field: 'needsService', value: false });
+    expect(program?.rules[0]?.otherwise).toBe(0);
+    expect(routeProgram()).toEqual(program);
+    text = allText(root);
+    expect(text).toContain('unit condition at most 0.4');
+    expect(text).toContain('does not need service');
+    expect(text).toContain('End of route');
+
+    // Invalid edits show the validation error and keep the old program.
+    const before = order.editor.getConditionalOrders();
+    expect(order.editor.updateConditionalCondition('rule-1', 0, 0, { value: -5 })).toBe(false);
+    expect(order.editor.getMessage()?.kind).toBe('error');
+    expect(order.editor.getMessage()?.text).toContain('non-negative value');
+    expect(order.editor.getConditionalOrders()).toEqual(before);
+    expect(routeProgram()).toEqual(before);
+
+    // Branch and condition removal guards.
+    expect(order.editor.removeConditionalBranch('rule-1', 0)).toBe(true);
+    expect(order.editor.getConditionalOrders()?.rules[0]?.branches).toHaveLength(1);
+    expect(order.editor.removeConditionalBranch('rule-1', 0)).toBe(false);
+    expect(order.editor.getMessage()?.text).toContain('at least one branch');
+    expect(order.editor.removeConditionalCondition('rule-1', 0, 0)).toBe(false);
+    expect(order.editor.getMessage()?.text).toContain('at least one condition');
+
+    // Delete the rule in the DOM: the route program clears.
+    click?.({ target: clickTarget({ action: 'conditional-remove-rule', ruleId: 'rule-1' }) });
+    expect(order.editor.getConditionalOrders()).toBeNull();
+    expect(routeProgram()).toBeNull();
+    expect(allText(root)).toContain('No conditional rules.');
+
+    // A rule saved on the route shows again after the editor reopens.
+    expect(order.editor.addConditionalRule(1)).toBe(true);
+    expect(order.editor.getView()?.conditional.rules[0]?.orderIndex).toBe(1);
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.getView()?.conditional.rules).toHaveLength(1);
+    expect(order.editor.getView()?.conditional.rules[0]?.branches[0]?.conditionText).toBe('needs service');
+    expect(log.notes.some((note) => note.startsWith('error:'))).toBe(false);
+  });
+
+  test('conditional rules follow order edits and drop removed rules', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 900);
+    const { order } = makeWiring(sim);
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.addStop(702)).toBe(true);
+    expect(order.editor.addConditionalRule(0)).toBe(true);
+    expect(order.editor.setConditionalTarget('rule-1', 0, 1)).toBe(true);
+    expect(order.editor.getConditionalOrders()?.rules[0]).toEqual({
+      id: 'rule-1',
+      orderIndex: 0,
+      branches: [{ when: [{ field: 'needsService', value: true }], target: 1 }],
+      otherwise: null,
+    });
+
+    // Move the rule's order to the end: the rule and its target follow their orders.
+    expect(order.editor.moveOrder(0, 1)).toBe(true);
+    expect(order.editor.getConditionalOrders()?.rules[0]).toEqual({
+      id: 'rule-1',
+      orderIndex: 1,
+      branches: [{ when: [{ field: 'needsService', value: true }], target: 0 }],
+      otherwise: null,
+    });
+    expect(getRouteConditionalOrders(route as never)?.rules[0]?.orderIndex).toBe(1);
+
+    // Remove the order the rule is attached to: the rule is dropped and the program clears.
+    expect(order.editor.removeOrder(1)).toBe(true);
+    expect(order.editor.getConditionalOrders()).toBeNull();
+    expect(getRouteConditionalOrders(route as never)).toBeNull();
+    expect(order.editor.getView()?.conditional.rules).toHaveLength(0);
+  });
+
+  test('shared group orders refuse conditional edits', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    const route = addRoute(sim, 900);
+    addTruck(sim);
+    const { fleet, order } = makeWiring(sim);
+    fleet.mountRoutes(fakeEl() as unknown as HTMLElement);
+    expect(fleet.routePanel.createGroup('Chain')).toBe(true);
+    const group = sim.fleet.groups[0];
+    expect(group).toBeDefined();
+    if (!group) return;
+    expect(fleet.routePanel.addRouteToGroup(group.id, 900)).toBe(true);
+    expect(fleet.routePanel.shareOrders(group.id, 900)).toBe(true);
+    order.setActivePanel('routes');
+    expect(order.openRoute(900)).toBe(true);
+    expect(order.editor.addStop(701)).toBe(true);
+    expect(order.editor.addConditionalRule(0)).toBe(false);
+    expect(order.editor.getMessage()?.kind).toBe('error');
+    expect(order.editor.getMessage()?.text).toContain('sharing group uses shared orders');
+    expect(getRouteConditionalOrders(route as never)).toBeNull();
+    expect(sim.fleet.groups[0]?.sharedOrders).toHaveLength(1);
   });
 });
 

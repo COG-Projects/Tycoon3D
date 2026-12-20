@@ -484,8 +484,10 @@ export function advanceGhostTimers(orders: RouteOrder[], ticks = 1): number {
 // --- Route conditional orders (FLT-030) ---
 
 // The conditional-order program attached to a live route, or null when none is set or the
-// stored value is not a valid program. The program is runtime data on the route object;
-// FLT-030 resolves it in the live order flow (state machine) when a vehicle advances order.
+// stored value is not a valid program. The program is plain JSON data on the route object,
+// so it round-trips through the game save with the route; invalid or corrupt data reads as
+// null. FLT-030 resolves it in the live order flow (state machine) when a vehicle advances
+// order and FLT-034 authors it in the order editor.
 export function getRouteConditionalOrders(route: Route): ConditionalOrderProgram | null {
   if (!isRecord(route)) return null;
   const raw = (route as unknown as Record<string, unknown>).conditionalOrders;

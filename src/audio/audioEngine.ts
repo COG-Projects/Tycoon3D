@@ -9,6 +9,14 @@ import {
 import { DEFAULT_TRACK_MODE, isTrackMode, type MusicContextLike, type TrackMode } from './musicLayers';
 import { DEFAULT_MIX_STATE, MixDesk, isMixPreset, type MixPresetName } from './mixPresets';
 import { DEFAULT_TRACK_ID, isTrackId, type MusicTrackId } from './musicTracks';
+import {
+  SAMPLE_CUE_TRIM,
+  SampleBank,
+  clampSamplePitch,
+  sampleGainJitter,
+  samplePitchJitter,
+  type DecodedSample,
+} from './sampleBank';
 import { VoiceLimiter, type VoiceLimitStats } from './voiceLimits';
 
 // Sound settings live in their own key, apart from the game save.
@@ -109,6 +117,25 @@ function getAudioContextCtor(): typeof AudioContext | null {
   return window.AudioContext ?? w.webkitAudioContext ?? null;
 }
 
+export interface AudioEngineOptions {
+  // Sample bank shared with other audio layers or filled by tests. Default: a fresh bank.
+  sampleBank?: SampleBank;
+  // Random source for small sample variant pitch and gain changes. Default Math.random.
+  random?: () => number;
+}
+
+interface SamplePlayItem {
+  readonly sample: DecodedSample;
+  readonly offset: number;
+  readonly rate: number;
+  readonly gain: number;
+}
+
+interface SamplePlayPlan {
+  readonly plays: SamplePlayItem[];
+  readonly duration: number;
+}
+
 // The audio core: context, buses, limiter, reverb, voice limits and settings.
 // The context is only made after the first click or key press (browser autoplay rule).
 export class AudioEngine {
@@ -147,7 +174,13 @@ export class AudioEngine {
   // this limiter; denied cues never create synth nodes.
   private readonly limiter = new VoiceLimiter();
 
-  constructor() {
+  // Generated WAV cue bank (AUD-042). Loads in the background after create().
+  private readonly sampleBank: SampleBank;
+  private readonly random: () => number;
+
+  constructor(options: AudioEngineOptions = {}) {
+    this.sampleBank = options.sampleBank ?? new SampleBank();
+    this.random = typeof options.random === 'function' ? options.random : () => Math.random();
     const loaded = loadSettings();
     this.settings = loaded.settings;
     this.preset = loaded.preset;
@@ -159,6 +192,11 @@ export class AudioEngine {
 
   getSettings(): SoundSettings {
     return { ...this.settings };
+  }
+
+  // Shared generated sample bank. AUD-043 and AUD-044 reuse this bank.
+  getSampleBank(): SampleBank {
+    return this.sampleBank;
   }
 
   isMuted(): boolean {
@@ -381,6 +419,11 @@ export class AudioEngine {
     this.engineOscA = oscA;
     this.engineOscB = oscB;
 
+    // Generated WAV cues load in the background once the context exists. The
+    // load never blocks the first gesture and never throws; the synth path
+    // stays active for any cue until its decoded sample is ready.
+    void this.sampleBank.load(ctx);
+
     this.onContextCreated?.(ctx);
   }
 
@@ -420,18 +463,110 @@ export class AudioEngine {
     const def = SOUNDS[name];
     const now = ctx.currentTime;
     const when = now + 0.006 + (opts.delay ?? 0);
+    const samplePlan = this.planSamplePlays(name, opts);
 
     // One shared limiter owns the global cap, per-sound cap and cooldown.
-    // A denied cue returns here before any Web Audio node is created.
-    const grant = this.limiter.tryPlay(name, def, opts, now, when);
+    // A denied cue returns here before any Web Audio node is created. When a
+    // decoded sample is ready, the grant covers its real duration (which
+    // depends on pitch and multi-unit timing) instead of the synth envelope.
+    const rule = samplePlan
+      ? { maxVoices: def.maxVoices, cooldownMs: def.cooldownMs, duration: samplePlan.duration }
+      : def;
+    const grant = this.limiter.tryPlay(name, rule, opts, now, when);
     if (!grant) return;
 
-    playSound(name, ctx, this.sfxBusNode, this.reverbInNode, this.noiseBuffer, grant.when, opts);
+    const sfxBus = this.sfxBusNode;
+    const reverbIn = this.reverbInNode;
+    const noise = this.noiseBuffer;
+    if (samplePlan) {
+      this.playSamplePlays(ctx, samplePlan, grant.when, sfxBus, () => {
+        playSound(name, ctx, sfxBus, reverbIn, noise, grant.when, opts);
+      });
+    } else {
+      playSound(name, ctx, sfxBus, reverbIn, noise, grant.when, opts);
+    }
 
     // After the cooldown and voice guards: only a cue that really plays ducks
     // the music, and only through MixDesk (never for stinger cues).
     const duckHold = DUCK_HOLD_SECONDS[name];
     if (duckHold !== undefined && this.desk) this.desk.duck(now, duckHold);
+  }
+
+  // Build the sample play schedule for one cue. Returns null when the bank has
+  // no decoded sample for this key, so the caller keeps the synth fallback.
+  private planSamplePlays(name: SoundName, opts: SoundPlayOptions): SamplePlayPlan | null {
+    if (!this.sampleBank.has(name)) return null;
+    const rawPitch = typeof opts.pitch === 'number' && Number.isFinite(opts.pitch) ? opts.pitch : 1;
+    const basePitch = clampSamplePitch(rawPitch);
+    const offsets: number[] = [];
+    const pitchScales: number[] = [];
+    if (name === 'roadBuild') {
+      const rawCount = typeof opts.count === 'number' && Number.isFinite(opts.count) ? opts.count : 1;
+      const count = Math.max(1, Math.min(5, Math.round(rawCount)));
+      for (let i = 0; i < count; i++) {
+        offsets.push(i * 0.035);
+        pitchScales.push(Math.pow(2, (i * 2) / 12));
+      }
+    } else if (name === 'cargoLoad') {
+      const rawCount = typeof opts.count === 'number' && Number.isFinite(opts.count) ? opts.count : 1;
+      const count = Math.max(1, Math.min(12, Math.floor(rawCount)));
+      const rawStart = typeof opts.start === 'number' && Number.isFinite(opts.start) ? opts.start : 1;
+      const start = Math.max(1, Math.floor(rawStart));
+      for (let i = 0; i < count; i++) {
+        const unit = Math.min(10, start + i);
+        offsets.push(i * 0.06);
+        pitchScales.push(Math.pow(2, (unit - 1) / 10));
+      }
+    } else {
+      offsets.push(0);
+      pitchScales.push(1);
+    }
+
+    const plays: SamplePlayItem[] = [];
+    let duration = 0;
+    for (let i = 0; i < offsets.length; i++) {
+      const sample = this.sampleBank.get(name);
+      if (!sample) break;
+      const offset = offsets[i] ?? 0;
+      const scale = pitchScales[i] ?? 1;
+      const rate = clampSamplePitch(basePitch * scale * samplePitchJitter(this.random));
+      const gain = sample.gain * SAMPLE_CUE_TRIM * sampleGainJitter(this.random);
+      duration = Math.max(duration, offset + sample.duration / rate);
+      plays.push({ sample, offset, rate, gain });
+    }
+    if (plays.length === 0) return null;
+    return { plays, duration };
+  }
+
+  // Play one sample cue. Buffer sources feed the same SFX bus as synth cues, so
+  // volume, mute, hidden-tab and preset gains all apply. A broken or partial
+  // audio graph falls back to the synth voice through the callback.
+  private playSamplePlays(
+    ctx: AudioContext,
+    plan: SamplePlayPlan,
+    when: number,
+    sfxBus: AudioNode,
+    fallback: () => void,
+  ): void {
+    try {
+      if (typeof ctx.createBufferSource !== 'function' || typeof ctx.createGain !== 'function') {
+        throw new Error('Buffer sample playback is not available.');
+      }
+      const scheduled: Array<{ source: AudioBufferSourceNode; startAt: number }> = [];
+      for (const item of plan.plays) {
+        const source = ctx.createBufferSource();
+        source.buffer = item.sample.buffer;
+        source.playbackRate.value = item.rate;
+        const gain = ctx.createGain();
+        gain.gain.value = item.gain;
+        source.connect(gain);
+        gain.connect(sfxBus);
+        scheduled.push({ source, startAt: when + item.offset });
+      }
+      for (const entry of scheduled) entry.source.start(entry.startAt);
+    } catch {
+      fallback();
+    }
   }
 
   setMuted(muted: boolean): void {

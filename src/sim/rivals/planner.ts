@@ -22,8 +22,8 @@
 // are capped by vehicle capacity, source output storage, destination acceptance and the stop
 // cargo cap so huge vehicles cannot quote loads the industry and stops cannot supply.
 //
-// Provisional air and boat types below mirror the FLT-015 fleet design numbers until the
-// VEH-014 to VEH-016 rosters land; rail types come from the shared fleet registry.
+// Air, boat and rail types come from the shared live vehicle registry, so rival plans pick
+// the same vehicles the player can buy.
 
 import { getCargo } from '../../data/cargo/catalog';
 import { COSTS } from '../../data/costs';
@@ -51,6 +51,7 @@ import {
 import { CONSUMER_STOCK_CAP } from '../cargo/consumerDemand';
 import { calculatePayment } from '../cargo/payments';
 import { FLEET_VEHICLE_REGISTRY } from '../fleet/actions';
+import { LIVE_VEHICLE_REGISTRY } from '../fleet/liveMovement';
 import { getClimbGrade } from '../fleet/stats';
 import type { Stop, StopKind } from '../fleet/types';
 import { createRoadGraph, type RoadGraph } from '../roads/graph';
@@ -87,172 +88,13 @@ export const PLANNER_RULES = Object.freeze({
 const MAX_HILL_POWER = 99;
 const DEFAULT_MODES = PLANNER_RULES.modeOrder;
 
-function makeUnlock() {
-  return { starter: true, year: null, milestones: [], contract: null };
-}
+const PLANE_TYPES: readonly PlaneVehicleType[] = LIVE_VEHICLE_REGISTRY.types.filter(
+  (type): type is PlaneVehicleType => type.transport === 'plane',
+);
 
-// Representative air and boat types for planning until the full rosters are wired in.
-const DEFAULT_PLANE_TYPES: readonly PlaneVehicleType[] = [
-  {
-    id: 'sky_hopper',
-    name: 'Sky Hopper',
-    description: 'A small feeder aircraft for short air cargo runs.',
-    transport: 'plane',
-    vehicleClass: 'feeder',
-    era: 1,
-    introYear: 2000,
-    purchaseCost: 12_000,
-    runningCostPerDay: 7,
-    speedTilesPerSec: 3.5,
-    capacity: 12,
-    range: 32,
-    minAirport: 'airstrip',
-    reliability: 0.9,
-    cargoClasses: ['general', 'mail', 'chilled', 'heavy'],
-    primaryColor: 0xf2f5f7,
-    secondaryColor: 0x2f6fb0,
-    unlock: makeUnlock(),
-  },
-  {
-    id: 'cargo_twin',
-    name: 'Cargo Twin',
-    description: 'A twin-engine regional freighter.',
-    transport: 'plane',
-    vehicleClass: 'regional',
-    era: 2,
-    introYear: 2000,
-    purchaseCost: 26_000,
-    runningCostPerDay: 13,
-    speedTilesPerSec: 4.2,
-    capacity: 26,
-    range: 64,
-    minAirport: 'regional',
-    reliability: 0.9,
-    cargoClasses: ['general', 'mail', 'chilled', 'heavy'],
-    primaryColor: 0xe8eef2,
-    secondaryColor: 0x1f5a94,
-    unlock: makeUnlock(),
-  },
-  {
-    id: 'freight_jet',
-    name: 'Freight Jet',
-    description: 'A fast jet freighter for long-haul cargo.',
-    transport: 'plane',
-    vehicleClass: 'jet',
-    era: 3,
-    introYear: 2000,
-    purchaseCost: 52_000,
-    runningCostPerDay: 24,
-    speedTilesPerSec: 6,
-    capacity: 48,
-    range: 120,
-    minAirport: 'international',
-    reliability: 0.9,
-    cargoClasses: ['general', 'mail', 'chilled', 'heavy'],
-    primaryColor: 0xdfe7ee,
-    secondaryColor: 0xc0392b,
-    unlock: makeUnlock(),
-  },
-  {
-    id: 'sky_cruiser',
-    name: 'Sky Cruiser',
-    description: 'A wide-body freighter for the longest routes.',
-    transport: 'plane',
-    vehicleClass: 'wide_body',
-    era: 4,
-    introYear: 2000,
-    purchaseCost: 95_000,
-    runningCostPerDay: 42,
-    speedTilesPerSec: 6.2,
-    capacity: 90,
-    range: 240,
-    minAirport: 'international',
-    reliability: 0.9,
-    cargoClasses: ['general', 'mail', 'chilled', 'heavy'],
-    primaryColor: 0xd8e2ea,
-    secondaryColor: 0x2c3e50,
-    unlock: makeUnlock(),
-  },
-];
-
-const DEFAULT_BOAT_TYPES: readonly BoatVehicleType[] = [
-  {
-    id: 'river_barge',
-    name: 'River Barge',
-    description: 'A shallow-draft barge for bulk and general cargo.',
-    transport: 'boat',
-    vehicleClass: 'barge',
-    era: 1,
-    introYear: 2000,
-    purchaseCost: 9_000,
-    runningCostPerDay: 4.5,
-    speedTilesPerSec: 1.8,
-    capacity: 30,
-    draft: 0,
-    reliability: 0.9,
-    cargoClasses: ['bulk', 'general'],
-    primaryColor: 0x8b5a2b,
-    secondaryColor: 0x4a6f8a,
-    unlock: makeUnlock(),
-  },
-  {
-    id: 'coastal_coaster',
-    name: 'Coastal Coaster',
-    description: 'A coastal freighter for mixed cargo.',
-    transport: 'boat',
-    vehicleClass: 'coaster',
-    era: 2,
-    introYear: 2000,
-    purchaseCost: 22_000,
-    runningCostPerDay: 9,
-    speedTilesPerSec: 2.4,
-    capacity: 56,
-    draft: 1,
-    reliability: 0.9,
-    cargoClasses: ['general', 'bulk', 'heavy'],
-    primaryColor: 0x7f8c8d,
-    secondaryColor: 0x2980b9,
-    unlock: makeUnlock(),
-  },
-  {
-    id: 'harbour_tanker',
-    name: 'Harbour Tanker',
-    description: 'A tanker for liquid cargo.',
-    transport: 'boat',
-    vehicleClass: 'tanker',
-    era: 2,
-    introYear: 2000,
-    purchaseCost: 30_000,
-    runningCostPerDay: 12,
-    speedTilesPerSec: 2.2,
-    capacity: 60,
-    draft: 1,
-    reliability: 0.9,
-    cargoClasses: ['liquid'],
-    primaryColor: 0x95a5a6,
-    secondaryColor: 0xe67e22,
-    unlock: makeUnlock(),
-  },
-  {
-    id: 'container_coaster',
-    name: 'Container Coaster',
-    description: 'A deep-draft container ship.',
-    transport: 'boat',
-    vehicleClass: 'container',
-    era: 3,
-    introYear: 2000,
-    purchaseCost: 48_000,
-    runningCostPerDay: 20,
-    speedTilesPerSec: 2.6,
-    capacity: 110,
-    draft: 2,
-    reliability: 0.9,
-    cargoClasses: ['general', 'heavy', 'chilled'],
-    primaryColor: 0x566573,
-    secondaryColor: 0xf39c12,
-    unlock: makeUnlock(),
-  },
-];
+const BOAT_TYPES: readonly BoatVehicleType[] = LIVE_VEHICLE_REGISTRY.types.filter(
+  (type): type is BoatVehicleType => type.transport === 'boat',
+);
 
 export interface PlannerOptions {
   // Cash available for the plans. Default: the rival company cash, else state.money.
@@ -1597,7 +1439,7 @@ function truckVehicleOptions(cargoClass: CargoClass): VehicleOption[] {
 }
 
 function boatVehicleOptions(cargoClass: CargoClass): VehicleOption[] {
-  return DEFAULT_BOAT_TYPES.filter((type) => type.cargoClasses.includes(cargoClass)).map(
+  return BOAT_TYPES.filter((type) => type.cargoClasses.includes(cargoClass)).map(
     (type) => ({
       leadId: type.id,
       name: type.name,
@@ -1625,7 +1467,7 @@ function airportTier(minAirport: PlaneVehicleType['minAirport']): number {
 }
 
 function planeVehicleOptions(cargoClass: CargoClass): VehicleOption[] {
-  return DEFAULT_PLANE_TYPES.filter((type) => type.cargoClasses.includes(cargoClass)).map(
+  return PLANE_TYPES.filter((type) => type.cargoClasses.includes(cargoClass)).map(
     (type) => ({
       leadId: type.id,
       name: type.name,
