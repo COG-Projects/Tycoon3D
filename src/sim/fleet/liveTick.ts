@@ -8,6 +8,7 @@ import { deriveHubs, hubForStop, hubStoreTotals, type RouteHub } from '../routes
 import { DOCK_KIND_DEFS } from '../water/docks';
 import type { Route } from '../routes/types';
 import type { GameState, StationState, TileCoord } from '../types';
+import type { AlertStopInfo } from './alerts';
 import type { SimContext } from '../core/state';
 import { advanceRefits } from './refit';
 import { applyVehicleWear, runReliabilityCheck } from './service';
@@ -254,6 +255,77 @@ export function collectLiveDepotStops(state: GameState): StopInfo[] {
     });
   }
   return stops;
+}
+
+// Live stop data for the alert center: the live stop list plus the mode fields and cargo
+// counts the fleet alert rules read. Truck stops carry waiting cargo and the stop cap, docks
+// carry berth depth, airports carry their size class and hub lots become cargoWaiting by stop.
+export function collectLiveAlertStops(
+  state: GameState,
+  lots: readonly CargoLot[] = [],
+): AlertStopInfo[] {
+  const stops = collectLiveStops(state);
+  const definitions = new Map(stops.definitions.map((stop) => [stop.id, stop]));
+  const waitingByStop = new Map<number, Record<string, number>>();
+  for (const lot of lots) {
+    if (lot.stopId === null || !(lot.amount > 0)) continue;
+    const waiting = waitingByStop.get(lot.stopId) ?? {};
+    waiting[lot.cargoId] = (waiting[lot.cargoId] ?? 0) + lot.amount;
+    waitingByStop.set(lot.stopId, waiting);
+  }
+  const stations = new Map(state.stations.map((station) => [station.id, station]));
+  const railById = new Map((state.railStations?.stations ?? []).map((record) => [record.id, record]));
+  const dockById = new Map((state.docks?.docks ?? []).map((dock) => [dock.id, dock]));
+  const airportById = new Map((state.airports?.airports ?? []).map((airport) => [airport.id, airport]));
+  interface AlertStopExtras {
+    name?: string;
+    airportClass?: AlertStopInfo['airportClass'];
+    depth?: number;
+    cargoWaiting?: Readonly<Record<string, number>>;
+    storageCapacity?: number;
+    storedUnits?: number;
+  }
+  const out: AlertStopInfo[] = [];
+  for (const info of stops.infos) {
+    const extra: AlertStopExtras = {};
+    const definition = definitions.get(info.id) ?? null;
+    if (definition && definition.name.trim().length > 0) extra.name = definition.name;
+    const waiting: Record<string, number> = { ...(waitingByStop.get(info.id) ?? {}) };
+    if (info.kind === 'truck_stop') {
+      const station = stations.get(info.id);
+      if (station) {
+        const amount = Math.floor(station.waiting + 1e-9);
+        if (amount > 0) {
+          const industry =
+            station.industryId === null
+              ? null
+              : (state.industries.find((entry) => entry.id === station.industryId) ?? null);
+          const cargoId = industry ? (getIndustryType(industry.typeId)?.outputCargoId ?? null) : null;
+          if (cargoId !== null) waiting[cargoId] = (waiting[cargoId] ?? 0) + amount;
+        }
+        extra.storageCapacity = SETTINGS.stopCargoCap;
+        extra.storedUnits = station.waiting;
+      }
+    } else if (info.kind === 'rail_station') {
+      const record = railById.get(info.id);
+      if (record && extra.name === undefined && record.name.trim().length > 0) extra.name = record.name;
+    } else if (info.kind === 'dock') {
+      const dock = dockById.get(info.id);
+      if (dock) {
+        extra.depth = dock.berthDepth;
+        if (extra.name === undefined && dock.name.trim().length > 0) extra.name = dock.name;
+      }
+    } else if (info.kind === 'airport') {
+      const airport = airportById.get(info.id);
+      if (airport) {
+        if (airport.kind !== 'hangar') extra.airportClass = airport.kind;
+        if (extra.name === undefined && airport.name.trim().length > 0) extra.name = airport.name;
+      }
+    }
+    if (Object.keys(waiting).length > 0) extra.cargoWaiting = waiting;
+    out.push({ ...info, ...extra });
+  }
+  return out;
 }
 
 function currentTick(state: GameState): number {
@@ -548,12 +620,17 @@ export function tickLiveFleet(
         // Leave malformed units alone.
       }
     }
-    // One deterministic reliability check for the non-mirror fleet on this day.
-    try {
-      const checked = { ...state, vehicles: vehicles.filter((vehicle) => vehicle.status !== 'sold') } as GameState;
-      runReliabilityCheck(checked, state.day, { registry: LIVE_VEHICLE_REGISTRY });
-    } catch {
-      // Malformed fleet data never breaks the tick.
+    // One deterministic reliability check per non-mirror vehicle on this day. Each vehicle
+    // is checked on its own so malformed data or an unknown type never skips the check for
+    // the rest of the fleet.
+    for (const vehicle of vehicles) {
+      if (vehicle.status === 'sold') continue;
+      try {
+        const checked = { ...state, vehicles: [vehicle] } as GameState;
+        runReliabilityCheck(checked, state.day, { registry: LIVE_VEHICLE_REGISTRY });
+      } catch {
+        // Malformed vehicle data never breaks the tick.
+      }
     }
   }
 

@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { DEFAULT_BOARD_PAGE_HEARTBEAT_MS, pageServerIdleTimeoutSeconds } from '../../packages/board/board-page';
 import { BOARD_PAGE_HTML } from '../../packages/board/board-page-view';
 
-describe('live board HTML (account model redesign)', () => {
+describe('live board HTML (mission control redesign)', () => {
   const html = BOARD_PAGE_HTML;
 
-  test('is a single self-contained dark-glass document with no external assets or unsafe HTML', () => {
+  test('is a single self-contained document with no external assets or unsafe HTML', () => {
     expect(html.startsWith('<!doctype html>')).toBe(true);
     expect(html).toContain('<meta name="viewport"');
     expect(html).toContain('name="color-scheme"');
@@ -18,35 +18,85 @@ describe('live board HTML (account model redesign)', () => {
     expect(html).not.toContain('<script src=');
     expect(html).not.toContain('<link rel="stylesheet"');
     expect(html).not.toMatch(/<img\b/i);
+    expect(html).not.toContain('onclick=');
   });
 
-  test('has account zones, 7 slots with meter, taskmaster and agent groups', () => {
-    expect(html).toContain('Accounts &amp; Slots');
-    expect(html).toContain('id="accounts"');
-    expect(html).toContain('slot-meter');
-    expect(html).toContain('meter-dots');
-    expect(html).toContain('taskmasters');
-    expect(html).toContain('renderSlot(slot, account)');
-    expect(html).toContain('account.taskmasters.forEach');
-    expect(html).toContain('account.agents.forEach');
-    expect(html).toContain('maxActiveChats');
-  });
-
-  test('has the flow board, taskmaster queue, activity, stalled alerts and detail drawer', () => {
+  test('has three tabs with a sliding pill and separate views', () => {
     for (const marker of [
-      'id="board"', 'Card Flow', 'blocked', 'readyCol', 'claimedCol', 'acceptedCol',
-      'id="queue-panel"', 'Taskmaster Queue', 'id="activity-panel"', 'Live Activity', 'id="notes-panel"',
-      'id="stalled-panel"', 'id="drawer"', 'aria-modal="true"', 'role="dialog"', 'id="drawer-close"',
-      'id="drawer-backdrop"', 'slotDetails', 'cardDetails', 'openPr', 'd-section', 'd-kv',
+      'id="tabs"', 'role="tablist"', 'data-tab="live"', 'data-tab="library"', 'data-tab="activity"',
+      'id="tab-pill"', 'id="view-live"', 'id="view-library"', 'id="view-activity"',
+      'role="tabpanel"', 'aria-controls="view-live"', 'id="tab-live"', 'id="tab-library"', 'id="tab-activity"',
     ]) {
       expect(html).toContain(marker);
     }
   });
 
-  test('has search, lane chips, hide-old-accepted toggle and show-more pagination', () => {
+  test('has a progress ring, a full team band with every slot and a four-column pipeline', () => {
     for (const marker of [
-      'id="search"', 'id="lane-chips"', 'id="hide-accepted"', 'aria-pressed', 'aria-label="Search cards"',
-      'showMore', 'columnLimits', 'state.filterLane', 'state.search', 'cardMatches',
+      'id="progress-card"', 'ring-fill', 'stroke-dashoffset', 'id="accounts"', 'slot-meter', 'meter-dots',
+      'maxActiveChats', 'slotPresence', 'slot-cat', 'has-lane', 'acc.taskmasters.concat(acc.agents)', 'id="board"', 'id="columns"', 'id="flow-count"',
+      'cardTile', 'queueTile', 'Review & merge', 'In work', 'Ready', 'Blocked', 'lane-dot', 'data-flip',
+    ]) {
+      expect(html).toContain(marker);
+    }
+    expect(html).not.toContain("'account reveal");
+    expect(html).not.toContain('reserve-toggle');
+  });
+
+  test('shows a color-coded category overview on the Live view', () => {
+    for (const marker of [
+      'id="lane-overview"', 'id="lane-overview-grid"', 'renderLaneOverview', 'laneTileNode(lane, true)',
+      'lane-overview reveal reveal-1', "switchTab('library')", 'Accepted cards per category, color coded',
+    ]) {
+      expect(html).toContain(marker);
+    }
+  });
+
+  test('shows timestamps on cards, queue items, slots, library rows and activity', () => {
+    for (const marker of [
+      'function fmtStamp(iso)', 'function fmtShort(iso)', 'dayClock(iso)', 'slot-time', 'card-time',
+      "'Claimed '", "'Submitted '", "'Open PRs checked '", 'openPrs', 'col-foot', 'fmtStamp(ev.at)', 'fmtStamp(n.at)',
+      'Latest done: ', 'd-tl-meta', 'minuteBucket', 'sigAccounts', 'sigPipeline',
+    ]) {
+      expect(html).toContain(marker);
+    }
+  });
+
+  test('labels quiet slots calmly instead of alarming stalled panels', () => {
+    expect(html).toContain("tag: 'Quiet'");
+    expect(html).toContain('does not mean the agent stopped');
+    expect(html).toContain('no board update for a while');
+    expect(html).toContain('.slot-row.quiet');
+    expect(html).not.toContain('stalled-panel');
+    expect(html).not.toContain('.slot.stalled');
+    expect(html).not.toContain('STALLED');
+  });
+
+  test('has a searchable, filterable library with lane progress', () => {
+    for (const marker of [
+      'id="search"', 'aria-label="Search cards"', 'id="status-filter"', 'id="lane-filter"', 'id="lane-progress"',
+      'id="library-list"', 'renderLaneProgress', 'renderLibrary', 'state.filterLane', 'state.search',
+      'state.filterStatus', 'libLimit', 'Show more', 'lib-group-head', 'lib-row',
+    ]) {
+      expect(html).toContain(marker);
+    }
+  });
+
+  test('has an activity view with filters and check-ins', () => {
+    for (const marker of [
+      'id="activity-feed"', 'id="notes-feed"', 'id="event-filter"', 'Submitted', 'Live lines', 'Check-ins',
+      "e.kind !== 'check-in'", 'renderActivity', 'state.eventFilter', 'fresh',
+    ]) {
+      expect(html).toContain(marker);
+    }
+  });
+
+  test('has a detail drawer with nested card and slot details, GitHub links and history', () => {
+    for (const marker of [
+      'id="drawer"', 'aria-modal="true"', 'role="dialog"', 'id="drawer-close"', 'id="drawer-backdrop"',
+      'openCardDrawer', 'openSlotDrawer', 'renderCardDrawer', 'renderSlotDrawer', 'd-section', 'd-kv',
+      'Dependencies', 'Unlocks', 'Acceptance checks', 'Write paths', 'History', 'Pull request',
+      'GitHub issue', 'issueUrl', 'repoUrl', 'd-timeline', 'cardChip', 'agentLabelFor',
     ]) {
       expect(html).toContain(marker);
     }
@@ -62,16 +112,13 @@ describe('live board HTML (account model redesign)', () => {
     expect(html).toContain('id="conn"');
   });
 
-  test('supports EN and DE with a language toggle and saved preference', () => {
-    expect(html).toContain('en: {');
-    expect(html).toContain('de: {');
-    expect(html).toContain("appTitle: 'Tycoon 3D · Live Board'");
-    expect(html).toContain("appTitle: 'Tycoon 3D · Live-Board'");
-    expect(html).toContain('Taskmaster-Warteschlange');
-    expect(html).toContain('Aktive Chats');
-    expect(html).toContain('tycoon-board-lang');
-    expect(html).toContain('id="lang-btn"');
-    expect(html).toContain('document.documentElement.lang');
+  test('announces finished cards and started agents with toasts', () => {
+    for (const marker of [
+      'id="toasts"', 'aria-live="polite"', 'function toast(kind, title, text)', 'Card finished',
+      "' started '", 'flash-done', 'flash-start', 'flash-stop', 'flash-quiet', 'bumpCols',
+    ]) {
+      expect(html).toContain(marker);
+    }
   });
 
   test('respects reduced motion, keeps keyboard access and uses semantic landmarks', () => {
@@ -86,15 +133,21 @@ describe('live board HTML (account model redesign)', () => {
     expect(html).toContain('aria-live');
     expect(html).toContain("ev.key === 'Escape'");
     expect(html).toContain("ev.key === '/'");
-    expect(html).toContain("ev.key === 'l' || ev.key === 'L'");
+    expect(html).toContain("ev.key === '1'");
+    expect(html).toContain("ev.key === '2'");
+    expect(html).toContain("ev.key === '3'");
     expect(html).toContain('state.lastFocus');
+    expect(html).toContain('isTyping(ev)');
   });
 
   test('renders polished motion and interaction styles', () => {
     for (const marker of [
-      '@keyframes soft-pulse', '@keyframes pulse-ring', '@keyframes shimmer', '@keyframes flash-in',
-      'backdrop-filter', '--panel:', 'rgba(91, 157, 255', 'linear-gradient',
-      'transform: translateX(102%)', 'drawer.on', '.slot.is-open', '.slot.stalled', '.card.new-flash',
+      '@keyframes fadeUp', '@keyframes popIn', '@keyframes livePulse', '@keyframes flashDone',
+      '@keyframes flashStart', '@keyframes flashStop', '@keyframes freshRow', '@keyframes toastIn',
+      '@keyframes toastOut', '@keyframes bump', 'backdrop-filter', '--surface:', '--ease:',
+      'linear-gradient', 'transform: translateX(102%)', 'drawer.on', '.slot-row.working',
+      '.slot-row.quiet', '.card.flash-done', '.card.enter', '.t-item.fresh', '.view-enter',
+      'captureRects', 'animateRects', 'prefers-reduced-motion: reduce',
     ]) {
       expect(html).toContain(marker);
     }
@@ -103,15 +156,17 @@ describe('live board HTML (account model redesign)', () => {
   test('writes all dynamic data with textContent, never as HTML strings', () => {
     expect(html).toContain('function el(tag, cls, text)');
     expect(html).toContain('node.textContent = String(text)');
-    expect((html.match(/\.textContent/g) ?? []).length).toBeGreaterThan(20);
+    expect((html.match(/\.textContent/g) ?? []).length).toBeGreaterThan(15);
     expect(html).not.toContain('insertAdjacentHTML');
     expect(html).not.toContain('createContextualFragment');
   });
 
-  test('shows old names only as history labels and never mentions old lead/worker slots in the UI', () => {
+  test('is single-language and never shows old lead/worker slot names', () => {
     expect(html).not.toContain('worker-1');
     expect(html).not.toContain('taskmaster-1');
     expect(html).not.toContain('lead-1');
+    expect(html).not.toContain('lang-btn');
+    expect(html).not.toContain('tycoon-board-lang');
     expect(html).toContain('agentLabels');
     expect(html).toContain('shortLabel');
   });

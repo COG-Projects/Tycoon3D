@@ -486,7 +486,34 @@ describe('live board page data and server', () => {
     expect(data.agentLabels['worker-1']).toContain('legacy');
     expect(agentLabel('worker-1')).toContain('legacy');
     expect(agentLabel('agent-a1')).toBe('Account A · Agent 1');
-    expect(data.cards.find((card) => card.id === 'FND-090')!.summary).toBe('Summary for FND-090.');
+    const fnd090 = data.cards.find((card) => card.id === 'FND-090')!;
+    expect(fnd090.summary).toBe('Summary for FND-090.');
+    expect(fnd090.issueUrl).toBeNull();
+    expect(fnd090.history.some((entry) => entry.event === 'claimed' && entry.agent === 'agent-a1')).toBe(true);
+    expect(data.github.repoUrl).toBeNull();
+
+    const mapDir = path.join(good, '.agents', 'board');
+    mkdirSync(mapDir, { recursive: true });
+    writeFileSync(
+      path.join(mapDir, 'github-map.json'),
+      JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', cards: { 'FND-090': { issueUrl: 'https://github.com/CrimsonOnGit/Tycoon3D/issues/12' } } }),
+    );
+    const withMap = buildBoardPageData(good);
+    expect(withMap.github.repoUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D');
+    expect(withMap.cards.find((card) => card.id === 'FND-090')!.issueUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/issues/12');
+    expect(withMap.openPrs.updatedAt).toBeNull();
+    expect(withMap.cards.find((card) => card.id === 'FND-092')!.lastEvent).toBe('accepted');
+
+    const openPrFile = path.join(mapDir, 'open-prs.json');
+    writeFileSync(
+      openPrFile,
+      JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [{ number: 9, title: 'FND-092', headRefName: 'card/FND-092-agent-b2' }] }),
+    );
+    const withOpen = buildBoardPageData(good);
+    expect(withOpen.openPrs.updatedAt).toBe(new Date(baseNow + 5000).toISOString());
+    expect(withOpen.taskmasterQueue.map((item) => item.id)).toEqual(['FND-092']);
+    writeFileSync(openPrFile, JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [] }));
+    expect(buildBoardPageData(good).taskmasterQueue.length).toBe(0);
   });
 
   test('live page snapshot releases an expired claim in memory without writing state', () => {
@@ -531,16 +558,17 @@ describe('live board page data and server', () => {
     }
   });
 
-  test('HTML is self-contained, safe and bilingual', () => {
+  test('HTML is self-contained, safe and single-language', () => {
     const html = BOARD_PAGE_HTML;
     expect(html).toContain('<!doctype html>');
     expect(html).toContain('Tycoon 3D');
     expect(html).toContain('accounts');
     expect(html).toContain('slot-meter');
+    expect(html).toContain('tab-library');
     expect(html).toContain('drawer');
+    expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
-    expect(html).toContain('de: {');
-    expect(html).toContain('Taskmaster-Warteschlange');
+    expect(html).not.toContain('de: {');
     expect(html).toContain('prefers-reduced-motion');
     expect(html).toContain('Escape');
     expect(html).toContain('textContent');

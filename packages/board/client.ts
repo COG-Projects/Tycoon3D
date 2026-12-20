@@ -1,6 +1,6 @@
 // Board CLI client: forwards commands to the local board broker when one is
 // running, so every chat checkout mutates the same shared board state.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 export interface BoardClientConfig {
@@ -23,6 +23,17 @@ export interface ForwardResult {
 
 export function clientConfigPath(root: string): string {
   return path.join(root, '.agents', 'board', 'client.json');
+}
+
+// A git worktree has a `.git` file; the main checkout has a `.git` folder. A worktree
+// must never write its own board state, so it needs the broker link from client.json.
+function isWorktreeCheckout(root: string): boolean {
+  try {
+    const gitPath = path.join(root, '.git');
+    return existsSync(gitPath) && statSync(gitPath).isFile();
+  } catch {
+    return false;
+  }
 }
 
 export function readClientConfig(root: string): BoardClientConfig | null {
@@ -60,7 +71,14 @@ export async function forwardCliToBroker(
   const command = argv[0];
   if (!command || LOCAL_COMMANDS.has(command)) return null;
   const config = readClientConfig(root);
-  if (!config) return null;
+  if (!config) {
+    if (isWorktreeCheckout(root)) {
+      throw new Error(
+        `This worktree has no board broker link (${clientConfigPath(root)}). Run \`bun run workspace link --from <main-checkout>\` so board commands reach the shared board instead of writing local state.`,
+      );
+    }
+    return null;
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30000);
   try {
