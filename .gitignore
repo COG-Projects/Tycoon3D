@@ -45,6 +45,8 @@ Thumbs.db
 .agents/board/join.json.tmp-*
 .agents/board/github-map.json
 .agents/board/github-map.json.tmp-*
+.agents/board/open-prs.json
+.agents/board/open-prs.json.tmp-*
 .agents/board/github-map.json.corrupt-*
 
 # per-chat git worktrees
