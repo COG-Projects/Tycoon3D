@@ -4,6 +4,13 @@ import type { Orientation } from '../../data/orientation';
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { recordDeliveryIncome } from '../economy/ledger';
+import {
+  recordRuntimeDelivery,
+  runtimeAcceptsCargo,
+  runtimeRoom,
+  stationRecipeSupply,
+  takeProductionOutput,
+} from '../cargo/runtime';
 import { deriveHubs, hubForStop, hubStoreTotals, type RouteHub } from '../routes/hubs';
 import { DOCK_KIND_DEFS } from '../water/docks';
 import type { Route } from '../routes/types';
@@ -467,36 +474,50 @@ function bookDelivery(state: GameState, vehicle: VehicleState, payment: number, 
   vehicle.trips += 1;
 }
 
-interface LocalSupply {
-  lot: CargoLot | null;
-  cargoId: string | null;
-  amount: number;
-  producer: boolean;
+interface LocalSupplyEntry {
+  lot: CargoLot;
 }
 
-// Public cargo stacked at a linked truck stop, ready to load.
+interface LocalSupply {
+  station: StationState | null;
+  typeId: string | null;
+  producer: boolean;
+  entries: LocalSupplyEntry[];
+}
+
+function publicLocalUnits(lots: readonly CargoLot[], stopId: number, cargoId: string): number {
+  let sum = 0;
+  for (const lot of lots) {
+    if (lot.ownerCompanyId === null && lot.stopId === stopId && lot.cargoId === cargoId) {
+      sum += lot.amount;
+    }
+  }
+  return sum;
+}
+
+// Live stop supply: all whole recipe outputs and by-products on hand at the linked industry.
 function localSupplyAt(state: GameState, stopId: number): { station: StationState | null; supply: LocalSupply } {
   const station = state.stations.find((st) => st.id === stopId) ?? null;
-  const supply: LocalSupply = { lot: null, cargoId: null, amount: 0, producer: false };
+  const supply: LocalSupply = { station, typeId: null, producer: false, entries: [] };
   if (!station || station.industryId === null) return { station, supply };
   const industry = state.industries.find((ind) => ind.id === station.industryId);
   if (!industry) return { station, supply };
   const type = getIndustryType(industry.typeId);
-  if (!type.outputCargoId) return { station, supply };
-  supply.cargoId = type.outputCargoId;
+  supply.typeId = industry.typeId;
   supply.producer = type.kind === 'producer';
-  const amount = Math.floor(station.waiting + 1e-9);
-  if (amount > 0) {
-    supply.amount = amount;
-    supply.lot = {
-      id: 1,
-      cargoId: type.outputCargoId,
-      amount,
-      ageTicks: 0,
-      sourceId: industry.id,
-      stopId: station.id,
-      ownerCompanyId: null,
-    };
+  let lotId = 1;
+  for (const entry of stationRecipeSupply(state, station.id)) {
+    supply.entries.push({
+      lot: {
+        id: lotId++,
+        cargoId: entry.cargoId,
+        amount: entry.amount,
+        ageTicks: 0,
+        sourceId: industry.id,
+        stopId: station.id,
+        ownerCompanyId: null,
+      },
+    });
   }
   return { station, supply };
 }
@@ -559,12 +580,34 @@ function serveLiveStop(
   let refill: Record<string, number> | undefined;
   if (
     order.load === 'full' &&
-    supply.cargoId &&
     supply.producer &&
+    supply.entries.length > 0 &&
     (capacity === undefined || capacity === null || capacity <= SETTINGS.stopCargoCap)
   ) {
     const carried = tv.lots[0]?.cargoId ?? null;
-    if (carried === null || carried === supply.cargoId) refill = { [supply.cargoId]: 1 };
+    const matching = supply.entries.filter(
+      (entry) => carried === null || entry.lot.cargoId === carried,
+    );
+    if (matching.length > 0) {
+      refill = {};
+      for (const entry of matching) refill[entry.lot.cargoId] = entry.lot.amount;
+    }
+  }
+
+  const worldBeforeService = runtime.transferWorld;
+  let acceptFromVehicle: readonly string[] | null = isDwell ? [] : null;
+  let deliveryTypeId: string | null = null;
+  if (!isDwell && supply.typeId !== null) {
+    const typeId = supply.typeId;
+    deliveryTypeId = typeId;
+    const carried = aggregateLots(carriedLots);
+    acceptFromVehicle = carried
+      .filter(
+        (entry) =>
+          runtimeAcceptsCargo(typeId, entry.cargoId) &&
+          runtimeRoom(state, typeId, entry.cargoId) >= entry.amount,
+      )
+      .map((entry) => entry.cargoId);
   }
 
   const hub = hubForStop(stop.id, hubs);
@@ -575,9 +618,9 @@ function serveLiveStop(
     stopId: stop.id,
     hubs,
     leg,
-    acceptFromVehicle: isDwell ? [] : null,
+    acceptFromVehicle,
     paymentVehicle: vehiclePaymentVehicle(vehicle),
-    localSupply: supply.lot ? [supply.lot] : [],
+    localSupply: supply.entries.map((entry) => entry.lot),
     refill,
   });
 
@@ -588,30 +631,58 @@ function serveLiveStop(
       : { dwellTicks: SETTINGS.stationDwellTicks, dwellReason: 'dwell', alert: `Stop service failed: ${message}` };
   }
 
+  // Cargo sold at a linked industry feeds its recipe inputs or consumer demand.
+  if (deliveryTypeId !== null && result.sold.length > 0) {
+    for (const sold of result.sold) {
+      recordRuntimeDelivery(state, deliveryTypeId, sold.cargoId, sold.amount);
+    }
+  }
+
   runtime.transferVehicles.set(vehicle.id, result.vehicle);
   runtime.transferWorld = result.world;
   syncVehicleCargo(vehicle, result.vehicle.lots);
   // Only lots that drove a real leg pay. Payments follow the carried lot order used by
-  // serveHubStop (it sells every carried lot on a normal arrival).
+  // serveHubStop, which sells every carried lot accepted at this stop.
+  const drivenFlags: boolean[] = [];
+  if (acceptFromVehicle === null || acceptFromVehicle === undefined) {
+    for (let i = 0; i < carriedLots.length; i++) drivenFlags.push(lotHasDriven[i] !== false);
+  } else {
+    for (let i = 0; i < carriedLots.length; i++) {
+      if (acceptFromVehicle.includes(carriedLots[i]?.cargoId ?? '')) {
+        drivenFlags.push(lotHasDriven[i] !== false);
+      }
+    }
+  }
   const payable = result.payments.reduce(
-    (sum, paid, index) => sum + (lotHasDriven[index] === false ? 0 : paid.payment),
+    (sum, paid, index) => sum + (drivenFlags[index] === false ? 0 : paid.payment),
     0,
   );
   bookDelivery(state, vehicle, payable, stop);
   // A booked delivery updates company milestone counters and applies unlocks right away.
   if (payable > 0) applyLiveDeliveryMilestones(state, runtime.milestones);
 
-  // Take what was loaded from the linked station's waiting cargo off the stop.
-  if (station && supply.cargoId && supply.amount > 0) {
+  // Take loaded recipe outputs and by-products off the linked industry's recipe store.
+  if (station && supply.typeId !== null && supply.entries.length > 0) {
     const hubAfter = hub
       ? hubStoreTotals(result.world.lots, hub.stopIds, result.world.companyId)
       : {};
-    const loaded = result.loaded
-      .filter((entry) => entry.cargoId === supply.cargoId)
-      .reduce((sum, entry) => sum + entry.amount, 0);
-    const hubUsed = Math.max(0, (hubBefore[supply.cargoId] ?? 0) - (hubAfter[supply.cargoId] ?? 0));
-    const localUsed = Math.min(station.waiting, Math.max(0, loaded - hubUsed));
-    if (localUsed > 0) station.waiting = Math.max(0, station.waiting - localUsed);
+    const loadedByCargo = new Map<string, number>();
+    for (const entry of result.loaded) {
+      loadedByCargo.set(entry.cargoId, (loadedByCargo.get(entry.cargoId) ?? 0) + entry.amount);
+    }
+    for (const entry of supply.entries) {
+      const cargoId = entry.lot.cargoId;
+      const loaded = loadedByCargo.get(cargoId) ?? 0;
+      if (loaded <= 0) continue;
+      const hubUsed = Math.max(0, (hubBefore[cargoId] ?? 0) - (hubAfter[cargoId] ?? 0));
+      const worldBefore = publicLocalUnits(worldBeforeService.lots, stop.id, cargoId);
+      const worldAfter = publicLocalUnits(result.world.lots, stop.id, cargoId);
+      const worldUsed = Math.max(0, worldBefore - worldAfter);
+      const localUsed = Math.min(entry.lot.amount, Math.max(0, loaded - hubUsed - worldUsed));
+      if (localUsed > 0) {
+        takeProductionOutput(state, supply.typeId, cargoId, localUsed);
+      }
+    }
   }
 
   if (!isDwell) {

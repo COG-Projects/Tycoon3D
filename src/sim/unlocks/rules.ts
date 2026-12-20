@@ -12,6 +12,8 @@ import {
 // Pure functions: they read UnlockState and never change it.
 // A starter type is always available. Otherwise a type unlocks when the year and all milestones
 // are met, when a listed grant ID is present, or when the named contract is completed.
+// A contract with no milestones is contract-only: the year is the model's intro year and
+// does not unlock the type; only the completed contract does.
 
 const STAT_LABELS: Readonly<Record<UnlockMilestoneStat, string>> = {
   deliveries: 'deliveries',
@@ -59,10 +61,12 @@ export function evaluateUnlock(type: VehicleType, state: UnlockState, year: numb
     };
   });
 
-  // A rule with only a contract has no year or milestone requirements to meet.
-  const hasRequirements = requiredYear !== null || milestones.length > 0;
-  const requirementsMet = hasRequirements && yearMet && milestones.every((m) => m.met);
+  // A contract with no milestones is contract-only: its year is the model's intro year,
+  // not an unlock path, so only the contract can open it (VEH-020).
   const contractId = rule.contract;
+  const contractOnly = contractId !== null && milestones.length === 0;
+  const hasRequirements = !contractOnly && (requiredYear !== null || milestones.length > 0);
+  const requirementsMet = hasRequirements && yearMet && milestones.every((m) => m.met);
   const contractDone = contractId !== null && state.completedContracts.includes(contractId);
   const granted = state.unlockedTypeIds.includes(type.id);
 
@@ -84,11 +88,15 @@ export function evaluateUnlock(type: VehicleType, state: UnlockState, year: numb
 
   const remainingNeeds: string[] = [];
   if (!unlocked) {
-    if (!yearMet && requiredYear !== null) remainingNeeds.push(yearLabel(requiredYear, yearRemaining));
-    for (const progress of milestones) {
-      if (!progress.met) remainingNeeds.push(milestoneLabel(progress));
+    if (contractOnly) {
+      remainingNeeds.push(`or complete contract ${contractId}`);
+    } else {
+      if (!yearMet && requiredYear !== null) remainingNeeds.push(yearLabel(requiredYear, yearRemaining));
+      for (const progress of milestones) {
+        if (!progress.met) remainingNeeds.push(milestoneLabel(progress));
+      }
+      if (contractId !== null && !contractDone) remainingNeeds.push(`or complete contract ${contractId}`);
     }
-    if (contractId !== null && !contractDone) remainingNeeds.push(`or complete contract ${contractId}`);
   }
 
   return {

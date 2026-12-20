@@ -342,9 +342,8 @@ describe('VEH-011 Stage 3 truck roster', () => {
       for (const milestone of expected.milestones) early.milestones[milestone.stat] = milestone.atLeast;
       const earlyProgress = computeUnlockProgress(type, early, 2014);
       expect(earlyProgress.unlocked).toBe(false);
-      expect(earlyProgress.remainingNeeds).toContain('Reach year 2015 (1 year to go)');
-
       if (expected.contract === null) {
+        expect(earlyProgress.remainingNeeds).toContain('Reach year 2015 (1 year to go)');
         // At the year with no progress: exact unmet milestone needs.
         const fresh = computeUnlockProgress(type, createUnlockState(), 2015);
         expect(fresh.unlocked).toBe(false);
@@ -368,20 +367,17 @@ describe('VEH-011 Stage 3 truck roster', () => {
         short.milestones[expected.milestones[0].stat] = expected.milestones[0].atLeast - 1;
         expect(computeUnlockProgress(type, short, 2015).unlocked).toBe(false);
       } else {
-        // E-Tanker: Year 2015 or the Clean Fuel contract early, with no milestone stats.
+        // E-Tanker: contract-only (Clean Fuel, no milestones). Year 2015 is its intro year,
+        // not an unlock path, so every year without the contract stays locked.
         expect(type.unlock.milestones).toEqual([]);
-        const earlyContract = computeUnlockProgress(type, createUnlockState(), 2014);
-        expect(earlyContract.unlocked).toBe(false);
-        expect(earlyContract.contract).toEqual({ id: 'clean_fuel', completed: false });
-        expect(earlyContract.remainingNeeds).toEqual([
-          'Reach year 2015 (1 year to go)',
-          'or complete contract clean_fuel',
-        ]);
-        const byYear = computeUnlockProgress(type, createUnlockState(), 2015);
-        expect(byYear.unlocked).toBe(true);
-        expect(byYear.via).toBe('requirements');
-        expect(byYear.contract).toEqual({ id: 'clean_fuel', completed: false });
-        expect(byYear.remainingNeeds).toEqual([]);
+        for (const year of [2014, 2015, 2030]) {
+          const byYear = computeUnlockProgress(type, createUnlockState(), year);
+          expect(byYear.unlocked).toBe(false);
+          expect(byYear.via).toBeNull();
+          expect(byYear.requirementsMet).toBe(false);
+          expect(byYear.contract).toEqual({ id: 'clean_fuel', completed: false });
+          expect(byYear.remainingNeeds).toEqual(['or complete contract clean_fuel']);
+        }
 
         const contractState = completeContract(createUnlockState(), 'clean_fuel');
         const byContract = computeUnlockProgress(type, contractState, 2000);

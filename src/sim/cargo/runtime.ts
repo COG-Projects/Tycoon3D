@@ -4,8 +4,13 @@
 // the single input/output view and existing simulation rules.
 
 import { getIndustryType } from '../../data/industries';
+import {
+  inputCargosForIndustry,
+  outputCargosForIndustry,
+} from '../../data/industries/catalog';
 import type { GameState, IndustryState } from '../types';
 import {
+  CONSUMER_STOCK_CAP,
   consumerAcceptsCargo,
   createConsumerDemandState,
   deliverToConsumer,
@@ -104,6 +109,85 @@ export function runtimeAcceptsCargo(typeId: string, cargoId: string): boolean {
   const type = getIndustryType(typeId);
   if (type.kind === 'consumer') return consumerAcceptsCargo(typeId, cargoId);
   return productionAcceptsCargo(typeId, cargoId);
+}
+
+/** Cargo ids a live stop can take from a vehicle, from its canonical recipes. */
+export function runtimeInputCargos(typeId: string): string[] {
+  return inputCargosForIndustry(typeId);
+}
+
+/** Cargo ids a live stop can supply from its recipe store: outputs and by-products. */
+export function runtimeOutputCargos(typeId: string): string[] {
+  const type = getIndustryType(typeId);
+  if (type.kind === 'consumer') return [];
+  return outputCargosForIndustry(typeId);
+}
+
+/** Whole units of one cargo in an industry's runtime store. 0 when none. */
+export function runtimeStock(state: GameState, typeId: string, cargoId: string): number {
+  const type = getIndustryType(typeId);
+  if (type.kind === 'consumer') {
+    return state.consumerDemand?.[typeId]?.stock[cargoId] ?? 0;
+  }
+  return state.recipes?.[typeId]?.stock[cargoId] ?? 0;
+}
+
+/** Whole units of room left in the runtime store for one accepted cargo. 0 when not accepted. */
+export function runtimeRoom(state: GameState, typeId: string, cargoId: string): number {
+  if (!runtimeAcceptsCargo(typeId, cargoId)) return 0;
+  const type = getIndustryType(typeId);
+  const cap = type.kind === 'consumer' ? CONSUMER_STOCK_CAP : type.inputCap;
+  return Math.max(0, cap - runtimeStock(state, typeId, cargoId));
+}
+
+/** Whole units on hand at a linked stop's industry, from recipe outputs and by-products. */
+export interface StationRecipeSupply {
+  cargoId: string;
+  amount: number;
+}
+
+/** Live stop supply for one truck stop: all whole recipe outputs and by-products on hand. */
+export function stationRecipeSupply(state: GameState, stationId: number): StationRecipeSupply[] {
+  const station = state.stations?.find((entry) => entry.id === stationId);
+  if (!station || station.industryId === null) return [];
+  const industry = state.industries?.find((entry) => entry.id === station.industryId);
+  if (!industry) return [];
+  const type = getIndustryType(industry.typeId);
+  if (type.kind === 'consumer') return [];
+  const runtime = state.recipes?.[industry.typeId];
+  if (!runtime) return [];
+  const supply: StationRecipeSupply[] = [];
+  for (const cargoId of runtimeOutputCargos(industry.typeId)) {
+    const amount = wholeUnitsFromLegacyStock(runtime.stock[cargoId] ?? 0);
+    if (amount > 0) supply.push({ cargoId, amount });
+  }
+  return supply;
+}
+
+/**
+ * Take whole units of a production output or by-product out of recipe stock.
+ * Returns the units actually taken, never more than the stock on hand.
+ */
+export function takeProductionOutput(
+  state: GameState,
+  typeId: string,
+  cargoId: string,
+  amount: number,
+): number {
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new Error('Withdrawal amount must be a whole number that is zero or more.');
+  }
+  if (amount === 0) return 0;
+  const runtime = state.recipes?.[typeId];
+  if (!runtime) return 0;
+  const available = runtime.stock[cargoId] ?? 0;
+  const taken = Math.min(available, amount);
+  if (taken > 0) {
+    const remaining = available - taken;
+    if (remaining === 0) delete runtime.stock[cargoId];
+    else runtime.stock[cargoId] = remaining;
+  }
+  return taken;
 }
 
 /**

@@ -6,8 +6,17 @@
 // - Rules are evaluated by orderIndex. When a branch matches, its target is followed.
 //   When no branch matches, the rule's otherwise target is used when set; otherwise the
 //   next route order is used. A target is an order index, 'next' or 'end'.
+// - FLT-034: conditions can also test vehicle health at order advance: age (ticks), unit
+//   condition (0..1), reliability (0..1) and needs service (boolean). The context fields
+//   ageTicks, condition, reliability and needsService are optional so older callers and
+//   saved programs keep working; a missing value uses the default (age 0, condition 1,
+//   reliability 1, needs service false). vehicleConditionValues derives the four values
+//   from a vehicle and a caller-supplied reliability, and withVehicleConditions merges
+//   them into a conditional order context.
 // - Saved programs are plain JSON-safe data validated by readSavedConditionalProgram and
 //   serializeConditionalProgram. conditionalOrderEditorRows gives editor display rows.
+//   A route's attached program (plans.ts getRouteConditionalOrders) is plain JSON data on
+//   the route and round-trips through the game save as part of the route object.
 // - resolveConditionalOrder makes one deterministic branch decision.
 // - simulateConditionalOrders follows a whole chain and guards against loops: a repeated
 //   (orderIndex, context) state stops with status 'loop', and maxHopGuard stops long chains
@@ -20,7 +29,20 @@ export const MAX_HOP_GUARD_LIMIT = 10_000;
 export const STOP_STATES = ['open', 'closed', 'hasCargo', 'empty', 'full', 'blocked'] as const;
 export type StopState = (typeof STOP_STATES)[number];
 
-export const CONDITION_FIELDS = ['cargo', 'cash', 'loadLevel', 'stopState'] as const;
+export const CONDITION_FIELDS = [
+  'cargo',
+  'cash',
+  'loadLevel',
+  'stopState',
+  'age',
+  'condition',
+  'reliability',
+  'needsService',
+] as const;
+
+// Weakest unit condition below this value means the vehicle needs service (matches the
+// default low_condition alert threshold). A breakdown alert also counts as needing service.
+export const NEEDS_SERVICE_CONDITION_THRESHOLD = 0.3;
 export type ConditionField = (typeof CONDITION_FIELDS)[number];
 
 export const NUMERIC_CONDITION_OPS = ['atLeast', 'atMost', 'lessThan', 'moreThan', 'equals'] as const;
@@ -57,11 +79,42 @@ export interface StopStateCondition {
   negate?: boolean;
 }
 
+export interface AgeCondition {
+  field: 'age';
+  op: NumericConditionOp;
+  // Vehicle age in ticks (oldest unit age).
+  value: number;
+}
+
+export interface UnitCondition {
+  field: 'condition';
+  op: NumericConditionOp;
+  // Weakest unit condition, 0..1 (1 is like new).
+  value: number;
+}
+
+export interface ReliabilityCondition {
+  field: 'reliability';
+  op: NumericConditionOp;
+  // Effective vehicle reliability, 0..1.
+  value: number;
+}
+
+export interface NeedsServiceCondition {
+  field: 'needsService';
+  // True tests that the vehicle needs service, false tests that it does not.
+  value: boolean;
+}
+
 export type OrderCondition =
   | CargoCondition
   | CashCondition
   | LoadLevelCondition
-  | StopStateCondition;
+  | StopStateCondition
+  | AgeCondition
+  | UnitCondition
+  | ReliabilityCondition
+  | NeedsServiceCondition;
 
 // Target of a branch: a 0-based route order index, the next order, or the end of the route.
 export type ConditionalTarget = number | 'next' | 'end';
@@ -100,6 +153,11 @@ export interface ConditionalOrderContext {
   cash: number;
   // Current state of the stop being considered.
   stopState: StopState;
+  // Optional vehicle health values (FLT-034). Missing values use defaults: 0, 1, 1, false.
+  ageTicks?: number;
+  condition?: number;
+  reliability?: number;
+  needsService?: boolean;
 }
 
 export interface ConditionalParseOk {
@@ -285,6 +343,49 @@ function normalizeCondition(
       if (raw.negate === true) condition.negate = true;
       return condition;
     }
+    case 'age': {
+      const op = raw.op;
+      if (!isNumericConditionOp(op)) {
+        errors.push(`${label} vehicle age condition has unknown operator ${String(op)}.`);
+        return null;
+      }
+      if (!isFiniteNumber(raw.value) || raw.value < 0) {
+        errors.push(`${label} vehicle age condition needs a non-negative value.`);
+        return null;
+      }
+      return { field: 'age', op, value: raw.value };
+    }
+    case 'condition': {
+      const op = raw.op;
+      if (!isNumericConditionOp(op)) {
+        errors.push(`${label} unit condition condition has unknown operator ${String(op)}.`);
+        return null;
+      }
+      if (!isFiniteNumber(raw.value) || raw.value < 0 || raw.value > 1) {
+        errors.push(`${label} unit condition condition needs a value from 0 to 1.`);
+        return null;
+      }
+      return { field: 'condition', op, value: raw.value };
+    }
+    case 'reliability': {
+      const op = raw.op;
+      if (!isNumericConditionOp(op)) {
+        errors.push(`${label} reliability condition has unknown operator ${String(op)}.`);
+        return null;
+      }
+      if (!isFiniteNumber(raw.value) || raw.value < 0 || raw.value > 1) {
+        errors.push(`${label} reliability condition needs a value from 0 to 1.`);
+        return null;
+      }
+      return { field: 'reliability', op, value: raw.value };
+    }
+    case 'needsService': {
+      if (typeof raw.value !== 'boolean') {
+        errors.push(`${label} needs-service condition must be true or false.`);
+        return null;
+      }
+      return { field: 'needsService', value: raw.value };
+    }
   }
 }
 
@@ -453,8 +554,78 @@ function validateContext(raw: unknown): ConditionalOrderContext {
   if (!isStopState(raw.stopState)) {
     errors.push(`Conditional order context stopState must be one of ${STOP_STATES.join(', ')}.`);
   }
+  if (raw.ageTicks !== undefined && (!isFiniteNumber(raw.ageTicks) || raw.ageTicks < 0)) {
+    errors.push('Conditional order context ageTicks must be a non-negative finite number.');
+  }
+  if (
+    raw.condition !== undefined &&
+    (!isFiniteNumber(raw.condition) || raw.condition < 0 || raw.condition > 1)
+  ) {
+    errors.push('Conditional order context condition must be a number from 0 to 1.');
+  }
+  if (
+    raw.reliability !== undefined &&
+    (!isFiniteNumber(raw.reliability) || raw.reliability < 0 || raw.reliability > 1)
+  ) {
+    errors.push('Conditional order context reliability must be a number from 0 to 1.');
+  }
+  if (raw.needsService !== undefined && typeof raw.needsService !== 'boolean') {
+    errors.push('Conditional order context needsService must be true or false.');
+  }
   if (errors.length > 0) throw new Error(`Invalid conditional order context: ${errors.join(' ')}`);
   return raw as unknown as ConditionalOrderContext;
+}
+
+function clamp01(value: number): number {
+  if (!isFiniteNumber(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+export interface VehicleConditionValues {
+  ageTicks: number;
+  condition: number;
+  reliability: number;
+  needsService: boolean;
+}
+
+// Derive the four FLT-034 condition values from a vehicle: age is the oldest unit age in
+// ticks, condition is the weakest unit condition 0..1, reliability is the caller-supplied
+// effective vehicle reliability 0..1 (default 1) and a vehicle needs service when its
+// weakest unit is below NEEDS_SERVICE_CONDITION_THRESHOLD or it has a needs-service alert.
+export function vehicleConditionValues(vehicle: unknown, reliability = 1): VehicleConditionValues {
+  const record = isRecord(vehicle) ? vehicle : {};
+  const units = Array.isArray(record.units) ? record.units : [];
+  let ageTicks = 0;
+  let condition = 1;
+  let hasUnit = false;
+  for (const rawUnit of units) {
+    if (!isRecord(rawUnit)) continue;
+    hasUnit = true;
+    if (isFiniteNumber(rawUnit.ageTicks) && rawUnit.ageTicks >= 0) {
+      ageTicks = Math.max(ageTicks, rawUnit.ageTicks);
+    }
+    const unitCondition = isFiniteNumber(rawUnit.condition) ? clamp01(rawUnit.condition) : 0;
+    condition = Math.min(condition, unitCondition);
+  }
+  if (!hasUnit) condition = 1;
+  const alert = typeof record.alert === 'string' ? record.alert.toLowerCase() : '';
+  const needsService =
+    condition < NEEDS_SERVICE_CONDITION_THRESHOLD || alert.includes('needs service');
+  return {
+    ageTicks,
+    condition,
+    reliability: clamp01(reliability),
+    needsService,
+  };
+}
+
+// Copy a context and add vehicle condition values derived from the given vehicle.
+export function withVehicleConditions(
+  context: ConditionalOrderContext,
+  vehicle: unknown,
+  reliability = 1,
+): ConditionalOrderContext {
+  return { ...context, ...vehicleConditionValues(vehicle, reliability) };
 }
 
 function compareNumeric(actual: number, op: NumericConditionOp, expected: number): boolean {
@@ -509,6 +680,14 @@ export function evaluateCondition(condition: OrderCondition, rawContext: Conditi
       return condition.negate === true
         ? context.stopState !== condition.state
         : context.stopState === condition.state;
+    case 'age':
+      return compareNumeric(context.ageTicks ?? 0, condition.op, condition.value);
+    case 'condition':
+      return compareNumeric(context.condition ?? 1, condition.op, condition.value);
+    case 'reliability':
+      return compareNumeric(context.reliability ?? 1, condition.op, condition.value);
+    case 'needsService':
+      return (context.needsService ?? false) === condition.value;
   }
 }
 
@@ -604,7 +783,16 @@ function contextSignature(context: ConditionalOrderContext): string {
   const cargo = Object.keys(context.cargo)
     .sort()
     .map((cargoId) => [cargoId, context.cargo[cargoId]]);
-  return JSON.stringify([cargo, context.capacity, context.cash, context.stopState]);
+  return JSON.stringify([
+    cargo,
+    context.capacity,
+    context.cash,
+    context.stopState,
+    context.ageTicks ?? 0,
+    context.condition ?? 1,
+    context.reliability ?? 1,
+    context.needsService ?? false,
+  ]);
 }
 
 // Follow conditional branches across route orders with a loop guard.
@@ -694,10 +882,18 @@ export function formatCondition(condition: OrderCondition): string {
       return condition.negate === true
         ? `stop state is not ${condition.state}`
         : `stop state is ${condition.state}`;
+    case 'age':
+      return `vehicle age ${formatOp(condition.op)} ${condition.value} ticks`;
+    case 'condition':
+      return `unit condition ${formatOp(condition.op)} ${condition.value}`;
+    case 'reliability':
+      return `reliability ${formatOp(condition.op)} ${condition.value}`;
+    case 'needsService':
+      return condition.value ? 'needs service' : 'does not need service';
   }
 }
 
-function formatTarget(target: ConditionalTarget): string {
+export function formatConditionalTarget(target: ConditionalTarget): string {
   if (target === 'next') return 'next order';
   if (target === 'end') return 'end of route';
   return `order ${target + 1}`;
@@ -711,7 +907,7 @@ export function conditionalOrderEditorRows(program: ConditionalOrderProgram): Co
   for (const rule of [...parsed.program.rules].sort((a, b) => a.orderIndex - b.orderIndex)) {
     rule.branches.forEach((branch, branchIndex) => {
       const conditionText = branch.when.map(formatCondition).join(' and ');
-      const targetText = formatTarget(branch.target);
+      const targetText = formatConditionalTarget(branch.target);
       rows.push({
         ruleId: rule.id,
         orderIndex: rule.orderIndex,
@@ -724,7 +920,7 @@ export function conditionalOrderEditorRows(program: ConditionalOrderProgram): Co
       });
     });
     const fallback = rule.otherwise ?? 'next';
-    const fallbackText = formatTarget(fallback);
+    const fallbackText = formatConditionalTarget(fallback);
     rows.push({
       ruleId: rule.id,
       orderIndex: rule.orderIndex,

@@ -11,6 +11,7 @@ import { ledgerTotals, validateLedger } from '../../src/sim/economy/ledger';
 import { addVehicle } from '../../src/sim/fleet/state';
 import { refreshScenarioState, setupScenario } from '../../src/sim/scenarios/framework';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
+import type { Route, RouteOrder } from '../../src/sim/routes/types';
 import type { GameState, IndustryState, TileCoord } from '../../src/sim/types';
 import { evaluateUnlock } from '../../src/sim/unlocks/rules';
 import { MILESTONE_VEHICLE_REGISTRY } from '../../src/sim/unlocks/milestones';
@@ -302,6 +303,142 @@ function liveDeliveryEntries(state: GameState, liveTruckIds: readonly number[]) 
   );
 }
 
+interface LiveLeg {
+  source: string;
+  sink: string;
+}
+
+interface LiveChainTruck {
+  vehicleId: number;
+  routeId: number;
+}
+
+function resetIndustryProduction(sim: Simulation, typeId: string): void {
+  const industry = sim.state.industries.find((ind) => ind.typeId === typeId);
+  if (!industry) throw new Error(`Missing live industry ${typeId}`);
+  industry.stock = 0;
+  industry.inputStock = 0;
+  const runtime = sim.state.recipes[typeId];
+  if (!runtime) throw new Error(`Missing recipe state for ${typeId}`);
+  runtime.stock = {};
+  for (const recipeId of Object.keys(runtime.progress)) runtime.progress[recipeId] = 0;
+}
+
+// Build real truck stops, roads, live routes and live trucks for a chain of recipe legs.
+function buildRecipeChain(
+  sim: Simulation,
+  actions: ReturnType<typeof createActions>,
+  legs: readonly LiveLeg[],
+): LiveChainTruck[] {
+  const spots = findStopSpots(sim);
+  const needed = [...new Set(legs.flatMap((leg) => [leg.source, leg.sink]))];
+  const chosen = new Map<string, StopSpot>();
+  for (const typeId of needed) {
+    const spot = spots.find((entry) => entry.industry.typeId === typeId && !chosen.has(typeId));
+    if (!spot) throw new Error(`No truck stop spot next to ${typeId}`);
+    chosen.set(typeId, spot);
+  }
+
+  const stations = new Map<string, { id: number; tile: TileCoord }>();
+  for (const [typeId, spot] of chosen) {
+    const built = actions.buildStation(spot.stationTile.x, spot.stationTile.y, spot.orientation);
+    expect(built.ok, `${typeId} station: ${built.error ?? ''}`).toBe(true);
+    const station = sim.stationAt(spot.stationTile.x, spot.stationTile.y);
+    if (!station) throw new Error(`No built station for ${typeId}`);
+    stations.set(typeId, { id: station.id, tile: { ...station.tile } });
+  }
+
+  const size = sim.size;
+  const free = buildFreeGrid(sim);
+  const blocked = new Set<number>();
+  for (const spot of chosen.values()) {
+    blocked.add(spot.stationTile.y * size + spot.stationTile.x);
+  }
+  const builtRoads = new Set<number>();
+  const trucks: LiveChainTruck[] = [];
+
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i]!;
+    const sourceSpot = chosen.get(leg.source)!;
+    const sinkSpot = chosen.get(leg.sink)!;
+    const sourceStation = stations.get(leg.source)!;
+    const sinkStation = stations.get(leg.sink)!;
+    const road = findRoadPath(size, free, sourceSpot.entry, sinkSpot.entry, blocked);
+    if (!road) throw new Error(`No free road from ${leg.source} to ${leg.sink}`);
+    for (const tile of road) {
+      const key = tile.y * size + tile.x;
+      if (builtRoads.has(key)) continue;
+      builtRoads.add(key);
+      const built = actions.buildRoad(tile.x, tile.y);
+      expect(built.ok, `road at (${tile.x},${tile.y}): ${built.error ?? ''}`).toBe(true);
+    }
+
+    const routeId = sim.state.nextId++;
+    const orders: RouteOrder[] = [
+      {
+        id: sim.state.nextId++,
+        stopId: sourceStation.id,
+        tile: { ...sourceStation.tile },
+        load: 'load',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+      {
+        id: sim.state.nextId++,
+        stopId: sinkStation.id,
+        tile: { ...sinkStation.tile },
+        load: 'noLoad',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+    ];
+    const route: Route = {
+      id: routeId,
+      name: `${leg.source} to ${leg.sink}`,
+      transport: 'truck',
+      orders,
+      groupId: null,
+    };
+    sim.state.routes.push(route);
+    const vehicle = addVehicle(
+      sim.fleet,
+      {
+        name: `Recipe Truck ${i + 1}`,
+        transport: 'truck',
+        typeId: SETTINGS.defaultTruckTypeId,
+        routeId,
+        tile: { x: sourceSpot.entry.x, y: sourceSpot.entry.y },
+      },
+      () => sim.state.nextId++,
+    );
+    trucks.push({ vehicleId: vehicle.id, routeId });
+  }
+  return trucks;
+}
+
+function runLiveChain(
+  sim: Simulation,
+  trucks: readonly LiveChainTruck[],
+  maxTicks: number,
+  done?: () => boolean,
+): Map<number, number> {
+  const firstPaid = new Map<number, number>();
+  for (let tick = 1; tick <= maxTicks; tick++) {
+    sim.tick();
+    for (const truck of trucks) {
+      if (!firstPaid.has(truck.vehicleId) && liveDeliveryEntries(sim.state, [truck.vehicleId]).length > 0) {
+        firstPaid.set(truck.vehicleId, tick);
+      }
+    }
+    if (firstPaid.size === trucks.length && (!done || done())) break;
+  }
+  return firstPaid;
+}
+
 describe('QA-032 live-loop progression and save regression', () => {
   test('newGame runs build, buy, route, deliver, save and load through real ticks', () => {
     const sim = Simulation.newGame(SEED);
@@ -438,6 +575,105 @@ describe('QA-032 live-loop progression and save regression', () => {
     expect(new Set(announced).size).toBe(announced.length);
     expect(announced.filter((id) => id === 'city_van')).toHaveLength(1);
     expect(evaluateUnlock(cityVan, sim.state.unlocks, startYear).unlocked).toBe(true);
+  });
+
+  test('live recipe chain grain to flour to bread delivers and pays without legacy truck or stocks', () => {
+    const sim = Simulation.newGame(SEED);
+    sim.state.money = 500_000;
+    const actions = createActions(sim);
+    for (const typeId of ['farm', 'mill', 'bakery']) resetIndustryProduction(sim, typeId);
+
+    const trucks = buildRecipeChain(sim, actions, [
+      { source: 'farm', sink: 'mill' },
+      { source: 'mill', sink: 'bakery' },
+      { source: 'bakery', sink: 'market' },
+    ]);
+    expect(sim.state.truck).toBeNull();
+    const [farmTruck, millTruck, bakeryTruck] = trucks;
+    if (!farmTruck || !millTruck || !bakeryTruck) throw new Error('Missing chain trucks');
+    const moneyBefore = sim.state.money;
+    const firstPaid = runLiveChain(sim, trucks, 6000, () => (sim.state.consumerDemand.market.delivered.bread ?? 0) > 0);
+
+    expect(firstPaid.size).toBe(3);
+    const farmPaid = firstPaid.get(farmTruck.vehicleId) ?? Infinity;
+    const millPaid = firstPaid.get(millTruck.vehicleId) ?? Infinity;
+    const bakeryPaid = firstPaid.get(bakeryTruck.vehicleId) ?? Infinity;
+    expect(farmPaid).toBeLessThan(millPaid);
+    expect(millPaid).toBeLessThan(bakeryPaid);
+    for (const truck of trucks) {
+      const vehicle = sim.state.vehicles.find((entry) => entry.id === truck.vehicleId);
+      expect(vehicle?.incomeTotal ?? 0).toBeGreaterThan(0);
+      expect(liveDeliveryEntries(sim.state, [truck.vehicleId]).length).toBeGreaterThan(0);
+    }
+    expect(sim.state.consumerDemand.market.delivered.bread ?? 0).toBeGreaterThan(0);
+    expect(sim.state.money).toBeGreaterThan(moneyBefore);
+    expect(validateLedger(sim.state.ledger, sim.state.nextId)).toEqual([]);
+  });
+
+  test('live recipe multi-input chain iron ore plus stone to steel delivers and pays', () => {
+    const sim = Simulation.newGame(SEED);
+    sim.state.money = 500_000;
+    const actions = createActions(sim);
+    for (const typeId of ['steel_mill', 'machine_works']) resetIndustryProduction(sim, typeId);
+
+    const trucks = buildRecipeChain(sim, actions, [
+      { source: 'mine', sink: 'steel_mill' },
+      { source: 'quarry', sink: 'steel_mill' },
+      { source: 'steel_mill', sink: 'machine_works' },
+    ]);
+    expect(sim.state.truck).toBeNull();
+    const [oreTruck, stoneTruck, steelTruck] = trucks;
+    if (!oreTruck || !stoneTruck || !steelTruck) throw new Error('Missing steel chain trucks');
+    const moneyBefore = sim.state.money;
+    const firstPaid = runLiveChain(
+      sim,
+      trucks,
+      6000,
+      () => (sim.state.recipes.machine_works.stock.machinery ?? 0) > 0,
+    );
+
+    expect(firstPaid.size).toBe(3);
+    const orePaid = firstPaid.get(oreTruck.vehicleId) ?? Infinity;
+    const stonePaid = firstPaid.get(stoneTruck.vehicleId) ?? Infinity;
+    const steelPaid = firstPaid.get(steelTruck.vehicleId) ?? Infinity;
+    expect(steelPaid).toBeGreaterThan(orePaid);
+    expect(steelPaid).toBeGreaterThan(stonePaid);
+    for (const truck of trucks) {
+      const vehicle = sim.state.vehicles.find((entry) => entry.id === truck.vehicleId);
+      expect(vehicle?.incomeTotal ?? 0).toBeGreaterThan(0);
+      expect(liveDeliveryEntries(sim.state, [truck.vehicleId]).length).toBeGreaterThan(0);
+    }
+    expect(sim.state.recipes.machine_works.stock.machinery ?? 0).toBeGreaterThan(0);
+    expect(sim.state.money).toBeGreaterThan(moneyBefore);
+    expect(validateLedger(sim.state.ledger, sim.state.nextId)).toEqual([]);
+  });
+
+  test('live stop supply hauls refinery chemicals by-product into medicine and pays', () => {
+    const sim = Simulation.newGame(SEED);
+    sim.state.money = 500_000;
+    const actions = createActions(sim);
+    resetIndustryProduction(sim, 'refinery');
+    resetIndustryProduction(sim, 'chemical_plant');
+    // Only the by-product is on hand at the refinery stop, so the live truck must read by-products.
+    sim.state.recipes.refinery.stock = { chemicals: 2 };
+
+    const trucks = buildRecipeChain(sim, actions, [{ source: 'refinery', sink: 'chemical_plant' }]);
+    const [chemTruck] = trucks;
+    if (!chemTruck) throw new Error('Missing chemical truck');
+    const moneyBefore = sim.state.money;
+    const firstPaid = runLiveChain(
+      sim,
+      trucks,
+      2000,
+      () => (sim.state.recipes.chemical_plant.stock.medicine ?? 0) > 0,
+    );
+
+    expect(firstPaid.get(chemTruck.vehicleId)).toBeDefined();
+    const vehicle = sim.state.vehicles.find((entry) => entry.id === chemTruck.vehicleId);
+    expect(vehicle?.incomeTotal ?? 0).toBeGreaterThan(0);
+    expect(sim.state.recipes.chemical_plant.stock.medicine ?? 0).toBeGreaterThan(0);
+    expect(sim.state.money).toBeGreaterThan(moneyBefore);
+    expect(validateLedger(sim.state.ledger, sim.state.nextId)).toEqual([]);
   });
 
   test('scenario goals progress on the live loop and the scenario run survives save and load', () => {
