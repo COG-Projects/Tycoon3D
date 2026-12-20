@@ -196,6 +196,8 @@ export interface Claim {
   // red check. The claim stays owned and still blocks overlapping paths, but
   // the worker may hold one more active claim at the same time.
   parked?: boolean;
+  /** Optional rough claim-time estimate in whole minutes (1-240). */
+  etaMinutes?: number;
 }
 
 export interface HistoryEntry {
@@ -1682,9 +1684,26 @@ export function cmdNext(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: F
   console.log('Claim one with: bun run board claim <task-id> --agent <name>');
 }
 
+export const ETA_MIN_MINUTES = 1;
+export const ETA_MAX_MINUTES = 240;
+
+/** Parse the optional claim-time --eta flag: a whole number of minutes from 1 to 240. */
+export function parseEtaMinutes(raw: string | boolean | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^\d+$/.test(text)) {
+    throw new Error('--eta must be a whole number of minutes from 1 to 240, for example --eta 15.');
+  }
+  const minutes = Number(text);
+  if (!Number.isInteger(minutes) || minutes < ETA_MIN_MINUTES || minutes > ETA_MAX_MINUTES) {
+    throw new Error('--eta must be a whole number of minutes from 1 to 240, for example --eta 15.');
+  }
+  return minutes;
+}
+
 export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
-  if (!id) throw new Error('Usage: bun run board claim <task-id> --agent <name>');
+  if (!id) throw new Error('Usage: bun run board claim <task-id> --agent <name> [--eta <minutes>]');
   const agent = requireAgent(ctx, flags);
   if (!isKnownAgent(agent)) {
     throw new Error(`Unknown agent: ${agent}. Use a roster name such as agent-a1 or taskmaster-a1.`);
@@ -1725,9 +1744,10 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   const conflict = findClaimConflict(card, active);
   if (conflict) throw new Error(`Write path overlap with active task ${conflict.other.id}: ${conflict.pa} vs ${conflict.pb}`);
 
+  const etaMinutes = parseEtaMinutes(flags.eta as string | boolean | undefined);
   const at = nowIso(ctx);
   task.status = 'claimed';
-  task.claim = { agent, at };
+  task.claim = etaMinutes === undefined ? { agent, at } : { agent, at, etaMinutes };
   task.history.push({ at, event: 'claimed', agent });
   // Starting card work replaces any special-task live line for this agent.
   clearLiveLine(state, agent);
@@ -1737,6 +1757,7 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   console.log(`Claimed ${id} for ${agent}.`);
   console.log(`Topic label: ${card.lane} (any roster agent may claim any ready card).`);
   console.log(`Title: ${card.title}`);
+  if (etaMinutes !== undefined) console.log(`ETA: ~${etaMinutes}m (rough claim-time estimate).`);
   console.log(`Write paths (edit only these): ${card.writePaths.join(', ')}`);
   console.log('Acceptance checks:');
   for (const check of card.acceptance) console.log(`  - ${check}`);
@@ -3170,7 +3191,7 @@ Usage:
   bun run board open --agent <name> [--note "<short line>"]
   bun run board close --agent <name> [--force]
   bun run board next [--agent <name>] [--lane <lane>] [--stage <0-4>] [--limit <n>] [--json]
-  bun run board claim <task-id> --agent <name>
+  bun run board claim <task-id> --agent <name> [--eta <minutes>]
   bun run board park <task-id> --agent <name> --note "<why>"
   bun run board submit <task-id> --agent <name> --note "<evidence>" [--pr <url>]
   bun run board note [<task-id>] --agent <name> --note "<text>"
