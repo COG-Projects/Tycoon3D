@@ -501,6 +501,19 @@ describe('live board page data and server', () => {
     const withMap = buildBoardPageData(good);
     expect(withMap.github.repoUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D');
     expect(withMap.cards.find((card) => card.id === 'FND-090')!.issueUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/issues/12');
+    expect(withMap.openPrs.updatedAt).toBeNull();
+    expect(withMap.cards.find((card) => card.id === 'FND-092')!.lastEvent).toBe('accepted');
+
+    const openPrFile = path.join(mapDir, 'open-prs.json');
+    writeFileSync(
+      openPrFile,
+      JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [{ number: 9, title: 'FND-092', headRefName: 'card/FND-092-agent-b2' }] }),
+    );
+    const withOpen = buildBoardPageData(good);
+    expect(withOpen.openPrs.updatedAt).toBe(new Date(baseNow + 5000).toISOString());
+    expect(withOpen.taskmasterQueue.map((item) => item.id)).toEqual(['FND-092']);
+    writeFileSync(openPrFile, JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [] }));
+    expect(buildBoardPageData(good).taskmasterQueue.length).toBe(0);
   });
 
   test('live page snapshot releases an expired claim in memory without writing state', () => {
