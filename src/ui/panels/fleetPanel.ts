@@ -81,6 +81,31 @@ export interface FleetPanelRouteOption {
   readonly name: string;
 }
 
+// Service preview for the selected vehicle. The wiring builds it from the live sim state.
+export interface FleetServiceView {
+  readonly available: boolean;
+  readonly cost: number | null;
+  readonly reason: string | null;
+}
+
+// One valid refit target with its cost and the total capacity after the refit.
+export interface FleetRefitTargetView {
+  readonly typeId: string;
+  readonly name: string;
+  readonly cost: number;
+  readonly capacity: number;
+  readonly durationTicks: number;
+}
+
+// Refit preview for the selected vehicle, built by the wiring from the live sim state.
+export interface FleetRefitView {
+  readonly available: boolean;
+  readonly reason: string | null;
+  readonly currentCapacity: number;
+  readonly unitLabel: string;
+  readonly targets: readonly FleetRefitTargetView[];
+}
+
 export interface FleetPanelView {
   readonly mode: FleetPanelMode;
   // Counts for all four transport modes, whatever the active mode filter is.
@@ -96,6 +121,9 @@ export interface FleetPanelView {
   readonly selected: FleetRowView | null;
   // Routes of the selected vehicle's transport kind.
   readonly compatibleRoutes: readonly FleetPanelRouteOption[];
+  // Service and refit previews for the selected vehicle, or null when not supplied.
+  readonly service: FleetServiceView | null;
+  readonly refit: FleetRefitView | null;
 }
 
 export interface FleetPanelInput {
@@ -103,6 +131,56 @@ export interface FleetPanelInput {
   readonly registry?: VehicleRegistry;
   readonly mode?: FleetPanelMode;
   readonly selectedId?: number | null;
+  readonly service?: FleetServiceView | null;
+  readonly refit?: FleetRefitView | null;
+}
+
+function copyServicePreview(value: FleetServiceView | null | undefined): FleetServiceView | null {
+  if (!value || typeof value !== 'object') return null;
+  return {
+    available: value.available === true,
+    cost: typeof value.cost === 'number' && Number.isFinite(value.cost) ? value.cost : null,
+    reason:
+      typeof value.reason === 'string' && value.reason.trim() !== '' ? value.reason : null,
+  };
+}
+
+function copyRefitPreview(value: FleetRefitView | null | undefined): FleetRefitView | null {
+  if (!value || typeof value !== 'object') return null;
+  const targets: FleetRefitTargetView[] = [];
+  if (Array.isArray(value.targets)) {
+    for (const raw of value.targets) {
+      if (!isRecord(raw) || typeof raw.typeId !== 'string' || typeof raw.name !== 'string') continue;
+      targets.push({
+        typeId: raw.typeId,
+        name: raw.name,
+        cost: typeof raw.cost === 'number' && Number.isFinite(raw.cost) ? raw.cost : 0,
+        capacity: typeof raw.capacity === 'number' && Number.isFinite(raw.capacity) ? raw.capacity : 0,
+        durationTicks:
+          typeof raw.durationTicks === 'number' && Number.isFinite(raw.durationTicks)
+            ? raw.durationTicks
+            : 0,
+      });
+    }
+  }
+  return {
+    available: value.available === true && targets.length > 0,
+    reason:
+      typeof value.reason === 'string' && value.reason.trim() !== '' ? value.reason : null,
+    currentCapacity:
+      typeof value.currentCapacity === 'number' && Number.isFinite(value.currentCapacity)
+        ? value.currentCapacity
+        : 0,
+    unitLabel:
+      typeof value.unitLabel === 'string' && value.unitLabel.trim() !== ''
+        ? value.unitLabel
+        : 'Vehicle',
+    targets,
+  };
+}
+
+function money(value: number): string {
+  return `$${Math.round(value).toLocaleString('en-US')}`;
 }
 
 function copyRow(row: FleetRowView): FleetRowView {
@@ -217,6 +295,8 @@ export function buildFleetManagerView(input: FleetPanelInput): FleetPanelView {
     selectedId: selected === null ? null : selected.vehicleId,
     selected,
     compatibleRoutes,
+    service: copyServicePreview(valid.service),
+    refit: copyRefitPreview(valid.refit),
   };
 }
 
@@ -237,6 +317,9 @@ export interface FleetPanelActions {
   // Clone or sell a vehicle at a matching depot.
   onCloneVehicle?: (vehicleId: number) => FleetPanelOutcome;
   onSellVehicle?: (vehicleId: number) => FleetPanelOutcome;
+  // Service the vehicle at its depot, or refit it to another type.
+  onServiceVehicle?: (vehicleId: number) => FleetPanelOutcome;
+  onRefitVehicle?: (vehicleId: number, targetTypeId: string) => FleetPanelOutcome;
   // Mode tab changed (All, Trucks, Trains, Planes, Boats).
   onModeChange?: (mode: FleetPanelMode) => void;
 }
@@ -267,6 +350,9 @@ export class FleetPanel {
   private registry: VehicleRegistry | undefined = undefined;
   private mode: FleetPanelMode = 'all';
   private selectedId: number | null = null;
+  private servicePreview: FleetServiceView | null = null;
+  private refitPreview: FleetRefitView | null = null;
+  private refitTargetId: string | null = null;
   private view: FleetPanelView | null = null;
   private message: FleetPanelMessage | null = null;
 
@@ -316,6 +402,8 @@ export class FleetPanel {
     this.registry = valid.registry;
     if (valid.mode !== undefined) this.mode = valid.mode;
     if (valid.selectedId !== undefined) this.selectedId = valid.selectedId;
+    if (valid.service !== undefined) this.servicePreview = copyServicePreview(valid.service);
+    if (valid.refit !== undefined) this.refitPreview = copyRefitPreview(valid.refit);
     this.message = null;
     this.render();
     // Drop a selection that is not in the fleet or the active mode.
@@ -378,6 +466,7 @@ export class FleetPanel {
       return false;
     }
     this.selectedId = id;
+    this.refitTargetId = null;
     this.message = null;
     this.render();
     return this.callFocus(id, false);
@@ -385,6 +474,7 @@ export class FleetPanel {
 
   clearSelection(): void {
     this.selectedId = null;
+    this.refitTargetId = null;
     this.message = null;
     this.render();
   }
@@ -449,6 +539,48 @@ export class FleetPanel {
       'sell',
       'Sell failed.',
       typeof callback === 'function' ? () => callback(selected.vehicleId) : null,
+    );
+  }
+
+  // Service the selected vehicle at its depot. Invalid states fail with the reason.
+  serviceSelected(): boolean {
+    const selected = this.selectedRow();
+    if (!selected) return false;
+    const preview = this.servicePreview;
+    if (preview && !preview.available) {
+      this.fail([preview.reason ?? 'Service is not available.']);
+      return false;
+    }
+    const callback = this.actions.onServiceVehicle;
+    return this.runAction(
+      'service',
+      'Service failed.',
+      typeof callback === 'function' ? () => callback(selected.vehicleId) : null,
+    );
+  }
+
+  // Refit the selected vehicle to another type. Uses the target picked in the select.
+  refitSelected(targetTypeId?: string): boolean {
+    const selected = this.selectedRow();
+    if (!selected) return false;
+    const preview = this.refitPreview;
+    if (!preview || !preview.available || preview.targets.length === 0) {
+      this.fail([preview?.reason ?? 'No refit targets are available for this vehicle.']);
+      return false;
+    }
+    const wanted = targetTypeId ?? this.refitTargetId ?? preview.targets[0]?.typeId ?? null;
+    const target =
+      wanted === null ? null : (preview.targets.find((item) => item.typeId === wanted) ?? null);
+    if (!target) {
+      this.fail([`Unknown refit target: ${describe(targetTypeId)}.`]);
+      return false;
+    }
+    this.refitTargetId = target.typeId;
+    const callback = this.actions.onRefitVehicle;
+    return this.runAction(
+      'refit',
+      'Refit failed.',
+      typeof callback === 'function' ? () => callback(selected.vehicleId, target.typeId) : null,
     );
   }
 
@@ -574,6 +706,8 @@ export class FleetPanel {
       else if (action === 'orders') this.openOrdersSelected();
       else if (action === 'clone') this.cloneSelected();
       else if (action === 'sell') this.sellSelected();
+      else if (action === 'service') this.serviceSelected();
+      else if (action === 'refit') this.refitSelected();
       else if (action === 'close-actions') this.clearSelection();
       return;
     }
@@ -586,9 +720,18 @@ export class FleetPanel {
   private readonly onChange = (event: Event): void => {
     const target = event.target as (HTMLElement & { value?: string }) | null;
     if (!target || typeof target.dataset !== 'object' || target.dataset === null) return;
-    if (target.dataset.role !== 'route') return;
     const value = typeof target.value === 'string' ? target.value : '';
-    this.assignRoute(value === '' ? null : Number(value));
+    if (target.dataset.role === 'route') {
+      this.assignRoute(value === '' ? null : Number(value));
+      return;
+    }
+    if (target.dataset.role === 'refit') {
+      const preview = this.refitPreview;
+      if (preview && preview.targets.some((item) => item.typeId === value)) {
+        this.refitTargetId = value;
+        this.render();
+      }
+    }
   };
 
   // --- Rendering ---
@@ -606,6 +749,8 @@ export class FleetPanel {
       registry: this.registry,
       mode: this.mode,
       selectedId: this.selectedId,
+      service: this.servicePreview,
+      refit: this.refitPreview,
     });
     this.view = view;
 
@@ -671,7 +816,9 @@ export class FleetPanel {
       panel.append(empty);
     }
 
-    if (view.selected) panel.append(this.renderActions(view.selected, view.compatibleRoutes));
+    if (view.selected) {
+      panel.append(this.renderActions(view.selected, view.compatibleRoutes, view.service, view.refit));
+    }
 
     root.append(panel);
   }
@@ -730,6 +877,8 @@ export class FleetPanel {
   private renderActions(
     selected: FleetRowView,
     routes: readonly FleetPanelRouteOption[],
+    service: FleetServiceView | null,
+    refit: FleetRefitView | null,
   ): HTMLElement {
     const section = el('section', 'fleet-panel-actions');
     section.dataset.vehicleId = String(selected.vehicleId);
@@ -799,7 +948,82 @@ export class FleetPanel {
     select.disabled = routes.length === 0 && selected.routeId === null;
     routeField.append(routeLabel, select);
     section.append(routeField);
+    if (service !== null || refit !== null) {
+      section.append(this.renderServiceRefit(service, refit));
+    }
     return section;
+  }
+
+  // Service and Refit controls with cost and capacity preview. A disabled button keeps the
+  // reason in its title and in the detail line below it.
+  private renderServiceRefit(
+    service: FleetServiceView | null,
+    refit: FleetRefitView | null,
+  ): HTMLElement {
+    const wrap = el('div', 'fleet-panel-service-refit');
+    if (service !== null) {
+      const row = el('div', 'fleet-panel-service');
+      row.dataset.available = String(service.available);
+      row.dataset.cost = service.cost === null ? '' : String(service.cost);
+      const title = service.available
+        ? `Service this vehicle${service.cost === null ? '' : ` for ${money(service.cost)}`}`
+        : (service.reason ?? 'Service is not available.');
+      const button = this.actionButton('service', 'Service', title, !service.available);
+      const detail = el('span', 'fleet-panel-service-detail');
+      detail.textContent = service.available
+        ? service.cost === null
+          ? 'Ready to service at its depot.'
+          : `Service cost: ${money(service.cost)}.`
+        : (service.reason ?? 'Service is not available.');
+      row.append(button, detail);
+      wrap.append(row);
+    }
+    if (refit !== null) {
+      const row = el('div', 'fleet-panel-refit');
+      row.dataset.available = String(refit.available);
+      row.dataset.currentCapacity = String(refit.currentCapacity);
+      const label = el('span', 'fleet-panel-refit-label');
+      label.textContent = `Refit (${refit.unitLabel.toLowerCase()})`;
+      const chosen =
+        refit.targets.find((item) => item.typeId === this.refitTargetId) ??
+        refit.targets[0] ??
+        null;
+      const title =
+        refit.available && chosen
+          ? `Refit to ${chosen.name} for ${money(chosen.cost)}`
+          : (refit.reason ?? 'No refit targets are available for this vehicle.');
+      const button = this.actionButton(
+        'refit',
+        'Refit',
+        title,
+        !refit.available || chosen === null,
+      );
+      const detail = el('span', 'fleet-panel-refit-detail');
+      detail.dataset.cost = chosen === null ? '' : String(chosen.cost);
+      detail.dataset.capacity = chosen === null ? '' : String(chosen.capacity);
+      if (refit.available && chosen) {
+        detail.textContent = `Refit to ${chosen.name}: cost ${money(chosen.cost)}, capacity ${refit.currentCapacity} → ${chosen.capacity}.`;
+      } else {
+        detail.textContent = refit.reason ?? 'No refit targets are available for this vehicle.';
+      }
+      if (refit.available && refit.targets.length > 0) {
+        const select = el('select', 'fleet-panel-refit-target');
+        select.dataset.role = 'refit';
+        select.title = 'Choose a refit target';
+        for (const target of refit.targets) {
+          const option = el('option', '');
+          option.value = target.typeId;
+          option.textContent = `${target.name} — ${money(target.cost)}, capacity ${target.capacity}`;
+          select.append(option);
+        }
+        if (chosen) select.value = chosen.typeId;
+        row.append(label, select, button, detail);
+      } else {
+        row.append(label, button, detail);
+      }
+      wrap.append(row);
+    }
+    return wrap;
   }
 
   private actionButton(

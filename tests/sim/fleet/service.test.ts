@@ -28,8 +28,14 @@ import {
   type ServiceOptions,
   type ServiceVehicleRequest,
 } from '../../../src/sim/fleet/service';
+import {
+  advanceRefits,
+  checkRefitVehicle,
+  getRefitJobForVehicle,
+  startRefit,
+} from '../../../src/sim/fleet/refit';
 import { syncFleetFromTruck } from '../../../src/sim/fleet/state';
-import { getEffectiveReliability } from '../../../src/sim/fleet/stats';
+import { getEffectiveReliability, getVehicleCapacity } from '../../../src/sim/fleet/stats';
 import type { Depot, TransportKind, VehicleState } from '../../../src/sim/fleet/types';
 import { DEPOT_KIND_FOR_TRANSPORT } from '../../../src/sim/fleet/draftTypes';
 import { ledgerTotals, reconcileCash, validateLedger } from '../../../src/sim/economy/ledger';
@@ -1430,5 +1436,98 @@ describe('FLT-010 depot service and reliability', () => {
     expect(restored.state.ledger).toEqual(state.ledger);
     expect(validateLedger(restored.state.ledger, restored.state.nextId)).toEqual([]);
     expect(validateGameState(JSON.parse(JSON.stringify(restored.state)))).not.toBeNull();
+  });
+});
+
+describe('FLT-033 live service and refit flows', () => {
+  test('a parked truck services then refits with ledger rows, job state and restored status', () => {
+    const sim = freshSim();
+    const state = sim.state;
+    state.money = 100_000;
+    const truck = buy(state, 'truck', 'small_truck', DEPOTS.road.id);
+    const unit = truck.units[0];
+    unit.condition = 0.5;
+    const currentType = TEST_REGISTRY.byId.get(unit.typeId);
+    if (!currentType) throw new Error('small_truck type missing');
+    const targetType = TEST_REGISTRY.types.find(
+      (type) =>
+        type.transport === 'truck' &&
+        type.id !== currentType.id &&
+        getVehicleCapacity(type) > 0,
+    );
+    if (!targetType) throw new Error('no refit target truck type');
+
+    const opening = state.money;
+    const serviceCost = checkServiceVehicle(
+      state,
+      { vehicleId: truck.id, depotId: DEPOTS.road.id },
+      serviceOptions(),
+    ).cost;
+    expect(serviceCost).toBeGreaterThan(0);
+    const serviced = serviceVehicle(
+      state,
+      { vehicleId: truck.id, depotId: DEPOTS.road.id, note: 'Workshop visit' },
+      serviceOptions(),
+    );
+    expect(serviced.ok).toBe(true);
+    expect(serviced.cost).toBe(serviceCost);
+    expect(serviced.entry).toMatchObject({
+      category: 'service',
+      amount: -serviceCost!,
+      refId: truck.id,
+      note: 'Workshop visit',
+    });
+    expect(unit.condition).toBe(1);
+    expect(state.money).toBe(opening - serviceCost!);
+    expect(reconcileCash(state.ledger, opening, state.money).balanced).toBe(true);
+    expect(validateLedger(state.ledger, state.nextId)).toEqual([]);
+
+    const refitRequest = {
+      vehicleId: truck.id,
+      depotId: DEPOTS.road.id,
+      targetTypeId: targetType.id,
+    };
+    const refitCost = checkRefitVehicle(state, refitRequest, serviceOptions()).cost;
+    expect(refitCost).toBeGreaterThanOrEqual(200);
+    const started = startRefit(
+      state,
+      { ...refitRequest, note: 'Cargo refit' },
+      serviceOptions(),
+    );
+    expect(started.ok).toBe(true);
+    expect(started.cost).toBe(refitCost);
+    expect(started.entry).toMatchObject({
+      category: 'upgrade',
+      amount: -refitCost!,
+      refId: truck.id,
+      note: 'Cargo refit',
+    });
+    expect(truck.status).toBe('servicing');
+    expect(state.money).toBe(opening - serviceCost! - refitCost!);
+    const job = getRefitJobForVehicle(state, truck.id);
+    expect(job?.changes[0]?.toTypeId).toBe(targetType.id);
+    expect(reconcileCash(state.ledger, opening, state.money).balanced).toBe(true);
+    expect(validateLedger(state.ledger, state.nextId)).toEqual([]);
+
+    // A second refit while servicing fails and touches no money or ledger rows.
+    const ledgerCount = state.ledger.length;
+    const busy = startRefit(state, refitRequest, serviceOptions());
+    expect(busy.ok).toBe(false);
+    expect(state.ledger).toHaveLength(ledgerCount);
+    expect(state.money).toBe(opening - serviceCost! - refitCost!);
+
+    // Past the refit time the unit changes type and the truck status comes back.
+    const readyTick = started.readyTick ?? job!.readyTick;
+    const ticksPerDay = SETTINGS.ticksPerDay;
+    state.day = Math.floor(readyTick / ticksPerDay);
+    state.tickInDay = readyTick % ticksPerDay;
+    const completed = advanceRefits(state);
+    expect(completed).toHaveLength(1);
+    expect(unit.typeId).toBe(targetType.id);
+    expect(truck.status).toBe('idle');
+    expect(getRefitJobForVehicle(state, truck.id)).toBeNull();
+    const capacity = getVehicleCapacity(targetType);
+    expect(capacity).toBeGreaterThan(0);
+    expect(validateLedger(state.ledger, state.nextId)).toEqual([]);
   });
 });

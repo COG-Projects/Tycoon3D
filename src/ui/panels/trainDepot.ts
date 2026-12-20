@@ -5,6 +5,16 @@ import {
 } from '../../data/vehicles/types';
 import type { BuyVehicleRequest, VehicleActionResult } from '../../sim/fleet/actions';
 import { buyVehicle } from '../../sim/fleet/actions';
+import {
+  startRefit,
+  type RefitActionResult,
+  type RefitVehicleRequest,
+} from '../../sim/fleet/refit';
+import {
+  serviceVehicle,
+  type ServiceActionResult,
+  type ServiceVehicleRequest,
+} from '../../sim/fleet/service';
 import type { Depot } from '../../sim/fleet/types';
 import { listRailDepots } from '../../sim/rail/depots';
 import type { GameState } from '../../sim/types';
@@ -28,10 +38,15 @@ import {
 // The panel changes no game state itself. It sends one BuyVehicleRequest to the actions
 // host and shows the action error when the purchase fails.
 
-export type TrainDepotActionResult = VehicleActionResult;
+export type TrainDepotActionResult =
+  | VehicleActionResult
+  | RefitActionResult
+  | ServiceActionResult;
 
 export interface TrainDepotActions {
   buyTrain(request: BuyVehicleRequest): TrainDepotActionResult;
+  refitTrain?(request: RefitVehicleRequest): TrainDepotActionResult;
+  serviceTrain?(request: ServiceVehicleRequest): TrainDepotActionResult;
 }
 
 export interface TrainDepotActionOptions {
@@ -53,11 +68,13 @@ export function railDepotFleet(state: GameState): Depot[] {
   return depots;
 }
 
-// Default actions host: calls the real buy action with the state's rail depots.
+// Default actions host: calls the real buy, refit and service actions with the state's rail
+// depots.
 export function createTrainDepotActions(
   state: GameState,
   options: TrainDepotActionOptions = {},
 ): TrainDepotActions {
+  const registry = options.registry ?? DEALERSHIP_VEHICLE_REGISTRY;
   return {
     buyTrain(request) {
       try {
@@ -65,6 +82,20 @@ export function createTrainDepotActions(
           fleetDepots: railDepotFleet(state),
           ...(options.registry ? { registry: options.registry } : {}),
         });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    refitTrain(request) {
+      try {
+        return startRefit(state, request, { registry, fleetDepots: railDepotFleet(state) });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    serviceTrain(request) {
+      try {
+        return serviceVehicle(state, request, { registry, fleetDepots: railDepotFleet(state) });
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
