@@ -39,6 +39,8 @@ import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';
 import { SaveUiController } from './ui/panels/saveUi';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';
+import { RivalsPanel } from './ui/panels/rivals';
+import { buildLiveRivalsView } from './sim/rivals/leaderboard';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
@@ -168,6 +170,8 @@ let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
 let financePanel: FinancePanel | null = null;
+let rivalsPanel: RivalsPanel | null = null;
+let lastRivalsDay: number | null = null;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
@@ -1355,6 +1359,7 @@ function handleLoad(): void {
   createBuildToolsForState();
   if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
   if (hudShell?.getActivePanel() === 'finance') hudShell.open('finance');
+  if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -1817,6 +1822,20 @@ hudShell.registerPanel('finance', (body) => {
     panel.unmount();
   };
 });
+function buildRivalsUpdateFor(state: GameState) {
+  const view = buildLiveRivalsView(state);
+  return { leaderboards: view.leaderboards, marketShare: view.marketShare, day: view.day };
+}
+hudShell.registerPanel('rivals', (body) => {
+  const panel = rivalsPanel ?? new RivalsPanel();
+  rivalsPanel = panel;
+  lastRivalsDay = Math.floor(sim.state.day);
+  panel.update(buildRivalsUpdateFor(sim.state));
+  panel.mount(body);
+  return () => {
+    panel.unmount();
+  };
+});
 
 createBuildToolsForState();
 bindBuildToolUi();
@@ -1910,6 +1929,14 @@ function frame(now: number): void {
       if (now - lastFinanceUpdate < 500) return;
       lastFinanceUpdate = now;
       financePanel?.update({ state: sim.state });
+    });
+    errorBoundary.run('frame.rivals', () => {
+      // RIV-015: refresh the Rivals panel on day rollover only, never every frame.
+      if (hudShell?.getActivePanel() !== 'rivals' || !rivalsPanel) return;
+      const day = Math.floor(sim.state.day);
+      if (day === lastRivalsDay) return;
+      lastRivalsDay = day;
+      rivalsPanel.update(buildRivalsUpdateFor(sim.state));
     });
     errorBoundary.run('frame.selection', () => {
       selection?.refreshIfChanged();
