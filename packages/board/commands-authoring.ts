@@ -2,7 +2,7 @@
 
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { activeTaskCards, findClaimConflict, findPathOverlap } from './queries';
+import { findClaimConflict, findPathOverlap, lockedTaskCards } from './queries';
 import {
   MAX_TEST_COMMAND_CHARS,
   MIN_CONTEXT_CHARS,
@@ -467,7 +467,7 @@ export function cmdApprove(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
       throw new Error(`Cannot approve ${id} (stage ${card.stage}): dependency ${depId} is in a later stage (${dep.stage}).`);
     }
   }
-  const active = activeTaskCards(cards, state);
+  const active = lockedTaskCards(cards, state);
   const conflict = findClaimConflict(card, active);
   if (conflict) {
     throw new Error(`Cannot approve ${id}: write path overlap with active task ${conflict.other.id}: ${conflict.pa} vs ${conflict.pb}`);

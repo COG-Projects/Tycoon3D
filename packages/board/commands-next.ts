@@ -1,8 +1,8 @@
 // `board next`, claim, park and ETA handling.
 
 import { isKnownAgent, isLeadAgent, isRosterAgent } from './roster';
-import { activeTaskCards, cardSummary, compareByUnlock, findClaimConflict, unlockCounts } from './queries';
-import { allHandsActive, isDeclinedProposal, isPendingProposal, isProposalCard, writeState } from './state';
+import { activeTaskCards, cardSummary, compareByUnlock, findClaimConflict, lockedTaskCards, unlockCounts } from './queries';
+import { isDeclinedProposal, isPendingProposal, isProposalCard, writeState } from './state';
 import { clearCardLiveLine } from './commands-core';
 import { clearLiveLine, recordActivity } from './slots';
 import { cardReady, cardReadyIssues, isIntegrationCard } from './cards';
@@ -56,7 +56,7 @@ export function formatNext(ready: TaskCard[], shown: TaskCard[], unlocks: Map<st
   return `${lines.join('\n')}\n`;
 }
 
-export function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { ready: TaskCard[]; shown: TaskCard[]; unlocks: Map<string, number>; agent: string; allHands: boolean } {
+export function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { ready: TaskCard[]; shown: TaskCard[]; unlocks: Map<string, number>; agent: string } {
   const lane = typeof flags.lane === 'string' ? flags.lane : null;
   const stage = flags.stage !== undefined ? Number(flags.stage) : null;
   const limit = flags.limit !== undefined ? Math.max(1, Number(flags.limit)) : 5;
@@ -77,7 +77,7 @@ export function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags
       throw new Error(`${agent} is a legacy history-only name and cannot claim new cards. Use a current slot name such as agent-a1 or taskmaster-a1.`);
     }
   }
-  const active = activeTaskCards(cards, state);
+  const active = lockedTaskCards(cards, state);
   const unlocks = unlockCounts(cards, state);
   const base = cards
     .filter((card) => {
@@ -89,7 +89,7 @@ export function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags
       return findClaimConflict(card, active) === null;
     })
     .sort((a, b) => compareByUnlock(a, b, unlocks));
-  return { ready: base, shown: base.slice(0, limit), unlocks, agent, allHands: allHandsActive(state) };
+  return { ready: base, shown: base.slice(0, limit), unlocks, agent };
 }
 
 export function printCardList(shown: TaskCard[], unlocks: Map<string, number>): void {
@@ -165,19 +165,21 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   }
   if (task.status === 'claimed') throw new Error(`Task ${id} is already claimed by ${task.claim?.agent ?? 'unknown'}.`);
   if (task.status === 'accepted') throw new Error(`Task ${id} is already completed.`);
+  if (task.status === 'in_review') throw new Error(`Task ${id} is in review and cannot be claimed.`);
   if (task.status !== 'ready') throw new Error(`Task ${id} is ${task.status}, not ready.`);
 
   const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
   if (unmet.length > 0) throw new Error(`Task ${id} has unmet dependencies: ${unmet.join(', ')}`);
 
   const active = activeTaskCards(cards, state);
+  const locked = lockedTaskCards(cards, state);
 
   const held = active.filter(
     (item) => state.tasks[item.id]?.claim?.agent === agent && state.tasks[item.id]?.claim?.parked !== true,
   );
   if (held.length > 0) throw new Error(`Agent ${agent} already holds ${held[0].id}. Submit, park or release it first.`);
 
-  const conflict = findClaimConflict(card, active);
+  const conflict = findClaimConflict(card, locked);
   if (conflict) throw new Error(`Write path overlap with active task ${conflict.other.id}: ${conflict.pa} vs ${conflict.pb}`);
 
   const etaMinutes = parseEtaMinutes(flags.eta as string | boolean | undefined);
@@ -198,7 +200,7 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   console.log('Acceptance checks:');
   for (const check of card.acceptance) console.log(`  - ${check}`);
   console.log('Run `bun run check` and the focused tests before you submit.');
-  console.log(`When done: bun run board submit ${id} --agent ${agent} --note "bun run check pass; <focused tests>"`);
+  console.log(`When done: bun run card:submit ${id} --agent ${agent} --note "bun run check pass; <focused tests>"`);
 }
 
 export function cmdPark(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {

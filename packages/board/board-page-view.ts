@@ -645,13 +645,14 @@ main { padding-top: 20px; }
     { id: 'blocked', label: 'Blocked', color: '#8b97ab' },
     { id: 'ready', label: 'Ready', color: '#38bdf8' },
     { id: 'claimed', label: 'In work', color: '#f6b73c' },
-    { id: 'review', label: 'Review & merge', color: '#a78bfa' }
+    { id: 'review', label: 'In review', color: '#a78bfa' },
+    { id: 'accepted', label: 'Completed', color: '#34d399' }
   ];
-  var STATUS_LABEL = { blocked: 'Blocked', ready: 'Ready', claimed: 'In work', accepted: 'Completed' };
+  var STATUS_LABEL = { blocked: 'Blocked', ready: 'Ready', claimed: 'In work', in_review: 'In review', accepted: 'Completed' };
   var EVENT_COLORS = {
     claimed: '#f6b73c', added: '#64748b', submitted: '#a78bfa', accepted: '#34d399', parked: '#a78bfa',
     released: '#94a3b8', reopened: '#fb7185', note: '#5b9dff', 'check-in': '#5b9dff', activity: '#38bdf8',
-    now: '#38bdf8', heartbeat: '#475569', live: '#38bdf8'
+    now: '#38bdf8', heartbeat: '#475569', live: '#38bdf8', handoff: '#a78bfa'
   };
   var state = {
     data: null,
@@ -977,6 +978,12 @@ main { padding-top: 20px; }
     var task = el('span', 'slot-task', taskText);
     task.title = taskText;
     main.appendChild(task);
+    if (slot.handoff) {
+      var handoffText = 'Handoff: ' + slot.handoff.note + ' · ' + fmtStamp(slot.handoff.at);
+      var handoffNode = el('span', 'slot-task slot-handoff', handoffText);
+      handoffNode.title = handoffText;
+      main.appendChild(handoffNode);
+    }
     row.appendChild(main);
     if (laneId) {
       var laneText = cardLane ? (card.laneLabel || laneLabel(laneId)) : laneLabel(laneId);
@@ -1138,8 +1145,17 @@ main { padding-top: 20px; }
     tile.appendChild(meta);
     if (colId === 'blocked' && card.blockedBy && card.blockedBy.length) {
       tile.appendChild(el('div', 'card-note card-wait', 'Waiting on ' + card.blockedBy.join(', ')));
-    } else if (colId === 'claimed' && card.latestNote) {
+    } else if (colId === 'blocked' && card.needsRefinement) {
+      tile.appendChild(el('div', 'card-note card-wait', 'Needs refinement'));
+    } else if ((colId === 'claimed' || colId === 'accepted') && card.latestNote) {
       tile.appendChild(el('div', 'card-note', card.latestNote));
+    }
+    if (colId === 'accepted') {
+      var landed = card.legacyAccepted
+        ? 'Completed before v4'
+        : 'Landed by ' + shortAgent(card.acceptedBy) + (card.mergeCommit ? ' · ' + String(card.mergeCommit).slice(0, 7) : '');
+      tile.appendChild(el('div', 'card-note card-landed', landed));
+      if (card.mergedAt && !card.legacyAccepted) tile.appendChild(el('div', 'card-time', 'Merged ' + fmtStamp(card.mergedAt)));
     }
     var timeText = '';
     if (colId === 'claimed' && card.claimedAt) timeText = 'Claimed ' + fmtStamp(card.claimedAt);
@@ -1169,7 +1185,7 @@ main { padding-top: 20px; }
     if (state.flashCards[item.id]) tile.classList.add(state.flashCards[item.id]);
     makeClickable(tile, function () { openCardDrawer(item.id); }, item.id + ' ' + item.title);
     var top = el('div', 'card-top');
-    top.appendChild(el('span', 'queue-kind', item.kind));
+    top.appendChild(el('span', 'queue-kind', item.reviewRound > 0 ? 'Round ' + item.reviewRound : 'In review'));
     top.appendChild(el('span', 'card-id', item.id));
     var tags = el('div', 'card-tags');
     if (item.prUrl) {
@@ -1190,7 +1206,15 @@ main { padding-top: 20px; }
     meta.appendChild(ownerChip(item.agent));
     tile.appendChild(meta);
     if (card && card.latestNote) tile.appendChild(el('div', 'card-note', card.latestNote));
-    if (item.acceptedAt) tile.appendChild(el('div', 'card-time', 'Submitted ' + fmtStamp(item.acceptedAt)));
+    var reviewLine = item.reviewState === 'fresh' && item.reviewingBy
+      ? 'Review: ' + shortAgent(item.reviewingBy)
+      : (item.reviewState === 'stale' || item.reviewState === 'closed') ? 'Review claim expired' : 'Waiting for a taskmaster';
+    if (item.reviewRound > 0) reviewLine += ' · Round ' + item.reviewRound;
+    tile.appendChild(el('div', 'card-note queue-review', reviewLine));
+    if (item.submittedAt) {
+      var submitted = 'Submitted ' + fmtStamp(item.submittedAt) + (item.headSha ? ' · head ' + String(item.headSha).slice(0, 7) : '');
+      tile.appendChild(el('div', 'card-time', submitted));
+    }
     return tile;
   }
   function proposedSig() {
@@ -1235,16 +1259,18 @@ main { padding-top: 20px; }
     var d = state.data;
     var host = $('columns');
     clear(host);
-    var byCol = { blocked: [], ready: [], claimed: [], review: [] };
+    var byCol = { blocked: [], ready: [], claimed: [], review: [], accepted: [] };
     d.cards.forEach(function (c) {
       if (c.proposed || c.declined) return;
       if (c.status === 'blocked') byCol.blocked.push(c);
       else if (c.status === 'ready') byCol.ready.push(c);
       else if (c.status === 'claimed') byCol.claimed.push(c);
+      else if (c.status === 'accepted') byCol.accepted.push(c);
     });
     d.taskmasterQueue.forEach(function (item) { byCol.review.push(item); });
     byCol.claimed.sort(function (a, b) { return String(b.claimedAt || '').localeCompare(String(a.claimedAt || '')); });
     byCol.blocked.sort(function (a, b) { return a.id.localeCompare(b.id); });
+    byCol.accepted.sort(function (a, b) { return String(b.mergedAt || b.acceptedAt || '').localeCompare(String(a.mergedAt || a.acceptedAt || '')); });
     $('flow-count').textContent = 'Select a card for dependencies, history and GitHub links';
     COLUMNS.forEach(function (col) {
       var list = byCol[col.id];
@@ -1260,17 +1286,13 @@ main { padding-top: 20px; }
       c.appendChild(head);
       var body = el('div', 'col-body');
       if (list.length === 0) {
-        var emptyText = col.id === 'blocked' ? 'Nothing blocked' : col.id === 'ready' ? 'Shared queue is empty' : col.id === 'claimed' ? 'No one is working right now' : 'No open pull requests right now';
+        var emptyText = col.id === 'blocked' ? 'Nothing blocked' : col.id === 'ready' ? 'Shared queue is empty' : col.id === 'claimed' ? 'No one is working right now' : col.id === 'review' ? 'Nothing waiting for a taskmaster' : 'No cards completed yet';
         body.appendChild(el('div', 'col-empty', emptyText));
       }
       list.forEach(function (item, i) {
         body.appendChild(col.id === 'review' ? queueTile(item, i) : cardTile(item, col.id, i));
       });
       c.appendChild(body);
-      if (col.id === 'review') {
-        var checkedAt = state.data.openPrs && state.data.openPrs.updatedAt;
-        c.appendChild(el('div', 'col-foot', checkedAt ? 'Open PRs checked ' + fmtStamp(checkedAt) : 'Open PR list not checked yet'));
-      }
       host.appendChild(c);
     });
   }
@@ -1334,10 +1356,10 @@ main { padding-top: 20px; }
   /* Library */
   var STATUS_FILTERS = [
     { id: 'active', label: 'Active' }, { id: 'ready', label: 'Ready' }, { id: 'blocked', label: 'Blocked' },
-    { id: 'review', label: 'Review' }, { id: 'done', label: 'Done' }, { id: 'all', label: 'All' }
+    { id: 'review', label: 'In review' }, { id: 'done', label: 'Done' }, { id: 'all', label: 'All' }
   ];
   var GROUP_ORDER = ['claimed', 'review', 'ready', 'blocked', 'done'];
-  var GROUP_LABEL = { claimed: 'In work', review: 'Review & merge', ready: 'Ready queue', blocked: 'Blocked', done: 'Completed' };
+  var GROUP_LABEL = { claimed: 'In work', review: 'In review', ready: 'Ready queue', blocked: 'Blocked', done: 'Completed' };
   function statusColor(st) {
     if (st === 'ready') return '#38bdf8';
     if (st === 'claimed') return '#f6b73c';
@@ -1454,7 +1476,8 @@ main { padding-top: 20px; }
     row.appendChild(lane);
     row.appendChild(el('span', 'lib-status', statusText(st)));
     var meta = '';
-    if (st === 'done' || st === 'review') meta = fmtShort(card.acceptedAt);
+    if (st === 'review') meta = fmtShort(card.submittedAt);
+    else if (st === 'done') meta = fmtShort(card.acceptedAt);
     else if (st === 'claimed') meta = fmtShort(card.claimedAt);
     else if (st === 'ready') meta = card.unlocks > 0 ? '+' + card.unlocks + ' unlock' + (card.unlocks === 1 ? '' : 's') : (card.lastEventAt ? fmtShort(card.lastEventAt) : '');
     else if (st === 'blocked' && card.lastEventAt) meta = fmtShort(card.lastEventAt);
@@ -1477,7 +1500,7 @@ main { padding-top: 20px; }
         var hay = [card.id, card.title, card.summary, card.claimAgent || '', card.acceptedBy || '', card.laneLabel || '', card.latestNote || ''].join(' ').toLowerCase();
         if (hay.indexOf(query) === -1) return;
       }
-      var st = card.status === 'accepted' ? (q[card.id] ? 'review' : 'done') : card.status;
+      var st = card.status === 'accepted' ? 'done' : card.status === 'in_review' ? 'review' : card.status;
       items.push({ card: card, st: st, q: q[card.id] || null });
     });
     var f = state.filterStatus;
@@ -1486,7 +1509,7 @@ main { padding-top: 20px; }
     GROUP_ORDER.forEach(function (g) { buckets[g] = []; });
     items.forEach(function (it) { if (buckets[it.st]) buckets[it.st].push(it); });
     buckets.claimed.sort(function (a, b) { return String(b.card.claimedAt || '').localeCompare(String(a.card.claimedAt || '')); });
-    buckets.review.sort(function (a, b) { return String((b.q && b.q.acceptedAt) || '').localeCompare(String((a.q && a.q.acceptedAt) || '')); });
+    buckets.review.sort(function (a, b) { return String(a.card.submittedAt || '').localeCompare(String(b.card.submittedAt || '')); });
     buckets.ready.sort(function (a, b) {
       var ra = readyRank[a.card.id];
       var rb = readyRank[b.card.id];
@@ -1661,10 +1684,8 @@ main { padding-top: 20px; }
       return;
     }
     var q = queueMap()[card.id] || null;
-    var st = card.status === 'accepted' ? (q ? 'review' : 'done') : card.status;
-    var stText = card.declined ? 'Declined' : card.proposed ? 'Proposed' : st === 'review'
-      ? (q && q.kind === 'merge' ? 'In review · merge' : q && q.kind === 'audit' ? 'In review · audit' : 'In review')
-      : (STATUS_LABEL[card.status] || card.status);
+    var st = card.status === 'accepted' ? 'done' : card.status === 'in_review' ? 'review' : card.status;
+    var stText = card.declined ? 'Declined' : card.proposed ? 'Proposed' : st === 'review' ? 'In review' : (STATUS_LABEL[card.status] || card.status);
     var pillCls = card.declined ? 'st-declined' : card.proposed ? 'st-proposed' : 'st-' + st;
     var headTags = [];
     if (card.integration) headTags.push({ text: 'Integration', cls: 'int' });
@@ -2000,7 +2021,7 @@ main { padding-top: 20px; }
         if (p.status === 'working' && s.status === 'working' && !p.quiet && !p.stalled && (s.quiet || s.stalled)) ch.quietSlots[s.id] = true;
       });
     });
-    var nc = { blocked: 0, ready: 0, claimed: 0, review: (next.taskmasterQueue || []).length };
+    var nc = { blocked: 0, ready: 0, claimed: 0, review: (next.taskmasterQueue || []).length, accepted: 0 };
     next.cards.forEach(function (c) { if (c.proposed || c.declined) return; if (nc[c.status] !== undefined) nc[c.status]++; });
     var pc = state.lastColCounts || {};
     Object.keys(nc).forEach(function (k) { if (pc[k] !== undefined && pc[k] !== nc[k]) ch.bumpCols[k] = true; });
@@ -2071,7 +2092,8 @@ main { padding-top: 20px; }
     return minuteBucket() + '|' + d.accounts.map(function (a) {
       return a.account + ':' + a.openCount + ':' + a.taskmasters.concat(a.agents).map(function (s) {
         var note = s.recentNotes && s.recentNotes[0] ? s.recentNotes[0].at + s.recentNotes[0].text : '';
-        return [s.id, s.open ? 1 : 0, s.status, s.quiet ? 1 : 0, s.stalled ? 1 : 0, s.cardId || '', s.cardTitle || '', s.lastLane || '', s.plainDoing || '', s.lastActionText || '', s.updatedAt || '', s.lastSeenAt || '', s.openedAt || '', note].join('~');
+        var ho = s.handoff ? s.handoff.at + '~' + s.handoff.note + '~' + (s.handoff.cardId || '') : '';
+        return [s.id, s.open ? 1 : 0, s.status, s.quiet ? 1 : 0, s.stalled ? 1 : 0, s.cardId || '', s.cardTitle || '', s.lastLane || '', s.plainDoing || '', s.lastActionText || '', s.updatedAt || '', s.lastSeenAt || '', s.openedAt || '', note, ho].join('~');
       }).join(';');
     }).join('|');
   }
@@ -2083,14 +2105,14 @@ main { padding-top: 20px; }
   }
   function pipelineSig() {
     var d = state.data;
-    return minuteBucket() + '|' + (d.openPrs && d.openPrs.updatedAt ? d.openPrs.updatedAt : '') + '|' + d.cards.map(function (c) {
-      return [c.id, c.status, c.claimedAt || '', c.etaMinutes === null || c.etaMinutes === undefined ? '' : c.etaMinutes, c.acceptedAt || '', c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title, c.proposed ? 1 : 0, c.declined ? 1 : 0, (c.suggestions || []).length, (c.proposal && c.proposal.why) || '', (c.decline && c.decline.note) || ''].join('~');
-    }).join(';') + '|' + (d.etaFallbackMinutes === null || d.etaFallbackMinutes === undefined ? '' : d.etaFallbackMinutes) + '|' + d.taskmasterQueue.map(function (q) { return q.id + ':' + q.acceptedAt + ':' + (q.prUrl ? 1 : 0) + ':' + q.kind; }).join(';');
+    return d.cards.map(function (c) {
+      return [c.id, c.status, c.claimedAt || '', c.etaMinutes === null || c.etaMinutes === undefined ? '' : c.etaMinutes, c.acceptedAt || '', c.submittedAt || '', c.headSha || '', c.mergedAt || '', c.mergeCommit || '', c.reviewRound || 0, c.reviewingBy || '', c.reviewState || 'none', c.legacyAccepted ? 1 : 0, c.needsRefinement ? 1 : 0, c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title, c.proposed ? 1 : 0, c.declined ? 1 : 0, (c.suggestions || []).length, (c.proposal && c.proposal.why) || '', (c.decline && c.decline.note) || ''].join('~');
+    }).join(';') + '|' + (d.etaFallbackMinutes === null || d.etaFallbackMinutes === undefined ? '' : d.etaFallbackMinutes) + '|' + d.taskmasterQueue.map(function (q) { return [q.id, q.submittedAt, q.headSha || '', q.reviewRound || 0, q.reviewingBy || '', q.reviewState || 'none', q.prUrl ? 1 : 0].join(':'); }).join(';');
   }
   function librarySig() {
     var d = state.data;
-    return minuteBucket() + '|' + state.filterStatus + '|' + state.filterLane + '|' + state.search + '|' + state.libLimit + '|' + d.cards.map(function (c) {
-      return [c.id, c.status, c.lane, c.title, c.claimedAt || '', c.acceptedAt || '', c.unlocks, c.claimAgent || '', c.acceptedBy || '', c.lastEventAt || '', c.latestNote || ''].join('~');
+    return state.filterStatus + '|' + state.filterLane + '|' + state.search + '|' + state.libLimit + '|' + d.cards.map(function (c) {
+      return [c.id, c.status, c.lane, c.title, c.claimedAt || '', c.acceptedAt || '', c.submittedAt || '', c.unlocks, c.claimAgent || '', c.acceptedBy || '', c.lastEventAt || '', c.latestNote || '', c.needsRefinement ? 1 : 0].join('~');
     }).join(';') + '|' + d.taskmasterQueue.map(function (q) { return q.id; }).join(',');
   }
   function activitySig() {
@@ -2117,12 +2139,13 @@ main { padding-top: 20px; }
       if (prSig !== state.sigProposed) { renderProposed(); state.sigProposed = prSig; }
       var piSig = pipelineSig();
       if (piSig !== state.sigPipeline) { renderPipeline(); state.sigPipeline = piSig; }
-      var counts = { blocked: 0, ready: 0, claimed: 0, review: state.data.taskmasterQueue.length };
+      var counts = { blocked: 0, ready: 0, claimed: 0, review: state.data.taskmasterQueue.length, accepted: 0 };
       state.data.cards.forEach(function (c) {
         if (c.proposed || c.declined) return;
         if (c.status === 'blocked') counts.blocked++;
         else if (c.status === 'ready') counts.ready++;
         else if (c.status === 'claimed') counts.claimed++;
+        else if (c.status === 'accepted') counts.accepted++;
       });
       state.lastColCounts = counts;
     } else if (state.tab === 'library') {

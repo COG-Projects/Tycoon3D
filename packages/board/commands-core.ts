@@ -2,17 +2,17 @@
 
 import { ACCOUNT_GROUPS, agentAccount } from './roster';
 import { activeSlotCountForAccount, activeSlotEntries, clearLiveLine, liveEntries, liveStartedIso, liveUpdatedIso, openSlotForAgent, pruneActiveSlots, recordActivity } from './slots';
-import { activeTaskCards } from './queries';
-import { ALL_HANDS_NOTE_MAX, LIVE_LEASE_MS, LIVE_NOTE_MAX, nowIso } from './types';
+import { activeTaskCards, reviewMarkerState } from './queries';
+import { HANDOFF_NOTE_MAX, HEAD_SHA_PATTERN, LIVE_LEASE_MS, LIVE_NOTE_MAX, nowIso } from './types';
 import { clearHint, extractPrUrl, requireAgent, requireKnownAgent, requireRosterAgent, requireTaskmaster } from './args';
 import { depsAccepted, isTaskmasterName, writeState } from './state';
 import { cardReady, loadCards } from './cards';
 import { simplifyCardTitle, simplifyText } from './board-activity';
-import type { BoardState, Ctx, Flags, TaskCard } from './types';
+import type { BoardState, Ctx, Flags, TaskCard, TaskState } from './types';
 
 export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
-  if (!id) throw new Error('Usage: bun run board submit <task-id> --agent <name> --note "<evidence>"');
+  if (!id) throw new Error('Usage: bun run board submit <task-id> --agent <name> --note "<evidence>" --pr <url> --head-sha <sha> [--head-branch <branch>]');
   const agent = requireKnownAgent(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
@@ -24,35 +24,43 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   if (unmet.length > 0) throw new Error(`Task ${id} has unmet dependencies: ${unmet.join(', ')}`);
 
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
-  if (!note) throw new Error('Submit needs evidence: use --note "<checks run and results>". This note is the audit trail for the completed task.');
-  const fromFlag = typeof flags.pr === 'string' ? flags.pr.trim() : '';
-  const prUrl = fromFlag ? extractPrUrl(fromFlag) : null;
-  const finalPrUrl = prUrl ?? extractPrUrl(note);
-  if (finalPrUrl) task.prUrl = finalPrUrl;
+  if (!note) throw new Error('Submit needs evidence: use --note "<checks run and results>". This note is the audit trail for the submitted work.');
+  const rawPr = typeof flags.pr === 'string' ? flags.pr.trim() : '';
+  if (!rawPr) throw new Error('Submit needs --pr <pull request URL>. Use bun run card:submit to create the PR and pass it automatically.');
+  const prUrl = extractPrUrl(rawPr);
+  if (!prUrl) throw new Error(`Submit --pr must be a GitHub pull request URL, got "${rawPr}".`);
+  const rawHeadSha =
+    typeof flags['head-sha'] === 'string' ? flags['head-sha'].trim() : typeof flags.headSha === 'string' ? flags.headSha.trim() : '';
+  if (!rawHeadSha) throw new Error('Submit needs --head-sha <commit SHA>. Use bun run card:submit to pass the pushed head automatically.');
+  if (!HEAD_SHA_PATTERN.test(rawHeadSha)) throw new Error(`Submit --head-sha must be a commit SHA (7-64 hex characters), got "${rawHeadSha}".`);
+  const headSha = rawHeadSha.toLowerCase();
+  const rawHeadBranch = typeof flags['head-branch'] === 'string' ? flags['head-branch'].trim() : '';
+  const headBranch = rawHeadBranch || `card/${id}-${agent}`;
   const at = nowIso(ctx);
-  task.status = 'accepted';
+  task.status = 'in_review';
   task.claim = null;
-  task.acceptedAt = at;
-  task.acceptedBy = agent;
-  task.history.push({ at, event: 'accepted', agent, note });
-  recordActivity(state, agent, at, 'submitted', simplifyText(`Finished ${id}`), id, card.title);
+  task.prUrl = prUrl;
+  task.submittedAt = at;
+  task.submittedBy = agent;
+  task.headSha = headSha;
+  task.headBranch = headBranch;
+  if (typeof task.reviewRound !== 'number') task.reviewRound = 0;
+  delete task.reviewingBy;
+  delete task.reviewStartedAt;
+  delete task.acceptedAt;
+  delete task.acceptedBy;
+  delete task.mergedAt;
+  delete task.mergeCommit;
+  delete task.legacyAccepted;
+  task.history.push({ at, event: 'submitted', agent, note });
+  recordActivity(state, agent, at, 'submitted', simplifyText(`Submitted ${id} for review`), id, card.title);
   clearCardLiveLine(cards, state, agent, id);
-
-  const unblocked: string[] = [];
-  for (const other of cards) {
-    const otherState = state.tasks[other.id];
-    if (!otherState || otherState.status !== 'blocked') continue;
-    if (depsAccepted(other, state) && cardReady(other)) {
-      otherState.status = 'ready';
-      unblocked.push(other.id);
-    }
-  }
   writeState(ctx, state);
-  console.log(`Completed ${id} by ${agent} (self-certified with evidence).`);
+  console.log(`Submitted ${id} for review by ${agent}.`);
   console.log(`Evidence: ${note}`);
-  if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
-  if (finalPrUrl) console.log(`PR: ${finalPrUrl}`);
-  console.log('A taskmaster on Account A or B may audit completed work and merge the card PR; it will reopen the card if it finds a real gap.');
+  console.log(`PR: ${prUrl}`);
+  console.log(`Head: ${headBranch} @ ${headSha.slice(0, 7)}`);
+  console.log('The card stays in review and keeps its write-path lock. A taskmaster lands the PR with card:land; dependents stay blocked until that merge is accepted.');
 }
 
 /** Open a chat slot on an account (max 5 active chats per account). */
@@ -140,8 +148,8 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
-  if (task.status !== 'claimed' && task.status !== 'accepted' && task.status !== 'ready') {
-    throw new Error(`Task ${id} is ${task.status}; task notes are only for claimed, ready or completed tasks.`);
+  if (task.status !== 'claimed' && task.status !== 'accepted' && task.status !== 'ready' && task.status !== 'in_review') {
+    throw new Error(`Task ${id} is ${task.status}; task notes are only for claimed, in review, ready or completed tasks.`);
   }
   if (!isTaskmasterName(agent) && task.status === 'claimed' && task.claim?.agent !== agent) {
     throw new Error(`Only the claim owner or a taskmaster can add a note to claimed task ${id}.`);
@@ -325,74 +333,66 @@ export function cmdHeartbeat(ctx: Ctx, cards: TaskCard[], state: BoardState, fla
   console.log(`The live page shows it live. Clear it when done: ${clearHint(agent)}`);
 }
 
-/**
- * All-hands mode lets any worker claim any ready card. The Taskmaster turns it
- * on or off for a final push; file locks, write paths, integration rules and
- * checks do not change. Stored in state.allHands.
- */
-export function cmdAllHands(ctx: Ctx, state: BoardState, positional: string[], flags: Flags): void {
-  const action = (positional[0] ?? 'status').toLowerCase();
-  if (action === 'status') {
-    const ah = state.allHands;
-    if (!ah || !ah.active) {
-      console.log('All-hands mode: not set (legacy flag). Every roster agent may claim any ready card.');
-      return;
-    }
-    console.log(`All-hands mode: ON since ${ah.since} by ${ah.by}${ah.note ? ` — ${ah.note}` : ''} (legacy flag). Every roster agent may claim any ready card.`);
-    return;
-  }
-  if (action !== 'on' && action !== 'off') {
-    throw new Error('Usage: bun run board allhands on|off --agent advisor [--note "<why>"] | bun run board allhands status');
-  }
-  const agent = requireAgent(ctx, flags);
-  if (agent !== 'advisor') {
-    throw new Error('Only the Taskmaster (agent advisor) can turn all-hands mode on or off.');
-  }
-  if (action === 'off') {
-    if (!state.allHands?.active) {
-      console.log('All-hands mode is already OFF.');
-      return;
-    }
-    delete state.allHands;
-    writeState(ctx, state);
-    console.log('All-hands legacy flag is OFF. Claims stay open to every roster agent.');
-    return;
-  }
-  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
-  if (/[\r\n]/.test(note)) throw new Error('Keep the all-hands note on one line.');
-  if (note.length > ALL_HANDS_NOTE_MAX) {
-    throw new Error(`Keep the all-hands note short: ${ALL_HANDS_NOTE_MAX} characters or fewer (this one has ${note.length}).`);
-  }
-  const at = nowIso(ctx);
-  state.allHands = { active: true, since: at, by: agent, note };
-  writeState(ctx, state);
-  console.log('All-hands legacy flag is ON. Claims are already open to every roster agent; file locks, write paths and checks still apply.');
-  if (note) console.log(`Note: ${note}`);
+function clearSubmissionFields(task: TaskState): void {
+  delete task.prUrl;
+  delete task.submittedAt;
+  delete task.submittedBy;
+  delete task.headSha;
+  delete task.headBranch;
+  delete task.mergedAt;
+  delete task.mergeCommit;
+  delete task.reviewingBy;
+  delete task.reviewStartedAt;
+  delete task.acceptedAt;
+  delete task.acceptedBy;
+  delete task.legacyAccepted;
 }
 
+/** Taskmaster merge proof: only in_review work can become accepted. */
 export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
   const id = positional[0];
-  if (!id) throw new Error('Usage: bun run board accept <task-id> --agent <name> --note "<evidence>"');
+  if (!id) {
+    throw new Error('Usage: bun run board accept <task-id> --agent <taskmaster> --note "<evidence>" --merge-commit <sha> --merged-at <iso> [--pr <url>] [--head-sha <sha>]');
+  }
   const agent = requireTaskmaster(ctx, flags);
   const card = cards.find((item) => item.id === id);
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
   if (task.status === 'accepted') throw new Error(`Task ${id} is already completed.`);
-  if (task.status === 'blocked') {
-    const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
-    throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
+  if (task.status !== 'in_review') {
+    throw new Error(`Task ${id} is ${task.status}, not in_review. Only submitted work can be accepted with merge proof.`);
   }
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Accept needs evidence: use --note "<checks run and results>".');
+  const rawMerge = typeof flags['merge-commit'] === 'string' ? flags['merge-commit'].trim() : '';
+  if (!rawMerge) throw new Error('Accept needs merge proof: --merge-commit <sha>.');
+  if (!HEAD_SHA_PATTERN.test(rawMerge)) throw new Error(`Accept --merge-commit must be a commit SHA (7-64 hex characters), got "${rawMerge}".`);
+  const mergeCommit = rawMerge.toLowerCase();
+  const rawMergedAt = typeof flags['merged-at'] === 'string' ? flags['merged-at'].trim() : '';
+  if (!rawMergedAt) throw new Error('Accept needs merge proof: --merged-at <ISO time>.');
+  if (!Number.isFinite(Date.parse(rawMergedAt))) throw new Error(`Accept --merged-at must be an ISO time, got "${rawMergedAt}".`);
+  const rawPr = typeof flags.pr === 'string' ? flags.pr.trim() : '';
+  if (rawPr) {
+    const prUrl = extractPrUrl(rawPr);
+    if (!prUrl || prUrl !== task.prUrl) throw new Error(`Accept PR mismatch: task ${id} was submitted with ${task.prUrl ?? 'no PR'}, not "${rawPr}".`);
+  }
+  const rawHead = typeof flags['head-sha'] === 'string' ? flags['head-sha'].trim().toLowerCase() : '';
+  if (rawHead && rawHead !== task.headSha) throw new Error(`Accept head SHA mismatch: task ${id} was submitted at ${task.headSha ?? '?'}, not ${rawHead}.`);
+  if (!task.prUrl || !task.headSha || !task.headBranch || !task.submittedAt || !task.submittedBy) {
+    throw new Error(`Task ${id} is missing v3 submission fields; run bun run board verify.`);
+  }
   const at = nowIso(ctx);
-  const claimOwner = task.claim?.agent ?? null;
   task.history.push({ at, event: 'accepted', agent, note });
   task.status = 'accepted';
   task.claim = null;
   task.acceptedAt = at;
   task.acceptedBy = agent;
-  if (claimOwner) clearCardLiveLine(cards, state, claimOwner, id);
+  task.mergedAt = rawMergedAt;
+  task.mergeCommit = mergeCommit;
+  delete task.reviewingBy;
+  delete task.reviewStartedAt;
+  delete task.legacyAccepted;
 
   const unblocked: string[] = [];
   for (const other of cards) {
@@ -404,8 +404,92 @@ export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
     }
   }
   writeState(ctx, state);
-  console.log(`Completed ${id} by ${agent}.`);
+  console.log(`Accepted ${id} by ${agent}.`);
+  console.log(`Merge commit: ${mergeCommit}`);
+  console.log(`Merged at: ${rawMergedAt}`);
   if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
+}
+
+/** Advisory 30-minute review marker for an in_review card. */
+export function cmdReview(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board review <task-id> --agent <taskmaster> [--takeover]');
+  const agent = requireTaskmaster(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status !== 'in_review') throw new Error(`Task ${id} is ${task.status}, not in_review. Review markers are only for submitted cards.`);
+  const takeover = flags.takeover === true || flags.takeover === 'true';
+  const now = ctx.now();
+  const previous = task.reviewingBy;
+  const marker = reviewMarkerState(task, state, now);
+  if (previous && previous !== agent && marker === 'fresh' && !takeover) {
+    throw new Error(`${id} is already being reviewed by ${previous} since ${task.reviewStartedAt}. Use --takeover to take over the review.`);
+  }
+  const at = nowIso(ctx);
+  task.reviewingBy = agent;
+  task.reviewStartedAt = at;
+  const event = previous && previous !== agent ? 'review_takeover' : 'review_started';
+  task.history.push({ at, event, agent });
+  recordActivity(state, agent, at, 'note', simplifyText(`Reviewing ${id}`), id, card.title);
+  writeState(ctx, state);
+  console.log(`Review marker set for ${id}: ${agent}.`);
+}
+
+/** Latest advisory handoff note for one slot (not active work). */
+export function cmdHandoff(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Flags): void {
+  const agent = requireRosterAgent(ctx, flags);
+  const wantClear = flags.clear !== undefined && flags.clear !== false;
+  const hasNote = flags.note !== undefined;
+  if (wantClear && hasNote) throw new Error('Use --note "<handoff>" or --clear, not both.');
+  if (wantClear) {
+    let had = false;
+    if (state.handoffs && typeof state.handoffs === 'object' && agent in state.handoffs) {
+      delete state.handoffs[agent];
+      had = true;
+      if (Object.keys(state.handoffs).length === 0) delete state.handoffs;
+    }
+    writeState(ctx, state);
+    console.log(had ? `Cleared handoff for ${agent}.` : `No handoff was set for ${agent}.`);
+    return;
+  }
+  if (!hasNote) throw new Error('Usage: bun run board handoff --agent <slot> --note "<handoff>" [--card <ID>] | bun run board handoff --agent <slot> --clear');
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Handoff needs a note: use --note "<handoff>".');
+  if (/[\r\n]/.test(note)) throw new Error('Keep the handoff note on one line.');
+  if (note.length > HANDOFF_NOTE_MAX) throw new Error(`Keep the handoff note short: ${HANDOFF_NOTE_MAX} characters or fewer (this one has ${note.length}).`);
+  const card = resolveCardFlag(ctx, cards, flags.card);
+  const at = nowIso(ctx);
+  if (!state.handoffs || typeof state.handoffs !== 'object' || Array.isArray(state.handoffs)) state.handoffs = {};
+  state.handoffs[agent] = card ? { at, note, cardId: card.id } : { at, note };
+  writeState(ctx, state);
+  console.log(`Handoff saved for ${agent}: ${note}`);
+  if (card) console.log(`Card: ${card.id} — ${card.title}`);
+}
+
+/** card:changes state transition: archive submission fields, bump round, unlock paths. */
+export function cmdChanges(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
+  const id = positional[0];
+  if (!id) throw new Error('Usage: bun run board changes <task-id> --agent <taskmaster> --note "<changes requested>"');
+  const agent = requireTaskmaster(ctx, flags);
+  const card = cards.find((item) => item.id === id);
+  if (!card) throw new Error(`Unknown task: ${id}`);
+  const task = state.tasks[id];
+  if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
+  if (task.status !== 'in_review') throw new Error(`Task ${id} is ${task.status}, not in_review. Changes can only be requested on submitted cards.`);
+  const note = typeof flags.note === 'string' ? flags.note.trim() : '';
+  if (!note) throw new Error('Changes need a reason: use --note "<what must change>".');
+  const at = nowIso(ctx);
+  task.reviewRound = (task.reviewRound ?? 0) + 1;
+  clearSubmissionFields(task);
+  task.claim = null;
+  task.status = depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked';
+  task.history.push({ at, event: 'changes_requested', agent, note });
+  recordActivity(state, agent, at, 'note', simplifyText(`Changes requested: ${id}`), id, card.title);
+  writeState(ctx, state);
+  console.log(`Changes requested for ${id}; returned to ${task.status} (round ${task.reviewRound}).`);
+  console.log(`Note: ${note}`);
 }
 
 export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, positional: string[], flags: Flags): void {
@@ -444,11 +528,33 @@ export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   if (card.seed) throw new Error(`Seed task ${id} cannot be reopened.`);
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Reopen needs a reason: use --note "<why>".');
+  // Any accepted dependent that loses its dependency goes back to blocked, and
+  // any in_review card that would lose a dependency (directly or through that
+  // cascade) must be landed or changed first.
+  const losing = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const other of cards) {
+      const otherState = state.tasks[other.id];
+      if (!otherState || otherState.status !== 'accepted' || other.seed || losing.has(other.id)) continue;
+      if (other.deps.some((dep) => losing.has(dep))) {
+        losing.add(other.id);
+        grew = true;
+      }
+    }
+  }
+  const inReviewDependents = cards.filter((other) => {
+    const otherState = state.tasks[other.id];
+    return otherState?.status === 'in_review' && other.deps.some((dep) => losing.has(dep));
+  });
+  if (inReviewDependents.length > 0) {
+    throw new Error(`Cannot reopen ${id}: in_review dependent(s) ${inReviewDependents.map((item) => item.id).join(', ')} would lose a dependency. Land them or request changes first.`);
+  }
   const at = nowIso(ctx);
   task.status = depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked';
   task.claim = null;
-  delete task.acceptedAt;
-  delete task.acceptedBy;
+  clearSubmissionFields(task);
   task.history.push({ at, event: 'reopened', agent, note });
 
   const reopened: string[] = [id];
@@ -457,15 +563,15 @@ export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
     changed = false;
     for (const other of cards) {
       const otherState = state.tasks[other.id];
-      if (!otherState || otherState.status !== 'accepted' || other.seed) continue;
+      if (!otherState || other.seed || otherState.status === 'blocked' || otherState.status === 'in_review') continue;
       if (!depsAccepted(other, state)) {
+        const wasAccepted = otherState.status === 'accepted';
         otherState.status = 'blocked';
         otherState.claim = null;
-        delete otherState.acceptedAt;
-        delete otherState.acceptedBy;
+        clearSubmissionFields(otherState);
         otherState.history.push({ at, event: 'reopened', agent, note: `Dependency ${id} was reopened` });
         reopened.push(other.id);
-        changed = true;
+        if (wasAccepted) changed = true;
       }
     }
   }

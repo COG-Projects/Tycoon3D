@@ -1,11 +1,23 @@
 // Card pool, state and new-card input validation.
 
-import { ACCOUNT_GROUPS, agentAccount, isKnownAgent, isLeadAgent, isRosterAgent } from './roster';
+import { ACCOUNT_GROUPS, agentAccount, agentRole, isKnownAgent, isLeadAgent, isRosterAgent } from './roster';
 import { activeTaskCards, findPathOverlap } from './queries';
-import { ALL_HANDS_NOTE_MAX, FORBIDDEN_WRITE_PREFIXES, GATE_IDS, LANES, LANE_BY_ID, LIVE_NOTE_MAX, PLANNED_TOTAL, STAGE_PLANNED, STATUSES } from './types';
+import { FORBIDDEN_WRITE_PREFIXES, GATE_IDS, HANDOFF_NOTE_MAX, HEAD_SHA_PATTERN, LANES, LANE_BY_ID, LIVE_NOTE_MAX, PLANNED_TOTAL, PR_URL_PATTERN, STAGE_PLANNED, STATUSES } from './types';
 import { cardReady, cardReadyIssues, coversIntegrationQueue, coversShared, hasGlob, normalizePath, pathCovers } from './cards';
 import { depsAccepted, isProposalCard } from './state';
 import type { BoardState, Decline, Proposal, TaskCard } from './types';
+
+function isIsoTime(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function hasValue(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== '';
+}
 
 export function validateCardPool(cards: TaskCard[]): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
@@ -152,8 +164,8 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
   const needsRefinement: string[] = [];
   const thinOther: string[] = [];
 
-  if (!state || state.version !== 2 || typeof state.tasks !== 'object' || state.tasks === null) {
-    errors.push('State: invalid shape (expected version 2)');
+  if (!state || state.version !== 3 || typeof state.tasks !== 'object' || state.tasks === null) {
+    errors.push('State: invalid shape (expected version 3)');
     return { errors, warnings, needsRefinement };
   }
 
@@ -168,21 +180,90 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       continue;
     }
     const depsOk = depsAccepted(card, state);
+    const activeReviewFields = task.reviewingBy !== undefined || task.reviewStartedAt !== undefined;
+    const submitOrMergeFields = [
+      task.submittedAt,
+      task.submittedBy,
+      task.headSha,
+      task.headBranch,
+      task.mergedAt,
+      task.mergeCommit,
+      task.prUrl,
+    ].some(hasValue);
     if (task.status === 'accepted') {
       if (!depsOk) errors.push(`State: completed task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: completed task ${card.id} still has a claim`);
-      if (!task.acceptedAt) errors.push(`State: completed task ${card.id} has no acceptedAt`);
+      if (!isIsoTime(task.acceptedAt)) errors.push(`State: completed task ${card.id} has no valid acceptedAt`);
+      if (!task.acceptedBy) errors.push(`State: completed task ${card.id} has no acceptedBy`);
+      if (task.legacyAccepted !== undefined && typeof task.legacyAccepted !== 'boolean') {
+        errors.push(`State: ${card.id} legacyAccepted must be true or false`);
+      }
+      if (task.legacyAccepted === true) {
+        if (task.mergedAt !== undefined && !isIsoTime(task.mergedAt)) errors.push(`State: completed task ${card.id} has an invalid mergedAt`);
+        if (task.mergeCommit !== undefined && (typeof task.mergeCommit !== 'string' || !HEAD_SHA_PATTERN.test(task.mergeCommit))) {
+          errors.push(`State: completed task ${card.id} has an invalid mergeCommit`);
+        }
+        if (task.headSha !== undefined && (typeof task.headSha !== 'string' || !HEAD_SHA_PATTERN.test(task.headSha))) {
+          errors.push(`State: ${card.id} has an invalid headSha`);
+        }
+      } else {
+        if (task.legacyAccepted !== false && task.legacyAccepted !== undefined) {
+          errors.push(`State: completed task ${card.id} legacyAccepted must be true when set`);
+        }
+        if (!isIsoTime(task.submittedAt)) errors.push(`State: completed task ${card.id} has no valid submittedAt`);
+        if (!task.submittedBy || !isKnownAgent(task.submittedBy)) errors.push(`State: completed task ${card.id} has an unknown submittedBy`);
+        if (typeof task.prUrl !== 'string' || !PR_URL_PATTERN.test(task.prUrl)) errors.push(`State: completed task ${card.id} has no valid PR link`);
+        if (typeof task.headSha !== 'string' || !HEAD_SHA_PATTERN.test(task.headSha)) errors.push(`State: completed task ${card.id} has an invalid headSha`);
+        if (typeof task.headBranch !== 'string' || !task.headBranch.trim()) errors.push(`State: completed task ${card.id} has no headBranch`);
+        if (!isIsoTime(task.mergedAt)) errors.push(`State: completed task ${card.id} has no valid mergedAt`);
+        if (typeof task.mergeCommit !== 'string' || !HEAD_SHA_PATTERN.test(task.mergeCommit)) errors.push(`State: completed task ${card.id} has no valid mergeCommit`);
+        if (task.acceptedBy && agentRole(task.acceptedBy) !== 'taskmaster') errors.push(`State: completed task ${card.id} was not accepted by a taskmaster`);
+      }
+      if (!isNonNegInt(task.reviewRound ?? 0)) errors.push(`State: completed task ${card.id} has an invalid reviewRound`);
     } else if (task.status === 'claimed') {
       if (!depsOk) errors.push(`State: claimed task ${card.id} has unmet dependencies`);
       if (!task.claim || !task.claim.agent) errors.push(`State: claimed task ${card.id} has no claim`);
       else if (!isKnownAgent(task.claim.agent)) errors.push(`State: claim for ${card.id} has unknown agent ${task.claim.agent}`);
       else if (isLeadAgent(task.claim.agent)) errors.push(`State: claim for ${card.id} has chat lead name ${task.claim.agent}`);
+      if (submitOrMergeFields) errors.push(`State: claimed task ${card.id} still has submit or merge fields`);
+      if (activeReviewFields) errors.push(`State: claimed task ${card.id} has an active review marker`);
+      if (hasValue(task.acceptedAt) || hasValue(task.acceptedBy)) errors.push(`State: claimed task ${card.id} still has accepted fields`);
+      if (task.legacyAccepted !== undefined) errors.push(`State: claimed task ${card.id} cannot be legacyAccepted`);
+    } else if (task.status === 'in_review') {
+      if (!depsOk) errors.push(`State: in_review task ${card.id} has unmet dependencies`);
+      if (task.claim) errors.push(`State: in_review task ${card.id} still has a claim`);
+      if (hasValue(task.acceptedAt) || hasValue(task.acceptedBy)) errors.push(`State: in_review task ${card.id} has accepted fields`);
+      if (hasValue(task.mergedAt) || hasValue(task.mergeCommit)) errors.push(`State: in_review task ${card.id} has merge fields`);
+      if (task.legacyAccepted !== undefined) errors.push(`State: in_review task ${card.id} cannot be legacyAccepted`);
+      if (typeof task.prUrl !== 'string' || !PR_URL_PATTERN.test(task.prUrl)) errors.push(`State: in_review task ${card.id} has no valid PR link`);
+      if (!isIsoTime(task.submittedAt)) errors.push(`State: in_review task ${card.id} has no valid submittedAt`);
+      if (!task.submittedBy || !isKnownAgent(task.submittedBy)) errors.push(`State: in_review task ${card.id} has an unknown submittedBy`);
+      if (typeof task.headSha !== 'string' || !HEAD_SHA_PATTERN.test(task.headSha)) errors.push(`State: in_review task ${card.id} has an invalid headSha`);
+      if (typeof task.headBranch !== 'string' || !task.headBranch.trim()) errors.push(`State: in_review task ${card.id} has no headBranch`);
+      if (task.reviewRound !== undefined && !isNonNegInt(task.reviewRound)) errors.push(`State: in_review task ${card.id} has an invalid reviewRound`);
+      const hasReviewer = task.reviewingBy !== undefined || task.reviewStartedAt !== undefined;
+      if (hasReviewer) {
+        if (typeof task.reviewingBy !== 'string' || agentRole(task.reviewingBy) !== 'taskmaster') {
+          errors.push(`State: in_review task ${card.id} has an unknown reviewingBy ${String(task.reviewingBy)}`);
+        }
+        if (!isIsoTime(task.reviewStartedAt)) errors.push(`State: in_review task ${card.id} has an invalid reviewStartedAt`);
+      }
     } else if (task.status === 'ready') {
       if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
+      if (submitOrMergeFields) errors.push(`State: ready task ${card.id} still has submit or merge fields`);
+      if (activeReviewFields) errors.push(`State: ready task ${card.id} has an active review marker`);
+      if (hasValue(task.acceptedAt) || hasValue(task.acceptedBy)) errors.push(`State: ready task ${card.id} has accepted fields`);
+      if (task.legacyAccepted !== undefined) errors.push(`State: ready task ${card.id} cannot be legacyAccepted`);
+      if (task.reviewRound !== undefined && !isNonNegInt(task.reviewRound)) errors.push(`State: ready task ${card.id} has an invalid reviewRound`);
     } else if (task.status === 'blocked') {
       if (!isProposalCard(task) && depsOk && cardReady(card)) errors.push(`State: blocked task ${card.id} has all dependencies completed`);
       if (task.claim) errors.push(`State: blocked task ${card.id} has a claim`);
+      if (submitOrMergeFields && !isProposalCard(task)) errors.push(`State: blocked task ${card.id} still has submit or merge fields`);
+      if (activeReviewFields) errors.push(`State: blocked task ${card.id} has an active review marker`);
+      if (hasValue(task.acceptedAt) || hasValue(task.acceptedBy)) errors.push(`State: blocked task ${card.id} has accepted fields`);
+      if (task.legacyAccepted !== undefined) errors.push(`State: blocked task ${card.id} cannot be legacyAccepted`);
+      if (task.reviewRound !== undefined && !isNonNegInt(task.reviewRound)) errors.push(`State: blocked task ${card.id} has an invalid reviewRound`);
     }
     if (isProposalCard(task) && task.status !== 'blocked') {
       errors.push(`State: proposed or declined task ${card.id} must stay blocked`);
@@ -234,8 +315,8 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be completed`);
     const issues = cardReadyIssues(card);
     if (issues.length > 0) {
-      if (task.status === 'ready') {
-        errors.push(`State: ready task ${card.id} needs refinement: ${issues.join('; ')}`);
+      if (task.status === 'ready' || task.status === 'in_review') {
+        errors.push(`State: ${task.status === 'in_review' ? 'in_review' : 'ready'} task ${card.id} needs refinement: ${issues.join('; ')}`);
       } else if (task.status === 'blocked' && depsOk && !isProposalCard(task)) {
         needsRefinement.push(card.id);
       } else {
@@ -268,11 +349,15 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     if (activeIds.length > 1) errors.push(`State: agent ${agent} holds multiple active tasks: ${activeIds.join(', ')}`);
     if (parkedIds.length > 1) errors.push(`State: agent ${agent} holds multiple parked tasks: ${parkedIds.join(', ')}`);
   }
-  for (let i = 0; i < active.length; i++) {
-    for (let j = i + 1; j < active.length; j++) {
-      const overlap = findPathOverlap(active[i], active[j]);
+  const locked = cards.filter((card) => {
+    const status = state.tasks[card.id]?.status;
+    return status === 'claimed' || status === 'in_review';
+  });
+  for (let i = 0; i < locked.length; i++) {
+    for (let j = i + 1; j < locked.length; j++) {
+      const overlap = findPathOverlap(locked[i], locked[j]);
       if (overlap) {
-        errors.push(`State: active claims overlap: ${active[i].id} (${overlap.pa}) and ${active[j].id} (${overlap.pb})`);
+        errors.push(`State: active locks overlap: ${locked[i].id} (${overlap.pa}) and ${locked[j].id} (${overlap.pb})`);
       }
     }
   }
@@ -350,21 +435,32 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     }
   }
 
-  if (state.allHands !== undefined) {
-    const ah = state.allHands;
-    if (!ah || typeof ah !== 'object' || Array.isArray(ah)) {
-      errors.push('State: allHands must be an object');
+  const legacyState = state as unknown as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(legacyState, 'allHands')) {
+    errors.push('State: allHands is not valid in state version 3 (all-hands mode was removed)');
+  }
+
+  const rawHandoffs = legacyState.handoffs;
+  if (rawHandoffs !== undefined) {
+    if (typeof rawHandoffs !== 'object' || rawHandoffs === null || Array.isArray(rawHandoffs)) {
+      errors.push('State: handoffs must be an object keyed by slot name');
     } else {
-      if (typeof ah.active !== 'boolean') errors.push('State: allHands.active must be true or false');
-      if (ah.by !== 'advisor') errors.push('State: allHands.by must be advisor');
-      if (typeof ah.since !== 'string' || !Number.isFinite(Date.parse(ah.since))) {
-        errors.push('State: allHands.since has an invalid time');
-      }
-      if (ah.note !== undefined) {
-        if (typeof ah.note !== 'string') errors.push('State: allHands.note must be text');
+      for (const [agent, raw] of Object.entries(rawHandoffs as Record<string, unknown>)) {
+        if (!isRosterAgent(agent)) errors.push(`State: handoff for non-roster agent ${agent}`);
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          errors.push(`State: handoff for ${agent} is invalid`);
+          continue;
+        }
+        const handoff = raw as { at?: unknown; note?: unknown; cardId?: unknown };
+        if (!isIsoTime(handoff.at)) errors.push(`State: handoff for ${agent} has an invalid time`);
+        if (typeof handoff.note !== 'string' || !handoff.note.trim()) errors.push(`State: handoff for ${agent} is empty`);
         else {
-          if (/[\r\n]/.test(ah.note)) errors.push('State: allHands.note must be one line');
-          if (ah.note.length > ALL_HANDS_NOTE_MAX) errors.push(`State: allHands.note is longer than ${ALL_HANDS_NOTE_MAX} characters`);
+          if (/[\r\n]/.test(handoff.note)) errors.push(`State: handoff for ${agent} must be one line`);
+          if (handoff.note.length > HANDOFF_NOTE_MAX) errors.push(`State: handoff for ${agent} is longer than ${HANDOFF_NOTE_MAX} characters`);
+        }
+        if (handoff.cardId !== undefined) {
+          if (typeof handoff.cardId !== 'string' || !handoff.cardId.trim()) errors.push(`State: handoff for ${agent} has an invalid cardId`);
+          else if (!byId.has(handoff.cardId)) errors.push(`State: handoff for ${agent} references unknown card ${handoff.cardId}`);
         }
       }
     }

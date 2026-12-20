@@ -17,7 +17,7 @@ import { BOARD_ROOT } from './root';
 import { buildBoardPageData, openInBrowser, startBoardPageServer, DEFAULT_BOARD_PAGE_PORT } from './board-page';
 import { loadCards, makeCtx, type BoardState, type TaskCard, type TaskState } from './board';
 import { clientConfigPath, type BoardClientConfig } from './client';
-import { GitHubSyncScheduler, ensureGitHubMap, refreshOpenPrs, runGitHubSync, type GitHubSyncResult } from './github-sync';
+import { GitHubSyncScheduler, ensureGitHubMap, runGitHubSync, type GitHubSyncResult } from './github-sync';
 import type { CommandRunner } from './gh';
 import { isSnapshotEnabled, StateSnapshotScheduler } from './snapshot';
 import {
@@ -90,12 +90,12 @@ export function isAuthorizedRequest(req: Request, token: string): boolean {
 
 const ALLOWED_COMMANDS = new Set([
   'status', 'roster', 'swarm', 'next', 'claim', 'park', 'submit', 'note', 'now', 'heartbeat',
-  'accept', 'release', 'reopen', 'add', 'open', 'close', 'allhands', 'verify', 'help',
+  'accept', 'release', 'reopen', 'add', 'open', 'close', 'verify', 'help', 'review', 'handoff', 'changes',
   'propose', 'suggest', 'dismiss', 'approve', 'decline',
 ]);
 const READ_ONLY_COMMANDS = new Set(['status', 'roster', 'swarm', 'next', 'verify', 'help']);
 const CARD_MUTATION_COMMANDS = new Set([
-  'claim', 'park', 'submit', 'accept', 'release', 'reopen', 'add', 'note', 'allhands',
+  'claim', 'park', 'submit', 'accept', 'release', 'reopen', 'add', 'note', 'review', 'changes',
   'propose', 'suggest', 'dismiss', 'approve', 'decline',
 ]);
 const MAX_BODY_BYTES = 64 * 1024;
@@ -118,21 +118,21 @@ export interface BrokerCommandResponse {
 
 /** Read state without writing or taking the board lock (sync snapshot only). */
 export function readStateSnapshot(root: string): BoardState {
-  const empty: BoardState = { version: 2, updatedAt: new Date().toISOString(), tasks: {}, notes: [] };
+  const empty: BoardState = { version: 3, updatedAt: new Date().toISOString(), tasks: {}, notes: [] };
   const file = path.join(root, '.agents', 'board', 'state.json');
   if (!existsSync(file)) return empty;
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<BoardState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
     return {
-      version: 2,
+      version: 3,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : empty.updatedAt,
       tasks: (parsed.tasks && typeof parsed.tasks === 'object' ? parsed.tasks : {}) as Record<string, TaskState>,
       notes: Array.isArray(parsed.notes) ? parsed.notes : [],
       live: parsed.live,
       activity: parsed.activity,
       activeSlots: parsed.activeSlots,
-      allHands: parsed.allHands,
+      handoffs: parsed.handoffs,
     };
   } catch {
     return empty;
@@ -231,10 +231,6 @@ export interface BrokerOptions {
   lanToken?: string;
   /** Enable the lazy GitHub Issues mirror (default: on unless TYCOON_GITHUB_SYNC=off). */
   githubSync?: boolean;
-  /** Refresh the open-PR cache for Review & merge (default: on unless TYCOON_OPEN_PRS_SYNC=off). */
-  openPrsSync?: boolean;
-  /** Open-PR cache refresh interval in ms (default 60000, minimum 15000). */
-  openPrsIntervalMs?: number;
   /** Account id of this PC (the broker host) for the CPU meter. Default: first account ("a"). */
   cpuAccount?: string;
   /** Local CPU sampling interval in ms (default 3000; 0 disables local sampling). Test hook. */
@@ -411,71 +407,11 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  // Open-PR cache for the Review & merge column. One cheap `gh pr list` call per
-  // interval plus a short debounce after card mutations. Failures back off.
-  const openPrsOn = options.openPrsSync ?? (process.env.TYCOON_OPEN_PRS_SYNC ?? 'on') !== 'off';
-  const openPrsIntervalMs = Math.max(15_000, options.openPrsIntervalMs ?? 60_000);
-  let openPrsBusy = false;
-  let openPrsFailures = 0;
-  let openPrsNextAt = 0;
-  let openPrsTimer: ReturnType<typeof setInterval> | null = null;
-  let openPrsKick: ReturnType<typeof setTimeout> | null = null;
-  const refreshOpenPrsNow = (): void => {
-    if (!openPrsOn || openPrsBusy) return;
-    const at = now();
-    if (at < openPrsNextAt) return;
-    openPrsBusy = true;
-    try {
-      const res = refreshOpenPrs({ root, now, runner: options.syncRunner, gitRunner: options.gitRunner, ghPath: options.ghPath });
-      if (res.ok) {
-        openPrsFailures = 0;
-        openPrsNextAt = 0;
-        notify();
-      } else if (res.skipped === 'no-repo') {
-        openPrsNextAt = at + 30 * 60_000;
-      } else {
-        openPrsFailures += 1;
-        openPrsNextAt = at + Math.min(10, 2 ** openPrsFailures) * 60_000;
-      }
-    } catch {
-      openPrsFailures += 1;
-      openPrsNextAt = at + Math.min(10, 2 ** openPrsFailures) * 60_000;
-    } finally {
-      openPrsBusy = false;
-    }
-  };
-  const scheduleOpenPrs = (): void => {
-    if (!openPrsOn || openPrsKick) return;
-    openPrsKick = setTimeout(() => {
-      openPrsKick = null;
-      refreshOpenPrsNow();
-    }, 1_200);
-    const kick = openPrsKick as unknown as { unref?: () => void };
-    if (typeof kick.unref === 'function') kick.unref();
-  };
-  const stopOpenPrs = (): void => {
-    if (openPrsTimer) {
-      clearInterval(openPrsTimer);
-      openPrsTimer = null;
-    }
-    if (openPrsKick) {
-      clearTimeout(openPrsKick);
-      openPrsKick = null;
-    }
-  };
-  if (openPrsOn) {
-    openPrsTimer = setInterval(refreshOpenPrsNow, openPrsIntervalMs);
-    const timer = openPrsTimer as unknown as { unref?: () => void };
-    if (typeof timer.unref === 'function') timer.unref();
-    scheduleOpenPrs();
-  }
-
   const handleCommand = async (request: BrokerCommandRequest): Promise<BrokerCommandResponse> => {
     const result = await executeBoardCommand(request, { root });
     notify();
     if (CARD_MUTATION_COMMANDS.has(request.argv[0])) {
       scheduler.schedule();
-      scheduleOpenPrs();
     }
     if (snapshotScheduler && !READ_ONLY_COMMANDS.has(request.argv[0]) && result.code === 0) {
       snapshotScheduler.schedule();
@@ -637,7 +573,6 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       }
       scheduler.stop();
       snapshotScheduler?.stop();
-      stopOpenPrs();
       stopCpu();
       throw error;
     }
@@ -671,7 +606,6 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     stopped = true;
     scheduler.stop();
     snapshotScheduler?.stop();
-    stopOpenPrs();
     stopCpu();
     try {
       commandServer.stop(true);

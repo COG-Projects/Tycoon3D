@@ -155,7 +155,8 @@ describe('card branch and PR flow in a real git repo (fake gh)', () => {
       ghRunner: gh.runner,
       ghPath: 'gh',
     });
-    expect(result).toEqual({ branch: 'card/FND-998-agent-a1', prUrl: 'https://github.com/CrimsonOnGit/Tycoon3D/pull/321', prCreated: true, pushed: true });
+    expect(result).toMatchObject({ branch: 'card/FND-998-agent-a1', prUrl: 'https://github.com/CrimsonOnGit/Tycoon3D/pull/321', prCreated: true, pushed: true });
+    expect(result.headSha).toMatch(/^[0-9a-f]{40}$/);
     expect(gh.calls.length).toBe(2);
     expect(gh.calls[0].slice(0, 2)).toEqual(['pr', 'list']);
     expect(gh.calls[1]).toContain('--base');

@@ -35,7 +35,7 @@ describe('live board HTML (mission control redesign)', () => {
     for (const marker of [
       'id="progress-card"', 'ring-fill', 'stroke-dashoffset', 'id="accounts"', 'slot-meter', 'meter-dots',
       'maxActiveChats', 'slotPresence', 'slot-cat', 'has-lane', 'slot-sep', 'lastLane', 'isLastLane', 'acc.agents.forEach', 'id="board"', 'id="columns"', 'id="flow-count"',
-      'cardTile', 'queueTile', 'Review & merge', 'In work', 'Ready', 'Blocked', 'lane-dot', 'data-flip',
+      'cardTile', 'queueTile', 'In review', 'Completed', 'In work', 'Ready', 'Blocked', 'lane-dot', 'data-flip',
     ]) {
       expect(html).toContain(marker);
     }
@@ -55,7 +55,7 @@ describe('live board HTML (mission control redesign)', () => {
   test('shows timestamps on cards, queue items, slots, library rows and activity', () => {
     for (const marker of [
       'function fmtStamp(iso)', 'function fmtShort(iso)', 'dayClock(iso)', 'slot-time', 'card-time',
-      "'Claimed '", "'Submitted '", "'Open PRs checked '", 'openPrs', 'col-foot', 'fmtStamp(ev.at)', 'fmtStamp(n.at)',
+      "'Claimed '", "'Submitted '", 'slot-handoff', "'Landed by '", "'Completed before v4'", 'fmtStamp(ev.at)', 'fmtStamp(n.at)',
       'Latest done: ', 'd-tl-meta', 'minuteBucket', 'sigAccounts', 'sigPipeline', 'cards completed',
       'Completed by this slot', 'No completed cards from this slot yet', 'eventLabel', "'accepted' ? 'completed'",
     ]) {
