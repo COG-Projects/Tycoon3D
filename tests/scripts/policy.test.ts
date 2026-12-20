@@ -15,6 +15,7 @@ import {
   TOOLING_PATHS,
 } from '../../packages/board/policy';
 import * as board from '../../packages/board/board';
+import type { LiveEntry } from '../../packages/board/board';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -63,6 +64,11 @@ describe('workflow v4 policy module (FND-044)', () => {
     expect(board.isIntegrationCard(audioCard)).toBe(true);
     expect(board.SHARED_FILES).toBe(SHARED_FILES);
     expect(board.SLOW_TEST_FILES).toBe(SLOW_TEST_FILES);
+  });
+
+  test('board.ts facade re-exports the LiveEntry type used by board-page.ts', () => {
+    const entry: LiveEntry = { agent: 'agent-a1', note: 'working', since: '2026-12-20T00:00:00.000Z', at: '2026-12-20T00:00:00.000Z' };
+    expect(entry.agent).toBe('agent-a1');
   });
 
   test('board.ts facade keeps key exports used by tests and packages', () => {

@@ -51,7 +51,7 @@ export { pruneLive, releaseStale } from './queries';
 export { activeSlotEntries, pruneActiveSlots } from './slots';
 export { allHandsActive, isDeclinedProposal, isPendingProposal, isProposalCard, loadState } from './state';
 export { ACTIVE_SLOT_LEASE_MS, ALL_HANDS_NOTE_MAX, CLAIM_LEASE_MS, DEFAULT_REQUIRED_EVIDENCE, LANES, LIVE_LEASE_MS, LIVE_NOTE_MAX, LIVE_QUIET_MS, LOCK_STALE_MS, LOCK_WAIT_MS, PR_URL_PATTERN, STALL_MS, makeCtx } from './types';
-export type { AllHandsState, BoardNote, BoardState, Claim, Ctx, Decline, Flags, HistoryEntry, LaneDef, LaneId, LiveLine, ParsedArgs, Proposal, Status, Suggestion, TaskCard, TaskState } from './types';
+export type { AllHandsState, BoardNote, BoardState, Claim, Ctx, Decline, Flags, HistoryEntry, LaneDef, LaneId, LiveEntry, LiveLine, ParsedArgs, Proposal, Status, Suggestion, TaskCard, TaskState } from './types';
 export { validate } from './validate';
 export { cmdRoster, cmdStatus, cmdSwarm, cmdVerify } from './views';
 
