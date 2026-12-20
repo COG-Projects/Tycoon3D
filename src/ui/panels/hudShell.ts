@@ -11,7 +11,7 @@ import './hudShell.css';
 // the same host. Finance uses the remappable openFinance keybind action in main.ts, so the
 // shell's built-in hotkey loop stays on the original five panels.
 export const HUD_PANEL_IDS = ['fleet', 'routes', 'buy', 'alerts', 'view'] as const;
-export const HUD_EXTRA_PANEL_IDS = ['finance'] as const;
+export const HUD_EXTRA_PANEL_IDS = ['finance', 'rivals'] as const;
 export const HUD_ALL_PANEL_IDS = [...HUD_PANEL_IDS, ...HUD_EXTRA_PANEL_IDS] as const;
 export type HudPanelId = (typeof HUD_ALL_PANEL_IDS)[number];
 
@@ -22,6 +22,7 @@ export const HUD_PANEL_TITLES: Readonly<Record<HudPanelId, string>> = {
   alerts: 'Alerts',
   view: 'Overview',
   finance: 'Finance',
+  rivals: 'Rivals',
 };
 
 export const HUD_PANEL_HOTKEYS: Readonly<Record<HudPanelId, string>> = {
@@ -31,6 +32,7 @@ export const HUD_PANEL_HOTKEYS: Readonly<Record<HudPanelId, string>> = {
   alerts: 'KeyN',
   view: 'KeyO',
   finance: 'KeyG',
+  rivals: 'KeyR',
 };
 
 export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
@@ -40,6 +42,7 @@ export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
   alerts: 'N',
   view: 'O',
   finance: 'G',
+  rivals: 'R',
 };
 
 export function isHudPanelId(value: unknown): value is HudPanelId {
