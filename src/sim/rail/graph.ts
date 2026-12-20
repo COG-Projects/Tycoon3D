@@ -1,5 +1,8 @@
 import type { ActionResult, GameState, TileCoord } from '../types';
 import { SLOPE_RULES, readTileSlope, slopeToGrade, getTileHeight } from '../world/slopes';
+import { assignRailBlocks, sanitizeRailSignals, type RailSignal } from './signals';
+
+export type { RailSignal } from './signals';
 
 // RD-016 rail track graph. Plain TypeScript, no Three.js.
 //
@@ -65,6 +68,8 @@ export interface RailNetworkState {
   version: 1;
   graphVersion: number;
   tiles: RailTile[];
+  // RD-026 optional signal tiles. Missing or empty keeps whole-group automatic blocks.
+  signals?: RailSignal[];
 }
 
 export interface ReadonlyRailTile {
@@ -112,6 +117,8 @@ export interface RailGraph {
   readonly tiles: readonly RailTile[];
   readonly edges: readonly RailEdge[];
   readonly blocks: readonly RailBlock[];
+  readonly signals: readonly Readonly<RailSignal>[];
+  signalAt(x: number, y: number): Readonly<RailSignal> | null;
   tileAt(x: number, y: number): RailTile | null;
   hasRail(x: number, y: number): boolean;
   edgesFrom(index: number): readonly RailEdge[];
@@ -125,6 +132,7 @@ export interface RailGraphSource {
   readonly mapSize: number;
   readonly heights: readonly number[];
   readonly rail?: RailNetworkState;
+  readonly roads?: ArrayLike<boolean>;
 }
 
 const DIRECTIONS: ReadonlyArray<{
@@ -136,13 +144,6 @@ const DIRECTIONS: ReadonlyArray<{
   { name: 'east', dx: 1, dy: 0 },
   { name: 'south', dx: 0, dy: 1 },
   { name: 'west', dx: -1, dy: 0 },
-];
-
-const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
-  [0, -1],
-  [1, 0],
-  [0, 1],
-  [-1, 0],
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -185,12 +186,25 @@ function freezeTile(tile: ReadonlyRailTile): ReadonlyRailTile {
   });
 }
 
-function freezeNetwork(network: RailNetworkState): RailNetworkState {
+function freezeSignal(signal: RailSignal): Readonly<RailSignal> {
   return Object.freeze({
+    x: signal.x,
+    y: signal.y,
+    dir: signal.dir,
+    oneWay: signal.oneWay,
+  });
+}
+
+function freezeNetwork(network: RailNetworkState): RailNetworkState {
+  const frozen: RailNetworkState = {
     version: 1 as const,
     graphVersion: network.graphVersion,
     tiles: Object.freeze(network.tiles.map(freezeTile)) as RailTile[],
-  });
+  };
+  if (network.signals !== undefined) {
+    frozen.signals = Object.freeze(network.signals.map(freezeSignal)) as RailSignal[];
+  }
+  return Object.freeze(frozen);
 }
 
 // Whole-number cost of one rail tile at a grade. Negative and bad grades count as 0.
@@ -216,80 +230,28 @@ export function railLineTiles(from: TileCoord, to: TileCoord): TileCoord[] {
   return tiles;
 }
 
-function tileMapFrom(tiles: readonly RailTile[], size: number): Map<number, RailTile> {
-  const map = new Map<number, RailTile>();
-  for (const tile of tiles) {
-    if (tile.x < 0 || tile.y < 0 || tile.x >= size || tile.y >= size) continue;
-    map.set(tile.y * size + tile.x, tile);
-  }
-  return map;
-}
-
-// Recompute automatic block ids (one block per connected rail group) in deterministic
-// order: blocks numbered from 1 by the lowest tile index.
+// Recompute block ids in deterministic order: automatic whole-tile groups when there are
+// no signals, or signal-split blocks when signals are present.
 function assignBlocks(
   tiles: readonly RailTile[],
   size: number,
+  signals: readonly RailSignal[] = [],
 ): { tiles: RailTile[]; blocks: RailBlock[] } {
-  const sorted = [...tiles].sort((a, b) => a.y * size + a.x - (b.y * size + b.x));
-  const byIndex = tileMapFrom(sorted, size);
-  const blockOf = new Map<number, number>();
-  let nextBlock = 1;
-  for (const tile of sorted) {
-    const startIndex = tile.y * size + tile.x;
-    if (blockOf.has(startIndex)) continue;
-    const blockId = nextBlock++;
-    const queue: number[] = [startIndex];
-    blockOf.set(startIndex, blockId);
-    for (let head = 0; head < queue.length; head++) {
-      const index = queue[head]!;
-      const cx = index % size;
-      const cy = (index / size) | 0;
-      for (const [dx, dy] of NEIGHBORS) {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-        const ni = ny * size + nx;
-        if (!byIndex.has(ni) || blockOf.has(ni)) continue;
-        blockOf.set(ni, blockId);
-        queue.push(ni);
-      }
-    }
-  }
-  const assigned = sorted.map((tile) => ({
-    x: tile.x,
-    y: tile.y,
-    height: tile.height,
-    grade: tile.grade,
-    cost: tile.cost,
-    blockId: blockOf.get(tile.y * size + tile.x) ?? 0,
-  }));
-  const blockTiles = new Map<number, RailTile[]>();
-  for (const tile of assigned) {
-    const list = blockTiles.get(tile.blockId);
-    if (list) list.push(tile);
-    else blockTiles.set(tile.blockId, [tile]);
-  }
-  const blocks: RailBlock[] = [...blockTiles.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([id, list]) =>
-      Object.freeze({
-        id,
-        tiles: Object.freeze(list.map(freezeTile)),
-      }),
-    );
-  return { tiles: assigned, blocks };
+  return assignRailBlocks(tiles, size, signals);
 }
 
 // Lenient read for load and tests: returns a frozen copy with recomputed block ids, or
 // null when the value is not rail state. With mapSize/heights, invalid tiles are dropped.
+// Optional signal tiles are sanitized individually; bad signals are dropped.
 export function sanitizeRailState(
   raw: unknown,
   mapSize?: number,
   heights?: readonly number[],
+  roads?: ArrayLike<boolean>,
 ): RailNetworkState | null {
   if (!isRecord(raw) || raw.version !== 1) return null;
   if (!Array.isArray(raw.tiles)) return null;
+  const hasSignalsField = Object.prototype.hasOwnProperty.call(raw, 'signals');
   const graphVersion = isWhole(raw.graphVersion) && raw.graphVersion >= 0 ? raw.graphVersion : 0;
   const checkedSize =
     typeof mapSize === 'number' && Number.isInteger(mapSize) && mapSize >= 1 ? mapSize : null;
@@ -325,14 +287,24 @@ export function sanitizeRailState(
     });
   }
   if (tiles.length === 0) {
-    return freezeNetwork({ version: 1, graphVersion, tiles: [] });
+    const empty: RailNetworkState = { version: 1, graphVersion, tiles: [] };
+    if (hasSignalsField) empty.signals = [];
+    return freezeNetwork(empty);
   }
   // Without a map size, use the bounding extent of the tiles for block assignment.
   const extent =
     checkedSize ??
     tiles.reduce((max, tile) => Math.max(max, tile.x + 1, tile.y + 1), 1);
-  const { tiles: assigned } = assignBlocks(tiles, extent);
-  return freezeNetwork({ version: 1, graphVersion, tiles: assigned });
+  const signals = hasSignalsField
+    ? sanitizeRailSignals(raw.signals, tiles, {
+        mapSize: checkedSize ?? undefined,
+        roads,
+      })
+    : [];
+  const { tiles: assigned } = assignBlocks(tiles, extent, signals);
+  const clean: RailNetworkState = { version: 1, graphVersion, tiles: assigned };
+  if (hasSignalsField) clean.signals = signals;
+  return freezeNetwork(clean);
 }
 
 export function isRailState(value: unknown, mapSize?: number): value is RailNetworkState {
@@ -443,8 +415,17 @@ function ensureRailState(state: GameState): RailNetworkState {
 
 function rebuildRailState(state: GameState, rail: RailNetworkState): void {
   const size = state.mapSize;
-  const { tiles } = assignBlocks(rail.tiles, size);
+  const signals = sanitizeRailSignals(rail.signals, rail.tiles, {
+    mapSize: size,
+    roads: state.roads,
+  });
+  const { tiles } = assignBlocks(rail.tiles, size, signals);
   rail.tiles = tiles;
+  if (signals.length > 0) {
+    rail.signals = signals.map((signal) => ({ ...signal }));
+  } else {
+    delete rail.signals;
+  }
   rail.graphVersion += 1;
   state.rail = rail;
 }
@@ -582,7 +563,7 @@ export function getRailGraph(state: RailGraphSource): RailGraph {
   const raw = state.rail;
   const graphVersion =
     isRecord(raw) && isWhole(raw.graphVersion) && raw.graphVersion >= 0 ? raw.graphVersion : 0;
-  const clean = sanitizeRailState(raw, size, state.heights);
+  const clean = sanitizeRailState(raw, size, state.heights, state.roads);
   const tiles: RailTile[] = clean
     ? clean.tiles.map((tile) => ({
         x: tile.x,
@@ -593,9 +574,12 @@ export function getRailGraph(state: RailGraphSource): RailGraph {
         blockId: tile.blockId,
       }))
     : [];
-  const { tiles: assignedTiles, blocks } = assignBlocks(tiles, size);
+  const signals: RailSignal[] = clean?.signals ? clean.signals.map((signal) => ({ ...signal })) : [];
+  const { tiles: assignedTiles, blocks } = assignBlocks(tiles, size, signals);
   const byIndex = new Map<number, RailTile>();
   for (const tile of assignedTiles) byIndex.set(tile.y * size + tile.x, tile);
+  const signalByIndex = new Map<number, RailSignal>();
+  for (const signal of signals) signalByIndex.set(signal.y * size + signal.x, signal);
   const edges: RailEdge[] = [];
   const edgesByFrom = new Map<number, RailEdge[]>();
   const edgeByPair = new Map<string, RailEdge>();
@@ -607,6 +591,11 @@ export function getRailGraph(state: RailGraphSource): RailGraph {
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const neighbor = byIndex.get(ny * size + nx);
       if (!neighbor) continue;
+      // One-way signals only allow travel through their tile in the facing direction.
+      const fromSignal = signalByIndex.get(fromIndex);
+      if (fromSignal && fromSignal.oneWay && step.name !== fromSignal.dir) continue;
+      const toSignal = signalByIndex.get(ny * size + nx);
+      if (toSignal && toSignal.oneWay && step.name !== toSignal.dir) continue;
       const heightDelta = neighbor.height - tile.height;
       const slope = Math.abs(heightDelta);
       const grade = slopeToGrade(slope);
@@ -624,7 +613,9 @@ export function getRailGraph(state: RailGraphSource): RailGraph {
         limit: RAIL_RULES.maxGrade,
         ok: grade <= RAIL_RULES.maxGrade,
         cost: RAIL_GRAPH_RULES.baseEdgeCost + RAIL_GRAPH_RULES.slopeCostPerGrade * grade,
-        blockId: tile.blockId,
+        // The directed edge enters the destination tile's block; this is the block a
+        // signal protects and the block occupancy must check before crossing.
+        blockId: neighbor.blockId,
       });
       edges.push(edge);
       const list = edgesByFrom.get(fromIndex);
@@ -634,6 +625,7 @@ export function getRailGraph(state: RailGraphSource): RailGraph {
     }
   }
   const frozenTiles = Object.freeze(assignedTiles.map(freezeTile)) as readonly RailTile[];
+  const frozenSignals = Object.freeze(signals.map(freezeSignal)) as readonly Readonly<RailSignal>[];
   const blockById = new Map<number, RailBlock>();
   for (const block of blocks) blockById.set(block.id, block);
   return {
@@ -642,6 +634,11 @@ export function getRailGraph(state: RailGraphSource): RailGraph {
     tiles: frozenTiles,
     edges: Object.freeze(edges),
     blocks,
+    signals: frozenSignals,
+    signalAt(x: number, y: number): Readonly<RailSignal> | null {
+      if (!isWhole(x) || !isWhole(y)) return null;
+      return frozenSignals.find((signal) => signal.x === x && signal.y === y) ?? null;
+    },
     tileAt(x: number, y: number): RailTile | null {
       if (!isWhole(x) || !isWhole(y)) return null;
       if (x < 0 || y < 0 || x >= size || y >= size) return null;
