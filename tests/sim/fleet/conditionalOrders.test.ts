@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { validateGameState } from '../../../src/save';
 import { SETTINGS } from '../../../src/data/settings';
+import { Simulation } from '../../../src/sim/simulation';
 import { addVehicle, createFleetState } from '../../../src/sim/fleet/state';
 import {
   createMachineStore,
@@ -25,6 +27,7 @@ import {
   CONDITIONAL_PROGRAM_VERSION,
   DEFAULT_MAX_HOP_GUARD,
   MAX_HOP_GUARD_LIMIT,
+  NEEDS_SERVICE_CONDITION_THRESHOLD,
   STOP_STATES,
   conditionalOrderEditorRows,
   conditionalProgramErrors,
@@ -41,6 +44,8 @@ import {
   serializeConditionalProgram,
   simulateConditionalOrders,
   validateConditionalProgram,
+  vehicleConditionValues,
+  withVehicleConditions,
   type ConditionalOrderContext,
   type ConditionalOrderProgram,
   type ConditionalOrderRule,
@@ -981,5 +986,311 @@ describe('FLT-030 live conditional orders', () => {
     expect(dwelled).toBe(true);
     expect(trail).toEqual([0, 2]);
     expect(SETTINGS.stationDwellTicks).toBeGreaterThan(0);
+  });
+});
+
+describe('FLT-034 conditional order conditions and authoring', () => {
+  test('evaluates vehicle age, unit condition, reliability and needs-service conditions', () => {
+    const ctx = context({ ageTicks: 1200, condition: 0.4, reliability: 0.7, needsService: true });
+    const conditions: OrderCondition[] = [
+      { field: 'age', op: 'atLeast', value: 1000 },
+      { field: 'age', op: 'lessThan', value: 1200 },
+      { field: 'condition', op: 'atMost', value: 0.4 },
+      { field: 'condition', op: 'moreThan', value: 0.4 },
+      { field: 'reliability', op: 'equals', value: 0.7 },
+      { field: 'reliability', op: 'lessThan', value: 0.7 },
+      { field: 'needsService', value: true },
+      { field: 'needsService', value: false },
+    ];
+    expect(conditions.map((condition) => evaluateCondition(condition, ctx))).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+
+    // Missing health values use the documented defaults: age 0, condition 1, reliability 1,
+    // needs service false.
+    const defaults = context();
+    expect(evaluateCondition({ field: 'age', op: 'equals', value: 0 }, defaults)).toBe(true);
+    expect(evaluateCondition({ field: 'condition', op: 'equals', value: 1 }, defaults)).toBe(true);
+    expect(evaluateCondition({ field: 'reliability', op: 'equals', value: 1 }, defaults)).toBe(true);
+    expect(evaluateCondition({ field: 'needsService', value: false }, defaults)).toBe(true);
+
+    // Invalid context health values are refused.
+    expectThrows(
+      () => evaluateCondition({ field: 'age', op: 'atLeast', value: 0 }, context({ ageTicks: -1 })),
+      'ageTicks',
+    );
+    expectThrows(
+      () =>
+        evaluateCondition(
+          { field: 'condition', op: 'atLeast', value: 0 },
+          context({ condition: 1.2 }),
+        ),
+      'condition must be a number from 0 to 1',
+    );
+    expectThrows(
+      () =>
+        evaluateCondition(
+          { field: 'reliability', op: 'atLeast', value: 0 },
+          context({ reliability: -0.1 }),
+        ),
+      'reliability must be a number from 0 to 1',
+    );
+    expectThrows(
+      () =>
+        evaluateCondition(
+          { field: 'needsService', value: true },
+          context({ needsService: 'yes' as never }),
+        ),
+      'needsService must be true or false',
+    );
+  });
+
+  test('validates, formats and lists the new condition fields', () => {
+    const badConditions: Array<{ condition: unknown; error: string }> = [
+      { condition: { field: 'age', op: 'atLeast', value: -1 }, error: 'vehicle age condition needs a non-negative value' },
+      { condition: { field: 'age', op: 'has', value: 1 }, error: 'unknown operator' },
+      { condition: { field: 'condition', op: 'atLeast', value: 1.5 }, error: 'value from 0 to 1' },
+      { condition: { field: 'condition', op: 'has', value: 0.5 }, error: 'unknown operator' },
+      { condition: { field: 'reliability', op: 'lessThan', value: -0.1 }, error: 'reliability condition needs a value from 0 to 1' },
+      { condition: { field: 'reliability', op: 'bogus', value: 0.5 }, error: 'unknown operator' },
+      { condition: { field: 'needsService', value: 'yes' }, error: 'needs-service condition must be true or false' },
+    ];
+    for (const bad of badConditions) {
+      const parsed = readSavedConditionalProgram(
+        program(1, [
+          rule('r', 0, [{ when: [bad.condition as OrderCondition], target: 'next' }]),
+        ]),
+      );
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) expect(parsed.errors.join(' ')).toContain(bad.error);
+    }
+
+    const p = program(1, [
+      rule('health', 0, [
+        {
+          when: [
+            { field: 'age', op: 'atLeast', value: 1000 },
+            { field: 'condition', op: 'atMost', value: 0.5 },
+            { field: 'reliability', op: 'lessThan', value: 0.8 },
+            { field: 'needsService', value: true },
+          ],
+          target: 'next',
+        },
+        { when: [{ field: 'needsService', value: false }], target: 'end' },
+      ]),
+    ]);
+    const parsed = readSavedConditionalProgram(p);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const when = parsed.program.rules[0].branches[0].when;
+    expect(when.map(formatCondition)).toEqual([
+      'vehicle age at least 1000 ticks',
+      'unit condition at most 0.5',
+      'reliability less than 0.8',
+      'needs service',
+    ]);
+    expect(formatCondition({ field: 'needsService', value: false })).toBe('does not need service');
+    const rows = conditionalOrderEditorRows(parsed.program);
+    expect(rows[0].conditionText).toBe(
+      'vehicle age at least 1000 ticks and unit condition at most 0.5 and reliability less than 0.8 and needs service',
+    );
+    expect(rows[1].conditionText).toBe('does not need service');
+  });
+
+  test('derives vehicle health values and takes health branches at order advance', () => {
+    const vehicle = {
+      alert: null,
+      units: [
+        { id: 1, typeId: 'small_truck', condition: 0.42, mileage: 10, ageTicks: 1500, cargo: null },
+      ],
+    };
+    expect(vehicleConditionValues(vehicle, 0.8)).toEqual({
+      ageTicks: 1500,
+      condition: 0.42,
+      reliability: 0.8,
+      needsService: false,
+    });
+    // Age is the oldest unit, condition the weakest unit, needs service when below the
+    // threshold or with a needs-service alert.
+    expect(NEEDS_SERVICE_CONDITION_THRESHOLD).toBe(0.3);
+    expect(
+      vehicleConditionValues(
+        {
+          units: [
+            { condition: 0.9, ageTicks: 100 },
+            { condition: 0.2, ageTicks: 300 },
+          ],
+        },
+        0.5,
+      ),
+    ).toEqual({ ageTicks: 300, condition: 0.2, reliability: 0.5, needsService: true });
+    expect(
+      vehicleConditionValues(
+        { units: [{ condition: 1, ageTicks: 10 }], alert: 'Breakdown: needs service' },
+        1,
+      ).needsService,
+    ).toBe(true);
+    expect(vehicleConditionValues({ units: [], alert: null }, 2)).toEqual({
+      ageTicks: 0,
+      condition: 1,
+      reliability: 1,
+      needsService: false,
+    });
+
+    const p = program(3, [
+      rule(
+        'health',
+        0,
+        [
+          { when: [{ field: 'needsService', value: true }], target: 2 },
+          {
+            when: [
+              { field: 'age', op: 'atLeast', value: 1000 },
+              { field: 'reliability', op: 'lessThan', value: 0.6 },
+            ],
+            target: 1,
+          },
+        ],
+        'end',
+      ),
+      rule('worn', 1, [
+        { when: [{ field: 'condition', op: 'atMost', value: 0.5 }], target: 0 },
+      ]),
+    ]);
+    const base = context({ cargo: {}, capacity: 100, cash: 500, stopState: 'open' });
+    const healthy = withVehicleConditions(
+      base,
+      { units: [{ condition: 0.95, ageTicks: 200 }] },
+      0.9,
+    );
+    const healthyResult = resolveConditionalOrder(p, 0, healthy);
+    expect(healthyResult.tookBranch).toBe(false);
+    expect(healthyResult.usedOtherwise).toBe(true);
+    expect(healthyResult.target).toBeNull();
+
+    const aged = withVehicleConditions(
+      base,
+      { units: [{ condition: 0.9, ageTicks: 1200 }] },
+      0.5,
+    );
+    const agedResult = resolveConditionalOrder(p, 0, aged);
+    expect(agedResult.matchedBranchIndex).toBe(1);
+    expect(agedResult.target).toBe(1);
+
+    const service = withVehicleConditions(
+      base,
+      { units: [{ condition: 0.25, ageTicks: 50 }] },
+      0.3,
+    );
+    const serviceResult = resolveConditionalOrder(p, 0, service);
+    expect(serviceResult.matchedBranchIndex).toBe(0);
+    expect(serviceResult.target).toBe(2);
+
+    // The same program walks 0 -> 2 -> end for a vehicle that needs service.
+    const sim = simulateConditionalOrders(p, 0, (orderIndex) =>
+      orderIndex === 0 ? service : healthy,
+    );
+    expect(sim.status).toBe('end');
+    expect(sim.visited).toEqual([0, 2]);
+
+    // Unit condition at order 1 loops back to order 0 only when the weakest unit is at most 0.5.
+    const worn = withVehicleConditions(
+      base,
+      { units: [{ condition: 0.5, ageTicks: 100 }] },
+      0.7,
+    );
+    expect(resolveConditionalOrder(p, 1, worn).target).toBe(0);
+    expect(resolveConditionalOrder(p, 1, healthy).target).toBe(2);
+  });
+
+  test('program with health conditions round-trips through the game save', () => {
+    const sim = Simulation.newGame(31);
+    const size = sim.state.mapSize;
+    const occupied = new Set<number>();
+    for (const industry of sim.state.industries) {
+      for (const tile of industry.tiles) occupied.add(tile.y * size + tile.x);
+    }
+    for (const town of sim.state.towns) {
+      for (const building of town.buildings) occupied.add(building.tile.y * size + building.tile.x);
+    }
+    for (const depot of sim.state.depots) occupied.add(depot.tile.y * size + depot.tile.x);
+    for (const station of sim.state.stations) occupied.add(station.tile.y * size + station.tile.x);
+    let tile: TileCoord | null = null;
+    for (let y = 0; y < size && !tile; y++) {
+      for (let x = 0; x < size; x++) {
+        const index = y * size + x;
+        if (!occupied.has(index) && !sim.state.roads[index] && sim.state.heights[index] > 0) {
+          tile = { x, y };
+          break;
+        }
+      }
+    }
+    expect(tile).not.toBeNull();
+    if (!tile) return;
+    const stationId = sim.state.nextId++;
+    sim.state.stations.push({
+      id: stationId,
+      tile,
+      orientation: 0,
+      industryId: null,
+      waiting: 0,
+    } as never);
+    const routeId = sim.state.nextId++;
+    const orderId = sim.state.nextId++;
+    const route = {
+      id: routeId,
+      name: 'Health line',
+      transport: 'truck',
+      groupId: null,
+      orders: [
+        {
+          id: orderId,
+          stopId: stationId,
+          tile: { x: tile.x, y: tile.y },
+          load: 'load',
+          status: 'active',
+          ghostTicks: 0,
+          waitTicks: 0,
+          cargoId: null,
+        },
+      ],
+    };
+    sim.state.routes.push(route as never);
+    const p = program(1, [
+      rule('health', 0, [
+        {
+          when: [
+            { field: 'age', op: 'atLeast', value: 1000 },
+            { field: 'condition', op: 'atMost', value: 0.5 },
+            { field: 'reliability', op: 'lessThan', value: 0.8 },
+            { field: 'needsService', value: true },
+          ],
+          target: 0,
+        },
+      ]),
+    ]);
+    expect(setRouteConditionalOrders(route as never, route.orders as never, p).ok).toBe(true);
+
+    const plain = JSON.parse(JSON.stringify(sim.state));
+    const validated = validateGameState(plain);
+    expect(validated).not.toBeNull();
+    const savedRoute = validated?.routes.find((entry) => entry.id === routeId);
+    expect(savedRoute).toBeDefined();
+    expect(getRouteConditionalOrders(savedRoute as never)).toEqual(p);
+
+    // A corrupt saved program reads as no program instead of breaking the route.
+    (savedRoute as unknown as { conditionalOrders?: unknown }).conditionalOrders = {
+      version: 1,
+      orderCount: 1,
+      rules: [{ id: 'bad' }],
+    };
+    expect(getRouteConditionalOrders(savedRoute as never)).toBeNull();
   });
 });
