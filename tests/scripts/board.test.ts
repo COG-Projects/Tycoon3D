@@ -629,3 +629,222 @@ describe('live board page data and server', () => {
     expect(data.accounts.every((account) => account.slots.length === 7)).toBe(true);
   });
 });
+
+describe('proposals, suggestions and declines', () => {
+  test('any roster slot can propose a blocked card with a proposal flag in state and docs/backlog', () => {
+    const dir = miniBoard(testCards());
+    const before = jsonRun(dir, ['status', '--json']);
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Add a weather system to the world', '--lane', 'world', '--why', 'OpenTTD has seasons (PR #12)', '--stage', '2', '--size', 'M', '--write', 'src/sim/weather.ts', '--accept', 'focused test passes|check passes'], { now: () => T0 }));
+    const state = readState(dir);
+    const task = state.tasks['WLD-001'];
+    expect(task.status).toBe('blocked');
+    expect(task.proposal).toEqual({ by: 'agent-a1', at: new Date(T0).toISOString(), why: 'OpenTTD has seasons (PR #12)' });
+    expect(task.claim).toBeNull();
+    expect(task.history[0].event).toBe('proposed');
+    const file = readFileSync(path.join(dir, 'docs', 'backlog', 'WLD-001.md'), 'utf8');
+    expect(file).toContain('Proposal');
+    expect(file).toContain('OpenTTD has seasons (PR #12)');
+    expect(file).toContain('Proposed by agent-a1');
+    expect(file).toContain('src/sim/weather.ts');
+    const card = loadCards(makeCtx(dir)).find((item) => item.id === 'WLD-001')!;
+    expect(card.lane).toBe('world');
+    expect(card.stage).toBe(2);
+    expect(card.writePaths).toEqual(['src/sim/weather.ts']);
+    expect(card.acceptance).toEqual(['focused test passes', 'check passes']);
+
+    // Proposed cards stay out of next, ready and blocked counts, cannot be claimed and add no unlocks.
+    const status = jsonRun(dir, ['status', '--json']);
+    expect(status.proposed).toBe(1);
+    expect(status.declined).toBe(0);
+    expect(status.ready).not.toContain('WLD-001');
+    expect(status.ready.length).toBe(before.ready.length);
+    expect(status.counts.blocked).toBe(before.counts.blocked);
+    expect(status.counts.ready).toBe(before.counts.ready);
+    expect(status.byLane.world.blocked).toBe(0);
+    const nextOut = withCapturedOutput({}, () => { run(dir, ['next', '--json']); });
+    const next = JSON.parse(nextOut) as Array<{ id: string }>;
+    expect(next.some((item) => item.id === 'WLD-001')).toBe(false);
+    expect(() => quiet(() => run(dir, ['claim', 'WLD-001', '--agent', 'agent-a2'], { now: () => T0 + 1 }))).toThrow(/pending proposal/i);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'worker-1', '--title', 'Legacy name proposal', '--lane', 'world', '--why', 'x'], { now: () => T0 }))).toThrow(/legacy|history|old lead/i);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'No reason given', '--lane', 'world'], { now: () => T0 }))).toThrow(/--why/i);
+    const result = validate(loadCards(makeCtx(dir)), readState(dir));
+    expect(result.errors.some((message) => /WLD-001|proposal|decline|suggestion/i.test(message))).toBe(false);
+  });
+
+  test('proposed cards do not lock write paths of other cards', () => {
+    const dir = miniBoard(testCards());
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique idea for lock check', '--lane', 'foundation', '--why', 'Gap', '--write', 'src/sim/sharedIdea.ts'], { now: () => T0 }));
+    // Another card now covers the same path and is integration; it can still be claimed.
+    const other = cardText('FND-092', 'foundation', 'src/sim/sharedIdea.ts', [], 0, 'Another card on the same path').replace(/\n---\n/, '\nintegration: true\n---\n');
+    writeFileSync(path.join(dir, 'docs', 'backlog', 'FND-092.md'), other, 'utf8');
+    quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'agent-a2'], { now: () => T0 + 1 }));
+    expect(readState(dir).tasks['FND-092'].status).toBe('claimed');
+    expect(readState(dir).tasks['FND-096'].status).toBe('blocked');
+  });
+
+  test('propose rejects duplicate write paths, ID and nearly same title and offers suggest', () => {
+    const dir = miniBoard(testCards());
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'A completely new thing', '--lane', 'foundation', '--why', 'gap', '--write', 'src/sim/testGate.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a1 --note/);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Test gate card', '--lane', 'foundation', '--why', 'gap', '--write', 'src/sim/somethingElse.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a2 --note/);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Another unique title here', '--lane', 'foundation', '--why', 'gap', '--id', 'FND-090', '--write', 'src/sim/unique.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a2 --note/);
+    // Nothing was created by a rejected propose.
+    expect(loadCards(makeCtx(dir)).length).toBe(6);
+    expect(Object.keys(readState(dir).tasks).sort()).toEqual(['FND-090', 'FND-091', 'FND-092', 'FND-093', 'FND-094', 'FND-095']);
+    // Pending proposals are part of the duplicate pool too.
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique proposal for the pool', '--lane', 'foundation', '--why', 'gap', '--write', 'src/sim/uniqueProposal.ts'], { now: () => T0 }));
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Another thing entirely', '--lane', 'foundation', '--why', 'gap', '--write', 'src/sim/uniqueProposal.ts'], { now: () => T0 + 1 }))).toThrow(/suggest FND-096 --agent agent-a2 --note/);
+    expect(loadCards(makeCtx(dir)).length).toBe(7);
+  });
+
+  test('suggest saves author and time without changing status; taskmaster can dismiss', () => {
+    const dir = miniBoard(testCards());
+    quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => T0 }));
+    quiet(() => run(dir, ['suggest', 'FND-090', '--agent', 'agent-b2', '--note', 'Also cover the empty path'], { now: () => T0 + 1000 }));
+    let state = readState(dir);
+    expect(state.tasks['FND-090'].status).toBe('claimed');
+    expect(state.tasks['FND-090'].suggestions.length).toBe(1);
+    expect(state.tasks['FND-090'].suggestions[0]).toMatchObject({ agent: 'agent-b2', at: new Date(T0 + 1000).toISOString(), note: 'Also cover the empty path' });
+    // Suggestions also work on ready cards and never change their status.
+    quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'taskmaster-a1', '--note', 'Add a test case'], { now: () => T0 + 2000 }));
+    expect(readState(dir).tasks['FND-092'].status).toBe('ready');
+    expect(() => quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'worker-1', '--note', 'x'], { now: () => T0 + 2000 }))).toThrow(/legacy|history|old lead/i);
+    expect(() => quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'agent-a1', '--note', '  '], { now: () => T0 + 2000 }))).toThrow(/--note/);
+    // Completed cards reject suggestions.
+    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/1'], { now: () => T0 + 3000 }));
+    expect(() => quiet(() => run(dir, ['suggest', 'FND-090', '--agent', 'agent-b2', '--note', 'late'], { now: () => T0 + 3000 }))).toThrow(/completed/i);
+    // Dismiss is taskmaster-only.
+    expect(() => quiet(() => run(dir, ['dismiss', 'FND-092', '--agent', 'agent-b2'], { now: () => T0 + 4000 }))).toThrow(/not a taskmaster/i);
+    expect(() => quiet(() => run(dir, ['dismiss', 'FND-092', '--agent', 'taskmaster-1'], { now: () => T0 + 4000 }))).toThrow(/legacy|history|old lead/i);
+    quiet(() => run(dir, ['dismiss', 'FND-092', '--agent', 'taskmaster-a1', '--note', 'Out of scope'], { now: () => T0 + 4000 }));
+    state = readState(dir);
+    expect(state.tasks['FND-092'].suggestions[0]).toMatchObject({ dismissedBy: 'taskmaster-a1', dismissedAt: new Date(T0 + 4000).toISOString(), dismissNote: 'Out of scope' });
+    expect(state.tasks['FND-092'].status).toBe('ready');
+    expect(() => quiet(() => run(dir, ['dismiss', 'FND-092', '--agent', 'taskmaster-a1'], { now: () => T0 + 4000 }))).toThrow(/no open suggestions/i);
+    const result = validate(loadCards(makeCtx(dir)), readState(dir));
+    expect(result.errors.some((message) => /FND-092|suggestion|dismiss/i.test(message))).toBe(false);
+  });
+
+  test('approve is taskmaster-only, checks lane prefix, deps and overlap, clears the flag and makes the card claimable', () => {
+    const dir = miniBoard(testCards());
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique new foundation card', '--lane', 'foundation', '--why', 'Gap', '--write', 'src/sim/newArea.ts'], { now: () => T0 }));
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'agent-a1']))).toThrow(/not a taskmaster/i);
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-1']))).toThrow(/legacy|history|old lead/i);
+    const file = path.join(dir, 'docs', 'backlog', 'FND-096.md');
+    const original = readFileSync(file, 'utf8');
+    const secondFile = path.join(dir, 'docs', 'backlog', 'FND-092.md');
+    const originalSecond = readFileSync(secondFile, 'utf8');
+    // Lane prefix check.
+    writeFileSync(file, original.replace('lane: foundation', 'lane: roads'), 'utf8');
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 1 }))).toThrow(/prefix RD-/);
+    writeFileSync(file, original, 'utf8');
+    // Unknown dependency check.
+    writeFileSync(file, original.replace('deps: []', 'deps: [WLD-999]'), 'utf8');
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 2 }))).toThrow(/unknown dependency/i);
+    // Later-stage dependency check.
+    writeFileSync(file, original.replace('deps: []', 'deps: [FND-092]').replace('stage: 4', 'stage: 0'), 'utf8');
+    writeFileSync(secondFile, cardText('FND-092', 'foundation', 'src/sim/testSecond.ts', [], 1, 'Test second foundation card'), 'utf8');
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 2 }))).toThrow(/later stage/i);
+    writeFileSync(file, original, 'utf8');
+    writeFileSync(secondFile, originalSecond, 'utf8');
+    // Active write-path overlap check.
+    quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a2'], { now: () => T0 + 3 }));
+    writeFileSync(file, original.replace('src/sim/newArea.ts', 'src/sim/testGate.ts'), 'utf8');
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 4 }))).toThrow(/overlap with active task FND-090/i);
+    expect(readState(dir).tasks['FND-096'].proposal).toBeDefined();
+    writeFileSync(file, original, 'utf8');
+    // A taskmaster approves: proposal flag is cleared, history recorded, card becomes claimable.
+    quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-b1'], { now: () => T0 + 5 }));
+    let state = readState(dir);
+    expect(state.tasks['FND-096'].proposal).toBeUndefined();
+    expect(state.tasks['FND-096'].status).toBe('ready');
+    expect(state.tasks['FND-096'].history.some((entry: any) => entry.event === 'approved' && entry.agent === 'taskmaster-b1')).toBe(true);
+    const status = jsonRun(dir, ['status', '--json']);
+    expect(status.proposed).toBe(0);
+    expect(status.ready).toContain('FND-096');
+    quiet(() => run(dir, ['claim', 'FND-096', '--agent', 'agent-a3'], { now: () => T0 + 6 }));
+    expect(readState(dir).tasks['FND-096'].status).toBe('claimed');
+    // Approved card with unmet deps goes to blocked, not ready.
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Second unique proposal', '--lane', 'foundation', '--why', 'Gap', '--write', 'src/sim/secondNew.ts'], { now: () => T0 + 7 }));
+    const file2 = path.join(dir, 'docs', 'backlog', 'FND-097.md');
+    writeFileSync(file2, readFileSync(file2, 'utf8').replace('deps: []', 'deps: [FND-091]'), 'utf8');
+    quiet(() => run(dir, ['approve', 'FND-097', '--agent', 'taskmaster-a1'], { now: () => T0 + 8 }));
+    state = readState(dir);
+    expect(state.tasks['FND-097'].proposal).toBeUndefined();
+    expect(state.tasks['FND-097'].status).toBe('blocked');
+  });
+
+  test('decline is taskmaster-only and removes the proposal from counts, claim and approve', () => {
+    const dir = miniBoard(testCards());
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Idea to decline', '--lane', 'foundation', '--why', 'Low value', '--write', 'src/sim/declineMe.ts'], { now: () => T0 }));
+    expect(() => quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'agent-a1', '--note', 'no'], { now: () => T0 + 1 }))).toThrow(/not a taskmaster/i);
+    expect(() => quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 1 }))).toThrow(/reason/i);
+    quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'taskmaster-a1', '--note', 'Not needed now'], { now: () => T0 + 2 }));
+    const state = readState(dir);
+    expect(state.tasks['FND-096'].status).toBe('blocked');
+    expect(state.tasks['FND-096'].decline).toMatchObject({ by: 'taskmaster-a1', at: new Date(T0 + 2).toISOString(), note: 'Not needed now' });
+    expect(state.tasks['FND-096'].history.some((entry: any) => entry.event === 'declined' && entry.note === 'Not needed now')).toBe(true);
+    const status = jsonRun(dir, ['status', '--json']);
+    expect(status.proposed).toBe(0);
+    expect(status.declined).toBe(1);
+    expect(status.counts.blocked).toBe(1);
+    expect(status.counts.ready).toBe(5);
+    expect(status.ready).not.toContain('FND-096');
+    expect(() => quiet(() => run(dir, ['claim', 'FND-096', '--agent', 'agent-a2'], { now: () => T0 + 3 }))).toThrow(/declined/i);
+    expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 3 }))).toThrow(/declined/i);
+    expect(() => quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'taskmaster-a1', '--note', 'again'], { now: () => T0 + 3 }))).toThrow(/already declined/i);
+    const result = validate(loadCards(makeCtx(dir)), readState(dir));
+    expect(result.errors.some((message) => /FND-096|proposal|decline/i.test(message))).toBe(false);
+    const counts = jsonRun(dir, ['status', '--json']).counts;
+    expect(counts.blocked).toBe(1);
+  });
+
+  test('board help lists propose, suggest, dismiss, approve and decline', () => {
+    let out = '';
+    const log = console.log;
+    console.log = (...args: unknown[]) => { out += args.join(' ') + '\n'; };
+    try { run(miniBoard(testCards()), ['help']); } finally { console.log = log; }
+    for (const command of ['bun run board propose', 'bun run board suggest', 'bun run board dismiss', 'bun run board approve', 'bun run board decline']) {
+      expect(out).toContain(command);
+    }
+  });
+
+  test('live board page data keeps proposals separate with proposer, why, timestamp and suggestions', () => {
+    const dir = miniBoard(testCards());
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique proposal for the page', '--lane', 'foundation', '--why', 'Found on the live page', '--write', 'src/sim/pageArea.ts'], { now: () => T0 }));
+    quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'agent-b2', '--note', 'Cover the empty route'], { now: () => T0 + 1000 }));
+    const data = buildBoardPageData(dir);
+    expect(data.counts.proposed).toBe(1);
+    expect(data.counts.ready).toBe(5);
+    expect(data.counts.blocked).toBe(1);
+    expect(data.proposed.length).toBe(1);
+    expect(data.proposed[0]).toMatchObject({
+      id: 'FND-096',
+      title: 'Unique proposal for the page',
+      by: 'agent-a1',
+      why: 'Found on the live page',
+      at: new Date(T0).toISOString(),
+    });
+    expect(data.proposed[0].byLabel).toContain('Account A');
+    expect(data.ready).not.toContain('FND-096');
+    expect(data.readyByAgent['agent-a1']).not.toContain('FND-096');
+    const prop = data.cards.find((card) => card.id === 'FND-096')!;
+    expect(prop.proposed).toBe(true);
+    expect(prop.declined).toBeNull();
+    expect(prop.status).toBe('blocked');
+    expect(prop.proposal?.why).toBe('Found on the live page');
+    const withSuggestion = data.cards.find((card) => card.id === 'FND-092')!;
+    expect(withSuggestion.suggestions.length).toBe(1);
+    expect(withSuggestion.suggestions[0]).toMatchObject({ agent: 'agent-b2', note: 'Cover the empty route', dismissed: false });
+    expect(withSuggestion.suggestions[0].agentLabel).toContain('Account B');
+    // Declined cards stay out of counts and ready too.
+    quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'taskmaster-a1', '--note', 'No'], { now: () => T0 + 2000 }));
+    const after = buildBoardPageData(dir);
+    expect(after.counts.proposed).toBe(0);
+    expect(after.counts.declined).toBe(1);
+    expect(after.counts.blocked).toBe(1);
+    expect(after.proposed.length).toBe(0);
+    const declined = after.cards.find((card) => card.id === 'FND-096')!;
+    expect(declined.proposed).toBe(false);
+    expect(declined.declined).toMatchObject({ by: 'taskmaster-a1', note: 'No' });
+  });
+});

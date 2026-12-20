@@ -410,6 +410,27 @@ main { padding-top: 20px; }
 .d-owner-card { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; padding: 9px 11px; cursor: pointer; margin-top: 12px; transition: border-color .15s ease, background .15s ease; }
 .d-owner-card:hover { border-color: var(--line-2); background: var(--surface-3); }
 
+/* Proposed list and suggestions */
+.panel.proposed-panel { padding: 12px 14px 14px; margin-bottom: 18px; }
+.proposed-panel .section-head { margin: 0 0 10px; }
+.proposed-list { display: flex; flex-direction: column; gap: 8px; }
+.proposed-item { display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; padding: 9px 11px; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .18s var(--ease); }
+.proposed-item:hover { border-color: var(--line-2); background: var(--surface-3); transform: translateY(-1px); }
+.proposed-main { min-width: 0; flex: 1; }
+.proposed-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
+.proposed-title { font-size: 12.5px; font-weight: 650; color: var(--text); }
+.proposed-why { font-size: 11.5px; color: var(--muted); margin-top: 3px; word-break: break-word; }
+.proposed-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 5px; font-size: 10.5px; color: var(--dim); }
+.pill.st-proposed { color: #fcd34d; border-color: rgba(246, 183, 60, 0.3); background: rgba(246, 183, 60, 0.08); }
+.pill.st-declined { color: #fecdd3; border-color: rgba(251, 113, 133, 0.3); background: rgba(251, 113, 133, 0.08); }
+.suggest-item { border: 1px solid var(--line); background: rgba(148, 163, 184, 0.05); border-radius: 9px; padding: 8px 10px; margin-bottom: 6px; }
+.suggest-item.dismissed { opacity: .6; }
+.suggest-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 2px; }
+.suggest-author { font-size: 11.5px; font-weight: 700; }
+.suggest-time { font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.suggest-note { font-size: 12px; color: #cdd8ea; word-break: break-word; }
+.suggest-hint { font-size: 11px; color: var(--dim); margin-top: 4px; }
+
 /* Motion */
 .reveal { animation: fadeUp .42s var(--ease) both; }
 .reveal-1 { animation-delay: .04s; }
@@ -504,6 +525,13 @@ main { padding-top: 20px; }
           <span class="count">Completed cards per category, color coded · select one to open it in the Library</span>
         </div>
         <div class="lane-grid" id="lane-overview-grid"></div>
+      </section>
+      <section class="panel proposed-panel reveal reveal-2" id="proposed-panel" aria-label="Pending proposals" hidden>
+        <div class="section-head">
+          <h2>Proposed</h2>
+          <span class="count" id="proposed-count"></span>
+        </div>
+        <div class="proposed-list" id="proposed-list"></div>
       </section>
       <section class="pipeline reveal reveal-2" id="board" aria-label="Work pipeline">
         <div class="section-head">
@@ -613,6 +641,7 @@ main { padding-top: 20px; }
     sigCpu: '',
     sigLaneOverview: '',
     sigPipeline: '',
+    sigProposed: '',
     sigLanes: '',
     sigStatusFilter: '',
     sigLibrary: '',
@@ -1047,12 +1076,51 @@ main { padding-top: 20px; }
     if (item.acceptedAt) tile.appendChild(el('div', 'card-time', 'Submitted ' + fmtStamp(item.acceptedAt)));
     return tile;
   }
+  function proposedSig() {
+    var d = state.data;
+    return minuteBucket() + '|' + (d.proposed || []).map(function (p) { return [p.id, p.by, p.at, p.why, p.title].join('~'); }).join(';');
+  }
+  function renderProposed() {
+    var d = state.data;
+    var panel = $('proposed-panel');
+    var host = $('proposed-list');
+    if (!panel || !host) return;
+    var items = d.proposed || [];
+    panel.hidden = items.length === 0;
+    clear(host);
+    $('proposed-count').textContent = items.length ? items.length + ' waiting for a taskmaster decision · separate from claimable work and counts' : '';
+    items.forEach(function (p) {
+      var row = el('button', 'proposed-item');
+      row.type = 'button';
+      row.setAttribute('data-flip', 'proposed-' + p.id);
+      row.title = 'Open ' + p.id + ' proposal';
+      row.addEventListener('click', function () { openCardDrawer(p.id); });
+      var main = el('div', 'proposed-main');
+      var top = el('div', 'proposed-top');
+      var pill = el('span', 'pill st-proposed');
+      pill.appendChild(el('i'));
+      pill.appendChild(el('span', '', 'Proposed'));
+      top.appendChild(pill);
+      top.appendChild(el('span', 'card-id', p.id));
+      top.appendChild(el('span', 'proposed-title', p.title));
+      main.appendChild(top);
+      if (p.why) main.appendChild(el('div', 'proposed-why', 'Why: ' + p.why));
+      var meta = el('div', 'proposed-meta');
+      meta.appendChild(ownerChip(p.by));
+      meta.appendChild(el('span', '', 'Proposed ' + fmtStamp(p.at)));
+      if (p.laneLabel || p.lane) meta.appendChild(laneChip({ lane: p.lane, laneLabel: p.laneLabel }));
+      main.appendChild(meta);
+      row.appendChild(main);
+      host.appendChild(row);
+    });
+  }
   function renderPipeline() {
     var d = state.data;
     var host = $('columns');
     clear(host);
     var byCol = { blocked: [], ready: [], claimed: [], review: [] };
     d.cards.forEach(function (c) {
+      if (c.proposed || c.declined) return;
       if (c.status === 'blocked') byCol.blocked.push(c);
       else if (c.status === 'ready') byCol.ready.push(c);
       else if (c.status === 'claimed') byCol.claimed.push(c);
@@ -1475,13 +1543,14 @@ main { padding-top: 20px; }
     }
     var q = queueMap()[card.id] || null;
     var st = card.status === 'accepted' ? (q ? 'review' : 'done') : card.status;
-    var stText = st === 'review'
+    var stText = card.declined ? 'Declined' : card.proposed ? 'Proposed' : st === 'review'
       ? (q && q.kind === 'merge' ? 'In review · merge' : q && q.kind === 'audit' ? 'In review · audit' : 'In review')
       : (STATUS_LABEL[card.status] || card.status);
+    var pillCls = card.declined ? 'st-declined' : card.proposed ? 'st-proposed' : 'st-' + st;
     var headTags = [];
     if (card.integration) headTags.push({ text: 'Integration', cls: 'int' });
     if (card.planned) headTags.push({ text: 'Planned', cls: '' });
-    drawerHead(stText, 'st-' + st, card.id, headTags);
+    drawerHead(stText, pillCls, card.id, headTags);
     $('drawer-title').textContent = card.title;
     var stage = d.stages.filter(function (s) { return s.id === card.stage; })[0];
     var subBits = [];
@@ -1494,6 +1563,23 @@ main { padding-top: 20px; }
       var sum = dSection('Summary');
       sum.appendChild(el('p', '', card.summary));
       body.appendChild(sum);
+    }
+    if (card.proposal) {
+      var prop = dSection(card.declined ? 'Proposal (declined)' : 'Proposal');
+      prop.appendChild(kvList([
+        ['Proposed by', (card.proposal.byLabel || shortAgent(card.proposal.by)) + ' · ' + dateTime(card.proposal.at) + (ago(card.proposal.at) ? ' · ' + ago(card.proposal.at) : '')],
+        ['Why', card.proposal.why],
+        ['Decision', card.declined ? 'Declined' : 'Waiting for a taskmaster']
+      ]));
+      body.appendChild(prop);
+    }
+    if (card.declined) {
+      var dec = dSection('Declined');
+      dec.appendChild(kvList([
+        ['Declined by', (card.declined.byLabel || shortAgent(card.declined.by)) + ' · ' + dateTime(card.declined.at) + (ago(card.declined.at) ? ' · ' + ago(card.declined.at) : '')],
+        ['Note', card.declined.note]
+      ]));
+      body.appendChild(dec);
     }
     var actions = el('div', 'd-actions');
     if (card.prUrl) {
@@ -1591,6 +1677,31 @@ main { padding-top: 20px; }
       ac.appendChild(al);
       body.appendChild(ac);
     }
+
+    var sug = card.suggestions || [];
+    var sugOpen = sug.filter(function (s) { return !s.dismissed; });
+    var sugSec = dSection('Suggestions · ' + sugOpen.length);
+    if (sug.length) {
+      sug.forEach(function (s) {
+        var it = el('div', 'suggest-item' + (s.dismissed ? ' dismissed' : ''));
+        var sh = el('div', 'suggest-head');
+        sh.appendChild(el('span', 'suggest-author', s.agentLabel || shortAgent(s.agent)));
+        var stm = el('span', 'suggest-time', dateTime(s.at) + (ago(s.at) ? ' · ' + ago(s.at) : ''));
+        stm.title = s.at;
+        sh.appendChild(stm);
+        if (s.dismissed) {
+          sh.appendChild(tag('Dismissed', ''));
+          if (s.dismissedByLabel || s.dismissedBy) sh.appendChild(el('span', 'suggest-time', 'by ' + (s.dismissedByLabel || shortAgent(s.dismissedBy)) + (s.dismissedAt ? ' · ' + dateTime(s.dismissedAt) : '')));
+        }
+        it.appendChild(sh);
+        it.appendChild(el('div', 'suggest-note', s.note));
+        sugSec.appendChild(it);
+      });
+      sugSec.appendChild(el('p', 'suggest-hint', 'Taskmasters can dismiss a suggestion: bun run board dismiss ' + card.id + ' --agent <taskmaster> --note "<why>"'));
+    } else {
+      sugSec.appendChild(el('p', '', 'No suggestions on this card. Any roster slot can add one with bun run board suggest ' + card.id + ' --agent <slot> --note "<change>".'));
+    }
+    body.appendChild(sugSec);
 
     var hist = dSection('History');
     if (card.history && card.history.length) {
@@ -1771,7 +1882,7 @@ main { padding-top: 20px; }
       });
     });
     var nc = { blocked: 0, ready: 0, claimed: 0, review: (next.taskmasterQueue || []).length };
-    next.cards.forEach(function (c) { if (nc[c.status] !== undefined) nc[c.status]++; });
+    next.cards.forEach(function (c) { if (c.proposed || c.declined) return; if (nc[c.status] !== undefined) nc[c.status]++; });
     var pc = state.lastColCounts || {};
     Object.keys(nc).forEach(function (k) { if (pc[k] !== undefined && pc[k] !== nc[k]) ch.bumpCols[k] = true; });
     return ch;
@@ -1854,7 +1965,7 @@ main { padding-top: 20px; }
   function pipelineSig() {
     var d = state.data;
     return minuteBucket() + '|' + (d.openPrs && d.openPrs.updatedAt ? d.openPrs.updatedAt : '') + '|' + d.cards.map(function (c) {
-      return [c.id, c.status, c.claimedAt || '', c.acceptedAt || '', c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title].join('~');
+      return [c.id, c.status, c.claimedAt || '', c.acceptedAt || '', c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title, c.proposed ? 1 : 0, c.declined ? 1 : 0, (c.suggestions || []).length, (c.proposal && c.proposal.why) || '', (c.decline && c.decline.note) || ''].join('~');
     }).join(';') + '|' + d.taskmasterQueue.map(function (q) { return q.id + ':' + q.acceptedAt + ':' + (q.prUrl ? 1 : 0) + ':' + q.kind; }).join(';');
   }
   function librarySig() {
@@ -1883,10 +1994,13 @@ main { padding-top: 20px; }
       if (cSig !== state.sigCpu) { renderCpuMeters(); state.sigCpu = cSig; }
       var loSig = lanesSig('live');
       if (loSig !== state.sigLaneOverview) { renderLaneOverview(); state.sigLaneOverview = loSig; }
+      var prSig = proposedSig();
+      if (prSig !== state.sigProposed) { renderProposed(); state.sigProposed = prSig; }
       var piSig = pipelineSig();
       if (piSig !== state.sigPipeline) { renderPipeline(); state.sigPipeline = piSig; }
       var counts = { blocked: 0, ready: 0, claimed: 0, review: state.data.taskmasterQueue.length };
       state.data.cards.forEach(function (c) {
+        if (c.proposed || c.declined) return;
         if (c.status === 'blocked') counts.blocked++;
         else if (c.status === 'ready') counts.ready++;
         else if (c.status === 'claimed') counts.claimed++;

@@ -107,6 +107,47 @@ describe('GitHub mirror candidate selection', () => {
     expect(changed[0].existing?.issueNumber).toBe(2);
   });
 
+  test('skips proposed and declined cards and mirrors an approved card as new', () => {
+    const card = makeCard('FND-060', 'Proposed card');
+    const map = createGitHubMap(new Date(T0).toISOString(), 'CrimsonOnGit/Tycoon3D');
+    const proposedState = makeState({
+      'FND-060': makeTask('blocked', new Date(T0 + 1000).toISOString(), { proposal: { by: 'agent-a1', at: new Date(T0 + 1000).toISOString(), why: 'Gap' } }, 'proposed'),
+    });
+    expect(collectSyncCandidates([card], proposedState, map)).toEqual([]);
+    const declinedState = makeState({
+      'FND-060': makeTask('blocked', new Date(T0 + 2000).toISOString(), {
+        proposal: { by: 'agent-a1', at: new Date(T0 + 1000).toISOString(), why: 'Gap' },
+        decline: { by: 'taskmaster-a1', at: new Date(T0 + 2000).toISOString(), note: 'No' },
+      }, 'declined'),
+    });
+    expect(collectSyncCandidates([card], declinedState, map)).toEqual([]);
+    // No Issue can be created for either proposed or declined cards.
+    const root = tmpDir();
+    saveGitHubMap(root, map);
+    const gh = fakeGh((args) => (args[0] === 'issue' && args[1] === 'create' ? ok('https://github.com/CrimsonOnGit/Tycoon3D/issues/600') : ok('')));
+    const proposedRun = runGitHubSync({ root, cards: [card], state: proposedState, repo: 'CrimsonOnGit/Tycoon3D', runner: gh.runner, now: () => T0 + 4000 });
+    expect(proposedRun.skipped).toBe('nothing');
+    expect(gh.calls).toEqual([]);
+    const declinedRun = runGitHubSync({ root, cards: [card], state: declinedState, repo: 'CrimsonOnGit/Tycoon3D', runner: gh.runner, now: () => T0 + 4500 });
+    expect(declinedRun.skipped).toBe('nothing');
+    expect(gh.calls).toEqual([]);
+    // An approved card has no proposal flag and mirrors as new.
+    const approvedState = makeState({
+      'FND-060': makeTask('ready', new Date(T0 + 5000).toISOString(), {
+        history: [
+          { at: new Date(T0 + 1000).toISOString(), event: 'proposed', agent: 'agent-a1', note: 'Gap' },
+          { at: new Date(T0 + 5000).toISOString(), event: 'approved', agent: 'taskmaster-a1', note: 'Approved proposal from agent-a1' },
+        ],
+      }, 'approved'),
+    });
+    const approved = collectSyncCandidates([card], approvedState, map);
+    expect(approved.map((candidate) => candidate.card.id)).toEqual(['FND-060']);
+    expect(approved[0].reason).toBe('new');
+    const approvedRun = runGitHubSync({ root, cards: [card], state: approvedState, repo: 'CrimsonOnGit/Tycoon3D', runner: gh.runner, now: () => T0 + 6000 });
+    expect(approvedRun.created).toEqual(['FND-060']);
+    expect(gh.calls.map((call) => `${call[0]} ${call[1]}`)).toEqual(['issue create']);
+  });
+
   test('caps cards per run and respects a custom cutoff', () => {
     const cards = ['FND-010', 'FND-011', 'FND-012', 'FND-013'].map((id) => makeCard(id));
     const tasks: Record<string, TaskState> = {};

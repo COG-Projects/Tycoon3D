@@ -15,6 +15,8 @@ import {
   LANES,
   activeSlotEntries,
   extractPrUrl,
+  isDeclinedProposal,
+  isPendingProposal,
   loadCards,
   makeCtx,
   type BoardState,
@@ -114,6 +116,19 @@ export interface BoardPageCard {
   history: Array<{ at: string; event: string; agent: string; agentLabel: string; note: string }>;
   lastEventAt: string | null;
   lastEvent: string | null;
+  proposed: boolean;
+  proposal: { by: string; byLabel: string; at: string; why: string } | null;
+  declined: { by: string; byLabel: string; at: string; note: string } | null;
+  suggestions: Array<{
+    at: string;
+    agent: string;
+    agentLabel: string;
+    note: string;
+    dismissed: boolean;
+    dismissedAt: string | null;
+    dismissedBy: string | null;
+    dismissedByLabel: string | null;
+  }>;
   file: string;
 }
 
@@ -167,12 +182,27 @@ export interface BoardPageData {
     parked: number;
     ready: number;
     blocked: number;
+    proposed: number;
+    declined: number;
   };
   activeSlots: { open: number; limit: number; perAccount: number };
   accounts: BoardPageAccount[];
   cards: BoardPageCard[];
   ready: string[];
   readyByAgent: Record<string, string[]>;
+  proposed: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    lane: string;
+    laneLabel: string;
+    stage: number;
+    by: string;
+    byLabel: string;
+    at: string;
+    why: string;
+    file: string;
+  }>;
   lanes: Array<{ id: string; label: string }>;
   stages: Array<{ id: number; label: string }>;
   progress: {
@@ -334,13 +364,26 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   const laneLabel = new Map(PAGE_LANES.map((lane) => [lane.id, lane.label]));
 
   const depsAccepted = (card: TaskCard): boolean => card.deps.every((dep) => tasks[dep]?.status === 'accepted');
-  const effective: Array<{ card: TaskCard; task: TaskState | undefined; status: Status; claimAgent: string | null; parked: boolean }> = [];
+  const effective: Array<{
+    card: TaskCard;
+    task: TaskState | undefined;
+    status: Status;
+    claimAgent: string | null;
+    parked: boolean;
+    proposed: boolean;
+    declined: boolean;
+  }> = [];
   for (const card of cards) {
     const task = tasks[card.id];
     let status: Status = task?.status ?? 'blocked';
     let claimAgent: string | null = null;
     let parked = false;
-    if (status === 'claimed' && task) {
+    const declined = isDeclinedProposal(task);
+    const proposed = isPendingProposal(task);
+    if (proposed || declined) {
+      // Proposed and declined cards reuse blocked status but stay out of claims and counts.
+      status = 'blocked';
+    } else if (status === 'claimed' && task) {
       const fresh = !!task.claim && nowMs - lastClaimActivityMs(task) <= CLAIM_LEASE_MS;
       if (fresh) {
         claimAgent = task.claim?.agent ?? null;
@@ -351,16 +394,18 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     } else if (status !== 'accepted') {
       status = depsAccepted(card) ? 'ready' : 'blocked';
     }
-    effective.push({ card, task, status, claimAgent, parked });
+    effective.push({ card, task, status, claimAgent, parked, proposed, declined });
   }
 
   // Unlock counts: how many blocked cards become ready when this card is accepted.
+  // Proposed and declined cards add no unlocks and are not counted.
   const unlocks = new Map<string, number>();
-  for (const { card, status } of effective) {
+  for (const { card, status, proposed, declined } of effective) {
+    if (proposed || declined) continue;
     if (status !== 'accepted' && status !== 'ready' && status !== 'claimed') continue;
     let count = 0;
     for (const other of effective) {
-      if (other.status !== 'blocked' || other.card.id === card.id) continue;
+      if (other.status !== 'blocked' || other.proposed || other.declined || other.card.id === card.id) continue;
       const remaining = other.card.deps.filter((dep) => dep !== card.id && tasks[dep]?.status !== 'accepted');
       if (remaining.length === 0 && other.card.deps.includes(card.id)) count++;
     }
@@ -406,7 +451,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     // A missing or broken cache falls back to recent PR submissions.
   }
 
-  const pageCards: BoardPageCard[] = effective.map(({ card, task, status, claimAgent, parked }) => {
+  const pageCards: BoardPageCard[] = effective.map(({ card, task, status, claimAgent, parked, proposed, declined }) => {
     let summary = card.title;
     const file = path.join(root, 'docs', 'backlog', card.file);
     try {
@@ -454,6 +499,35 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       })),
       lastEventAt: history.length > 0 ? history[history.length - 1].at : null,
       lastEvent: history.length > 0 ? history[history.length - 1].event : null,
+      proposed,
+      proposal: task?.proposal
+        ? {
+            by: task.proposal.by,
+            byLabel: agentLabel(task.proposal.by),
+            at: task.proposal.at,
+            why: String(task.proposal.why ?? '').slice(0, 300),
+          }
+        : null,
+      declined: declined && task?.decline
+        ? {
+            by: task.decline.by,
+            byLabel: agentLabel(task.decline.by),
+            at: task.decline.at,
+            note: String(task.decline.note ?? '').slice(0, 300),
+          }
+        : null,
+      suggestions: (Array.isArray(task?.suggestions) ? task!.suggestions : [])
+        .filter((entry) => entry && typeof entry === 'object')
+        .map((entry) => ({
+          at: entry.at,
+          agent: entry.agent,
+          agentLabel: agentLabel(entry.agent),
+          note: String(entry.note ?? '').slice(0, 300),
+          dismissed: !!entry.dismissedAt,
+          dismissedAt: entry.dismissedAt ?? null,
+          dismissedBy: entry.dismissedBy ?? null,
+          dismissedByLabel: entry.dismissedBy ? agentLabel(entry.dismissedBy) : null,
+        })),
       file: `docs/backlog/${card.file}`,
     };
   });
@@ -466,14 +540,32 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     accepted: pageCards.filter((card) => card.status === 'accepted').length,
     claimed: pageCards.filter((card) => card.status === 'claimed').length,
     parked: pageCards.filter((card) => card.status === 'claimed' && card.parked).length,
-    ready: pageCards.filter((card) => card.status === 'ready').length,
-    blocked: pageCards.filter((card) => card.status === 'blocked').length,
+    ready: pageCards.filter((card) => card.status === 'ready' && !card.proposed && !card.declined).length,
+    blocked: pageCards.filter((card) => card.status === 'blocked' && !card.proposed && !card.declined).length,
+    proposed: pageCards.filter((card) => card.proposed).length,
+    declined: pageCards.filter((card) => card.declined).length,
   };
 
   const readyCards = pageCards
-    .filter((card) => card.status === 'ready')
+    .filter((card) => card.status === 'ready' && !card.proposed && !card.declined)
     .sort((a, b) => b.unlocks - a.unlocks || a.stage - b.stage || a.id.localeCompare(b.id));
   const ready = readyCards.map((card) => card.id);
+  const proposed = pageCards
+    .filter((card) => card.proposed)
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((card) => ({
+      id: card.id,
+      title: card.title,
+      summary: card.summary,
+      lane: card.lane,
+      laneLabel: card.laneLabel,
+      stage: card.stage,
+      by: card.proposal?.by ?? '',
+      byLabel: card.proposal?.byLabel ?? '',
+      at: card.proposal?.at ?? '',
+      why: card.proposal?.why ?? '',
+      file: card.file,
+    }));
   const readyByAgent: Record<string, string[]> = {};
   for (const agent of AGENT_IDS) readyByAgent[agent] = [...ready];
 
@@ -686,8 +778,8 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       total,
       accepted,
       claimed: list.filter((card) => card.status === 'claimed').length,
-      ready: list.filter((card) => card.status === 'ready').length,
-      blocked: list.filter((card) => card.status === 'blocked').length,
+      ready: list.filter((card) => card.status === 'ready' && !card.proposed && !card.declined).length,
+      blocked: list.filter((card) => card.status === 'blocked' && !card.proposed && !card.declined).length,
       percent: total > 0 ? Math.round((accepted / total) * 100) : 0,
     };
   };
@@ -715,6 +807,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     cards: pageCards,
     ready,
     readyByAgent,
+    proposed,
     lanes: PAGE_LANES,
     stages: STAGE_LABELS,
     progress,

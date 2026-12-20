@@ -160,6 +160,8 @@ export function collectSyncCandidates(
   for (const card of cards) {
     const task = state.tasks[card.id];
     if (!task) continue;
+    // Proposed and declined cards stay off GitHub (no Issue) until approved.
+    if (task.proposal || task.decline) continue;
     const existing = map.cards[card.id];
     const hash = cardMirrorHash(card, task);
     if (existing) {
