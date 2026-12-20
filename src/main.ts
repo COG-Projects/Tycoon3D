@@ -1518,10 +1518,29 @@ orderWiring = new OrderWiringController({
 }
 
 // UI-026: click selection opens the town, industry or vehicle info panel in the live HUD.
+// TWN-015: the town panel's Plant trees and Fund buildings buttons use the action seam.
 selection = new SelectionController({
   sim,
   pickVehicle: (_tile, clientX, clientY) => pickVehicleAt(clientX, clientY),
   onVehicleSelected: (vehicleId) => renderer.setSelectedVehicle(vehicleId),
+  townPanelActions: {
+    onPlantTrees: (townId) => {
+      const townName = sim.state.towns.find((town) => town.id === townId)?.name ?? `Town ${townId}`;
+      const result = actions.plantTrees(townId);
+      if (result.ok) hud.toast(`Trees planted in ${townName}.`, 'info');
+      else hud.toast(result.error ?? 'Cannot plant trees.', 'error');
+      selection?.refresh();
+      return result;
+    },
+    onFundBuildings: (townId) => {
+      const townName = sim.state.towns.find((town) => town.id === townId)?.name ?? `Town ${townId}`;
+      const result = actions.fundTownBuildings(townId);
+      if (result.ok) hud.toast(`Buildings funded in ${townName}.`, 'info');
+      else hud.toast(result.error ?? 'Cannot fund buildings.', 'error');
+      selection?.refresh();
+      return result;
+    },
+  },
 });
 {
   const uiRoot = document.getElementById('ui');

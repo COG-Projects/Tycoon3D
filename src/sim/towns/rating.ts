@@ -32,7 +32,7 @@ import {
   townDemandTotals,
   townGrowthPointsPerBuilding,
 } from './demand';
-import type { TownKind } from '../../data/towns';
+import { townGrowthGoalFor, type TownKind } from '../../data/towns';
 import { isFundBuildingsActive, TOWN_AUTHORITY_RULES } from './authority';
 import { deliverTownCargo, type TownDeliveryResult } from './growth';
 import type { GameState, TownState } from '../types';
@@ -517,6 +517,10 @@ export function deliverToRatedTown(
     progress.stock[category] += amount;
     progress.delivered[category] += amount;
     progress.deliveredByCargo[cargoId] = (progress.deliveredByCargo[cargoId] ?? 0) + amount;
+    const goal = townGrowthGoalFor(town.kind);
+    if (goal && category === goal.category) {
+      progress.goalDelivered = (progress.goalDelivered ?? 0) + amount;
+    }
   }
   const growthThreshold = townRatingGrowthPointsPerBuilding(state, town.id);
   const growth = deliverTownCargo(state, town.id, cargoId, amount, {

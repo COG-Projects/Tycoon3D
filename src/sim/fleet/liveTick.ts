@@ -62,6 +62,7 @@ import {
 } from '../roads/queues';
 import { TOWN_STOP_RULES, townStopRecords } from '../roads/townStops';
 import { townDemandPayment } from '../towns/demand';
+import { recordTownService } from '../towns/rating';
 import { deliverToTownStop, liveTownStopInfo } from '../towns/stops';
 import { STOP_KIND_FOR_TRANSPORT } from './drafts';
 import { MilestoneUnlockHooks, applyLiveDeliveryMilestones } from './milestoneHooks';
@@ -592,6 +593,7 @@ function serveLiveStopCore(
 
   let leg: { distanceTiles: number; tripTicks: number } | undefined;
   let visitTick = 0;
+  let arrivalReliability: number | null = null;
   if (!isDwell) {
     visitTick = currentTick(state);
     // FLT-029: a leg is the real path the vehicle drove since its last stop visit, counted tile
@@ -615,7 +617,8 @@ function serveLiveStopCore(
     // CRG-025: record the live vehicle visit at the stop with its effective reliability.
     try {
       const reliability = getVehicleReliability(vehicle, LIVE_VEHICLE_REGISTRY);
-      recordLiveStationVisit(state, stop.id, visitTick, Math.min(1, Math.max(0, reliability)));
+      arrivalReliability = Math.min(1, Math.max(0, reliability));
+      recordLiveStationVisit(state, stop.id, visitTick, arrivalReliability);
     } catch {
       // Malformed vehicle data never stops stop service.
     }
@@ -657,6 +660,27 @@ function serveLiveStopCore(
       townStop = liveTownStopInfo(state, stop.id);
     } catch {
       townStop = null;
+    }
+  }
+
+  // TWN-015: a live visit to a town-linked stop that accepts town demand records one
+  // service visit for the town with the vehicle reliability. Dwell calls do not add a
+  // second visit. The visit is recorded before the sale so this delivery already uses the
+  // updated local rating.
+  if (!isDwell && townStop !== null && townStop.acceptsTownDemand && arrivalReliability !== null) {
+    try {
+      const single = carriedLots.length === 1 ? carriedLots[0] : null;
+      const amount = single ? Math.max(0, Math.floor(single.amount)) : 1;
+      const visit: {
+        tick: number;
+        reliability: number;
+        cargoId?: string;
+        amount: number;
+      } = { tick: visitTick, reliability: arrivalReliability, amount };
+      if (single) visit.cargoId = single.cargoId;
+      recordTownService(state, townStop.townId, visit);
+    } catch {
+      // Bad visit data never stops town stop service.
     }
   }
 
