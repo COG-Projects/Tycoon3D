@@ -27,7 +27,12 @@ import { computeStopCoverage } from '../cargo/catchment';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
 import { townStopCoverage, townStopLinks } from '../roads/townStops';
-import { TOWN_GROWTH_RULES, deliverTownCargo, type TownDeliveryResult } from './growth';
+import {
+  TOWN_GROWTH_RULES,
+  advanceTownNaturalGrowth,
+  deliverTownCargo,
+  type TownDeliveryResult,
+} from './growth';
 import type { GameState, StationState, TownState } from '../types';
 
 export const TOWN_DEMAND_CATEGORIES: readonly TownDemandCategory[] = ['food', 'goods', 'fuel', 'mail'];
@@ -750,6 +755,10 @@ export interface LiveTownStopPayment extends TownPaymentResult {
  * tick, so each town follows the live day clock and settles its day once on the live day
  * rollover. A town with no saved demand progress starts in step with the live clock:
  * state.tickInDay ticks of the current day have already passed before this tick.
+ *
+ * Each settled live day also advances the TWN-011 natural growth timer by one game day.
+ * A day with full demand counts timer days faster. The batch advanceTownDemandDays helper
+ * stays demand-only so pinned growth soaks keep their exact delivery path.
  */
 export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult[] {
   if (!isRecord(state) || !Array.isArray(state.towns)) {
@@ -769,7 +778,11 @@ export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult
       progress.ticksIntoDay = tickInDay;
       demand.towns[key] = progress;
     }
-    results.push(advanceTownDemand(state, town.id, 1));
+    const result = advanceTownDemand(state, town.id, 1);
+    for (const day of result.days) {
+      advanceTownNaturalGrowth(state, town.id, 1, { fullDemand: day.satisfaction >= 1 });
+    }
+    results.push(result);
   }
   return results;
 }
