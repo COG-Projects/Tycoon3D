@@ -5,6 +5,7 @@ import type { Orientation } from '../data/orientation';
 import { getTruckType } from '../data/truckTypes';
 import { findTruckMirror } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
+import { generateTerrainFeatures } from '../sim/world/features';
 import type { TileCoord } from '../sim/types';
 import { AirportModelLayer } from './airports';
 import { CameraRig } from './cameraRig';
@@ -30,6 +31,7 @@ import {
 } from './models/industry/states';
 import { AircraftLayer } from './models/aircraft';
 import { BridgeTunnelMeshLayer, type BridgeTunnelRenderState } from './models/road/bridgeTunnelMeshes';
+import { createOneWayRoadMarkers, disposeOneWayRoadMarkers } from './models/road/oneway';
 import { ShipRenderer } from './models/ship';
 import { DepotTerminalLayer } from './models/structures/depotTerminal';
 import { TownStateLayer } from './models/town/states';
@@ -50,6 +52,7 @@ import {
 import { createTerrainLayer, disposeTerrainLayer } from './layers/terrainLayer';
 import { createTruckMesh, getLiveryKey, getTruckMeshColors, readCompanyLivery } from './truck';
 import { createWaterEffectsMesh, disposeWaterEffectsMesh, updateWaterEffects } from './waterEffects';
+import { createTerrainFeaturesLayer, disposeTerrainFeaturesLayer } from './layers/terrainFeatures';
 import {
   NetworkOverlayLayer,
   OVERLAY_MODES,
@@ -178,6 +181,9 @@ export class Renderer {
   private terrainSurface: TerrainSurface | null = null;
   private terrainDetails: THREE.Group | null = null;
   private forestMesh: THREE.Group | null = null;
+  private terrainFeaturesGroup: THREE.Group | null = null;
+  private oneWayMarkers: THREE.Group | null = null;
+  private oneWayKey = '';
   private highlandMesh: THREE.Group | null = null;
   private waterEffectsMesh: THREE.Mesh | null = null;
   private gridMesh: THREE.LineSegments | null = null;
@@ -364,6 +370,17 @@ export class Renderer {
       disposeGroup(this.forestMesh);
       this.forestMesh = null;
     }
+    if (this.terrainFeaturesGroup) {
+      this.worldGroup.remove(this.terrainFeaturesGroup);
+      disposeTerrainFeaturesLayer(this.terrainFeaturesGroup);
+      this.terrainFeaturesGroup = null;
+    }
+    if (this.oneWayMarkers) {
+      this.worldGroup.remove(this.oneWayMarkers);
+      disposeOneWayRoadMarkers(this.oneWayMarkers);
+      this.oneWayMarkers = null;
+    }
+    this.oneWayKey = '';
     if (this.highlandMesh) {
       this.worldGroup.remove(this.highlandMesh);
       disposeGroup(this.highlandMesh);
@@ -387,6 +404,15 @@ export class Renderer {
     this.worldGroup.add(this.highlandMesh);
     this.waterEffectsMesh = createWaterEffectsMesh(this.terrainSurface);
     this.worldGroup.add(this.waterEffectsMesh);
+    // VIS-031: rivers and harvestable forests from the saved world state, plus one-way arrows.
+    try {
+      this.terrainFeaturesGroup = createTerrainFeaturesLayer(generateTerrainFeatures(sim.state));
+      this.worldGroup.add(this.terrainFeaturesGroup);
+    } catch {
+      // A world that cannot grow features keeps the terrain drawn without them.
+      this.terrainFeaturesGroup = null;
+    }
+    this.syncOneWayMarkers(sim, true);
     this.gridMesh = createGridMesh(this.terrainSurface);
     this.gridMesh.visible = this.gridVisible;
     this.worldGroup.add(this.gridMesh);
@@ -395,6 +421,34 @@ export class Renderer {
     this.pickTargets = [this.terrainLayer ?? this.terrainMesh, this.waterMesh, ...this.structureGroup.children].filter(
       (target): target is THREE.Object3D => target !== null,
     );
+  }
+
+  // VIS-031: the one-way arrow group follows the live one-way marks and roads. A forced pass
+  // rebuilds it after a terrain or road rebuild; otherwise it changes only when the marks change.
+  private syncOneWayMarkers(sim: Simulation, force = false): void {
+    let key = '';
+    try {
+      key = sim.state.oneWay ? JSON.stringify(sim.state.oneWay) : '';
+    } catch {
+      key = '';
+    }
+    if (!force && key === this.oneWayKey) return;
+    if (this.oneWayMarkers) {
+      this.worldGroup.remove(this.oneWayMarkers);
+      disposeOneWayRoadMarkers(this.oneWayMarkers);
+      this.oneWayMarkers = null;
+    }
+    this.oneWayKey = key;
+    try {
+      const markers = createOneWayRoadMarkers(sim.state);
+      if (markers) {
+        this.oneWayMarkers = markers;
+        this.worldGroup.add(markers);
+      }
+    } catch {
+      // Invalid one-way data draws no arrows instead of breaking the world render.
+      this.oneWayMarkers = null;
+    }
   }
 
   private clearStructures(): void {
@@ -666,6 +720,8 @@ export class Renderer {
       this.rebuildRoadLayer(sim);
       this.roadVersion = sim.roadVersion;
     }
+    // VIS-031: one-way marks can change without a road rebuild.
+    this.syncOneWayMarkers(sim);
 
     const camera = this.rig.camera;
     const livery = readCompanyLivery(sim.state);
@@ -857,6 +913,17 @@ export class Renderer {
       disposeGroup(this.forestMesh);
       this.forestMesh = null;
     }
+    if (this.terrainFeaturesGroup) {
+      this.worldGroup.remove(this.terrainFeaturesGroup);
+      disposeTerrainFeaturesLayer(this.terrainFeaturesGroup);
+      this.terrainFeaturesGroup = null;
+    }
+    if (this.oneWayMarkers) {
+      this.worldGroup.remove(this.oneWayMarkers);
+      disposeOneWayRoadMarkers(this.oneWayMarkers);
+      this.oneWayMarkers = null;
+    }
+    this.oneWayKey = '';
     if (this.highlandMesh) {
       this.worldGroup.remove(this.highlandMesh);
       disposeGroup(this.highlandMesh);
