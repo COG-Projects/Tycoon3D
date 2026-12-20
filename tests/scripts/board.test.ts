@@ -477,7 +477,12 @@ describe('live board page data and server', () => {
     expect(a1.open).toBe(true);
     expect(a1.status).toBe('working');
     expect(a1.cardId).toBe('FND-090');
+    expect(a1.lastLane).toBe('foundation');
     expect(a1.live).toBe('Building the gate');
+    const b2 = data.accounts[1].slots.find((slot) => slot.id === 'agent-b2')!;
+    expect(b2.lastLane).toBe('foundation');
+    const tmA1 = data.accounts[0].taskmasters.find((slot) => slot.id === 'taskmaster-a1')!;
+    expect(tmA1.lastLane).toBeNull();
     expect(data.taskmasterQueue[0].id).toBe('FND-092');
     expect(data.taskmasterQueue[0].prUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/pull/9');
     expect(data.taskmasterQueue[0].kind).toBe('merge');
