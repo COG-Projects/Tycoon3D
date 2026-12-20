@@ -41,6 +41,8 @@ import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
+import { createRivalsPanel, type RivalsPanel } from './ui/panels/rivals';
+import { rivalsDataFromState } from './sim/rivals/leaderboard';
 import type { AirportKind } from './sim/air/airports';
 import {
   AIRPORT_BUILD_INFO,
@@ -166,6 +168,8 @@ let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
+let rivalsPanel: RivalsPanel | null = null;
+let lastRivalsDay = -1;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
@@ -1347,6 +1351,7 @@ function handleLoad(): void {
   railAnchor = null;
   createBuildToolsForState();
   if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
+  if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -1749,8 +1754,16 @@ function renderShellPanel(body: HTMLElement, panelId: HudPanelId): void {
   shellParagraph(
     body,
     'hud-shell-hint',
-    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview. U cycles overlays, C toggles top-down, H follows the selected vehicle. Esc closes this panel.',
+    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview. Rivals opens from the top bar. U cycles overlays, C toggles top-down, H follows the selected vehicle. Esc closes this panel.',
   );
+}
+
+function refreshRivalsPanel(): void {
+  const panel = rivalsPanel;
+  if (!panel) return;
+  const data = rivalsDataFromState(sim.state);
+  panel.update({ leaderboards: data.leaderboards, market: data.market });
+  lastRivalsDay = sim.state.day;
 }
 
 function registerShellPanels(shell: HudShell): void {
@@ -1799,6 +1812,15 @@ hudShell.registerPanel('routes', (body) => {
 });
 hudShell.registerPanel('alerts', (body) => {
   fleetWiring?.mountAlerts(body);
+});
+hudShell.registerPanel('rivals', (body) => {
+  const panel = rivalsPanel ?? createRivalsPanel();
+  rivalsPanel = panel;
+  panel.mount(body);
+  refreshRivalsPanel();
+  return () => {
+    panel.unmount();
+  };
 });
 
 createBuildToolsForState();
@@ -1885,6 +1907,12 @@ function frame(now: number): void {
     });
     errorBoundary.run('frame.orderEditor', () => {
       orderWiring?.sync();
+    });
+    errorBoundary.run('frame.rivals', () => {
+      // RIV-015: refresh the open Rivals panel on day rollover, not every frame.
+      if (hudShell?.getActivePanel() !== 'rivals') return;
+      if (sim.state.day === lastRivalsDay) return;
+      refreshRivalsPanel();
     });
     errorBoundary.run('frame.selection', () => {
       selection?.refreshIfChanged();

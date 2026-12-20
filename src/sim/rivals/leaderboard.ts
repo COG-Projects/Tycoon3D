@@ -17,6 +17,16 @@ import {
   companyValueBreakdown,
   type CompanyValueInput,
 } from '../economy/companyValue';
+import { ledgerTotals } from '../economy/ledger';
+import { getTotalDebt } from '../economy/loans';
+import { LIVE_VEHICLE_REGISTRY } from '../fleet/liveMovement';
+import type { GameState, LedgerEntry } from '../types';
+import type { VehicleRegistry } from '../unlocks/registry';
+import {
+  marketShareView,
+  type RivalMarketState,
+  type RivalMarketView,
+} from './market';
 
 export const LEADERBOARD_METRICS = ['value', 'profit', 'cargo', 'contracts'] as const;
 export type LeaderboardMetric = (typeof LEADERBOARD_METRICS)[number];
@@ -263,6 +273,188 @@ export function leadersOf(leaderboard: Leaderboard): LeaderboardEntry[] {
   const top = leaderboard.entries[0];
   if (!top) return [];
   return leaderboard.entries.filter((entry) => entry.rank === top.rank);
+}
+
+// --- Live game state builders (RIV-015) ---
+// The live Rivals panel reads the player company (state.company, state.money, state.vehicles,
+// state.ledger) and the rival companies and market on the game state (RIV-012). These helpers
+// turn that live state into leaderboard inputs and leaderboards without changing it.
+
+export interface LeaderboardLiveOptions {
+  /** Registry used to value vehicle resale. Default: every vehicle type in the game. */
+  registry?: VehicleRegistry;
+  /** Extra infrastructure value added to the player company value. */
+  infrastructureValue?: number;
+  /** Extra contract value added to the player company value. */
+  contractValue?: number;
+}
+
+export interface LiveRivalsData {
+  readonly inputs: readonly LeaderboardCompanyInput[];
+  readonly leaderboards: Record<LeaderboardMetric, Leaderboard>;
+  readonly playerCompanyId: number;
+  /** Market share view for the live market, or null when the state has no market. */
+  readonly market: RivalMarketView | null;
+}
+
+function finiteOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function ledgerNet(ledger: readonly LedgerEntry[]): number {
+  if (!Array.isArray(ledger)) return 0;
+  try {
+    const net = ledgerTotals(ledger).net;
+    return Number.isFinite(net) ? net : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Delivered cargo units and completed contracts per company from the live market state.
+function marketTotals(market: unknown): {
+  cargoByCompany: Map<number, number>;
+  contractsByCompany: Map<number, number>;
+} {
+  const cargoByCompany = new Map<number, number>();
+  const contractsByCompany = new Map<number, number>();
+  if (!isRecord(market)) return { cargoByCompany, contractsByCompany };
+  const delivered = market.delivered;
+  if (isRecord(delivered)) {
+    for (const regions of Object.values(delivered)) {
+      if (!isRecord(regions)) continue;
+      for (const companies of Object.values(regions)) {
+        if (!isRecord(companies)) continue;
+        for (const [companyId, units] of Object.entries(companies)) {
+          const id = Number(companyId);
+          if (!Number.isInteger(id) || id < 1) continue;
+          if (typeof units !== 'number' || !Number.isFinite(units) || units <= 0) continue;
+          cargoByCompany.set(id, (cargoByCompany.get(id) ?? 0) + Math.floor(units));
+        }
+      }
+    }
+  }
+  if (Array.isArray(market.awards)) {
+    for (const award of market.awards) {
+      if (!isRecord(award) || award.status !== 'completed') continue;
+      const id = award.companyId;
+      if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) continue;
+      contractsByCompany.set(id, (contractsByCompany.get(id) ?? 0) + 1);
+    }
+  }
+  return { cargoByCompany, contractsByCompany };
+}
+
+function playerValueInput(
+  state: GameState,
+  registry: VehicleRegistry,
+  options: LeaderboardLiveOptions,
+): { id: number; name: string; value: number } {
+  const company = isRecord(state.company) ? (state.company as unknown as Record<string, unknown>) : null;
+  const rawId = company?.id;
+  const id = typeof rawId === 'number' && Number.isInteger(rawId) && rawId >= 1 ? rawId : 1;
+  const rawName = company?.name;
+  const name = typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim() : 'Player';
+  const cash = finiteOrZero(state.money);
+  let loanDebt = 0;
+  try {
+    loanDebt = finiteOrZero(getTotalDebt(state));
+  } catch {
+    loanDebt = 0;
+  }
+  const companyDebt = finiteOrZero(company?.debt);
+  const debt = Math.max(0, loanDebt, companyDebt);
+  const vehicles = Array.isArray(state.vehicles) ? state.vehicles : [];
+  const breakdown = companyValueBreakdown({
+    cash,
+    vehicles,
+    debt,
+    registry,
+    infrastructure: Math.max(0, finiteOrZero(options.infrastructureValue)),
+    contracts: finiteOrZero(options.contractValue),
+  });
+  return { id, name, value: breakdown.total };
+}
+
+/**
+ * Leaderboard inputs for the live game: the player company first, then every rival on the
+ * state. Value is company value (cash + vehicle resale + options - debt), profit is the net
+ * ledger total, cargo and contracts come from the live market state. Never changes state.
+ */
+export function leaderboardInputsFromState(
+  state: GameState,
+  options: LeaderboardLiveOptions = {},
+): LeaderboardCompanyInput[] {
+  if (!isRecord(state)) throw new Error('Game state must be an object.');
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throw new Error('Leaderboard options must be an object.');
+  }
+  const registry: VehicleRegistry = options.registry ?? LIVE_VEHICLE_REGISTRY;
+  const player = playerValueInput(state, registry, options);
+  const { cargoByCompany, contractsByCompany } = marketTotals(state.rivalMarket);
+  const playerLedger = Array.isArray(state.ledger) ? state.ledger : [];
+  const inputs: LeaderboardCompanyInput[] = [
+    {
+      id: player.id,
+      name: player.name,
+      isPlayer: true,
+      value: player.value,
+      profit: ledgerNet(playerLedger),
+      cargoDelivered: cargoByCompany.get(player.id) ?? 0,
+      contractsCompleted: contractsByCompany.get(player.id) ?? 0,
+    },
+  ];
+  const seen = new Set<number>([player.id]);
+  const rivals = Array.isArray(state.rivals) ? state.rivals : [];
+  for (const rival of rivals) {
+    if (!isRecord(rival)) continue;
+    const id = rival.id;
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || seen.has(id)) continue;
+    const rawName = rival.name;
+    if (typeof rawName !== 'string' || rawName.trim().length === 0) continue;
+    seen.add(id);
+    const cash = finiteOrZero(rival.cash);
+    const debt = Math.max(0, finiteOrZero(rival.debt));
+    const vehicles = Array.isArray(rival.vehicles) ? rival.vehicles : [];
+    const breakdown = companyValueBreakdown({ cash, vehicles, debt, registry });
+    const ledger = Array.isArray(rival.ledger) ? rival.ledger : [];
+    inputs.push({
+      id,
+      name: rawName.trim(),
+      isPlayer: false,
+      value: breakdown.total,
+      profit: ledgerNet(ledger),
+      cargoDelivered: cargoByCompany.get(id) ?? 0,
+      contractsCompleted: contractsByCompany.get(id) ?? 0,
+    });
+  }
+  return inputs;
+}
+
+/** Market share view for the live game market, or null when the state has no market. */
+export function marketShareFromState(state: GameState): RivalMarketView | null {
+  if (!isRecord(state)) throw new Error('Game state must be an object.');
+  const market = state.rivalMarket;
+  if (!isRecord(market)) return null;
+  try {
+    return marketShareView(market as unknown as RivalMarketState);
+  } catch {
+    return null;
+  }
+}
+
+/** Live leaderboards plus market share for the Rivals panel. Never changes state. */
+export function rivalsDataFromState(
+  state: GameState,
+  options: LeaderboardLiveOptions = {},
+): LiveRivalsData {
+  const inputs = leaderboardInputsFromState(state, options);
+  return {
+    inputs,
+    leaderboards: allLeaderboards(inputs),
+    playerCompanyId: inputs[0]?.id ?? 1,
+    market: marketShareFromState(state),
+  };
 }
 
 function entryValue(entry: LeaderboardEntry, metric: LeaderboardMetric): number {

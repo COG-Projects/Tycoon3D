@@ -7,7 +7,7 @@
   </head>
   <body>
     <canvas id="scene" aria-label="Game world" aria-describedby="controls-summary"></canvas>
-    <p id="controls-summary" class="sr-only">Game controls: 1 to 7 choose tools, 8 rail, 9 dock, 0 airport. Space pauses. K turns on the keyboard tile cursor: arrow keys move it and Enter places. WASD or arrows pan the camera, Q and E rotate, Z and X tilt. F, L, V, N and O open panels. Escape cancels or closes.</p>
+    <p id="controls-summary" class="sr-only">Game controls: 1 to 7 choose tools, 8 rail, 9 dock, 0 airport. Space pauses. K turns on the keyboard tile cursor: arrow keys move it and Enter places. WASD or arrows pan the camera, Q and E rotate, Z and X tilt. F, L, V, N and O open panels; the top bar opens the Rivals panel. Escape cancels or closes.</p>
     <div id="label-layer" aria-hidden="true"></div>
     <div id="ui">
       <header id="top-bar">
@@ -28,6 +28,7 @@
         <div class="spacer"></div>
         <div class="group">
           <button type="button" id="btn-panels" data-panel="view" aria-pressed="false" title="Open the overview panel (O)">Panels</button>
+          <button type="button" id="btn-rivals" data-panel="rivals" aria-pressed="false" title="Rivals leaderboard and market share">Rivals</button>
           <button type="button" id="btn-menu" title="Quit to menu">Menu</button>
           <button type="button" id="btn-save" title="Save the game in this browser">Save</button>
           <button type="button" id="btn-load" title="Load the saved game">Load</button>
@@ -192,7 +193,7 @@
             loads output in one visit.
           </p>
           <p>
-            WASD / arrows: pan (arrows move the tile cursor when it is on). Q / E: rotate. Z / X: tilt. Wheel: zoom. I: isometric. Space: pause (places at the tile cursor when it is on). K: keyboard tile cursor. Enter: place at the tile cursor. 1-7: tools. 8: rail. 9: dock. 0: airport. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Esc: cancel or close.
+            WASD / arrows: pan (arrows move the tile cursor when it is on). Q / E: rotate. Z / X: tilt. Wheel: zoom. I: isometric. Space: pause (places at the tile cursor when it is on). K: keyboard tile cursor. Enter: place at the tile cursor. 1-7: tools. 8: rail. 9: dock. 0: airport. F: fleet. L: routes. V: buy vehicles. N: alerts. O: overview. Rivals: top bar button. Esc: cancel or close.
           </p>
         </div>
       </aside>

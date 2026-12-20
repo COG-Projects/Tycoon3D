@@ -2,13 +2,17 @@ import './hudShell.css';
 
 // UI-019 live HUD shell and panel navigation. Plain TypeScript and DOM APIs only.
 //
-// Toolbar and top-bar buttons with data-panel open the fleet, routes, vehicle buy, alerts
-// and view panels in one shared panel host (#hud-host). Only one panel is open at a time.
-// Escape closes the open panel and returns focus to the button that opened it. Panel
+// Toolbar and top-bar buttons with data-panel open the fleet, routes, vehicle buy, alerts,
+// view and rivals panels in one shared panel host (#hud-host). Only one panel is open at a
+// time. Escape closes the open panel and returns focus to the button that opened it. Panel
 // hotkeys toggle a panel, and controls stay reachable without a mouse.
 
+// RIV-015 keeps the original UI-019 five-panel list and adds the rivals panel beside it in
+// the same host. The rivals panel opens from its top-bar button and has no shell hotkey yet.
 export const HUD_PANEL_IDS = ['fleet', 'routes', 'buy', 'alerts', 'view'] as const;
-export type HudPanelId = (typeof HUD_PANEL_IDS)[number];
+export const HUD_EXTRA_PANEL_IDS = ['rivals'] as const;
+export const HUD_ALL_PANEL_IDS = [...HUD_PANEL_IDS, ...HUD_EXTRA_PANEL_IDS] as const;
+export type HudPanelId = (typeof HUD_ALL_PANEL_IDS)[number];
 
 export const HUD_PANEL_TITLES: Readonly<Record<HudPanelId, string>> = {
   fleet: 'Fleet manager',
@@ -16,6 +20,7 @@ export const HUD_PANEL_TITLES: Readonly<Record<HudPanelId, string>> = {
   buy: 'Buy vehicles',
   alerts: 'Alerts',
   view: 'Overview',
+  rivals: 'Rivals',
 };
 
 export const HUD_PANEL_HOTKEYS: Readonly<Record<HudPanelId, string>> = {
@@ -24,6 +29,7 @@ export const HUD_PANEL_HOTKEYS: Readonly<Record<HudPanelId, string>> = {
   buy: 'KeyV',
   alerts: 'KeyN',
   view: 'KeyO',
+  rivals: '',
 };
 
 export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
@@ -32,10 +38,11 @@ export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
   buy: 'V',
   alerts: 'N',
   view: 'O',
+  rivals: '',
 };
 
 export function isHudPanelId(value: unknown): value is HudPanelId {
-  return typeof value === 'string' && (HUD_PANEL_IDS as readonly string[]).includes(value);
+  return typeof value === 'string' && (HUD_ALL_PANEL_IDS as readonly string[]).includes(value);
 }
 
 export type HudPanelRenderer = (body: HTMLElement, panelId: HudPanelId) => void | (() => void);

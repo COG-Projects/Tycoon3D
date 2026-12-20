@@ -8,9 +8,15 @@ import {
   type LeaderboardEntry,
   type LeaderboardMetric,
 } from '../../sim/rivals/leaderboard';
+import {
+  marketCargoName,
+  type MarketCargoTotalRow,
+  type RivalMarketView,
+} from '../../sim/rivals/market';
 
 // RIV-005 rivals panel. Shows the rival leaderboard with one tab per metric (value,
 // profit, cargo, contracts) and a player comparison with strengths, ties and gaps.
+// RIV-015 adds the live market share by cargo section when the caller passes market data.
 // Plain TypeScript and DOM APIs only, no Three.js. The panel only reads the leaderboard
 // data and calls optional callbacks; it never changes simulation state.
 
@@ -23,11 +29,14 @@ export interface RivalsPanelView {
   leaderboards: Record<LeaderboardMetric, Leaderboard>;
   comparison: CompanyComparison;
   activeMetric: LeaderboardMetric;
+  market: RivalMarketView | null;
 }
 
 export interface RivalsPanelUpdate {
   leaderboards: Record<LeaderboardMetric, Leaderboard>;
   activeMetric?: LeaderboardMetric;
+  /** Live market share view. Omit or pass null to hide the market share section. */
+  market?: RivalMarketView | null;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -88,6 +97,12 @@ export function formatMetricLabel(metric: LeaderboardMetric): string {
   return LEADERBOARD_METRIC_LABELS[metric];
 }
 
+/** Share percent label, for example "50%" or "33.33%". */
+export function formatSharePercent(percent: number): string {
+  const rounded = Math.round((Number.isFinite(percent) ? percent : 0) * 100) / 100;
+  return `${rounded}%`;
+}
+
 /** One leaderboard row: rank, tie mark, company name and the metric value. */
 export function formatLeaderboardEntry(entry: LeaderboardEntry, metric: LeaderboardMetric): string {
   const value =
@@ -120,7 +135,12 @@ export function formatRivalsSummary(comparison: CompanyComparison): string {
   return `${comparison.playerCompanyName} · Rank #${comparison.playerRank} · ${comparison.strengths.length} ${strengthWord} · ${comparison.ties.length} ${tieWord} · ${comparison.gaps.length} ${gapWord}`;
 }
 
-function boardSignature(boards: RivalsPanelUpdate['leaderboards'] | null, metric: LeaderboardMetric, comparison: CompanyComparison): string {
+function boardSignature(
+  boards: RivalsPanelUpdate['leaderboards'] | null,
+  metric: LeaderboardMetric,
+  comparison: CompanyComparison,
+  market: RivalMarketView | null,
+): string {
   if (!boards) return '';
   const board = boards[metric];
   return JSON.stringify({
@@ -145,7 +165,36 @@ function boardSignature(boards: RivalsPanelUpdate['leaderboards'] | null, metric
       bestCompany: row.bestCompanyId,
     })),
     summary: formatRivalsSummary(comparison),
+    market: market
+      ? market.cargoTotals.map((row) => ({
+          cargo: row.cargoId,
+          company: row.companyId,
+          name: row.companyName,
+          units: row.units,
+          share: row.sharePercent,
+        }))
+      : null,
   });
+}
+
+function validateMarket(market: unknown): RivalMarketView | null {
+  if (market === undefined || market === null) return null;
+  if (!isRecord(market)) throw new TypeError('Rivals panel market share is invalid.');
+  if (!Array.isArray(market.cargoTotals)) {
+    throw new TypeError('Rivals panel market share needs cargo totals.');
+  }
+  for (const row of market.cargoTotals) {
+    if (
+      !isRecord(row) ||
+      typeof row.cargoId !== 'string' ||
+      typeof row.companyName !== 'string' ||
+      typeof row.units !== 'number' ||
+      typeof row.sharePercent !== 'number'
+    ) {
+      throw new TypeError('Rivals panel market share row is invalid.');
+    }
+  }
+  return market as unknown as RivalMarketView;
 }
 
 function validateLeaderboards(boards: unknown): Record<LeaderboardMetric, Leaderboard> {
@@ -170,6 +219,7 @@ export class RivalsPanel {
   private readonly callbacks: RivalsPanelCallbacks;
   private root: HTMLElement | null = null;
   private leaderboards: Record<LeaderboardMetric, Leaderboard> | null = null;
+  private market: RivalMarketView | null = null;
   private activeMetric: LeaderboardMetric = 'value';
   private lastSignature = '';
   private renderCount = 0;
@@ -208,7 +258,9 @@ export class RivalsPanel {
     if (update.activeMetric !== undefined && !isMetric(update.activeMetric)) {
       throw new TypeError(`Unknown leaderboard metric: ${String(update.activeMetric)}.`);
     }
+    const market = validateMarket(update.market);
     this.leaderboards = boards;
+    this.market = market;
     if (update.activeMetric !== undefined) this.activeMetric = update.activeMetric;
     this.render(false);
   }
@@ -219,6 +271,7 @@ export class RivalsPanel {
       leaderboards: this.leaderboards,
       comparison: this.getComparison(),
       activeMetric: this.activeMetric,
+      market: this.market,
     };
   }
 
@@ -252,7 +305,7 @@ export class RivalsPanel {
     if (!root || !boards) return;
     const board = boards[this.activeMetric];
     const comparison = comparePlayer(board);
-    const signature = boardSignature(boards, this.activeMetric, comparison);
+    const signature = boardSignature(boards, this.activeMetric, comparison, this.market);
     if (!force && signature === this.lastSignature) return;
     this.lastSignature = signature;
 
@@ -298,5 +351,47 @@ export class RivalsPanel {
     }
 
     root.append(header, summary, metricsBar, leaderboard, comparisonEl);
+    if (this.market) root.append(this.renderMarket(this.market));
   }
+
+  private renderMarket(market: RivalMarketView): HTMLElement {
+    const section = el('section', 'rivals-market');
+    const title = el('h3', 'rivals-market-title');
+    title.textContent = 'Market share by cargo';
+    section.append(title);
+    if (market.cargoTotals.length === 0) {
+      const empty = el('p', 'rivals-market-empty');
+      empty.textContent = 'No cargo deliveries yet.';
+      section.append(empty);
+      return section;
+    }
+    const groups = new Map<string, MarketCargoTotalRow[]>();
+    for (const row of market.cargoTotals) {
+      const rows = groups.get(row.cargoId);
+      if (rows) rows.push(row);
+      else groups.set(row.cargoId, [row]);
+    }
+    const list = el('div', 'rivals-market-list');
+    for (const [cargoId, rows] of groups) {
+      const rowEl = el('div', 'rivals-market-row');
+      rowEl.dataset.cargo = cargoId;
+      const cargo = el('span', 'rivals-market-cargo');
+      cargo.textContent = marketCargoName(cargoId);
+      const shares = el('span', 'rivals-market-shares');
+      shares.textContent = rows
+        .map(
+          (row) =>
+            `${row.companyName} ${formatSharePercent(row.sharePercent)} (${formatCount(row.units)} units)`,
+        )
+        .join(' · ');
+      rowEl.append(cargo, shares);
+      list.append(rowEl);
+    }
+    section.append(list);
+    return section;
+  }
+}
+
+export function createRivalsPanel(callbacks: RivalsPanelCallbacks = {}): RivalsPanel {
+  return new RivalsPanel(callbacks);
 }
