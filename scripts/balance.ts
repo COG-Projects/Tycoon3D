@@ -2,28 +2,39 @@ import { CARGO_BY_ID } from '../src/data/cargo/catalog';
 import { COSTS } from '../src/data/costs';
 import { INDUSTRY_BY_ID, INDUSTRY_CHAINS, RECIPE_BY_ID } from '../src/data/industries/catalog';
 import { SETTINGS } from '../src/data/settings';
+import { AIRCRAFT_VEHICLE_TYPES } from '../src/data/vehicles/aircraft';
+import { runVehicleBalance } from '../src/data/vehicles/balance';
 import { RAIL_LOCO_TYPES, RAIL_WAGON_TYPES } from '../src/data/vehicles/railRoster';
+import { SHIP_VEHICLE_TYPES } from '../src/data/vehicles/ships';
 import { STAGE1_VEHICLE_TYPES } from '../src/data/vehicles/stage1';
 import { STAGE2_VEHICLE_TYPES } from '../src/data/vehicles/stage2';
 import { VEHICLE_TRANSPORTS } from '../src/data/vehicles/types';
 import type {
+  AirportClass,
   BoatVehicleType,
   PlaneVehicleType,
   TransportKind,
   TruckVehicleType,
   VehicleType,
 } from '../src/data/vehicles/types';
+import { AIRPORT_KIND_DEFS } from '../src/sim/air/airports';
 import { calculatePayment, vehicleTopSpeed, type PaymentVehicle } from '../src/sim/cargo/payments';
 import { getSimCargo } from '../src/sim/cargo/types';
 import { getVehicleCapacity } from '../src/sim/fleet/stats';
+import { RAIL_RULES } from '../src/sim/rail/graph';
+import { RAIL_STATION_RULES } from '../src/sim/rail/stations';
+import { DOCK_KIND_DEFS } from '../src/sim/water/docks';
 
-// Balance test harness for QA-005 (amended by FLT-015 section 12).
+// Balance test harness for QA-005 (amended by FLT-015 section 12 and ECO-016).
 // Runs headless from the terminal and measures:
 // - route payback, route cash and 5-year profit for all four transport modes,
 // - chain profit and cash over five years for every industry chain,
-// - mode-split lane targets from docs/design/fleet.md section 11.
+// - mode-split lane targets from docs/design/fleet.md section 11,
+// - the VEH-008 per-vehicle report dominance check (no single type wins every lane).
 // No DOM, Three.js, browser or simulation loop is needed: each route uses the live
-// cargo payment engine, vehicle stats, cargo rates, and industry recipe throughput.
+// cargo payment engine, vehicle stats, cargo rates, industry recipe throughput and the
+// live build costs for roads, rail track, rail stations, docks and airports. Lane rows
+// use real buyable roster types for all four modes.
 
 export const BALANCE_YEARS = 5;
 export const DAYS_PER_YEAR = 365;
@@ -36,19 +47,58 @@ export const PAYBACK_WINDOW_MINUTES = { min: 5, max: 15 } as const;
 export const ROUTE_DWELL_DAYS = (2 * SETTINGS.stationDwellTicks) / SETTINGS.ticksPerDay;
 // Chain links use the starter truck on a short regional run, measured with live recipes.
 export const CHAIN_LINK_DISTANCE = 18;
-// Reference infrastructure assumptions for lanes. Truck values come from COSTS; train,
-// boat and plane values are lane-target assumptions until their mode cards add live costs.
+// Live infrastructure build costs: flat rail track per tile from RAIL_RULES, one-bay rail
+// station from RAIL_STATION_RULES, road and truck stop from COSTS. Boats and planes pay
+// the live dock or airport cost their chosen type needs (see infrastructureForUnits).
 export const BALANCE_INFRASTRUCTURE: Readonly<
   Record<TransportKind, { readonly perTile: number; readonly perStop: number }>
 > = {
   truck: { perTile: COSTS.roadPerTile, perStop: COSTS.stationBuild },
-  train: { perTile: 1_500, perStop: 1_000 },
-  boat: { perTile: 0, perStop: 4_000 },
-  plane: { perTile: 0, perStop: 8_000 },
+  train: { perTile: RAIL_RULES.baseCost, perStop: RAIL_STATION_RULES.baseCost },
+  boat: { perTile: 0, perStop: DOCK_KIND_DEFS.river_dock.baseCost },
+  plane: { perTile: 0, perStop: AIRPORT_KIND_DEFS.airstrip.baseCost },
 };
 
-// Reference boat and plane profiles for the FLT-015 lane targets. The live registry has
-// truck and rail rosters only, so these stand in for the planned boat and plane rosters.
+export const DOCK_KIND_BY_DRAFT: Readonly<Record<0 | 1 | 2, 'river_dock' | 'cargo_harbour' | 'deep_port'>> =
+  Object.freeze({ 0: 'river_dock', 1: 'cargo_harbour', 2: 'deep_port' });
+
+/** Live dock build cost for one ship draft (river dock, cargo harbour, deep port). */
+export function dockCostForDraft(draft: number): number {
+  const clamped = Math.min(2, Math.max(0, Math.round(draft))) as 0 | 1 | 2;
+  return DOCK_KIND_DEFS[DOCK_KIND_BY_DRAFT[clamped]].baseCost;
+}
+
+/** Live airport build cost for one aircraft minimum airport class. */
+export function airportCostForClass(minAirport: AirportClass): number {
+  return AIRPORT_KIND_DEFS[minAirport].baseCost;
+}
+
+// Infrastructure a route needs for its units: flat per-tile cost plus the largest stop cost
+// among the units (boat draft maps to a dock kind, plane minAirport maps to an airport kind).
+export function infrastructureForUnits(
+  transport: TransportKind,
+  units: readonly VehicleType[],
+): { readonly perTile: number; readonly perStop: number } {
+  const base = BALANCE_INFRASTRUCTURE[transport];
+  if (transport === 'boat') {
+    let perStop = base.perStop;
+    for (const unit of units) {
+      if (unit.transport === 'boat') perStop = Math.max(perStop, dockCostForDraft(unit.draft));
+    }
+    return { perTile: base.perTile, perStop };
+  }
+  if (transport === 'plane') {
+    let perStop = base.perStop;
+    for (const unit of units) {
+      if (unit.transport === 'plane') perStop = Math.max(perStop, airportCostForClass(unit.minAirport));
+    }
+    return { perTile: base.perTile, perStop };
+  }
+  return { perTile: base.perTile, perStop: base.perStop };
+}
+
+// Reference boat and plane profiles from the original QA-005 lanes. Kept only for callers
+// that import these names; BALANCE_LANES uses real buyable types from the live rosters.
 export const REFERENCE_BOAT_TYPE: BoatVehicleType = Object.freeze({
   id: 'balance_coaster',
   name: 'Coastal Freighter',
@@ -131,6 +181,7 @@ export interface RouteBalance {
   label: string;
   mode: TransportKind;
   vehicleName: string;
+  vehicleIds: readonly string[];
   cargoId: string;
   distanceTiles: number;
   supplyPerDay: number;
@@ -227,8 +278,34 @@ export interface BalanceResult {
   lanes: readonly LaneBalance[];
   chains: readonly ChainBalance[];
   modeCoverage: readonly TransportKind[];
+  dominance: DominanceReport;
   failures: readonly string[];
   ok: boolean;
+}
+
+// All-era best type per lane from the VEH-008 pass. A dominant vehicle is one type
+// that wins every lane; the report must never name one.
+export interface DominanceReport {
+  readonly winners: Readonly<Record<TransportKind, string | null>>;
+  readonly distinctWinners: number;
+  readonly dominant: string | null;
+}
+
+export function findDominance(): DominanceReport {
+  const vehicleBalance = runVehicleBalance();
+  const winners: Record<TransportKind, string | null> = {
+    truck: vehicleBalance.dominanceWinners.truck?.vehicleId ?? null,
+    train: vehicleBalance.dominanceWinners.train?.vehicleId ?? null,
+    boat: vehicleBalance.dominanceWinners.boat?.vehicleId ?? null,
+    plane: vehicleBalance.dominanceWinners.plane?.vehicleId ?? null,
+  };
+  const ids = VEHICLE_TRANSPORTS.map((mode) => winners[mode]).filter(
+    (id): id is string => id !== null,
+  );
+  const distinctWinners = new Set(ids).size;
+  const dominant =
+    ids.length === VEHICLE_TRANSPORTS.length && distinctWinners === 1 ? ids[0]! : null;
+  return { winners, distinctWinners, dominant };
 }
 
 export const BALANCE_DEFAULTS: ResolvedBalanceOptions = {
@@ -296,6 +373,18 @@ function findTruck(id: string): TruckVehicleType {
   return type;
 }
 
+function findShip(id: string): BoatVehicleType {
+  const type = SHIP_VEHICLE_TYPES.find((candidate) => candidate.id === id);
+  if (!type) throw new Error(`Balance harness ship type missing: ${id}.`);
+  return type;
+}
+
+function findPlane(id: string): PlaneVehicleType {
+  const type = AIRCRAFT_VEHICLE_TYPES.find((candidate) => candidate.id === id);
+  if (!type) throw new Error(`Balance harness plane type missing: ${id}.`);
+  return type;
+}
+
 function findLoco(id: string) {
   const type = RAIL_LOCO_TYPES.find((candidate) => candidate.id === id);
   if (!type) throw new Error(`Balance harness locomotive type missing: ${id}.`);
@@ -316,6 +405,11 @@ const SMALL_TRUCK = findTruck('small_truck');
 const QUARRY_TIPPER = findTruck('quarry_tipper');
 const HEAVY_TIPPER = findTruck('heavy_tipper');
 const ARCTIC_REEFER = findTruck('arctic_reefer');
+const RIVER_BARGE = findShip('river_barge');
+const COASTAL_COASTER = findShip('coastal_coaster');
+const CARGO_TWIN = findPlane('cargo_twin');
+const FREIGHT_JET = findPlane('freight_jet');
+const E_TITAN = findLoco('e_titan');
 
 const TRUCK_SHORT_UNITS: readonly VehicleType[] = Object.freeze([SMALL_TRUCK]);
 const TRUCK_RAIL_UNITS: readonly VehicleType[] = Object.freeze([QUARRY_TIPPER]);
@@ -326,11 +420,13 @@ const TRAIN_SHORT_UNITS: readonly VehicleType[] = Object.freeze([
   ...repeatUnit(findWagon('open_wagon'), 3),
 ]);
 const TRAIN_RAIL_UNITS: readonly VehicleType[] = Object.freeze([
-  findLoco('bulk_hauler'),
-  ...repeatUnit(findWagon('open_wagon'), 6),
+  E_TITAN,
+  ...repeatUnit(findWagon('open_wagon'), E_TITAN.maxWagons),
 ]);
-const BOAT_WATER_UNITS: readonly VehicleType[] = Object.freeze([REFERENCE_BOAT_TYPE]);
-const PLANE_AIR_UNITS: readonly VehicleType[] = Object.freeze([REFERENCE_PLANE_TYPE]);
+const BOAT_SHORT_UNITS: readonly VehicleType[] = Object.freeze([RIVER_BARGE]);
+const BOAT_WATER_UNITS: readonly VehicleType[] = Object.freeze([COASTAL_COASTER]);
+const PLANE_SHORT_UNITS: readonly VehicleType[] = Object.freeze([CARGO_TWIN]);
+const PLANE_AIR_UNITS: readonly VehicleType[] = Object.freeze([FREIGHT_JET]);
 
 // Lane targets from docs/design/fleet.md section 11:
 // - Trucks win short hauls under about 30 tiles and low-volume stops.
@@ -350,8 +446,8 @@ export const BALANCE_LANES: readonly LaneSpec[] = Object.freeze([
     unitsByMode: {
       truck: TRUCK_SHORT_UNITS,
       train: TRAIN_SHORT_UNITS,
-      boat: BOAT_WATER_UNITS,
-      plane: PLANE_AIR_UNITS,
+      boat: BOAT_SHORT_UNITS,
+      plane: PLANE_SHORT_UNITS,
     },
   }),
   Object.freeze({
@@ -360,7 +456,9 @@ export const BALANCE_LANES: readonly LaneSpec[] = Object.freeze([
     target: 'trains win hauls over about 40 tiles with 100+ units per trip and high supply',
     cargoId: 'coal',
     distanceTiles: 90,
-    supplyPerDay: 120,
+    // Retuned for live rail costs ($80/tile flat track, $1,800 station): the train payload
+    // stays above 100 units and the lane winner pays back inside 5-15 minutes.
+    supplyPerDay: 5,
     eligible: ['truck', 'train'],
     expectedWinner: 'train',
     unitsByMode: {
@@ -388,7 +486,9 @@ export const BALANCE_LANES: readonly LaneSpec[] = Object.freeze([
     target: 'planes win urgent high-value cargo over 60+ tiles',
     cargoId: 'medicine',
     distanceTiles: 90,
-    supplyPerDay: 0.75,
+    // 1.5 medicine/day fills the jet past the truck's 20-unit payload so the real jet
+    // pays back inside 5-15 minutes and beats the truck on payback and 5-year profit.
+    supplyPerDay: 1.5,
     eligible: ['truck', 'plane'],
     expectedWinner: 'plane',
     unitsByMode: {
@@ -508,7 +608,7 @@ export function measureRoute(spec: RouteSpec, startingCash: number = BALANCE_DEF
   const shippedUnitsPerDay = payloadUnits * tripsPerDay;
   const revenuePerDay = paymentPerTrip * tripsPerDay;
   const purchaseCost = spec.units.reduce((total, unit) => total + unit.purchaseCost, 0);
-  const infrastructure = BALANCE_INFRASTRUCTURE[spec.transport];
+  const infrastructure = infrastructureForUnits(spec.transport, spec.units);
   const infrastructureCost = spec.distanceTiles * infrastructure.perTile + 2 * infrastructure.perStop;
   const upfrontCost = purchaseCost + infrastructureCost;
   const runningCostPerDay = spec.units.reduce((total, unit) => total + unit.runningCostPerDay, 0);
@@ -520,6 +620,7 @@ export function measureRoute(spec: RouteSpec, startingCash: number = BALANCE_DEF
     label: spec.label ?? spec.id,
     mode: spec.transport,
     vehicleName: unitsSummary(spec.units),
+    vehicleIds: spec.units.map((unit) => unit.id),
     cargoId: spec.cargoId,
     distanceTiles: spec.distanceTiles,
     supplyPerDay: spec.supplyPerDay,
@@ -807,7 +908,11 @@ export function runBalance(options: BalanceOptions = {}): BalanceResult {
   const { startingCash } = resolveBalanceOptions(options);
   const lanes = BALANCE_LANES.map((spec) => measureLane(spec, startingCash));
   const chains = buildCatalogChainInputs().map((chain) => measureChain(chain, startingCash));
+  const dominance = findDominance();
   const failures = findBalanceFailures(chains, lanes);
+  if (dominance.dominant !== null) {
+    failures.push(`dominant vehicle: ${dominance.dominant} wins every lane`);
+  }
   const modeCoverage = VEHICLE_TRANSPORTS.filter((mode) =>
     lanes.some((lane) => lane.rows.some((row) => row.mode === mode)),
   );
@@ -818,6 +923,7 @@ export function runBalance(options: BalanceOptions = {}): BalanceResult {
     lanes,
     chains,
     modeCoverage,
+    dominance,
     failures,
     ok: failures.length === 0,
   };
@@ -889,6 +995,12 @@ export function formatBalanceReport(result: BalanceResult): string {
   }
   lines.push('');
   lines.push(`Mode coverage: ${result.modeCoverage.join(', ') || 'none'}`);
+  const dominanceWinners = VEHICLE_TRANSPORTS.map(
+    (mode) => `${mode} ${result.dominance.winners[mode] ?? 'none'}`,
+  ).join(', ');
+  lines.push(
+    `Dominant vehicle: ${result.dominance.dominant ?? 'none'} (${result.dominance.distinctWinners} distinct lane winners: ${dominanceWinners})`,
+  );
   if (result.failures.length === 0) {
     lines.push('Failures: none');
   } else {

@@ -5,6 +5,9 @@ export const COSTS = {
   roadPerTile: 200,
   depotBuild: 800,
   stationBuild: 200,
+  // Local authority actions (TWN-012).
+  plantTrees: 20,
+  fundTownBuildings: 2_000,
 } as const;
 
 // Payment for one delivery (CRG-010):

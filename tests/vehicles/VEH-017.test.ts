@@ -52,7 +52,7 @@ const EXPECTED: ExpectedShip[] = [
   { id: 'container_liner', name: 'Container Liner', vehicleClass: 'container', era: 3, introYear: 2010, purchaseCost: 130_000, capacity: 250, speedTilesPerSec: 3.6, draft: 2, runningCostPerDay: 36, reliability: 0.89, cargoClasses: ['general', 'heavy', 'chilled'], milestones: [{ stat: 'companyValue', atLeast: 2_000_000 }], contract: null },
   { id: 'e_barge', name: 'E-Barge', vehicleClass: 'barge', era: 4, introYear: 2015, purchaseCost: 40_000, capacity: 80, speedTilesPerSec: 3, draft: 0, runningCostPerDay: 4.5, reliability: 0.93, cargoClasses: ['bulk', 'general'], milestones: [{ stat: 'routes', atLeast: 50 }], contract: null },
   { id: 'e_coaster', name: 'E-Coaster', vehicleClass: 'coaster', era: 4, introYear: 2015, purchaseCost: 92_000, capacity: 150, speedTilesPerSec: 3.8, draft: 1, runningCostPerDay: 9.5, reliability: 0.93, cargoClasses: ['general', 'bulk', 'heavy'], milestones: [{ stat: 'deliveries', atLeast: 400 }], contract: null },
-  { id: 'e_tanker', name: 'E-Tanker', vehicleClass: 'tanker', era: 4, introYear: 2015, purchaseCost: 130_000, capacity: 190, speedTilesPerSec: 3.5, draft: 1, runningCostPerDay: 13, reliability: 0.92, cargoClasses: ['liquid'], milestones: [{ stat: 'unitsByCargoClass.liquid', atLeast: 1_000 }], contract: null },
+  { id: 'e_ship_tanker', name: 'E-Tanker', vehicleClass: 'tanker', era: 4, introYear: 2015, purchaseCost: 130_000, capacity: 190, speedTilesPerSec: 3.5, draft: 1, runningCostPerDay: 13, reliability: 0.92, cargoClasses: ['liquid'], milestones: [{ stat: 'unitsByCargoClass.liquid', atLeast: 1_000 }], contract: null },
   { id: 'e_container_liner', name: 'E-Container Liner', vehicleClass: 'container', era: 4, introYear: 2015, purchaseCost: 210_000, capacity: 320, speedTilesPerSec: 4, draft: 2, runningCostPerDay: 21, reliability: 0.92, cargoClasses: ['general', 'heavy', 'chilled'], milestones: [{ stat: 'ownedByTransport.boat', atLeast: 15 }], contract: null },
 ];
 
@@ -153,7 +153,7 @@ describe('VEH-017 ship roster', () => {
     const barges = listVehicles({ transport: 'boat', vehicleClass: 'barge' }, null, 0, REGISTRY);
     expect(barges.map((type) => type.id)).toEqual(['river_barge', 'canal_barge', 'metro_barge', 'e_barge']);
     const era4 = listVehicles({ transport: 'boat', era: 4 }, null, 0, REGISTRY);
-    expect(era4.map((type) => type.id)).toEqual(['e_barge', 'e_coaster', 'e_tanker', 'e_container_liner']);
+    expect(era4.map((type) => type.id)).toEqual(['e_barge', 'e_coaster', 'e_ship_tanker', 'e_container_liner']);
   });
 
   test('unlock rules match year, milestone and contract needs', () => {

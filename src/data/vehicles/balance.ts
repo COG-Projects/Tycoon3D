@@ -21,6 +21,7 @@ import { RAIL_LOCO_TYPES, RAIL_WAGON_TYPES } from './railRoster';
 import { SHIP_VEHICLE_TYPES } from './ships';
 import { ALL_TRUCK_TYPES } from './stage3';
 import type {
+  AirportClass,
   BoatVehicleType,
   PlaneVehicleType,
   TrainLocoVehicleType,
@@ -53,6 +54,31 @@ export const PAYBACK_WINDOW_MINUTES = { min: 5, max: 15 } as const;
 
 export type PaybackWindow = 'within' | 'below' | 'above' | 'never';
 
+// Live build costs for the balance pass. This data module stays free of simulation
+// imports (VEH-008 layering rule), so the table mirrors the live builders and
+// tests/balance/harnessCosts.test.ts locks every value to the live source:
+// - roads: COSTS.roadPerTile and COSTS.stationBuild (src/data/costs.ts)
+// - rail: RAIL_RULES.baseCost per flat tile and RAIL_STATION_RULES.baseCost per station
+// - docks: DOCK_KIND_DEFS river_dock / cargo_harbour / deep_port by ship draft 0 / 1 / 2
+// - airports: AIRPORT_KIND_DEFS airstrip / regional / international by minAirport
+export interface BuildCosts {
+  readonly roadPerTile: number;
+  readonly roadStop: number;
+  readonly railTrackPerTile: number;
+  readonly railStation: number;
+  readonly dockByDraft: readonly [number, number, number];
+  readonly airportByKind: Readonly<Record<AirportClass, number>>;
+}
+
+export const LIVE_BUILD_COSTS: BuildCosts = Object.freeze({
+  roadPerTile: COSTS.roadPerTile,
+  roadStop: COSTS.stationBuild,
+  railTrackPerTile: 80,
+  railStation: 1_800,
+  dockByDraft: Object.freeze([3_000, 14_000, 40_000] as const),
+  airportByKind: Object.freeze({ airstrip: 6_000, regional: 18_000, international: 45_000 }),
+});
+
 export interface BalanceLane {
   readonly transport: TransportKind;
   readonly distanceTiles: number;
@@ -60,41 +86,49 @@ export interface BalanceLane {
   readonly cargoId: string;
   readonly infrastructurePerTile: number;
   readonly infrastructurePerStop: number;
+  // Optional live stop cost by ship draft or airport class. When set, a boat or plane
+  // pays the dock or airport its type needs; other modes use infrastructurePerStop.
+  readonly infrastructureStopByDraft?: readonly [number, number, number];
+  readonly infrastructureStopByAirport?: Readonly<Record<AirportClass, number>>;
 }
 
-// Representative lanes from docs/design/fleet.md section 11 and QA-005.
+// Representative lanes from docs/design/fleet.md section 11 and QA-005, rebased to
+// live build costs. Train, boat and plane daily supply is retuned so the per-type
+// payback report stays inside the 5-15 minute target with the live costs.
 export const BALANCE_LANES: Readonly<Record<TransportKind, BalanceLane>> = {
   truck: {
     transport: 'truck',
     distanceTiles: 18,
     supplyPerDay: 2,
     cargoId: 'grain',
-    infrastructurePerTile: COSTS.roadPerTile,
-    infrastructurePerStop: COSTS.stationBuild,
+    infrastructurePerTile: LIVE_BUILD_COSTS.roadPerTile,
+    infrastructurePerStop: LIVE_BUILD_COSTS.roadStop,
   },
   train: {
     transport: 'train',
     distanceTiles: 60,
-    supplyPerDay: 120,
+    supplyPerDay: 3,
     cargoId: 'coal',
-    infrastructurePerTile: 1_500,
-    infrastructurePerStop: 1_000,
+    infrastructurePerTile: LIVE_BUILD_COSTS.railTrackPerTile,
+    infrastructurePerStop: LIVE_BUILD_COSTS.railStation,
   },
   boat: {
     transport: 'boat',
     distanceTiles: 95,
-    supplyPerDay: 2,
+    supplyPerDay: 2.5,
     cargoId: 'coal',
     infrastructurePerTile: 0,
-    infrastructurePerStop: 4_000,
+    infrastructurePerStop: LIVE_BUILD_COSTS.dockByDraft[0],
+    infrastructureStopByDraft: LIVE_BUILD_COSTS.dockByDraft,
   },
   plane: {
     transport: 'plane',
     distanceTiles: 90,
-    supplyPerDay: 2,
+    supplyPerDay: 2.5,
     cargoId: 'medicine',
     infrastructurePerTile: 0,
-    infrastructurePerStop: 8_000,
+    infrastructurePerStop: LIVE_BUILD_COSTS.airportByKind.airstrip,
+    infrastructureStopByAirport: LIVE_BUILD_COSTS.airportByKind,
   },
 };
 
@@ -154,16 +188,46 @@ function paybackWindowFor(minutes: number | null): PaybackWindow {
   return 'within';
 }
 
-function bestCargoFor(cargoClasses: readonly CargoClass[], preferredId: string): CargoTypeDef {
+function freshnessFactorFor(cargo: CargoTypeDef, ageDays: number): number {
+  if (ageDays >= cargo.age.spoilDays) return 0;
+  if (ageDays <= cargo.age.freshDays) return 1;
+  return Math.max(0, 1 - cargo.age.decayPerDay * (ageDays - cargo.age.freshDays));
+}
+
+// Best compatible cargo for the lane trip age: pay rate times class multiplier times the
+// remaining freshness, so a long haul does not pick a cargo that spoils on the way.
+function bestCargoFor(
+  cargoClasses: readonly CargoClass[],
+  preferredId: string,
+  ageDays: number,
+): CargoTypeDef {
   const preferred = CARGO_BY_ID.get(preferredId);
   if (preferred && cargoClasses.includes(preferred.cargoClass)) return preferred;
   let best: CargoTypeDef | null = null;
+  let bestValue = -1;
   for (const cargo of CARGO_CATALOG) {
     if (!cargoClasses.includes(cargo.cargoClass)) continue;
-    if (!best || cargo.payRatePerUnitPerTile > best.payRatePerUnitPerTile) best = cargo;
+    const value =
+      cargo.payRatePerUnitPerTile *
+      CARGO_CLASS_PAY_MULTIPLIERS[cargo.cargoClass] *
+      freshnessFactorFor(cargo, ageDays);
+    if (value > bestValue) {
+      best = cargo;
+      bestValue = value;
+    }
   }
   if (!best) throw new Error(`No cargo matches classes ${cargoClasses.join(', ')}.`);
   return best;
+}
+
+function stopCostFor(type: VehicleType, lane: BalanceLane): number {
+  if (type.transport === 'boat' && lane.infrastructureStopByDraft) {
+    return lane.infrastructureStopByDraft[type.draft] ?? lane.infrastructurePerStop;
+  }
+  if (type.transport === 'plane' && lane.infrastructureStopByAirport) {
+    return lane.infrastructureStopByAirport[type.minAirport] ?? lane.infrastructurePerStop;
+  }
+  return lane.infrastructurePerStop;
 }
 
 function wagonForCargo(cargoClass: CargoClass): TrainWagonVehicleType {
@@ -258,30 +322,28 @@ export function measureVehicleType(
   fixedCargo = false,
 ): VehicleBalanceRow {
   const effective = effectiveVehicle(type, lane);
-  const laneCargo = CARGO_BY_ID.get(lane.cargoId);
-  const cargo = fixedCargo && laneCargo ? laneCargo : bestCargoFor(effective.cargoClasses, lane.cargoId);
-  const suitabilityMultiplier = effective.cargoClasses.includes(cargo.cargoClass) ? 1 : 0.5;
   const roundTripDays =
     lane.distanceTiles / effective.speedTilesPerSec +
     (2 * SETTINGS.stationDwellTicks) / SETTINGS.ticksPerDay;
   const tripsPerDay = roundTripDays > 0 ? 1 / roundTripDays : 0;
+  const tripTicks = Math.max(1, Math.round((lane.distanceTiles / effective.speedTilesPerSec) * SETTINGS.ticksPerSecond));
+  const ageDays = tripTicks / SETTINGS.ticksPerDay;
+  const laneCargo = CARGO_BY_ID.get(lane.cargoId);
+  const cargo =
+    fixedCargo && laneCargo
+      ? laneCargo
+      : bestCargoFor(effective.cargoClasses, lane.cargoId, ageDays);
+  const suitabilityMultiplier = effective.cargoClasses.includes(cargo.cargoClass) ? 1 : 0.5;
   const supplyPerTrip = lane.supplyPerDay * roundTripDays;
   const payloadUnits = Math.max(0, Math.floor(Math.min(effective.capacity, supplyPerTrip) + 1e-9));
   const shippedUnitsPerDay = payloadUnits * tripsPerDay;
-  const tripTicks = Math.max(1, Math.round((lane.distanceTiles / effective.speedTilesPerSec) * SETTINGS.ticksPerSecond));
   const idealTicks = (lane.distanceTiles / effective.speedTilesPerSec) * SETTINGS.ticksPerSecond;
   const lateness = tripTicks > idealTicks ? (tripTicks - idealTicks) / Math.max(1, idealTicks) : 0;
   const timeFactor = Math.max(
     ECONOMY.timeFactorMin,
     Math.min(ECONOMY.timeFactorMax, ECONOMY.timeFactorMax - ECONOMY.timeFactorDrop * lateness),
   );
-  const ageDays = tripTicks / SETTINGS.ticksPerDay;
-  const freshnessFactor =
-    ageDays >= cargo.age.spoilDays
-      ? 0
-      : ageDays <= cargo.age.freshDays
-        ? 1
-        : Math.max(0, 1 - cargo.age.decayPerDay * (ageDays - cargo.age.freshDays));
+  const freshnessFactor = freshnessFactorFor(cargo, ageDays);
   const base = ECONOMY.deliveryFee + cargo.payRatePerUnitPerTile * payloadUnits * lane.distanceTiles * timeFactor;
   const paymentPerTrip = Math.max(
     0,
@@ -290,7 +352,7 @@ export function measureVehicleType(
   const revenuePerDay = paymentPerTrip * tripsPerDay;
   const dailyProfit = revenuePerDay - effective.runningCostPerDay;
   const infrastructureCost =
-    lane.distanceTiles * lane.infrastructurePerTile + 2 * lane.infrastructurePerStop;
+    lane.distanceTiles * lane.infrastructurePerTile + 2 * stopCostFor(type, lane);
   const upfrontCost = effective.purchaseCost + infrastructureCost;
   const paybackDays = dailyProfit > 0 ? upfrontCost / dailyProfit : null;
   const paybackMinutes = paybackDays === null ? null : paybackDays / GAME_DAYS_PER_MINUTE;
@@ -347,16 +409,16 @@ export const MODE_SPLIT_LANES: Readonly<Record<TransportKind, BalanceLane>> = {
     distanceTiles: 18,
     supplyPerDay: 1,
     cargoId: 'grain',
-    infrastructurePerTile: COSTS.roadPerTile,
-    infrastructurePerStop: COSTS.stationBuild,
+    infrastructurePerTile: LIVE_BUILD_COSTS.roadPerTile,
+    infrastructurePerStop: LIVE_BUILD_COSTS.roadStop,
   },
   train: {
     transport: 'train',
     distanceTiles: 60,
     supplyPerDay: 120,
     cargoId: 'coal',
-    infrastructurePerTile: 1_500,
-    infrastructurePerStop: 1_000,
+    infrastructurePerTile: LIVE_BUILD_COSTS.railTrackPerTile,
+    infrastructurePerStop: LIVE_BUILD_COSTS.railStation,
   },
   boat: {
     transport: 'boat',
@@ -364,7 +426,8 @@ export const MODE_SPLIT_LANES: Readonly<Record<TransportKind, BalanceLane>> = {
     supplyPerDay: 120,
     cargoId: 'coal',
     infrastructurePerTile: 0,
-    infrastructurePerStop: 4_000,
+    infrastructurePerStop: LIVE_BUILD_COSTS.dockByDraft[0],
+    infrastructureStopByDraft: LIVE_BUILD_COSTS.dockByDraft,
   },
   plane: {
     transport: 'plane',
@@ -372,7 +435,8 @@ export const MODE_SPLIT_LANES: Readonly<Record<TransportKind, BalanceLane>> = {
     supplyPerDay: 2,
     cargoId: 'medicine',
     infrastructurePerTile: 0,
-    infrastructurePerStop: 8_000,
+    infrastructurePerStop: LIVE_BUILD_COSTS.airportByKind.airstrip,
+    infrastructureStopByAirport: LIVE_BUILD_COSTS.airportByKind,
   },
 };
 

@@ -33,6 +33,7 @@ import {
   townGrowthPointsPerBuilding,
 } from './demand';
 import type { TownKind } from '../../data/towns';
+import { isFundBuildingsActive, TOWN_AUTHORITY_RULES } from './authority';
 import { deliverTownCargo, type TownDeliveryResult } from './growth';
 import type { GameState, TownState } from '../types';
 
@@ -438,7 +439,14 @@ export function townRatingView(state: GameState, townId: number, tick?: number):
     TOWN_RATING_RULES.minGrowthFactor +
     (TOWN_RATING_RULES.maxGrowthFactor - TOWN_RATING_RULES.minGrowthFactor) * (rating / 100);
   const baseThreshold = townGrowthPointsPerBuilding(state, town.id);
-  const growthPointsPerBuilding = Math.max(1, Math.round(baseThreshold / growthFactor));
+  // TWN-012: funded town buildings halve the growth threshold for 90 game days.
+  const fundedDivisor = isFundBuildingsActive(state, town.id)
+    ? TOWN_AUTHORITY_RULES.fundBuildingsGrowthDivisor
+    : 1;
+  const growthPointsPerBuilding = Math.max(
+    1,
+    Math.round(baseThreshold / growthFactor / fundedDivisor),
+  );
   const latestVisitTick = progress.visits.length
     ? progress.visits[progress.visits.length - 1].tick
     : null;
