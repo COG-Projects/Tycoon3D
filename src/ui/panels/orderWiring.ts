@@ -36,6 +36,7 @@ import type { LoadCondition, TruckOrder } from '../../sim/types';
 import {
   OrderEditorPanel,
   type OrderAddRequest,
+  type OrderConditionalRequest,
   type OrderEditorInput,
   type OrderEditorOutcome,
   type OrderEditorStopOption,
@@ -135,6 +136,7 @@ export class OrderWiringController {
       onRemoveOrder: (request) => this.removeOrder(request),
       onMoveOrder: (request) => this.moveOrder(request),
       onUpdateOrder: (request) => this.updateOrder(request),
+      onUpdateConditional: (request) => this.updateConditional(request),
     });
   }
 
@@ -371,6 +373,7 @@ export class OrderWiringController {
       stops: this.stopOptions(),
       depots: this.depotOptions(),
       includeTransfer: true,
+      conditionalOrders: this.sharedGroup(route) ? null : getRouteConditionalOrders(route),
       allocateOrderId: () => this.sim.state.nextId++,
     };
   }
@@ -517,6 +520,25 @@ export class OrderWiringController {
       return { ok: false, error: errorText(error) };
     }
     return this.commitPlanEdit(route, result, 'Update order failed.');
+  }
+
+  // FLT-034: save the conditional program authored in the order editor. The program lives on
+  // the live route (plain JSON) and round-trips through the game save with the route.
+  private updateConditional(request: OrderConditionalRequest): OrderEditorOutcome {
+    const route = this.findRoute(request.routeId);
+    if (!route) return { ok: false, error: `Unknown route: ${request.routeId}.` };
+    if (this.sharedGroup(route)) {
+      return {
+        ok: false,
+        error: 'Conditional orders apply to the route plan; a sharing group uses shared orders.',
+      };
+    }
+    const result = setRouteConditionalOrders(route, route.orders, request.program);
+    if (!result.ok) {
+      return { ok: false, error: firstError(result.errors, 'Conditional orders are not valid.') };
+    }
+    this.afterEdit();
+    return { ok: true };
   }
 
   private commitGroupEdit(result: GroupActionResult, fallback: string): OrderEditorOutcome {
