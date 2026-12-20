@@ -8,8 +8,8 @@ import type { VehicleType } from '../../data/vehicles/types';
 import { SETTINGS } from '../../data/settings';
 import { flightDistance } from '../air/flight';
 import type { PaymentVehicle } from '../cargo/payments';
-import { getRailGraph } from '../rail/graph';
-import { findTrainPath } from '../rail/path';
+import { getRailGraph, type RailGraph } from '../rail/graph';
+import { findTrainPath, RailBlockController, RailPathCache } from '../rail/path';
 import { createVehicleRegistry, VEHICLE_REGISTRY, type VehicleRegistry } from '../unlocks/registry';
 import { WATER_DEPTH_RULES } from '../water/depth';
 import type { GameState, TileCoord } from '../types';
@@ -29,8 +29,18 @@ import type { VehicleState } from './types';
 // passes the game state through StateMachineWorld.data; handlers fail with a clear alert when
 // the needed network data is missing.
 
+export interface LiveRailRuntime {
+  readonly railBlocks: RailBlockController;
+  readonly railPaths: RailPathCache;
+  readonly railHeld: Map<number, Set<number>>;
+  readonly railTrains: Set<number>;
+  railGridVersion: number | null;
+  railGrid: Int32Array | null;
+}
+
 export interface LiveMovementData {
   readonly state: GameState;
+  readonly rail?: LiveRailRuntime;
 }
 
 function buildLiveRegistry(): VehicleRegistry {
@@ -140,6 +150,114 @@ function liveStateFromWorld(world: { readonly data?: unknown }): GameState | nul
   return data.state;
 }
 
+function liveRailFromWorld(world: { readonly data?: unknown }): LiveRailRuntime | null {
+  const data = world.data as Partial<LiveMovementData> | null | undefined;
+  if (!data || typeof data !== 'object') return null;
+  const rail = data.rail as Partial<LiveRailRuntime> | null | undefined;
+  if (!rail || typeof rail !== 'object') return null;
+  if (!rail.railBlocks || !rail.railPaths || !rail.railHeld || !rail.railTrains) return null;
+  if (typeof rail.railBlocks.requestEntry !== 'function') return null;
+  return rail as LiveRailRuntime;
+}
+
+function railVersionOf(state: GameState): number {
+  const raw = state.rail;
+  if (!raw || typeof raw !== 'object') return 0;
+  const version = raw.graphVersion;
+  return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : 0;
+}
+
+// Keep a tile -> block id grid and the path cache in step with the rail graph version. A new
+// rail version makes old cache keys unreachable and drops them.
+function ensureRailGrid(rail: LiveRailRuntime, state: GameState, graph?: RailGraph): void {
+  const size = state.mapSize;
+  const expected = size * size;
+  let version = graph ? graph.graphVersion : railVersionOf(state);
+  if (rail.railGridVersion === version && rail.railGrid && rail.railGrid.length === expected) return;
+  let resolved = graph;
+  if (!resolved) {
+    try {
+      resolved = getRailGraph(state);
+    } catch {
+      rail.railGrid = null;
+      rail.railGridVersion = null;
+      return;
+    }
+  }
+  version = resolved.graphVersion;
+  const grid = new Int32Array(expected);
+  for (const tile of resolved.tiles) {
+    if (tile.x < 0 || tile.y < 0 || tile.x >= size || tile.y >= size) continue;
+    grid[tile.y * size + tile.x] = tile.blockId;
+  }
+  rail.railGrid = grid;
+  rail.railGridVersion = version;
+  rail.railPaths.syncVersion(version);
+}
+
+function railBlockAt(rail: LiveRailRuntime, state: GameState, tile: TileCoord | null | undefined): number {
+  if (!tile) return 0;
+  const size = state.mapSize;
+  if (!Number.isInteger(tile.x) || !Number.isInteger(tile.y)) return 0;
+  if (tile.x < 0 || tile.y < 0 || tile.x >= size || tile.y >= size) return 0;
+  ensureRailGrid(rail, state);
+  const grid = rail.railGrid;
+  if (!grid || grid.length !== size * size) return 0;
+  return grid[tile.y * size + tile.x] ?? 0;
+}
+
+function holdBlock(rail: LiveRailRuntime, trainId: number, blockId: number): void {
+  let held = rail.railHeld.get(trainId);
+  if (!held) {
+    held = new Set<number>();
+    rail.railHeld.set(trainId, held);
+  }
+  held.add(blockId);
+  rail.railTrains.add(trainId);
+}
+
+function releaseOtherBlocks(rail: LiveRailRuntime, trainId: number, keepBlock: number): void {
+  const held = rail.railHeld.get(trainId);
+  if (!held) return;
+  for (const blockId of [...held]) {
+    if (blockId === keepBlock) continue;
+    rail.railBlocks.releaseBlock(trainId, blockId);
+    held.delete(blockId);
+  }
+}
+
+function releaseTrainBlocks(rail: LiveRailRuntime, trainId: number): void {
+  rail.railBlocks.releaseAll(trainId);
+  rail.railHeld.delete(trainId);
+  rail.railTrains.delete(trainId);
+}
+
+function blockWaitAlert(rail: LiveRailRuntime, trainId: number, blockId: number): string {
+  const holder = rail.railBlocks.holder(blockId);
+  if (holder !== null && holder !== trainId) {
+    return `Waiting for rail block ${blockId} held by train ${holder}.`;
+  }
+  return `Waiting for rail block ${blockId} to clear.`;
+}
+
+function waitAtBlock(
+  rail: LiveRailRuntime,
+  trainId: number,
+  pathIndex: number,
+  from: TileCoord,
+  to: TileCoord,
+  blockId: number,
+): DriveResult {
+  return {
+    progress: 0.999999,
+    pathIndex,
+    tile: copyTile(from),
+    lastDir: { dx: to.x - from.x, dy: to.y - from.y },
+    arrived: false,
+    alert: blockWaitAlert(rail, trainId, blockId),
+  };
+}
+
 function copyTile(tile: TileCoord): TileCoord {
   return { x: tile.x, y: tile.y };
 }
@@ -227,7 +345,118 @@ function trainHillPower(vehicle: VehicleState): number {
   return loco ? loco.hill : 1;
 }
 
-// Train movement over the rail graph in GameState.rail. Needs world.data.state.
+// Train drive over the rail path with automatic block occupancy. The train must hold the
+// block of its current tile and the block it enters next; a held block stops it on the
+// current tile with a waiting alert. Blocks are released when the train moves into another
+// block and when it arrives, so the next queued train can proceed.
+function driveTrain(request: DriveRequest, rail: LiveRailRuntime, state: GameState): DriveResult {
+  const { vehicle, ticksPerSecond } = request;
+  const path = vehicle.path;
+  const n = path.length;
+  let pathIndex = vehicle.pathIndex;
+  if (n < 2 || pathIndex < 0 || pathIndex >= n - 1) {
+    releaseTrainBlocks(rail, vehicle.id);
+    const last = n > 0 ? path[n - 1] : vehicle.tile;
+    const before = n > 1 ? path[n - 2] : last;
+    return {
+      progress: 0,
+      pathIndex: Math.max(0, n - 1),
+      tile: copyTile(last),
+      lastDir: { dx: last.x - before.x, dy: last.y - before.y },
+      arrived: true,
+    };
+  }
+  const speed = fleetVehicleSpeed(vehicle);
+  const safeSpeed = speed > 0 ? speed : 1;
+  const step = safeSpeed / (ticksPerSecond > 0 ? ticksPerSecond : SETTINGS.ticksPerSecond);
+  let progress = (vehicle.progress ?? 0) + step;
+  rail.railTrains.add(vehicle.id);
+
+  // Hold the block the train is parked on before it can move or wait at the next block.
+  const startTile = path[pathIndex];
+  if (startTile) {
+    const startBlock = railBlockAt(rail, state, startTile);
+    if (startBlock > 0) {
+      const held = rail.railHeld.get(vehicle.id);
+      if (!held || !held.has(startBlock)) {
+        if (rail.railBlocks.requestEntry(vehicle.id, startBlock) === 'wait') {
+          const nextTile = path[pathIndex + 1] ?? startTile;
+          return waitAtBlock(rail, vehicle.id, pathIndex, startTile, nextTile, startBlock);
+        }
+        holdBlock(rail, vehicle.id, startBlock);
+      }
+      releaseOtherBlocks(rail, vehicle.id, startBlock);
+    }
+  }
+
+  let guard = 0;
+  while (progress >= 1 && guard++ < 1024) {
+    const from = path[pathIndex];
+    if (!from) break;
+    if (pathIndex >= n - 2) {
+      const to = path[n - 1];
+      if (!to) break;
+      const toBlock = railBlockAt(rail, state, to);
+      if (toBlock > 0) {
+        const held = rail.railHeld.get(vehicle.id);
+        if (!held || !held.has(toBlock)) {
+          if (rail.railBlocks.requestEntry(vehicle.id, toBlock) === 'wait') {
+            return waitAtBlock(rail, vehicle.id, pathIndex, from, to, toBlock);
+          }
+          holdBlock(rail, vehicle.id, toBlock);
+        }
+      }
+      releaseTrainBlocks(rail, vehicle.id);
+      return {
+        progress: 0,
+        pathIndex: n - 1,
+        tile: copyTile(to),
+        lastDir: { dx: to.x - from.x, dy: to.y - from.y },
+        arrived: true,
+      };
+    }
+    const to = path[pathIndex + 1];
+    if (!to) break;
+    const toBlock = railBlockAt(rail, state, to);
+    if (toBlock > 0) {
+      const held = rail.railHeld.get(vehicle.id);
+      if (!held || !held.has(toBlock)) {
+        if (rail.railBlocks.requestEntry(vehicle.id, toBlock) === 'wait') {
+          return waitAtBlock(rail, vehicle.id, pathIndex, from, to, toBlock);
+        }
+        holdBlock(rail, vehicle.id, toBlock);
+      }
+      releaseOtherBlocks(rail, vehicle.id, toBlock);
+    }
+    progress -= 1;
+    pathIndex += 1;
+  }
+  if (progress >= 1) progress = 0.999999;
+  const from = path[pathIndex];
+  const to = path[pathIndex + 1];
+  if (!from || !to) {
+    releaseTrainBlocks(rail, vehicle.id);
+    const last = path[path.length - 1] ?? vehicle.tile;
+    return {
+      progress: 0,
+      pathIndex: Math.max(0, n - 1),
+      tile: copyTile(last),
+      lastDir: { dx: 0, dy: 0 },
+      arrived: true,
+    };
+  }
+  return {
+    progress,
+    pathIndex,
+    tile: copyTile(from),
+    lastDir: { dx: to.x - from.x, dy: to.y - from.y },
+    arrived: false,
+    alert: null,
+  };
+}
+
+// Train movement over the rail graph in GameState.rail. Needs world.data.state. With a rail
+// runtime in world.data.rail it uses automatic block occupancy and the rail path cache.
 export function createTrainMovementHandler(): MovementHandler {
   return {
     transport: 'train',
@@ -235,11 +464,37 @@ export function createTrainMovementHandler(): MovementHandler {
     planLeg(request: PlanLegRequest): PlanLegResult {
       const state = liveStateFromWorld(request.world);
       if (!state) return { ok: false, alert: 'Rail network is not available.' };
-      const graph = getRailGraph(state);
+      let graph: RailGraph;
+      try {
+        graph = getRailGraph(state);
+      } catch {
+        return { ok: false, alert: 'Rail network is not available.' };
+      }
+      const rail = liveRailFromWorld(request.world);
+      const vehicle = request.vehicle;
+      if (rail) {
+        releaseTrainBlocks(rail, vehicle.id);
+        ensureRailGrid(rail, state, graph);
+      }
       const target = request.stop.entryTile;
-      const path = graph.hasRail(request.vehicle.tile.x, request.vehicle.tile.y)
-        ? findTrainPath(graph, request.vehicle.tile, target, { hillPower: trainHillPower(request.vehicle) })
-        : null;
+      const hillPower = trainHillPower(vehicle);
+      if (!graph.hasRail(vehicle.tile.x, vehicle.tile.y)) {
+        return {
+          ok: false,
+          alert: `No rail route to stop ${request.stop.id} at (${target.x},${target.y}). Waiting for a rail connection.`,
+        };
+      }
+      let path = findTrainPath(graph, vehicle.tile, target, {
+        hillPower,
+        occupancy: rail ? rail.railBlocks : null,
+        trainId: rail ? vehicle.id : null,
+        cache: rail ? rail.railPaths : null,
+      });
+      if (!path && rail) {
+        // The search skips blocks held by another train. Plan the free path so the train
+        // can drive up to the block boundary and wait there with an alert.
+        path = findTrainPath(graph, vehicle.tile, target, { hillPower, cache: rail.railPaths });
+      }
       if (!path) {
         return {
           ok: false,
@@ -250,6 +505,9 @@ export function createTrainMovementHandler(): MovementHandler {
     },
 
     drive(request: DriveRequest): DriveResult {
+      const state = liveStateFromWorld(request.world);
+      const rail = liveRailFromWorld(request.world);
+      if (state && rail) return driveTrain(request, rail, state);
       return drivePath(request, fleetVehicleSpeed(request.vehicle));
     },
 

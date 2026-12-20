@@ -6,10 +6,16 @@ import { SETTINGS } from '../../data/settings';
 import { getTruckType } from '../../data/truckTypes';
 import { CONSUMER_STOCK_CAP } from '../cargo/consumerDemand';
 import { recordRuntimeDelivery, runtimeAcceptsCargo } from '../cargo/runtime';
+import { getSimCargo } from '../cargo/types';
 import { recordLedgerEntry } from '../economy/ledger';
 import { syncLiveDeliveryMilestones } from '../fleet/liveTick';
 import { recordTownActionInArea, stationAuthorityGate } from '../towns/authority';
 import { findPath } from '../pathfinding';
+import {
+  liveStationTownCoverage,
+  recordLiveTownDelivery,
+  townDemandPayment,
+} from '../towns/demand';
 import type {
   ActionResult,
   IndustryState,
@@ -188,6 +194,7 @@ function arriveAtOrderStop(ctx: SimContext, t: TruckState): void {
       ? ctx.state.industries.find((v) => v.id === st.industryId) ?? null
       : null;
   if (!linked) {
+    if (st.industryId === null) unloadAtTown(ctx, t, st);
     t.dwellReason = 'dwell';
     t.dwellTicks = SETTINGS.stationDwellTicks;
     return;
@@ -278,9 +285,35 @@ function fullLoadPossible(
   return st.waiting + ind.stock + ind.inputStock + 1e-6 >= capacity - current;
 }
 
+// Unload town-demand cargo at a stop with no industry when a town building is in range.
+// The unload records a TWN-003 town delivery and pays with the town payment factor.
+function unloadAtTown(ctx: SimContext, t: TruckState, st: StationState): void {
+  const cargo = t.cargo;
+  if (!cargo || cargo.amount <= 0) return;
+  const cargoDef = getSimCargo(cargo.typeId);
+  if (cargoDef.townDemand === null) return;
+  const target = liveStationTownCoverage(ctx.state, st);
+  if (!target) return;
+  const accepted = Math.floor(cargo.amount + 1e-9);
+  if (accepted <= 0) return;
+  recordLiveTownDelivery(ctx.state, target.townId, cargo.typeId, accepted);
+  payDelivery(ctx, t, accepted, cargo.typeId, target.townId);
+  cargo.amount -= accepted;
+  if (cargo.amount <= 1e-9) t.cargo = null;
+  // Leftover cargo starts a fresh leg from this stop.
+  t.tripDistance = 0;
+  t.tripTicks = 0;
+}
+
 // Pay for one unloaded batch. The money depends on the cargo value, the distance driven
-// and how close to top speed the trip was.
-function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: string): void {
+// and how close to top speed the trip was. Town deliveries also apply the town payment factor.
+function payDelivery(
+  ctx: SimContext,
+  t: TruckState,
+  amount: number,
+  cargoId: string,
+  townId: number | null = null,
+): void {
   const cargoType = getCargoType(cargoId);
   const truckType = getTruckType(t.typeId);
   const distance = Math.max(1, t.tripDistance);
@@ -290,7 +323,8 @@ function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: st
     ECONOMY.timeFactorMin,
     Math.min(ECONOMY.timeFactorMax, ECONOMY.timeFactorMax - ECONOMY.timeFactorDrop * late),
   );
-  const payment = Math.round(ECONOMY.deliveryFee + cargoType.payRatePerUnitPerTile * amount * distance * timeFactor);
+  const basePayment = Math.round(ECONOMY.deliveryFee + cargoType.payRatePerUnitPerTile * amount * distance * timeFactor);
+  const payment = townId === null ? basePayment : townDemandPayment(ctx.state, townId, basePayment).payment;
   ctx.state.money += payment;
   t.incomeTotal += payment;
   t.trips++;
