@@ -525,6 +525,50 @@ export function townDemandView(state: GameState, townId: number): TownDemandView
   };
 }
 
+/**
+ * Result of one live town unload: the recorded delivery and the adjusted payment.
+ */
+export interface TownUnloadResult {
+  townId: number;
+  cargoId: string;
+  category: TownDemandCategory;
+  amount: number;
+  basePayment: number;
+  paymentFactor: number;
+  payment: number;
+  delivery: TownDemandDeliveryResult;
+}
+
+/**
+ * Record a live vehicle unload at a stop with no industry as a town delivery (TWN-010).
+ * The cargo fills town demand stock and feeds TWN-001 growth through the existing TWN-003
+ * delivery rules. The whole-dollar base payment is scaled by the existing town payment
+ * factor (0.8 at rating 0 up to 1.2 at rating 100, 1 before any day settles).
+ */
+export function settleTownUnload(
+  state: GameState,
+  townId: number,
+  cargoId: string,
+  amount: number,
+  basePayment: number,
+): TownUnloadResult {
+  if (typeof basePayment !== 'number' || !Number.isFinite(basePayment) || basePayment < 0) {
+    throw new Error('Base payment must be a finite number that is zero or more.');
+  }
+  const delivery = deliverToTownDemand(state, townId, cargoId, amount);
+  const adjusted = townDemandPayment(state, townId, basePayment);
+  return {
+    townId: delivery.townId,
+    cargoId,
+    category: delivery.category,
+    amount: delivery.amount,
+    basePayment: adjusted.basePayment,
+    paymentFactor: adjusted.factor,
+    payment: adjusted.payment,
+    delivery,
+  };
+}
+
 // --- Deliveries and daily consumption ---
 
 /**

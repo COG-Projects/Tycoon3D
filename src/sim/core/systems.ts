@@ -1,13 +1,17 @@
 import { COSTS, ECONOMY } from '../../data/costs';
+import { getCargo } from '../../data/cargo/catalog';
 import { getCargoType } from '../../data/cargoTypes';
 import { getIndustryType } from '../../data/industries';
 import type { Orientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { getTruckType } from '../../data/truckTypes';
+import { computeStopCoverage } from '../cargo/catchment';
 import { CONSUMER_STOCK_CAP } from '../cargo/consumerDemand';
 import { recordRuntimeDelivery, runtimeAcceptsCargo } from '../cargo/runtime';
 import { recordLedgerEntry } from '../economy/ledger';
 import { syncLiveDeliveryMilestones } from '../fleet/liveTick';
+import type { Stop } from '../fleet/types';
+import { settleTownUnload } from '../towns/demand';
 import { findPath } from '../pathfinding';
 import type {
   ActionResult,
@@ -187,6 +191,8 @@ function arriveAtOrderStop(ctx: SimContext, t: TruckState): void {
       ? ctx.state.industries.find((v) => v.id === st.industryId) ?? null
       : null;
   if (!linked) {
+    // A stop with no industry takes town-demand cargo when it covers a town (TWN-010).
+    unloadAtTownStop(ctx, t, st);
     t.dwellReason = 'dwell';
     t.dwellTicks = SETTINGS.stationDwellTicks;
     return;
@@ -277,9 +283,8 @@ function fullLoadPossible(
   return st.waiting + ind.stock + ind.inputStock + 1e-6 >= capacity - current;
 }
 
-// Pay for one unloaded batch. The money depends on the cargo value, the distance driven
-// and how close to top speed the trip was.
-function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: string): void {
+// Base delivery payment: cargo value, distance driven and how close to top speed the trip was.
+function deliveryBasePayment(t: TruckState, amount: number, cargoId: string): number {
   const cargoType = getCargoType(cargoId);
   const truckType = getTruckType(t.typeId);
   const distance = Math.max(1, t.tripDistance);
@@ -289,7 +294,12 @@ function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: st
     ECONOMY.timeFactorMin,
     Math.min(ECONOMY.timeFactorMax, ECONOMY.timeFactorMax - ECONOMY.timeFactorDrop * late),
   );
-  const payment = Math.round(ECONOMY.deliveryFee + cargoType.payRatePerUnitPerTile * amount * distance * timeFactor);
+  return Math.round(ECONOMY.deliveryFee + cargoType.payRatePerUnitPerTile * amount * distance * timeFactor);
+}
+
+// Pay for one unloaded batch at an industry stop.
+function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: string): void {
+  const payment = deliveryBasePayment(t, amount, cargoId);
   ctx.state.money += payment;
   t.incomeTotal += payment;
   t.trips++;
@@ -303,6 +313,86 @@ function payDelivery(ctx: SimContext, t: TruckState, amount: number, cargoId: st
   // Live deliveries update the company milestone counters and apply vehicle unlocks through
   // the shared milestone hooks.
   syncLiveDeliveryMilestones(ctx);
+}
+
+// Towns covered by a one-bay station under the shared CRG-007 stop catchment rules.
+function townsCoveredByStation(ctx: SimContext, st: StationState): number[] {
+  const state = ctx.state;
+  if (!Array.isArray(state.roads) || !Array.isArray(state.towns) || state.towns.length === 0) {
+    return [];
+  }
+  try {
+    const stop: Stop = {
+      id: st.id,
+      kind: 'truck_stop',
+      name: `Truck stop ${st.id}`,
+      tile: { x: st.tile.x, y: st.tile.y },
+      orientation: st.orientation,
+      tiles: [{ x: st.tile.x, y: st.tile.y }],
+      bays: 1,
+      industryId: st.industryId,
+    };
+    const coverage = computeStopCoverage(
+      stop,
+      { mapSize: state.mapSize, roads: state.roads },
+      state.industries ?? [],
+      state.towns,
+    );
+    return coverage.townIds;
+  } catch {
+    return [];
+  }
+}
+
+// Unload town-demand cargo at a station with no industry that covers at least one town
+// (TWN-010). All covered cargos go to the first covered town; the payment is adjusted by
+// the existing town payment factor. Stops with no town coverage unload nothing.
+function unloadAtTownStop(ctx: SimContext, t: TruckState, st: StationState): void {
+  if (!t.cargo || !(t.cargo.amount > 0)) return;
+  const cargoId = t.cargo.typeId;
+  let acceptedByTowns: boolean;
+  try {
+    acceptedByTowns = getCargo(cargoId).townDemand !== null;
+  } catch {
+    return;
+  }
+  if (!acceptedByTowns) return;
+  const townIds = townsCoveredByStation(ctx, st);
+  if (townIds.length === 0) return;
+  const amount = Math.floor(t.cargo.amount + 1e-9);
+  if (amount <= 0) return;
+  let result: ReturnType<typeof settleTownUnload>;
+  try {
+    result = settleTownUnload(
+      ctx.state,
+      townIds[0],
+      cargoId,
+      amount,
+      deliveryBasePayment(t, amount, cargoId),
+    );
+  } catch {
+    return;
+  }
+  t.cargo.amount -= amount;
+  if (t.cargo.amount <= 1e-9) t.cargo = null;
+  t.tripDistance = 0;
+  t.tripTicks = 0;
+  t.trips += 1;
+  if (result.payment > 0) {
+    ctx.state.money += result.payment;
+    t.incomeTotal += result.payment;
+    try {
+      recordLedgerEntry(ctx.state, {
+        category: 'delivery',
+        amount: result.payment,
+        refId: t.id,
+        note: `Town delivery at stop ${st.id}`,
+      });
+    } catch {
+      // Keep the payment even when the ledger cannot take the entry.
+    }
+    syncLiveDeliveryMilestones(ctx);
+  }
 }
 
 function updateDwelling(ctx: SimContext, t: TruckState): void {
