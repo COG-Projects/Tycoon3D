@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 // Single gate for Tycoon 3D (FND-002, FND-030). One check runs at a time via
 // the lock; the full test step uses parallel worker processes per test file.
+// Worker count defaults to available CPUs capped at 16; each PC can set
+// CHECK_TEST_PARALLEL (whole number 1-64) once to override it.
 // Runs: typecheck, build, board verify, tests. Any failure exits non-zero.
 // `--fast` keeps the same steps but skips the slow test files in SLOW_TESTS.
 
@@ -36,10 +38,39 @@ export const SLOW_TESTS: readonly string[] = Object.freeze([
 
 export type CheckMode = 'full' | 'fast';
 
-/** Upper cap for full-check test workers. 16 stayed green on timing tests in repeated 16-core runs. */
+/** Upper cap for the default full-check test workers. 16 stayed green on timing tests in repeated 16-core runs. */
 export const MAX_CHECK_TEST_PARALLEL = 16;
-/** Worker processes for the full test step: available CPU cores, capped at 16 (4 on a 4-core CI runner). */
-export const CHECK_TEST_PARALLEL = Math.max(1, Math.min(MAX_CHECK_TEST_PARALLEL, os.availableParallelism()));
+/** Upper cap for the per-PC CHECK_TEST_PARALLEL environment override. */
+export const MAX_CHECK_TEST_PARALLEL_OVERRIDE = 64;
+/** Environment variable that overrides the full-check test worker count on one PC. */
+export const CHECK_TEST_PARALLEL_ENV = 'CHECK_TEST_PARALLEL';
+
+/**
+ * Resolve the full-check test worker count. When CHECK_TEST_PARALLEL is unset
+ * (or empty), use available CPUs capped at 16, so CI keeps its default. When
+ * set, require a whole number from 1 to 64 and throw a clear error otherwise.
+ */
+export function resolveCheckTestParallel(
+  env: Record<string, string | undefined> = process.env,
+  cpuCount: number = os.availableParallelism(),
+): number {
+  const raw = env[CHECK_TEST_PARALLEL_ENV];
+  if (raw === undefined || raw.trim() === '') {
+    const cpus = Number.isFinite(cpuCount) && cpuCount > 0 ? Math.floor(cpuCount) : 1;
+    return Math.max(1, Math.min(MAX_CHECK_TEST_PARALLEL, cpus));
+  }
+  const text = raw.trim();
+  const value = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isInteger(value) || value < 1 || value > MAX_CHECK_TEST_PARALLEL_OVERRIDE) {
+    throw new Error(
+      `Invalid ${CHECK_TEST_PARALLEL_ENV}="${raw}". Set ${CHECK_TEST_PARALLEL_ENV} to a whole number from 1 to ${MAX_CHECK_TEST_PARALLEL_OVERRIDE}, or leave it unset.`,
+    );
+  }
+  return value;
+}
+
+/** Worker processes for the full test step: per-PC override, or available CPU cores capped at 16. */
+export const CHECK_TEST_PARALLEL = resolveCheckTestParallel();
 
 export function buildTestCommand(mode: CheckMode = 'full'): string[] {
   if (mode === 'fast') {
