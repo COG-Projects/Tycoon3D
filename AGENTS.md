@@ -1,138 +1,104 @@
-# Tycoon 3D: agent instructions
+# Tycoon 3D: agent instructions (workflow v4)
 
-Browser 3D transport tycoon game in the style of OpenTTD. Transport types: trucks, trains, planes and boats.
-Stack: Three.js, TypeScript, Vite. Run commands with Bun from the project root.
+Browser 3D transport tycoon in the style of OpenTTD. Transport types: trucks, trains, planes and boats.
+Stack: Three.js, TypeScript, Vite and Bun. Run commands from the project root.
 
-## Hard rules (account model, v3)
+## Invariants
 
-The project moved from the old 8-chat × 4-subagent swarm to **2 accounts with 7 slots each** (more accounts can be added later in config only). Each chat is **one main agent**. Do not spawn subagents and do not create lead rows.
+- **One chat = one main agent = one slot name.** Do not spawn subagents. Use only your slot name for every board command.
+- **Open your slot before work** and keep it fresh. Any 5 of the 7 slots on one account may be open at once. The broker rejects a 6th `open` on the same account.
+- **Old names are history only.** Legacy lead, worker, chat and advisor names can be read in old history but cannot claim cards, open slots or write live lines. `--lead` and `--chat` are removed.
+- **The broker is the source of truth.** Run one broker from the canonical checkout. Never hand-edit `.agents/board/state.json` or `docs/backlog/**`.
+- **Edit only the card's `write_paths`.** One card = one branch `card/<ID>-<agent>` = one PR. Never push to `main` or force-push.
+- **Submit enters `in_review`, not `accepted`.** `card:land` accepts a card only after the PR is merged and merge proof is recorded. Dependents unlock only after acceptance.
+- **Keep locks through review.** A submitted card keeps its write-path lock until it is landed or returned with `card:changes`.
+- **Never commit secrets, tokens, `.env` files, `.agents/board/client.json`, `lan-token`, `join.json`, state files or `node_modules/`.** The repo is public.
+- **Keep GitHub API use low.** Do not poll GitHub.
+- **No per-slot report files.** Use `bun run board handoff` and the PR/submit note for handoff state.
 
-| Account | Taskmaster slots | Agent slots | Max active chats |
+## Roster
+
+| Account | Taskmaster slots | Agent slots | Max open chats |
 |---|---|---|---|
-| Account A | `taskmaster-a1`, `taskmaster-a2` | `agent-a1`, `agent-a2`, `agent-a3`, `agent-a4`, `agent-a5` | 5 |
-| Account B | `taskmaster-b1`, `taskmaster-b2` | `agent-b1`, `agent-b2`, `agent-b3`, `agent-b4`, `agent-b5` | 5 |
+| Account A | `taskmaster-a1`, `taskmaster-a2` | `agent-a1` .. `agent-a5` | 5 |
+| Account B | `taskmaster-b1`, `taskmaster-b2` | `agent-b1` .. `agent-b5` | 5 |
 
-- **One chat = one main agent = one slot name.** Any 5 of the 7 slots on an account may be active at once. Do not open a 6th chat on the same account; the board broker rejects a 6th `open`. A chat must use the slot name assigned to it and nothing else.
-- **Open your slot before work:** `bun run board open --agent <name> [--note "<short line>"]`. Keep it fresh with `bun run board heartbeat --agent <name>` during long work. Close it when the chat ends or hands over: `bun run board close --agent <name>` (submit or release any claim first).
-- **No subagents.** Do not call the subagent tool, do not spawn worker/taskmaster subagents, and do not use old lead names. The old 8-chat prompts are history.
-- **Old names are history only.** `taskmaster-1..8`, `worker-1..24`, `lead-1..8`, `advisor` and `worker-systems|audio|industry|graphics|fleet` can be read in old board history, notes and existing claims. They cannot claim new cards, open slots or write new live lines. `--lead` and `--chat` are removed.
-- **No trigger needed.** On every new task, run your slot workflow directly: open/heartbeat, check the board, claim ready work, do it, submit, take the next card.
+Taskmasters do review, landing, integration, split work and proposal decisions first; when that queue is clear they claim ready cards like agents. Agents are general: any current slot may claim any ready card. Choose the highest-unlock card first (ties: lower stage, then lower ID).
 
-## Roles
+## v4 lifecycle
 
-- **Taskmaster slots** (`taskmaster-a1/a2`, `taskmaster-b1/b2`) do special work first: review card PRs, run the taskmaster gate, merge PRs, audit accepted work, reopen real gaps, integrate shared/hot files, split work, keep the ready pool full, and approve or decline proposals. When no special work is pending, claim the highest-unlock ready card like an agent.
-- **Agent slots** (`agent-a1..a5`, `agent-b1..b5`) are general. Card lanes are topic labels only; any current slot may claim any ready card. Choose the highest-unlock card first (ties: lower stage, then lower ID).
-- **Every card has a branch and a PR.** Agent works on `card/<CARD-ID>-<agent>` and commits only the card write paths with `commit-card`. `card:submit` pushes the branch, creates or reuses one PR and submits the card to the board with the PR URL. Taskmasters review and merge.
-- Role files: `docs/agents/roles/taskmaster.md` and `docs/agents/roles/agent.md`. Old `lead.md`/`worker.md` are legacy references only.
+| Status | Meaning | Enter with | Leave with |
+|---|---|---|---|
+| `blocked` | Dependencies unmet or card needs refinement | start, changes, reopen | deps accepted and card rich becomes `ready` |
+| `ready` | Rich, unblocked, claimable | sync, land, changes, reopen | `claim` |
+| `claimed` | Agent owns the card and its lock | `board claim` | `card:submit`, `release`, `park` |
+| `in_review` | PR open at a pushed head SHA; lock held; dependents stay locked | `card:submit` or `board submit --pr --head-sha` | `card:land` or `card:changes` |
+| `accepted` | PR merged into base with merge proof; lock released; rich dependents unlock | `card:land` | `board reopen` (taskmaster, with guard) |
 
-## Project folder and GitHub
+- `card:submit` pushes the branch, opens or reuses the PR and records PR URL, head SHA and head branch. It clears the claim, keeps the write-path lock and never unblocks dependents.
+- `card:land` is taskmaster-only. It verifies `in_review`, PR URL, base, head SHA and branch, mergeability, no changes requested, every required check successful on that head, a local scope re-check, and a clean canonical checkout. It squash-merges, proves the merge commit on the base branch, fast-forwards the canonical checkout, calls the broker `accept` with merge proof, releases the lock and promotes rich dependents. It is idempotent and resumes after a board failure once the PR is merged.
+- `card:changes` closes the PR with the note, archives the submit fields, clears review markers, bumps `reviewRound`, releases the lock and returns the card to `ready` or `blocked`.
+- `board review <ID> --agent <taskmaster> [--takeover]` sets an advisory 30-minute review marker (`fresh`, `stale`, `closed`). Takeover is required while another taskmaster marker is fresh.
+- `board handoff --agent <slot> --note "<line>" [--card <ID>]` stores the latest handoff for a slot; `--clear` removes it.
+- `board reopen` refuses when an `in_review` dependent would lose a dependency. Cards accepted before v4 are marked `legacyAccepted` by migration and show as completed before v4.
+- Open-PR polling is removed. The page has no legacy banner and no open-PR footer.
 
-- Real project folder: `tycoon3d` (`C:\Users\Crimson\Desktop\Freebuff Projects\tycoon3d`). GitHub repository: `CrimsonOnGit/Tycoon3D`, **public**, branch `main`. Always work in `tycoon3d` or a git worktree of it.
-- `tycoon3dHM` is a dummy copy. Never work in it, commit from it or push from it.
-- Never commit tokens, keys, `.env` files or `.agents/board/client.json`. The repo is public; treat every commit as visible to the world.
-- GitHub API budget is limited (5000 core requests/hour). Do not poll GitHub. The board broker mirrors only changed cards to Issues lazily, with debounce, a minimum interval and failure backoff. Never run a 281-card backfill.
+## Agent loop
 
-## Board architecture (v3)
+1. Read this file, your prompt (`docs/agents/prompts/account-agent.md`), your role (`docs/agents/roles/agent.md`), `docs/agents/ownership.md`, `docs/agents/missions.md` and `docs/GIT_WORKFLOW.md`. Run `bun run board open --agent <slot> --note "<plain task>"` if your slot is not open, then `bun run board heartbeat --agent <slot>` during long steps.
+2. Check `bun run board status`, `bun run board swarm` and `bun run board next --agent <slot> --limit 8`.
+3. Claim the highest-unlock ready card: `bun run board claim <ID> --agent <slot>`. If you wait for a full check held by another card, park it with `bun run board park <ID> --agent <slot> --note "<why>"`. One active plus one parked claim at most.
+4. Start the branch from the base: `bun run card:start <ID> --agent <slot> --fetch` (or `--base <branch>` for a stacked workflow).
+5. Edit only the card's `write_paths`. Keep the live line current: `bun run board now --agent <slot> --note "<short line>" --card <ID>`. Run focused tests and the card's acceptance checks. For browser work, show the page with the preview tools and close the tab when done.
+6. Commit and submit: `bun run commit-card <ID> --agent <slot>`, then `bun run card:submit <ID> --agent <slot> --note "<checks and results>"`. The card becomes `in_review`; do not mark it done yourself.
+7. If a taskmaster requests changes, fix the gap on the same branch, commit and run `card:submit` again. Otherwise take the next ready card. Stop only when the ready queue is empty and no blocked card can be unlocked. Close your slot with `bun run board close --agent <slot>` when the chat ends.
 
-- **Local broker is the operational source of truth.** Run it once from the canonical checkout: `bun run board:server` (or `live-board.cmd`). It listens on loopback only:
-  - command API `http://127.0.0.1:5181/command` (serialized board commands)
-  - live page `http://127.0.0.1:5180/` (account dashboard, SSE instant updates)
-  - `.agents/board/client.json` tells every chat checkout where the broker is.
-- **Second PC (LAN mode):** `bun run board:server --lan [ip]` (or `start-cluster.cmd`) also serves this PC's LAN IPv4. The LAN page is read-only; the LAN command API needs the join token from ignored `.agents/board/lan-token`, and the join code `http://<PC1-IP>:5181#<token>` is saved in ignored `.agents/board/join.json`. Use trusted local networks only; never forward these ports to the internet. Loopback stays token-free.
-- With the broker running, `bun run board ...` from any chat worktree forwards to the broker automatically. If the broker is down and `client.json` exists, the CLI stops with a clear error instead of writing a divergent local state. Start the broker or remove `client.json` only if you really mean to work locally.
-- `.agents/board/state.json` on the canonical checkout is shared board state. Never edit it by hand. `docs/backlog/*.md` cards are read-only for agents.
-- `.agents/board/github-map.json` (ignored) maps card IDs to GitHub Issue numbers and stores sync backoff. GitHub Issues are a durable mirror, not the command path.
-- Worktrees: `bun run workspace add <agent>` creates `.worktrees/<agent>` on branch `chat/<agent>` and copies `client.json`. `bun run workspace add-account a|b` creates all 7 slot worktrees for one account. On a second PC, `bun run workspace join "<url#token>" --account b` (or `join-cluster.cmd`) links the checkout to the PC 1 LAN broker and creates the worktrees. For an existing checkout, `bun run workspace link --from <canonical-checkout>` copies `client.json`. One chat per worktree; one card branch per claimed card.
+## Taskmaster loop
+
+1. Open your slot and clear special work first: `bun run board status` (the In review queue is FIFO by `submittedAt`), `bun run board review <ID> --agent <slot> [--takeover]`, inspect the PR diff and evidence, and run the gate:
+   - focused tests plus `bun run check` for every FND card;
+   - focused tests plus `bun run check:fast` for a normal card, or full `bun run check` for shared/hot/integration, board tooling, CI, docs and when unsure;
+   - taskmasters serialize full checks with the check lock; never start a second full check on purpose.
+2. Land approved PRs with `bun run card:land <ID> --agent <slot> --note "<review evidence>"` (add `--dry-run` to verify guards). To return a PR, use `bun run card:changes <ID> --agent <slot> --note "<gap>"`.
+3. Keep the ready pool full: add or split cards with `bun run board add ... --why "<real context and current behaviour>" --test "<focused test command>" --agent <slot>`. Review proposals and suggestions (`approve`, `decline`, `dismiss`). Audit accepted work and use `board reopen` only for a real gap.
+4. Integrate shared and hot files first and keep `main` green. When the special queue is clear, claim and work ready cards like an agent.
+5. Use `bun run board:doctor` to check state, locks, snapshots and canonical freshness before risky maintenance. Put handoff context in `bun run board handoff --agent <slot> --note "<line>" [--card <ID>]` and clear it with `--clear` when done.
 
 ## Commands
 
-- `bun run dev`: registry generator, then dev server at `http://127.0.0.1:5173/` (next free port if busy)
-- `bun run typecheck`: registry generator, then `tsc --noEmit`
-- `bun run build`: registry generator, typecheck and production build into `dist/`
-- `bun run check:fast`: fast gate for normal card PRs. Typecheck, build, board verify, all tests except `SLOW_TESTS` (~25-40 s). Stops at first failure.
-- `bun run check`: full gate. Typecheck, build, board verify, all `bun test`. Locked so full checks run one at a time. Required for shared/hot files, integration cards, the broker/board tooling, docs/rules and when unsure. CI runs it on main and for shared/hot PRs.
-- `CHECK_TEST_PARALLEL=<n>`: optional whole number 1-64 set once per PC (for example `setx CHECK_TEST_PARALLEL <n>` on Windows) to override full-check test workers; leave it unset on CI, which keeps the default `max(1, min(16, availableParallelism()))`.
-- `bun run board:server [--port 5181] [--page-port 5180] [--lan [ip]] [--no-open] [--no-github]`: board broker + live page + lazy GitHub mirror. `--lan` (or `start-cluster.cmd`) adds the token-protected LAN listener and prints the PC 2 join code. `bun run board server` is the same.
-- `bun run board <command>`: board CLI. Main commands: `open`, `close`, `roster`, `swarm`, `status`, `next`, `claim`, `park`, `submit --pr <url>`, `note`, `now`, `heartbeat`, `accept`, `release`, `reopen`, `add`, `propose`, `suggest`, `dismiss`, `approve`, `decline`, `verify`. Run `bun run board help` for usage. `accept`, `reopen`, `add`, `approve`, `decline` and `dismiss` are taskmaster-only for current taskmaster slots (`taskmaster-a1/a2`, `taskmaster-b1/b2`); `propose` and `suggest` work for any current roster slot. Legacy names are rejected.
-- Card descriptions: every new card from `board add` or `board propose` must give real context with `--why "<why needed, current behaviour, design note or report>"` and name the focused test command with `--test "<command>"`. `--why` is rejected when it is missing, too short or only repeats the title. Optional `--summary "<one line>"` and `--out-of-scope "<text>"` are supported. New card bodies have `## Summary`, `## Context / Why`, `## Scope`, `## Acceptance checks`, `## Test command`, optional `## Out of scope` and `## Notes`. `bun run board next` shows each ready card's context and acceptance checks in compact form. Old cards without these sections still load and work; `bun run board verify` only warns about them and does not fail. When you add cards, write the why from the evidence and make the acceptance checks concrete.
-- Proposals: `bun run board propose --agent <slot> --title "<text>" --lane <lane> --why "<why needed and current behaviour>" --test "<focused test command>" [--stage <0-4>] [--size S|M|L] [--write "a,b"] [--accept "check|check"]` saves a blocked card with a proposal flag (proposer, time, why) in board state and `docs/backlog/`. A proposed card stays out of `next`, ready and blocked counts, cannot be claimed, adds no unlocks and locks no write paths. `propose` checks the whole card pool first: if a card already covers the same write paths, ID or a nearly same title, it creates no card and offers `bun run board suggest <CARD-ID> --agent <slot> --note "<change>"` instead. `suggest` saves a suggestion with author and time on any open card without changing its status; the live board card drawer lists suggestions and a taskmaster can dismiss one with `bun run board dismiss <CARD-ID> --agent <taskmaster> [--note "<why>"]`. `approve` checks lane prefix, deps and write-path overlap with active cards, clears the proposal flag, recomputes ready or blocked and records history. `decline --note` records the decline; a declined card cannot be claimed or approved and stays out of ready and blocked counts. The GitHub mirror skips proposed and declined cards.
-- `bun run card:start <ID> --agent <name> [--fetch]`: create or switch to card branch `card/<ID>-<agent>` (local, no API call). Use `--fetch` for a fresh `origin/main`; important on the second PC.
-- `bun run commit-card <ID> --agent <name> [--type <type>] [--no-push]`: commit only the card's `write_paths` on the current card branch, then push that branch. Refuses to commit on `main`. Shared board state and missions never ride along.
-- `bun run card:submit <ID> --agent <name> --note "<evidence>"`: push the card branch, reuse or create one PR via `gh`, then submit the card on the board with the PR URL. Idempotent; cached per card branch.
-- `bun run workspace add|add-account|join|list|remove|link`: chat worktrees and broker client config. `add-account a|b` creates all 7 slot worktrees for one account. `join "<url#token>" [--account a|b]` links a second-PC checkout to the LAN broker and optionally creates its worktrees (`join-cluster.cmd` is the Windows launcher).
-  - `bun run board cpu-watch --account b [--interval <seconds>] [--once]`: run on PC 2 (after `workspace join`) to post this PC's CPU usage to the PC 1 broker. The live board shows one CPU meter per account (PC); PC 1 is sampled by the broker itself.
-- `bun run board now --agent <name> --note "<short line>" [--card <ID>]`: live line (80 characters, one line). `--clear` clears it. `heartbeat` refreshes without changing the note. A live line expires after 15 minutes without a heartbeat; an open slot expires after 30 minutes without an `open` or `now`/`heartbeat` refresh while open (heartbeat during long steps; if it expired, run `board open` again).
-- `bun test`: run tests (focused folder for card work).
+| Command | Purpose |
+|---|---|
+| `bun run board open --agent <slot> [--note "<line>"]` | Open or refresh your slot (30-minute lease) |
+| `bun run board heartbeat --agent <slot>` | Refresh slot and live line without changing the note |
+| `bun run board now --agent <slot> --note "<line>" [--card <ID>]` | Set the live line (80 characters, 15-minute lease); `--clear` clears it |
+| `bun run board close --agent <slot>` | Close your slot after releasing or submitting claims |
+| `bun run board status` / `swarm` / `roster` | Print the board, live slots and roster |
+| `bun run board next --agent <slot> [--limit N]` | List ready cards in unlock order |
+| `bun run board claim <ID> --agent <slot>` | Claim a ready card and its write-path lock |
+| `bun run board park <ID> --agent <slot> --note "<why>"` | Park a claim while waiting on another card |
+| `bun run board release <ID> --agent <slot>` | Release a claim back to ready or blocked |
+| `bun run card:start <ID> --agent <slot> [--base <branch>] [--fetch]` | Create or switch to the card branch; requires the card file on the base ref |
+| `bun run commit-card <ID> --agent <slot> [--type <type>] [--no-push]` | Commit only the card write paths and push the branch |
+| `bun run card:submit <ID> --agent <slot> --note "<evidence>" [--base <branch>]` | Push, open or reuse one PR, and submit for review |
+| `bun run card:land <ID> --agent <taskmaster> --note "<evidence>" [--dry-run]` | Verify guards, squash-merge, prove the merge, fast-forward, and accept |
+| `bun run card:changes <ID> --agent <taskmaster> --note "<gap>"` | Close the PR, unlock, bump review round, and return the card |
+| `bun run board submit <ID> --agent <slot> --pr <url> --head-sha <sha> [--head-branch <branch>] --note "<evidence>"` | Board-only submit for review |
+| `bun run board review <ID> --agent <taskmaster> [--takeover]` | Set or take over the 30-minute review marker |
+| `bun run board accept <ID> --agent <taskmaster> --merge-commit <sha> --merged-at <iso> --note "<evidence>"` | Record acceptance with merge proof (normally via `card:land`) |
+| `bun run board handoff --agent <slot> --note "<line>" [--card <ID>]` / `--clear` | Store or clear the slot handoff note |
+| `bun run board reopen <ID> --agent <taskmaster> --note "<gap>"` | Reopen completed work and cascade dependents |
+| `bun run board:doctor [--deep]` | Read-only state, lock, snapshot and freshness checks |
+| `bun run board verify` / `verify --cards-only` | Validate state and cards (cards-only works without state) |
+| `bun run check:fast` / `check` | Fast and full gates (full is required for FND cards) |
 
-**Gate rule:** Agents run focused tests (`bun test tests/<area>/` or the specific test files for the card). Taskmasters verify each PR: focused tests + `bun run check:fast` for a normal card; full `bun run check` for cards that touch shared or hot files (`src/main.ts`, `index.html`, `src/style.css`, `src/save.ts`, `src/contracts/**`, `src/app/**`, `src/audio/audio.css`, `src/data/**`, `scripts/check.ts`, `package.json`, anything under `.github/`, `scripts/`, `packages/board/`, `tests/scripts/`, `AGENTS.md`) and integration cards. Keep `bun run check` itself unchanged.
+`bun run board help` lists flags and defaults. `bun run board verify` validates state version 3 fields, legacy accepted cards, review markers, handoffs and locks.
 
-## Card workflow (one card = one branch = one PR)
+## Ownership and links
 
-1. **Open slot:** `bun run board open --agent <name> --note "Checking the board"` (once per chat; heartbeat during long work).
-2. **Pick work:** `bun run board status`, `bun run board next --agent <name> --limit 8`. Ready cards first, highest unlocks first.
-3. **Claim:** `bun run board claim <ID> --agent <name>`. If waiting on another active card for the full check, `bun run board park <ID> --agent <name> --note "<why> + blocker>"`.
-4. **Branch:** `bun run card:start <ID> --agent <name> --fetch` (starts from fresh `origin/main`; important on the second PC).
-5. **Work:** edit only the card's `write_paths` in your worktree; run focused tests; keep the live line current (`bun run board now ...`).
-6. **Commit and PR:** `bun run commit-card <ID> --agent <name>`, then `bun run card:submit <ID> --agent <name> --note "<checks run and results>"`. Submit self-certifies the card, unblocks dependents and stores the PR URL.
-7. **Review and merge:** a taskmaster checks the PR diff and evidence, runs the taskmaster gate, merges the PR (squash) and updates/closes the mirrored Issue. If there is a real gap, `bun run board reopen <ID> --agent taskmaster-... --note "<gap>"`.
-8. **Next card:** take the next highest-unlock ready card. Stop only when the ready queue is empty and no blocked card can be unlocked. Taskmasters keep the ready pool full by adding/splitting cards when ready cards are fewer than active agents.
-9. **End of chat:** submit/release claims, `bun run board close --agent <name>`.
-
-## Git rules
-
-- `main` is protected: no direct agent pushes. Changes land through card PRs. Required CI check: `PR check` (fast for normal PRs, full when shared/hot files change). Full `Full check (main)` runs on every push to `main`.
-- Branch naming: `card/<CARD-ID>-<agent>`. One card = one branch = one PR. Do not push to another agent's branch. Never force-push or rewrite `main`.
-- Agents may commit and push **their own card branch** only via `commit-card` / `card:submit`. Taskmasters merge PRs on GitHub (`gh pr merge --squash --delete-branch` or the GitHub UI). No direct pushes to `main` once branch protection is on.
-- Commit format: `<type>(<CARD-ID>): <title>` with trailers `Card: <ID>` and `Agent: <name>`. Types: `feat`, `fix`, `test`, `docs`, `chore`, `refactor`, `perf`, `build`, `ci`, `revert`.
-- Never use `git add -A` or `git add .` while other chats may be working. Never commit secrets, `node_modules/`, `dist/`, `.freebuff/`, `.worktrees/`, `.agents/board/board.lock`, `client.json` or `github-map.json`.
-- Non-card docs/tooling work for taskmasters uses its own branch + PR too. Run `git status` before staging and name exact files.
-- Full details and handoff checklist: `docs/GIT_WORKFLOW.md`.
-
-## Project rules
-
-- `src/sim/` is plain TypeScript and never imports Three.js. `src/render/` reads sim state and draws it.
-- Game content is data-driven in `src/data/` (truck types, cargo types, costs, industries, settings).
-- The HUD is HTML/CSS in `src/ui/`, `index.html` and `src/style.css`.
-- No physics engine. The world is a tile grid with heights.
-- The simulation runs at a fixed 10 ticks per second. One game day is 20 ticks.
-- Save/load uses localStorage JSON (`src/save.ts`). Bump the save key version when the save shape changes.
-- `src/contracts/` holds shared module contracts. `src/render/contracts.ts`, `src/ui/contracts.ts` and `src/audio/contracts.ts` hold layer contracts.
-- `scripts/gen-registries.ts` scans `*.module.ts` under `src/sim`, `src/render`, `src/ui`, `src/audio` and `src/data`, plus `*.migration.ts` under `src/sim/save`. It writes `src/generated/{sim,render,ui,audio,data,save}.ts`. `src/app/registries.ts` exports the lists.
-- `src/generated/**` is read-only. Never edit it by hand. Module files export a default object that matches their contract. The generated sim list imports only plain TypeScript, never Three.js.
-- Shared areas `src/contracts/**` and `src/app/**`, and shared files (`src/main.ts`, `src/save.ts`, `src/data/settings.ts`, `index.html`, `src/style.css`) are only for `.integration: true` cards. Hot files: `src/data/cargoTypes.ts`, `src/data/industries.ts`, `src/data/truckTypes.ts`, `src/data/costs.ts`, `src/render/renderer.ts`, `src/render/terrain.ts`, `src/render/towns.ts`, `src/ui/hud.ts`, `src/audio/music.ts`, `src/audio/director.ts`; these go through integration review.
-- Browser tests: while you test the game, the board page or other UI in a browser, show the page in the side panel so the user can watch live. Call `load_tools {group: "preview"}` first. Use `preview {action: "open", url}` for the shared dev server `http://127.0.0.1:5173/`, the live board page `http://127.0.0.1:5180/` or any server you did not start. Use `preview {action: "register", url, pid}` only for a server you started. Never register or stop the shared dev server. Close the tab with `preview {action: "close", tabId}` when done.
-
-## Folders
-
-- `src/contracts/`: shared module contracts (`SimModule`, `SimEvent`, `Action`, `SaveMigration`, `DataPack`)
-- `src/generated/`: generated module lists; read-only
-- `src/app/`: app wiring and `registries.ts`; shared area
-- `src/data/`: content and balance
-- `src/sim/`: game rules (simulation, pathfinding, industry generation, terrain, date, types)
-- `src/render/`: drawing (renderer, camera, terrain, roads, structures, truck, forest, highlands, water effects)
-- `src/ui/`, `index.html`, `src/style.css`: HUD
-- `src/audio/`: sound engine, music, layers, director, install helper, CSS and cue contract
-- `src/main.ts`, `src/save.ts`: wiring and persistence; shared by all areas
-- `packages/board/`: roster, board CLI, broker server, live board, card branch/PR helper, GitHub mirror, commit helper
-- `scripts/`: check gate, registry generator, workspace helper, release check, benchmark
-- `docs/backlog/`: card definitions (read-only for agents)
-- `docs/agents/`: protocol, workflow, ownership, missions, roles, prompts, work reports, rejoin guide
-- `docs/design/`: task-owned design notes; taskmasters integrate accepted design work
-
-## User authority
-
-The user can ask for anything at any time. The user's prompt overrides role, slot, area and card limits.
-
-- If the user asks for work outside a card, do it in your slot and worktree; claim no card unless useful. Report files and checks.
-- Card rules apply when working through cards. The user can still override them.
-- If a card is locked or overlaps another active claim, tell the user. If the user says go ahead, do it and report the overlap.
-- Always run focused tests (agents) or the taskmaster gate (taskmasters), report files and results, and clean up processes you started.
-
-## Baseline agent loop
-
-1. Read `AGENTS.md`, your slot prompt in `docs/agents/prompts/account-agent.md` or `account-taskmaster.md`, `docs/agents/ownership.md`, `docs/agents/missions.md` and your work report in `docs/agents/work/` if one exists. Run `bun run board roster`, `bun run board status` and `bun run board swarm`.
-2. Confirm your slot name and account. Do not guess names. If your slot is not open, run `bun run board open --agent <name> --note "<plain task>"`; if the account already has 5 active chats, tell the user which chat must close instead of forcing a 6th.
-3. Check the ready queue with `bun run board next --agent <name> --limit 8`. Ready cards first; unlock-first order. Split to the user's direct task only when no ready card is available.
-4. For a card: claim, `card:start`, edit only `write_paths`, run focused tests, `commit-card`, `card:submit` with evidence. For direct work: edit only the needed files, run focused tests, report. Never run Git on `main`; never touch another agent's branch or claim.
-5. Taskmasters: clear the review/PR queue first (taskmaster queue on the live board), keep the ready pool full, then claim ready cards.
-6. Keep the live line current and heartbeat during long steps. Report and take the next card until the ready queue is empty. Close the slot when the chat ends.
+- Card `write_paths` are the only files a card may edit. Shared areas, shared files, hot files, tooling/doc paths, slow tests and required checks are defined once in [packages/board/policy.ts](packages/board/policy.ts). Do not copy those lists into new docs.
+- Cards touching a shared file or area, a hot file, or overlapping another non-integration card must set `integration: true`. `src/generated/**` is read-only. Taskmasters own `docs/backlog/**`, `AGENTS.md`, main docs, `packages/board/**`, `.github/**` and reusable scripts.
+- Board broker: `bun run board:server` runs from the canonical checkout (command API `127.0.0.1:5181`, live page `http://127.0.0.1:5180/`). Worktrees forward through `.agents/board/client.json`. PC 2 uses LAN mode with a token; never expose it to the internet.
+- Full rulebook: [docs/agent-protocol.md](docs/agent-protocol.md). Git rules: [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md). Architecture baseline: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Roles and prompts: [docs/agents/roles/agent.md](docs/agents/roles/agent.md), [docs/agents/roles/taskmaster.md](docs/agents/roles/taskmaster.md), [docs/agents/prompts/account-agent.md](docs/agents/prompts/account-agent.md), [docs/agents/prompts/account-taskmaster.md](docs/agents/prompts/account-taskmaster.md), [docs/agents/prompts/first-message.md](docs/agents/prompts/first-message.md).
+- Ownership, missions and rejoin: [docs/agents/ownership.md](docs/agents/ownership.md), [docs/agents/missions.md](docs/agents/missions.md), [docs/agents/REJOIN.md](docs/agents/REJOIN.md). Archived v3 material: [docs/archive/README.md](docs/archive/README.md).
+- The user can override any rule at any time. Report files changed, checks and results, and anything not verified.
