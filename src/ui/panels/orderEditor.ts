@@ -12,9 +12,28 @@ import {
   type SavedOrderRule,
 } from '../../sim/fleet/orders';
 import {
+  CARGO_CONDITION_OPS,
+  CONDITION_FIELDS,
+  NUMERIC_CONDITION_OPS,
+  STOP_STATES,
+  conditionalOrderEditorRows,
+  formatCondition,
+  formatConditionalTarget,
+  isConditionField,
+  readSavedConditionalProgram,
+  type ConditionalBranch,
+  type ConditionalEditorRow,
+  type ConditionalOrderProgram,
+  type ConditionalOrderRule,
+  type ConditionalTarget,
+  type ConditionField,
+  type OrderCondition,
+} from '../../sim/fleet/conditionalOrders';
+import {
   addPlanOrder,
   copyRouteOrder,
   movePlanOrder,
+  reconcileRouteConditionalOrders,
   removePlanOrder,
   updatePlanOrder,
   validateRoutePlan,
@@ -79,12 +98,49 @@ export interface OrderEditorOrderView {
   readonly errors: readonly string[];
 }
 
+// FLT-034 conditional order authoring view. Each rule is attached to one order and has one
+// or more branch rows plus an optional otherwise target.
+export interface OrderEditorConditionalOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface OrderEditorConditionalBranchView {
+  readonly branchIndex: number;
+  readonly conditions: readonly OrderCondition[];
+  readonly conditionText: string;
+  readonly target: ConditionalTarget;
+  readonly targetText: string;
+  readonly label: string;
+}
+
+export interface OrderEditorConditionalRuleView {
+  readonly ruleId: string;
+  readonly orderIndex: number;
+  readonly orderLabel: string;
+  readonly branches: readonly OrderEditorConditionalBranchView[];
+  readonly otherwise: ConditionalTarget | null;
+  readonly otherwiseText: string;
+}
+
+export interface OrderEditorConditionalView {
+  readonly rules: readonly OrderEditorConditionalRuleView[];
+  readonly rows: readonly ConditionalEditorRow[];
+  readonly orderOptions: readonly { readonly index: number; readonly label: string }[];
+  readonly fields: readonly OrderEditorConditionalOption[];
+  readonly numericOps: readonly OrderEditorConditionalOption[];
+  readonly cargoOps: readonly OrderEditorConditionalOption[];
+  readonly stopStates: readonly OrderEditorConditionalOption[];
+}
+
 export interface OrderEditorView {
   readonly routeId: number;
   readonly routeName: string;
   readonly transport: TransportKind;
   readonly orders: readonly OrderEditorOrderView[];
   readonly count: number;
+  // Conditional rules of the route, if any, with branch rows and authoring choices.
+  readonly conditional: OrderEditorConditionalView;
   // Rule choices for the picker. The five base rules come first. 'transfer' is added when
   // includeTransfer is true, and any rule already used by an order is always listed.
   readonly ruleOptions: readonly OrderRuleOption[];
@@ -106,6 +162,78 @@ export interface OrderEditorViewInput {
   readonly depots?: readonly OrderEditorStopOption[];
   readonly cargoOptions?: readonly OrderEditorCargoOption[];
   readonly includeTransfer?: boolean;
+  // Conditional program to show and edit. Its orderCount is taken from the plan.
+  readonly conditionalOrders?: ConditionalOrderProgram | null;
+}
+
+const CONDITION_FIELD_LABELS: Record<ConditionField, string> = {
+  cargo: 'Cargo',
+  cash: 'Cash',
+  loadLevel: 'Load level (%)',
+  stopState: 'Stop state',
+  age: 'Vehicle age (ticks)',
+  condition: 'Unit condition (0-1)',
+  reliability: 'Reliability (0-1)',
+  needsService: 'Needs service',
+};
+
+const NUMERIC_OP_LABELS: Record<string, string> = {
+  atLeast: 'at least',
+  atMost: 'at most',
+  lessThan: 'less than',
+  moreThan: 'more than',
+  equals: 'equals',
+};
+
+const CARGO_OP_LABELS: Record<string, string> = {
+  has: 'has',
+  notHas: 'does not have',
+  atLeast: 'at least',
+  atMost: 'at most',
+};
+
+const STOP_STATE_LABELS: Record<string, string> = {
+  open: 'open',
+  closed: 'closed',
+  hasCargo: 'has cargo',
+  empty: 'empty',
+  full: 'full',
+  blocked: 'blocked',
+};
+
+// Parse a conditional program into a fresh copy whose orderCount matches the plan. Invalid or
+// empty programs become null, like readSavedConditionalProgram and plans.ts do.
+function cloneConditionalProgram(raw: unknown, orderCount: number): ConditionalOrderProgram | null {
+  if (raw === null || raw === undefined) return null;
+  if (!isRecord(raw)) return null;
+  const parsed = readSavedConditionalProgram({ ...raw, orderCount });
+  if (!parsed.ok || parsed.program.rules.length === 0) return null;
+  return parsed.program;
+}
+
+function copyConditionalProgram(program: ConditionalOrderProgram | null): ConditionalOrderProgram | null {
+  if (!program) return null;
+  const parsed = readSavedConditionalProgram(program);
+  return parsed.ok && parsed.program.rules.length > 0 ? parsed.program : null;
+}
+
+function cloneCondition(condition: OrderCondition): OrderCondition {
+  return { ...condition };
+}
+
+function parseConditionalTargetValue(value: string): ConditionalTarget | null {
+  if (value === 'next' || value === 'end') return value;
+  if (value.trim() === '') return null;
+  const index = Number(value);
+  return Number.isInteger(index) && index >= 0 ? index : null;
+}
+
+function nextConditionalRuleId(rules: readonly ConditionalOrderRule[]): string {
+  const used = new Set(rules.map((rule) => rule.id));
+  for (let n = 1; ; n++) {
+    const id = `rule-${n}`;
+    if (!used.has(id)) return id;
+  }
 }
 
 // --- Internal copy helpers ---
@@ -226,6 +354,8 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
     listed.add(load);
   }
 
+  const conditionalProgram = cloneConditionalProgram(input.conditionalOrders, plan.orders.length);
+
   const orders: OrderEditorOrderView[] = plan.orders.map((rawOrder, index) => {
     const raw: Record<string, unknown> = isRecord(rawOrder) ? rawOrder : {};
     const isDepot = raw.target === 'depot';
@@ -306,6 +436,7 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
     transport: plan.transport,
     orders,
     count: orders.length,
+    conditional: buildConditionalView(conditionalProgram, orders),
     ruleOptions: ruleOptions.map((option) => ({ ...option })),
     stops: stops.map((stop) => ({ ...stop, tile: { x: stop.tile.x, y: stop.tile.y } })),
     depots: depots.map((depot) => ({ ...depot, tile: { x: depot.tile.x, y: depot.tile.y } })),
@@ -315,6 +446,52 @@ export function buildOrderEditorView(input: OrderEditorViewInput): OrderEditorVi
     valid,
     errors: [...planCheck.errors],
   };
+}
+
+function buildConditionalView(
+  program: ConditionalOrderProgram | null,
+  orders: readonly OrderEditorOrderView[],
+): OrderEditorConditionalView {
+  const orderOptions = orders.map((order) => ({
+    index: order.index,
+    label: `${order.index + 1}. ${order.stopName}`,
+  }));
+  const fields = CONDITION_FIELDS.map((field) => ({ value: field, label: CONDITION_FIELD_LABELS[field] }));
+  const numericOps = NUMERIC_CONDITION_OPS.map((op) => ({ value: op, label: NUMERIC_OP_LABELS[op] ?? op }));
+  const cargoOps = CARGO_CONDITION_OPS.map((op) => ({ value: op, label: CARGO_OP_LABELS[op] ?? op }));
+  const stopStates = STOP_STATES.map((state) => ({ value: state, label: STOP_STATE_LABELS[state] ?? state }));
+  if (!program) {
+    return { rules: [], rows: [], orderOptions, fields, numericOps, cargoOps, stopStates };
+  }
+  const rows = conditionalOrderEditorRows(program);
+  const rules = [...program.rules]
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+    .map((rule) => {
+      const order = orders[rule.orderIndex];
+      const orderLabel = order
+        ? `${rule.orderIndex + 1}. ${order.stopName}`
+        : `Order ${rule.orderIndex + 1}`;
+      return {
+        ruleId: rule.id,
+        orderIndex: rule.orderIndex,
+        orderLabel,
+        branches: rule.branches.map((branch, branchIndex) => {
+          const conditionText = branch.when.map(formatCondition).join(' and ');
+          const targetText = formatConditionalTarget(branch.target);
+          return {
+            branchIndex,
+            conditions: branch.when.map(cloneCondition),
+            conditionText,
+            target: branch.target,
+            targetText,
+            label: `If ${conditionText} -> ${targetText}`,
+          };
+        }),
+        otherwise: rule.otherwise,
+        otherwiseText: formatConditionalTarget(rule.otherwise ?? 'next'),
+      };
+    });
+  return { rules, rows, orderOptions, fields, numericOps, cargoOps, stopStates };
 }
 
 // --- Actions (callbacks) ---
@@ -362,11 +539,21 @@ export interface OrderUpdateRequest {
   readonly plan: RoutePlan;
 }
 
+export interface OrderConditionalRequest {
+  readonly routeId: number;
+  // Complete validated program after the edit, or null when no rules remain.
+  readonly program: ConditionalOrderProgram | null;
+  // Program before the edit, or null.
+  readonly previous: ConditionalOrderProgram | null;
+  readonly plan: RoutePlan;
+}
+
 export interface OrderEditorActions {
   onAddOrder?: (request: OrderAddRequest) => OrderEditorOutcome;
   onRemoveOrder?: (request: OrderRemoveRequest) => OrderEditorOutcome;
   onMoveOrder?: (request: OrderMoveRequest) => OrderEditorOutcome;
   onUpdateOrder?: (request: OrderUpdateRequest) => OrderEditorOutcome;
+  onUpdateConditional?: (request: OrderConditionalRequest) => OrderEditorOutcome;
 }
 
 export interface OrderEditorInput {
@@ -375,6 +562,8 @@ export interface OrderEditorInput {
   readonly depots?: readonly OrderEditorStopOption[];
   readonly cargoOptions?: readonly OrderEditorCargoOption[];
   readonly includeTransfer?: boolean;
+  // Conditional program shown in the Conditional section. Null clears the section.
+  readonly conditionalOrders?: ConditionalOrderProgram | null;
   // Rule for a newly added stop. Default: 'load'.
   readonly defaultRule?: OrderLoadRule;
   // Id allocator for a newly added stop order. Default: nextOrderId(plan).
@@ -414,6 +603,7 @@ export class OrderEditorPanel {
   private allocateOrderId: (() => number) | null = null;
   private selectedStopId: number | null = null;
   private selectedDepotId: number | null = null;
+  private conditional: ConditionalOrderProgram | null = null;
 
   constructor(actions: OrderEditorActions = {}) {
     this.actions = { ...actions };
@@ -462,6 +652,7 @@ export class OrderEditorPanel {
     this.depots = copyStops(input.depots);
     this.cargoOptions = copyCargoOptions(input.cargoOptions);
     this.includeTransfer = input.includeTransfer === true;
+    this.conditional = cloneConditionalProgram(input.conditionalOrders, this.plan.orders.length);
     this.defaultRule = isOrderLoadRule(input.defaultRule) ? input.defaultRule : DEFAULT_ORDER_RULE;
     this.allocateOrderId = typeof input.allocateOrderId === 'function' ? input.allocateOrderId : null;
     this.selectedStopId = null;
@@ -488,6 +679,320 @@ export class OrderEditorPanel {
 
   getSelectedDepotId(): number | null {
     return this.selectedDepotId;
+  }
+
+  // Conditional program currently shown in the editor, or null when there are no rules.
+  getConditionalOrders(): ConditionalOrderProgram | null {
+    return copyConditionalProgram(this.conditional);
+  }
+
+  // --- Conditional edits (FLT-034) ---
+
+  // Add a rule to the chosen order, or to the first order without a rule. The new rule starts
+  // with one branch: needs service -> next order.
+  addConditionalRule(orderIndex?: number): boolean {
+    const plan = this.plan;
+    if (!plan) {
+      this.fail(['Order editor has no route.']);
+      return false;
+    }
+    const count = plan.orders.length;
+    if (count === 0) {
+      this.fail(['Add an order before adding a conditional rule.']);
+      return false;
+    }
+    const current = this.conditional;
+    const existing = current?.rules ?? [];
+    const used = new Set(existing.map((rule) => rule.orderIndex));
+    let target = orderIndex;
+    if (target === undefined) {
+      target = -1;
+      for (let i = 0; i < count; i++) {
+        if (!used.has(i)) {
+          target = i;
+          break;
+        }
+      }
+      if (target === -1) {
+        this.fail(['Every order already has a conditional rule.']);
+        return false;
+      }
+    }
+    if (!Number.isInteger(target) || target < 0 || target >= count) {
+      this.fail([`Order index ${describe(target)} is out of range.`]);
+      return false;
+    }
+    if (used.has(target)) {
+      this.fail([`Order ${target + 1} already has a conditional rule.`]);
+      return false;
+    }
+    const id = nextConditionalRuleId(existing);
+    const rule: ConditionalOrderRule = {
+      id,
+      orderIndex: target,
+      branches: [{ when: [{ field: 'needsService', value: true }], target: 'next' }],
+      otherwise: null,
+    };
+    return this.commitConditional([...existing, rule]);
+  }
+
+  // Delete a rule by id. Removing the last rule clears the route program.
+  removeConditionalRule(ruleId: string): boolean {
+    const current = this.conditional;
+    if (!current) {
+      this.fail(['No conditional rules on this route.']);
+      return false;
+    }
+    if (!current.rules.some((rule) => rule.id === ruleId)) {
+      this.fail([`Unknown conditional rule: ${describe(ruleId)}.`]);
+      return false;
+    }
+    return this.commitConditional(current.rules.filter((rule) => rule.id !== ruleId));
+  }
+
+  // Add a branch to a rule. Without a condition it adds a needs-service -> next branch.
+  addConditionalBranch(ruleId: string, condition?: unknown): boolean {
+    const raw = condition === undefined ? { field: 'needsService', value: true } : condition;
+    const branch: ConditionalBranch = { when: [raw as OrderCondition], target: 'next' };
+    return this.mutateConditionalRule(ruleId, (rule) => ({
+      ...rule,
+      branches: [...rule.branches, branch],
+    }));
+  }
+
+  // Delete one branch of a rule. A rule keeps at least one branch.
+  removeConditionalBranch(ruleId: string, branchIndex: number): boolean {
+    const rule = this.conditionalRule(ruleId);
+    if (!rule) return false;
+    if (!Number.isInteger(branchIndex) || branchIndex < 0 || branchIndex >= rule.branches.length) {
+      this.fail([`Branch index ${describe(branchIndex)} is out of range.`]);
+      return false;
+    }
+    if (rule.branches.length <= 1) {
+      this.fail(['A conditional rule needs at least one branch.']);
+      return false;
+    }
+    return this.mutateConditionalRule(ruleId, (current) => ({
+      ...current,
+      branches: current.branches.filter((_, index) => index !== branchIndex),
+    }));
+  }
+
+  // Add an AND condition to a branch. Without a condition it adds needs service = true.
+  addConditionalCondition(ruleId: string, branchIndex: number, condition?: unknown): boolean {
+    const rule = this.conditionalRule(ruleId);
+    if (!rule) return false;
+    if (!Number.isInteger(branchIndex) || branchIndex < 0 || branchIndex >= rule.branches.length) {
+      this.fail([`Branch index ${describe(branchIndex)} is out of range.`]);
+      return false;
+    }
+    const raw = condition === undefined ? { field: 'needsService', value: true } : condition;
+    return this.mutateConditionalRule(ruleId, (current) => ({
+      ...current,
+      branches: current.branches.map((branch, index) =>
+        index === branchIndex
+          ? { ...branch, when: [...branch.when, raw as OrderCondition] }
+          : branch,
+      ),
+    }));
+  }
+
+  // Remove one condition from a branch. A branch keeps at least one condition.
+  removeConditionalCondition(ruleId: string, branchIndex: number, conditionIndex: number): boolean {
+    const rule = this.conditionalRule(ruleId);
+    if (!rule) return false;
+    const branch = rule.branches[branchIndex];
+    if (!branch) {
+      this.fail([`Branch index ${describe(branchIndex)} is out of range.`]);
+      return false;
+    }
+    if (!Number.isInteger(conditionIndex) || conditionIndex < 0 || conditionIndex >= branch.when.length) {
+      this.fail([`Condition index ${describe(conditionIndex)} is out of range.`]);
+      return false;
+    }
+    if (branch.when.length <= 1) {
+      this.fail(['A branch needs at least one condition.']);
+      return false;
+    }
+    return this.mutateConditionalRule(ruleId, (current) => ({
+      ...current,
+      branches: current.branches.map((item, index) =>
+        index === branchIndex
+          ? { ...item, when: item.when.filter((_, at) => at !== conditionIndex) }
+          : item,
+      ),
+    }));
+  }
+
+  // Change one condition. Changing the field resets it to that field's default condition and
+  // then applies the rest of the patch. Invalid patches show validation errors.
+  updateConditionalCondition(
+    ruleId: string,
+    branchIndex: number,
+    conditionIndex: number,
+    patch: unknown,
+  ): boolean {
+    if (!isRecord(patch)) {
+      this.fail(['Condition patch must be an object.']);
+      return false;
+    }
+    const rule = this.conditionalRule(ruleId);
+    if (!rule) return false;
+    const branch = rule.branches[branchIndex];
+    if (!branch) {
+      this.fail([`Branch index ${describe(branchIndex)} is out of range.`]);
+      return false;
+    }
+    const existing = branch.when[conditionIndex];
+    if (!existing) {
+      this.fail([`Condition index ${describe(conditionIndex)} is out of range.`]);
+      return false;
+    }
+    let next: Record<string, unknown>;
+    const fieldPatch = patch.field;
+    if (isConditionField(fieldPatch) && fieldPatch !== existing.field) {
+      next = { ...this.defaultConditionForField(fieldPatch), ...patch };
+    } else {
+      next = { ...existing, ...patch };
+    }
+    return this.mutateConditionalRule(ruleId, (current) => ({
+      ...current,
+      branches: current.branches.map((item, index) =>
+        index === branchIndex
+          ? {
+              ...item,
+              when: item.when.map((condition, at) =>
+                at === conditionIndex ? (next as unknown as OrderCondition) : condition,
+              ),
+            }
+          : item,
+      ),
+    }));
+  }
+
+  // Set the target of one branch.
+  setConditionalTarget(ruleId: string, branchIndex: number, target: unknown): boolean {
+    const rule = this.conditionalRule(ruleId);
+    if (!rule) return false;
+    if (!Number.isInteger(branchIndex) || branchIndex < 0 || branchIndex >= rule.branches.length) {
+      this.fail([`Branch index ${describe(branchIndex)} is out of range.`]);
+      return false;
+    }
+    return this.mutateConditionalRule(ruleId, (current) => ({
+      ...current,
+      branches: current.branches.map((branch, index) =>
+        index === branchIndex ? { ...branch, target: target as ConditionalTarget } : branch,
+      ),
+    }));
+  }
+
+  // Set or clear (null) the otherwise target of a rule.
+  setConditionalOtherwise(ruleId: string, target: unknown): boolean {
+    const rule = this.conditionalRule(ruleId);
+    if (!rule) return false;
+    return this.mutateConditionalRule(ruleId, (current) => ({
+      ...current,
+      otherwise: (target === undefined ? null : target) as ConditionalTarget | null,
+    }));
+  }
+
+  private conditionalRule(ruleId: string): ConditionalOrderRule | null {
+    const current = this.conditional;
+    if (!current) {
+      this.fail(['No conditional rules on this route.']);
+      return null;
+    }
+    const rule = current.rules.find((candidate) => candidate.id === ruleId);
+    if (!rule) {
+      this.fail([`Unknown conditional rule: ${describe(ruleId)}.`]);
+      return null;
+    }
+    return rule;
+  }
+
+  private mutateConditionalRule(
+    ruleId: string,
+    update: (rule: ConditionalOrderRule) => ConditionalOrderRule,
+  ): boolean {
+    const current = this.conditional;
+    if (!current) {
+      this.fail(['No conditional rules on this route.']);
+      return false;
+    }
+    const index = current.rules.findIndex((rule) => rule.id === ruleId);
+    if (index === -1) {
+      this.fail([`Unknown conditional rule: ${describe(ruleId)}.`]);
+      return false;
+    }
+    const rules = current.rules.map((rule, at) => (at === index ? update(rule) : rule));
+    return this.commitConditional(rules);
+  }
+
+  private commitConditional(rules: readonly ConditionalOrderRule[]): boolean {
+    const plan = this.plan;
+    if (!plan) {
+      this.fail(['Order editor has no route.']);
+      return false;
+    }
+    const previous = copyConditionalProgram(this.conditional);
+    let next: ConditionalOrderProgram | null = null;
+    if (rules.length > 0) {
+      const parsed = readSavedConditionalProgram({
+        version: 1,
+        orderCount: plan.orders.length,
+        rules,
+      });
+      if (!parsed.ok) {
+        this.fail(parsed.errors);
+        return false;
+      }
+      next = parsed.program.rules.length === 0 ? null : parsed.program;
+    }
+    const request: OrderConditionalRequest = {
+      routeId: plan.id,
+      program: next ? copyConditionalProgram(next) : null,
+      previous,
+      plan: clonePlan(plan),
+    };
+    return this.dispatch(
+      this.actions.onUpdateConditional,
+      request,
+      'No conditional update action is connected.',
+      'Update conditional orders failed.',
+      plan,
+      next,
+    );
+  }
+
+  private defaultConditionForField(field: ConditionField): Record<string, unknown> {
+    switch (field) {
+      case 'cargo':
+        return { field: 'cargo', cargoId: this.cargoOptions[0]?.id ?? 'grain', op: 'has' };
+      case 'cash':
+        return { field: 'cash', op: 'atLeast', value: 0 };
+      case 'loadLevel':
+        return { field: 'loadLevel', op: 'atLeast', value: 50 };
+      case 'stopState':
+        return { field: 'stopState', state: 'open' };
+      case 'age':
+        return { field: 'age', op: 'atLeast', value: 0 };
+      case 'condition':
+        return { field: 'condition', op: 'atMost', value: 0.5 };
+      case 'reliability':
+        return { field: 'reliability', op: 'atMost', value: 0.5 };
+      case 'needsService':
+        return { field: 'needsService', value: true };
+    }
+  }
+
+  private conditionAt(
+    ruleId: string,
+    branchIndex: number,
+    conditionIndex: number,
+  ): OrderCondition | null {
+    const rule = this.conditional?.rules.find((candidate) => candidate.id === ruleId);
+    const branch = rule?.branches[branchIndex];
+    return branch?.when[conditionIndex] ?? null;
   }
 
   // --- Edits ---
@@ -542,12 +1047,18 @@ export class OrderEditorPanel {
       order: copyRouteOrder(added),
       plan: result.plan,
     };
+    const nextConditional = reconcileRouteConditionalOrders(
+      this.conditional,
+      this.plan.orders,
+      result.plan.orders,
+    );
     return this.dispatch(
       this.actions.onAddOrder,
       request,
       'No add action is connected.',
       'Add order failed.',
       result.plan,
+      nextConditional,
     );
   }
 
@@ -603,12 +1114,18 @@ export class OrderEditorPanel {
       order: copyRouteOrder(added),
       plan: result.plan,
     };
+    const nextConditional = reconcileRouteConditionalOrders(
+      this.conditional,
+      this.plan.orders,
+      result.plan.orders,
+    );
     return this.dispatch(
       this.actions.onAddOrder,
       request,
       'No add action is connected.',
       'Add depot order failed.',
       result.plan,
+      nextConditional,
     );
   }
 
@@ -629,12 +1146,18 @@ export class OrderEditorPanel {
       order: copyRouteOrder(removed),
       plan: result.plan,
     };
+    const nextConditional = reconcileRouteConditionalOrders(
+      this.conditional,
+      this.plan.orders,
+      result.plan.orders,
+    );
     return this.dispatch(
       this.actions.onRemoveOrder,
       request,
       'No remove action is connected.',
       'Remove order failed.',
       result.plan,
+      nextConditional,
     );
   }
 
@@ -656,12 +1179,18 @@ export class OrderEditorPanel {
       orderId: moved.id,
       plan: result.plan,
     };
+    const nextConditional = reconcileRouteConditionalOrders(
+      this.conditional,
+      this.plan.orders,
+      result.plan.orders,
+    );
     return this.dispatch(
       this.actions.onMoveOrder,
       request,
       'No move action is connected.',
       'Move order failed.',
       result.plan,
+      nextConditional,
     );
   }
 
@@ -752,6 +1281,7 @@ export class OrderEditorPanel {
     missing: string,
     fallback: string,
     nextPlan: RoutePlan,
+    nextConditional?: ConditionalOrderProgram | null,
   ): boolean {
     if (typeof callback !== 'function') {
       this.fail([missing]);
@@ -771,6 +1301,7 @@ export class OrderEditorPanel {
       return false;
     }
     this.plan = nextPlan;
+    if (nextConditional !== undefined) this.conditional = copyConditionalProgram(nextConditional);
     this.message = null;
     this.render();
     return true;
@@ -798,6 +1329,42 @@ export class OrderEditorPanel {
       this.addDepot();
       return;
     }
+    if (action === 'conditional-add-rule') {
+      const select = this.findRoleElement('conditionalNewOrder') as
+        | (HTMLElement & { value?: unknown })
+        | null;
+      const raw = select && typeof select.value === 'string' ? select.value : '';
+      const orderIndex = raw.trim() === '' ? undefined : Number(raw);
+      this.addConditionalRule(
+        typeof orderIndex === 'number' && Number.isInteger(orderIndex) ? orderIndex : undefined,
+      );
+      return;
+    }
+    const ruleId = button.dataset.ruleId;
+    if (ruleId) {
+      const branchIndex = Number(button.dataset.branchIndex);
+      const conditionIndex = Number(button.dataset.conditionIndex);
+      if (action === 'conditional-remove-rule') {
+        this.removeConditionalRule(ruleId);
+        return;
+      }
+      if (action === 'conditional-add-branch') {
+        this.addConditionalBranch(ruleId);
+        return;
+      }
+      if (action === 'conditional-remove-branch') {
+        this.removeConditionalBranch(ruleId, branchIndex);
+        return;
+      }
+      if (action === 'conditional-add-condition') {
+        this.addConditionalCondition(ruleId, branchIndex);
+        return;
+      }
+      if (action === 'conditional-remove-condition') {
+        this.removeConditionalCondition(ruleId, branchIndex, conditionIndex);
+        return;
+      }
+    }
     const index = Number(button.dataset.index);
     if (action === 'move-up') this.moveOrderUp(index);
     else if (action === 'move-down') this.moveOrderDown(index);
@@ -819,6 +1386,47 @@ export class OrderEditorPanel {
       if (Number.isInteger(id) && id > 0) this.selectedDepotId = id;
       return;
     }
+    if (role === 'conditionalNewOrder') return;
+    if (typeof role === 'string' && role.startsWith('conditional')) {
+      const ruleId = target.dataset.ruleId;
+      if (!ruleId) return;
+      const branchIndex = Number(target.dataset.branchIndex);
+      const conditionIndex = Number(target.dataset.conditionIndex);
+      if (role === 'conditionalField') {
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, { field: value });
+      } else if (role === 'conditionalOp') {
+        const current = this.conditionAt(ruleId, branchIndex, conditionIndex);
+        const patch: Record<string, unknown> = { op: value };
+        if (current && current.field === 'cargo') {
+          if (value === 'has' || value === 'notHas') patch.value = undefined;
+          else if (current.value === undefined) patch.value = 0;
+        }
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, patch);
+      } else if (role === 'conditionalValue') {
+        const trimmed = value.trim();
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, {
+          value: trimmed === '' ? Number.NaN : Number(trimmed),
+        });
+      } else if (role === 'conditionalCargo') {
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, { cargoId: value });
+      } else if (role === 'conditionalBool') {
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, {
+          value: value === 'true',
+        });
+      } else if (role === 'conditionalState') {
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, { state: value });
+      } else if (role === 'conditionalNegate') {
+        this.updateConditionalCondition(ruleId, branchIndex, conditionIndex, {
+          negate: value === 'true',
+        });
+      } else if (role === 'conditionalTarget') {
+        const parsed = parseConditionalTargetValue(value);
+        if (parsed !== null) this.setConditionalTarget(ruleId, branchIndex, parsed);
+      } else if (role === 'conditionalOtherwise') {
+        this.setConditionalOtherwise(ruleId, parseConditionalTargetValue(value));
+      }
+      return;
+    }
     const index = Number(target.dataset.index);
     if (role === 'rule') {
       this.setRule(index, value);
@@ -828,6 +1436,28 @@ export class OrderEditorPanel {
       this.setCargoFilter(index, value === '' ? null : value);
     }
   };
+
+  // Find a control by data-role in the mounted root. Works with DOM querySelector and the
+  // lightweight fake roots used in tests.
+  private findRoleElement(role: string): HTMLElement | null {
+    const root = this.root as
+      | (HTMLElement & { querySelector?: (selector: string) => Element | null })
+      | null;
+    if (!root) return null;
+    if (typeof root.querySelector === 'function') {
+      return root.querySelector(`[data-role="${role}"]`) as HTMLElement | null;
+    }
+    const queue: HTMLElement[] = [];
+    const children = (root as unknown as { children?: ArrayLike<HTMLElement> }).children;
+    if (children) for (let i = 0; i < children.length; i++) queue.push(children[i]);
+    while (queue.length > 0) {
+      const node = queue.shift() as HTMLElement;
+      if (node.dataset && node.dataset.role === role) return node;
+      const nodeChildren = (node as unknown as { children?: ArrayLike<HTMLElement> }).children;
+      if (nodeChildren) for (let i = 0; i < nodeChildren.length; i++) queue.push(nodeChildren[i]);
+    }
+    return null;
+  }
 
   // --- Rendering ---
 
@@ -845,6 +1475,7 @@ export class OrderEditorPanel {
       depots: this.depots,
       cargoOptions: this.cargoOptions,
       includeTransfer: this.includeTransfer,
+      conditionalOrders: this.conditional,
     });
     this.view = view;
 
@@ -887,8 +1518,334 @@ export class OrderEditorPanel {
       panel.append(empty);
     }
 
+    panel.append(this.renderConditional(view));
     panel.append(this.renderAdd(view));
     root.append(panel);
+  }
+
+  // FLT-034 Conditional section: one rule card per order with branch rows and an otherwise
+  // row. The section adds, edits and deletes rules, branches and conditions.
+  private renderConditional(view: OrderEditorView): HTMLElement {
+    const section = el('section', 'order-editor-conditional');
+    const title = el('h4', 'order-editor-conditional-title');
+    title.textContent = 'Conditional orders';
+    section.append(title);
+    const conditional = view.conditional;
+    if (conditional.orderOptions.length === 0) {
+      const empty = el('p', 'order-editor-conditional-empty');
+      empty.textContent = 'Add stops before adding conditional rules.';
+      section.append(empty);
+      return section;
+    }
+
+    const add = el('div', 'order-editor-conditional-add');
+    const orderSelect = el('select', 'order-editor-conditional-new-order');
+    orderSelect.dataset.role = 'conditionalNewOrder';
+    orderSelect.title = 'Order for the new conditional rule';
+    for (const option of conditional.orderOptions) {
+      const node = el('option', '');
+      node.value = String(option.index);
+      node.textContent = option.label;
+      orderSelect.append(node);
+    }
+    const usedOrders = new Set(conditional.rules.map((rule) => rule.orderIndex));
+    const free = conditional.orderOptions.find((option) => !usedOrders.has(option.index));
+    orderSelect.value = String((free ?? conditional.orderOptions[0]).index);
+    const addButton = el('button', 'order-editor-conditional-add-rule');
+    addButton.type = 'button';
+    addButton.dataset.action = 'conditional-add-rule';
+    addButton.textContent = 'Add rule';
+    addButton.title = 'Add a conditional rule to the chosen order';
+    add.append(orderSelect, addButton);
+    section.append(add);
+
+    if (conditional.rules.length === 0) {
+      const none = el('p', 'order-editor-conditional-none');
+      none.textContent = 'No conditional rules.';
+      section.append(none);
+    }
+
+    const list = el('div', 'order-editor-conditional-rules');
+    for (const rule of conditional.rules) list.append(this.renderConditionalRule(view, rule));
+    section.append(list);
+    return section;
+  }
+
+  private renderConditionalRule(
+    view: OrderEditorView,
+    rule: OrderEditorView['conditional']['rules'][number],
+  ): HTMLElement {
+    const ruleEl = el('div', 'order-editor-conditional-rule');
+    ruleEl.dataset.ruleId = rule.ruleId;
+    ruleEl.dataset.orderIndex = String(rule.orderIndex);
+
+    const head = el('div', 'order-editor-conditional-rule-head');
+    const label = el('span', 'order-editor-conditional-rule-order');
+    label.textContent = rule.orderLabel;
+    const removeRule = el('button', 'order-editor-conditional-remove-rule');
+    removeRule.type = 'button';
+    removeRule.dataset.action = 'conditional-remove-rule';
+    removeRule.dataset.ruleId = rule.ruleId;
+    removeRule.textContent = 'Delete rule';
+    removeRule.title = 'Delete this conditional rule';
+    head.append(label, removeRule);
+    ruleEl.append(head);
+
+    for (const branch of rule.branches) {
+      const branchEl = el('div', 'order-editor-conditional-branch');
+      branchEl.dataset.ruleId = rule.ruleId;
+      branchEl.dataset.branchIndex = String(branch.branchIndex);
+      const conditions = el('div', 'order-editor-conditional-conditions');
+      branch.conditions.forEach((condition, conditionIndex) => {
+        conditions.append(
+          this.renderConditionalCondition(view, rule.ruleId, branch.branchIndex, conditionIndex, condition),
+        );
+      });
+      branchEl.append(conditions);
+
+      const summary = el('span', 'order-editor-conditional-branch-summary');
+      summary.textContent = branch.label;
+      branchEl.append(summary);
+
+      const actions = el('div', 'order-editor-conditional-branch-actions');
+      const addCondition = el('button', 'order-editor-conditional-add-condition');
+      addCondition.type = 'button';
+      addCondition.dataset.action = 'conditional-add-condition';
+      addCondition.dataset.ruleId = rule.ruleId;
+      addCondition.dataset.branchIndex = String(branch.branchIndex);
+      addCondition.textContent = 'Add condition';
+      addCondition.title = 'Add an AND condition to this branch';
+
+      const targetLabel = el('label', 'order-editor-conditional-target-field');
+      const targetText = el('span', 'order-editor-conditional-target-label');
+      targetText.textContent = 'Then';
+      const targetSelect = this.buildConditionalTargetSelect(
+        view,
+        'conditionalTarget',
+        rule.ruleId,
+        String(branch.branchIndex),
+        branch.target,
+        false,
+      );
+      targetLabel.append(targetText, targetSelect);
+
+      const removeBranch = el('button', 'order-editor-conditional-remove-branch');
+      removeBranch.type = 'button';
+      removeBranch.dataset.action = 'conditional-remove-branch';
+      removeBranch.dataset.ruleId = rule.ruleId;
+      removeBranch.dataset.branchIndex = String(branch.branchIndex);
+      removeBranch.textContent = 'Delete branch';
+      removeBranch.title = 'Delete this branch';
+
+      actions.append(addCondition, targetLabel, removeBranch);
+      branchEl.append(actions);
+      ruleEl.append(branchEl);
+    }
+
+    const addBranch = el('button', 'order-editor-conditional-add-branch');
+    addBranch.type = 'button';
+    addBranch.dataset.action = 'conditional-add-branch';
+    addBranch.dataset.ruleId = rule.ruleId;
+    addBranch.textContent = 'Add branch';
+    addBranch.title = 'Add another branch to this rule';
+    ruleEl.append(addBranch);
+
+    const otherwise = el('div', 'order-editor-conditional-otherwise');
+    const otherwiseLabel = el('span', 'order-editor-conditional-otherwise-label');
+    otherwiseLabel.textContent = 'Otherwise';
+    const otherwiseSelect = this.buildConditionalTargetSelect(
+      view,
+      'conditionalOtherwise',
+      rule.ruleId,
+      null,
+      rule.otherwise,
+      true,
+    );
+    const otherwiseText = el('span', 'order-editor-conditional-otherwise-summary');
+    otherwiseText.textContent = rule.otherwiseText;
+    otherwise.append(otherwiseLabel, otherwiseSelect, otherwiseText);
+    ruleEl.append(otherwise);
+    return ruleEl;
+  }
+
+  private renderConditionalCondition(
+    view: OrderEditorView,
+    ruleId: string,
+    branchIndex: number,
+    conditionIndex: number,
+    condition: OrderCondition,
+  ): HTMLElement {
+    const row = el('div', 'order-editor-conditional-condition');
+    row.dataset.ruleId = ruleId;
+    row.dataset.branchIndex = String(branchIndex);
+    row.dataset.conditionIndex = String(conditionIndex);
+    const bind = (node: HTMLElement, role: string): void => {
+      node.dataset.role = role;
+      node.dataset.ruleId = ruleId;
+      node.dataset.branchIndex = String(branchIndex);
+      node.dataset.conditionIndex = String(conditionIndex);
+    };
+    const makeSelect = (
+      role: string,
+      options: readonly OrderEditorConditionalOption[],
+      value: string,
+      title: string,
+    ): HTMLSelectElement => {
+      const select = el('select', 'order-editor-conditional-control');
+      bind(select, role);
+      select.title = title;
+      for (const option of options) {
+        const node = el('option', '');
+        node.value = option.value;
+        node.textContent = option.label;
+        select.append(node);
+      }
+      select.value = value;
+      return select;
+    };
+    const makeNumber = (
+      value: number,
+      min: string,
+      max: string | null,
+      step: string,
+    ): HTMLInputElement => {
+      const input = el('input', 'order-editor-conditional-value');
+      input.type = 'number';
+      input.min = min;
+      if (max !== null) input.max = max;
+      input.step = step;
+      input.value = String(value);
+      bind(input, 'conditionalValue');
+      input.title = 'Condition value';
+      return input;
+    };
+
+    row.append(
+      makeSelect('conditionalField', view.conditional.fields, condition.field, 'Condition field'),
+    );
+
+    switch (condition.field) {
+      case 'cargo': {
+        const cargoOptions: OrderEditorConditionalOption[] = view.cargoOptions.map((cargo) => ({
+          value: cargo.id,
+          label: cargo.name,
+        }));
+        if (!cargoOptions.some((option) => option.value === condition.cargoId)) {
+          cargoOptions.push({ value: condition.cargoId, label: condition.cargoId });
+        }
+        row.append(
+          makeSelect('conditionalOp', view.conditional.cargoOps, condition.op, 'Cargo operator'),
+          makeSelect('conditionalCargo', cargoOptions, condition.cargoId, 'Cargo'),
+        );
+        if (condition.op === 'atLeast' || condition.op === 'atMost') {
+          row.append(makeNumber(condition.value ?? 0, '0', null, '1'));
+        }
+        break;
+      }
+      case 'cash':
+        row.append(
+          makeSelect('conditionalOp', view.conditional.numericOps, condition.op, 'Comparison'),
+          makeNumber(condition.value, '0', null, '1'),
+        );
+        break;
+      case 'loadLevel':
+        row.append(
+          makeSelect('conditionalOp', view.conditional.numericOps, condition.op, 'Comparison'),
+          makeNumber(condition.value, '0', '100', '1'),
+        );
+        break;
+      case 'age':
+        row.append(
+          makeSelect('conditionalOp', view.conditional.numericOps, condition.op, 'Comparison'),
+          makeNumber(condition.value, '0', null, '1'),
+        );
+        break;
+      case 'condition':
+        row.append(
+          makeSelect('conditionalOp', view.conditional.numericOps, condition.op, 'Comparison'),
+          makeNumber(condition.value, '0', '1', '0.05'),
+        );
+        break;
+      case 'reliability':
+        row.append(
+          makeSelect('conditionalOp', view.conditional.numericOps, condition.op, 'Comparison'),
+          makeNumber(condition.value, '0', '1', '0.05'),
+        );
+        break;
+      case 'stopState':
+        row.append(
+          makeSelect('conditionalState', view.conditional.stopStates, condition.state, 'Stop state'),
+          makeSelect(
+            'conditionalNegate',
+            [
+              { value: 'false', label: 'is' },
+              { value: 'true', label: 'is not' },
+            ],
+            condition.negate === true ? 'true' : 'false',
+            'State match',
+          ),
+        );
+        break;
+      case 'needsService':
+        row.append(
+          makeSelect(
+            'conditionalBool',
+            [
+              { value: 'true', label: 'yes' },
+              { value: 'false', label: 'no' },
+            ],
+            condition.value ? 'true' : 'false',
+            'Needs service',
+          ),
+        );
+        break;
+    }
+
+    const text = el('span', 'order-editor-conditional-condition-text');
+    text.textContent = formatCondition(condition);
+    const removeCondition = el('button', 'order-editor-conditional-remove-condition');
+    removeCondition.type = 'button';
+    removeCondition.dataset.action = 'conditional-remove-condition';
+    removeCondition.dataset.ruleId = ruleId;
+    removeCondition.dataset.branchIndex = String(branchIndex);
+    removeCondition.dataset.conditionIndex = String(conditionIndex);
+    removeCondition.textContent = 'Remove condition';
+    removeCondition.title = 'Remove this condition';
+    row.append(text, removeCondition);
+    return row;
+  }
+
+  // Target picker for a branch (allowNull false) or a rule's otherwise target (allowNull true).
+  private buildConditionalTargetSelect(
+    view: OrderEditorView,
+    role: string,
+    ruleId: string,
+    branchIndex: string | null,
+    selected: ConditionalTarget | null,
+    allowNull: boolean,
+  ): HTMLSelectElement {
+    const select = el('select', 'order-editor-conditional-target');
+    select.dataset.role = role;
+    select.dataset.ruleId = ruleId;
+    if (branchIndex !== null) select.dataset.branchIndex = branchIndex;
+    const add = (value: string, text: string): void => {
+      const node = el('option', '');
+      node.value = value;
+      node.textContent = text;
+      select.append(node);
+    };
+    if (allowNull) {
+      if (selected === 'next') add('next', 'Next order');
+      else add('', 'Next order (default)');
+    } else {
+      add('next', 'Next order');
+    }
+    add('end', 'End of route');
+    for (const option of view.conditional.orderOptions) {
+      add(String(option.index), option.label);
+    }
+    select.value = selected === null ? '' : String(selected);
+    return select;
   }
 
   private renderOrder(view: OrderEditorView, order: OrderEditorOrderView): HTMLElement {
