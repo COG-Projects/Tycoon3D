@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildRailLine, getRailGraph } from '../../../src/sim/rail/graph';
+import { getStopLayout } from '../../../src/sim/roads/stops';
 import {
   RAIL_STATION_RULES,
   buildRailStation,
@@ -64,11 +65,17 @@ describe('RD-018 rail stations and depots', () => {
     expect(quote.cost).toBe(RAIL_STATION_RULES.baseCost + RAIL_STATION_RULES.extraBayCost);
     expect(quote.tiles).toHaveLength(3);
     expect((quote.trackTiles as readonly { x: number; y: number }[]).length).toBeGreaterThan(0);
-    expect(quote.entry).toEqual({ x: 2, y: 4 });
-    expect(quote.exit).toEqual({ x: 2, y: 4 });
+    // Orientation 2 (south) with a platform along x: entry and exit are the two
+    // distinct track tiles on the facing edge (anchor + facing +/- platform).
+    expect(quote.entry).toEqual({ x: 1, y: 4 });
+    expect(quote.exit).toEqual({ x: 3, y: 4 });
+    expect(quote.entry).not.toEqual(quote.exit);
 
     const built = buildRailStation(state, { tile: { x: 2, y: 3 }, orientation: 2, bays: 2, name: '  Central  ' });
     expect(built.ok).toBe(true);
+    expect(built.station?.entry).toEqual({ x: 1, y: 4 });
+    expect(built.station?.exit).toEqual({ x: 3, y: 4 });
+    expect(built.station?.entry).not.toEqual(built.station?.exit);
     expect(built.station?.name).toBe('Central');
     expect(built.station?.bays).toBe(2);
     expect(built.station?.tiles).toHaveLength(3);
@@ -124,6 +131,39 @@ describe('RD-018 rail stations and depots', () => {
     expect(quoteRailStationPlacement(trackState(), { tile: { x: 2, y: 3 }, orientation: 5 }).error).toBe(
       'Invalid station orientation: 5.',
     );
+
+    // A station that touches track only at an unrelated corner is rejected: track must
+    // sit on the facing edge. Anchor (2,3) facing north (0) has entry (3,2), while
+    // this track only touches the platform at (3,4) behind the station.
+    const corner = makeState();
+    expect(buildRailLine(corner, { x: 3, y: 4 }, { x: 4, y: 4 }).ok).toBe(true);
+    const cornerQuote = quoteRailStationPlacement(corner, { tile: { x: 2, y: 3 }, orientation: 0 });
+    expect(cornerQuote.ok).toBe(false);
+    expect(cornerQuote.error).toBe('Rail station entry tile must carry rail track.');
+    expect(buildRailStation(corner, { tile: { x: 2, y: 3 }, orientation: 0 }).ok).toBe(false);
+
+    // A valid facing station (orientation 2, south) has distinct entry and exit tiles
+    // on the track, and each orientation uses the same layout as getStopLayout.
+    const facing = trackState();
+    const facingQuote = quoteRailStationPlacement(facing, { tile: { x: 2, y: 3 }, orientation: 2 });
+    expect(facingQuote.ok).toBe(true);
+    expect(facingQuote.entry).toEqual({ x: 1, y: 4 });
+    expect(facingQuote.exit).toEqual({ x: 3, y: 4 });
+    expect(facingQuote.entry).not.toEqual(facingQuote.exit);
+    expect(facingQuote.tiles).toHaveLength(3);
+    for (const orientation of [0, 1, 2, 3] as const) {
+      const expected = getStopLayout('rail_station', { x: 2, y: 3 }, orientation);
+      const preview = quoteRailStationPlacement(facing, { tile: { x: 2, y: 3 }, orientation });
+      // Every orientation that accepts track on the station's facing edge must use the
+      // same footprint and entry/exit math as getStopLayout; others are rejected.
+      if (preview.ok) {
+        expect(preview.entry).toEqual(expected.entry);
+        expect(preview.exit).toEqual(expected.exit);
+        expect(preview.tiles).toEqual(expected.tiles);
+      } else {
+        expect(preview.error).toBe('Rail station entry tile must carry rail track.');
+      }
+    }
 
     // Removal frees tiles and ids are not reused.
     const removed = removeRailStation(state, 1);
