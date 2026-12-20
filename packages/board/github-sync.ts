@@ -113,19 +113,15 @@ export function ensureGitHubMap(root: string, startedAt = new Date().toISOString
 
 /** Stable hash of the card fields the Issue mirrors. */
 export function cardMirrorHash(card: TaskCard, task: TaskState): string {
-  const lastAccepted = [...task.history].reverse().find((entry) => entry.event === 'accepted');
   const payload = {
     id: card.id,
     title: card.title,
     stage: card.stage,
     lane: card.lane,
+    size: card.size,
+    integration: card.integration,
     status: task.status,
-    claimAgent: task.claim?.agent ?? null,
-    parked: task.claim?.parked === true,
     prUrl: task.prUrl ?? null,
-    acceptedAt: task.acceptedAt ?? null,
-    acceptedBy: task.acceptedBy ?? null,
-    acceptedNote: lastAccepted?.note ? lastAccepted.note.slice(0, 400) : null,
   };
   return createHash('sha1').update(JSON.stringify(payload)).digest('hex');
 }
@@ -188,31 +184,17 @@ export function buildIssueTitle(card: TaskCard, task: TaskState): string {
   return `${prefix} ${card.id}: ${card.title}`;
 }
 
-export function buildIssueBody(card: TaskCard, task: TaskState, agentLabelFor: (id: string) => string = (id) => id): string {
+/**
+ * Public Issue body: card metadata and PR link only. Notes, evidence, context,
+ * acceptance checks, write paths and history stay in the local board.
+ */
+export function buildIssueBody(card: TaskCard, task: TaskState): string {
   const lines: string[] = [];
   lines.push(`<!-- tycoon-card:${card.id} -->`);
   lines.push(`Card: ${card.id} — ${card.title}`);
   lines.push(`Status: **${task.status === 'accepted' ? 'completed' : task.status}**`);
-  if (task.claim) {
-    lines.push(`Claim: ${agentLabelFor(task.claim.agent)} (\`${task.claim.agent}\`) since ${task.claim.at}${task.claim.parked ? ' — parked' : ''}`);
-  }
   if (task.prUrl) lines.push(`PR: ${task.prUrl}`);
   lines.push(`Stage: ${card.stage} | Lane: ${card.lane} | Size: ${card.size}${card.integration ? ' | integration' : ''}`);
-  lines.push(`Write paths: ${card.writePaths.map((item) => `\`${item}\``).join(', ')}`);
-  lines.push('');
-  lines.push('## Acceptance checks');
-  lines.push(...card.acceptance.map((check) => `- ${check}`));
-  const notes = task.history
-    .filter((entry) => entry.note && (entry.event === 'accepted' || entry.event === 'note' || entry.event === 'released' || entry.event === 'reopened' || entry.event === 'parked'))
-    .slice(-3);
-  if (notes.length > 0) {
-    lines.push('');
-    lines.push('## Recent board notes');
-    for (const entry of notes) {
-      const note = entry.note.replace(/\s+/g, ' ').trim().slice(0, GITHUB_ISSUE_NOTE_MAX);
-      lines.push(`- ${entry.at} — ${agentLabelFor(entry.agent)} (${entry.event}): ${note}`);
-    }
-  }
   lines.push('');
   lines.push('_Mirror of the local Tycoon 3D board. The local broker state is the operational source of truth._');
   return `${lines.join('\n')}\n`;

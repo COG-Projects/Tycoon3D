@@ -5,13 +5,13 @@
     "": {
       "name": "tycoon3d",
       "dependencies": {
-        "three": "^0.187.0",
+        "three": "0.187.0",
       },
       "devDependencies": {
         "@playwright/test": "1.66.1",
-        "@types/three": "^0.187.0",
-        "typescript": "^7.0.2",
-        "vite": "^8.4.4",
+        "@types/three": "0.187.0",
+        "typescript": "7.0.2",
+        "vite": "8.4.4",
       },
     },
   },
