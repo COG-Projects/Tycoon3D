@@ -6,10 +6,16 @@
 // recorded as shortage. The demand state lives in the optional extra root field
 // `townDemand` on GameState, so v9 save validation and saveGame/loadGame keep it.
 //
-// Demand drives three outcomes:
+// Demand drives four outcomes:
 // - Growth: each delivery also feeds TWN-001 town growth. A town that met all demand on
 //   the last settled day grows 25% faster (6 points per building); a town with shortage
 //   grows 50% slower (16 points per building); no demand history is neutral (8 points).
+// - Growth goal (TWN-013): a town kind may set one daily growth cargo goal in
+//   data/towns.ts (city: goods, town: food, village: none). Units of the goal category
+//   delivered between two day settlements count toward that day's goal and the count
+//   resets when the day settles. A town with a goal that meets it gets the fast growth
+//   factor (1.25, 6 points per building); a town that misses it gets the slow factor
+//   (0.5, 16 points). Villages without a goal keep the demand-only growth factor.
 // - Rating: a 0..100 local demand rating combines cumulative satisfaction (60%) and the
 //   last settled day (40%). Full service gives 100, total shortage gives 0.
 // - Payments: town deliveries pay 20% more at rating 100, 20% less at rating 0 and the
@@ -22,7 +28,7 @@ import {
   getCargo,
   type TownDemandCategory,
 } from '../../data/cargo/catalog';
-import { getTownType, type TownKind } from '../../data/towns';
+import { getTownType, type TownGrowthGoal, type TownKind } from '../../data/towns';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
 import { townStopCoverage, townStopLinks } from '../roads/townStops';
@@ -47,6 +53,9 @@ export const TOWN_DEMAND_RULES = Object.freeze({
   neutralSatisfaction: 1,
   growthFactorMin: 0.5,
   growthFactorMax: 1.25,
+  /** TWN-013 growth factor for a day whose growth cargo goal was met or missed. */
+  goalMetGrowthFactor: 1.25,
+  goalUnmetGrowthFactor: 0.5,
   paymentFactorMin: 0.8,
   paymentFactorMax: 1.2,
   /** Weight of lifetime satisfaction in the demand rating; the rest is the last day. */
@@ -79,6 +88,16 @@ export interface TownDemandProgress {
   lastDayShortage: number;
   /** Demand met share on the last settled day, 0..1 (1 before any day settles). */
   lastSatisfaction: number;
+  // TWN-013 optional goal fields, set when a town with a goal settles a day. Older saves
+  // without them stay valid and start a fresh goal day at their next settlement.
+  /** Cumulative goal-cargo deliveries at the last settlement (start of the current goal day). */
+  goalDeliveryBase?: number;
+  /** Units of the goal category delivered on the last settled day. */
+  lastDayGoalDelivered?: number;
+  /** True when the last settled day met the town growth goal, false when it missed. */
+  lastDayGoalMet?: boolean | null;
+  /** Settled days that met the growth goal. */
+  goalDaysMet?: number;
 }
 
 export interface TownDemandState {
@@ -111,6 +130,8 @@ export interface TownDemandAdvanceResult {
   rating: number;
   growthFactor: number;
   paymentFactor: number;
+  /** TWN-013 goal result of the last settled day: true met, false missed, null no goal or no settled day. */
+  goalMet: boolean | null;
 }
 
 export interface TownDemandDeliveryResult {
@@ -179,6 +200,23 @@ export interface TownDemandView {
   growthFactor: number;
   growthPointsPerBuilding: number;
   paymentFactor: number;
+}
+
+export interface TownGrowthGoalProgress {
+  townId: number;
+  kind: TownKind;
+  /** Goal cargo category, or null when the town kind has no growth goal. */
+  category: TownDemandCategory | null;
+  /** Units of the goal category needed per day, or null when there is no goal. */
+  target: number | null;
+  /** Units of the goal category delivered since the last day settled (current day). */
+  deliveredToday: number;
+  /** Units of the goal category delivered on the last settled day. */
+  lastDayDelivered: number;
+  /** True when the last settled day met the goal, false when missed, null for no goal or no settled day. */
+  lastDayGoalMet: boolean | null;
+  /** Settled days that met the goal. */
+  goalDaysMet: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -353,6 +391,18 @@ export function validateTownDemandState(
     ) {
       errors.push(`${where}: lastSatisfaction must be a number from 0 to 1.`);
     }
+    if (
+      value.lastDayGoalMet !== undefined &&
+      value.lastDayGoalMet !== null &&
+      typeof value.lastDayGoalMet !== 'boolean'
+    ) {
+      errors.push(`${where}: lastDayGoalMet must be true, false or null.`);
+    }
+    for (const field of ['goalDeliveryBase', 'lastDayGoalDelivered', 'goalDaysMet'] as const) {
+      if (value[field] !== undefined && !isNonNegativeInt(value[field])) {
+        errors.push(`${where}: ${field} must be a whole number that is zero or more.`);
+      }
+    }
   }
   return errors;
 }
@@ -379,6 +429,11 @@ export function getTownDemandProgress(state: GameState, townId: number): TownDem
   if (!progress) {
     progress = createTownDemandProgress(town.id);
     demand.towns[key] = progress;
+  } else if (progress.goalDeliveryBase === undefined && progress.settledDays > 0) {
+    // Old saves without TWN-013 goal fields: start the goal-day baseline now so only
+    // deliveries after this point count toward the current day's goal.
+    const goal = getTownType(town.kind).growthGoal;
+    if (goal) progress.goalDeliveryBase = progress.delivered[goal.category];
   }
   return progress;
 }
@@ -467,13 +522,82 @@ export function townDemandRating(state: GameState, townId: number): number {
   return Math.max(0, Math.min(100, Math.round(score * 100)));
 }
 
+// --- Growth cargo goals (TWN-013) ---
+
+function goalBaseline(progress: TownDemandProgress, category: TownDemandCategory): number {
+  if (isNonNegativeInt(progress.goalDeliveryBase)) return progress.goalDeliveryBase;
+  // Fresh progress has settled no day yet, so all deliveries so far belong to day 0.
+  if (progress.settledDays === 0) return 0;
+  // Old saves without goal fields start a fresh goal day after their next settlement.
+  return progress.delivered[category];
+}
+
+/** Daily growth cargo goal for a town kind, or null when the kind has no goal. Returns a copy. */
+export function townGrowthGoalFor(kind: string): TownGrowthGoal | null {
+  const type = getTownType(kind);
+  const goal = type.growthGoal;
+  return goal ? { category: goal.category, amount: goal.amount } : null;
+}
+
+/** Goal progress for one town: target, units delivered today and the last-day result. */
+export function townGrowthGoalProgress(state: GameState, townId: number): TownGrowthGoalProgress {
+  const town = requireTown(state, townId);
+  const progress = getTownDemandProgress(state, town.id);
+  const goal = getTownType(town.kind).growthGoal;
+  if (!goal) {
+    return {
+      townId: town.id,
+      kind: town.kind,
+      category: null,
+      target: null,
+      deliveredToday: 0,
+      lastDayDelivered: 0,
+      lastDayGoalMet: null,
+      goalDaysMet: 0,
+    };
+  }
+  const cumulative = progress.delivered[goal.category];
+  const deliveredToday = Math.max(0, cumulative - goalBaseline(progress, goal.category));
+  return {
+    townId: town.id,
+    kind: town.kind,
+    category: goal.category,
+    target: goal.amount,
+    deliveredToday,
+    lastDayDelivered: progress.lastDayGoalDelivered ?? 0,
+    lastDayGoalMet: progress.settledDays > 0 ? progress.lastDayGoalMet === true : null,
+    goalDaysMet: progress.goalDaysMet ?? 0,
+  };
+}
+
 /**
- * Growth multiplier from demand: 1 with no settled day, else 0.5 + 0.75 * last-day
- * satisfaction (0.5 at total shortage, 1.25 at full service).
+ * True when the town met its growth cargo goal on the last settled day, false when it
+ * missed the goal, or null for a town kind with no goal or before any day settles.
+ */
+export function townGrowthGoalMet(state: GameState, townId: number): boolean | null {
+  const town = requireTown(state, townId);
+  const goal = getTownType(town.kind).growthGoal;
+  if (!goal) return null;
+  const progress = getTownDemandProgress(state, town.id);
+  if (progress.settledDays === 0) return null;
+  return progress.lastDayGoalMet === true;
+}
+
+/**
+ * Growth multiplier: 1 with no settled day. A town kind with a daily growth goal uses
+ * 1.25 when the last settled day met the goal and 0.5 when it missed. Other kinds use
+ * 0.5 + 0.75 * last-day demand satisfaction (0.5 at total shortage, 1.25 at full service).
  */
 export function townGrowthFactor(state: GameState, townId: number): number {
-  const progress = getTownDemandProgress(state, townId);
+  const town = requireTown(state, townId);
+  const progress = getTownDemandProgress(state, town.id);
   if (progress.settledDays === 0) return 1;
+  const goal = getTownType(town.kind).growthGoal;
+  if (goal) {
+    return progress.lastDayGoalMet === true
+      ? TOWN_DEMAND_RULES.goalMetGrowthFactor
+      : TOWN_DEMAND_RULES.goalUnmetGrowthFactor;
+  }
   return TOWN_DEMAND_RULES.growthFactorMin + 0.75 * progress.lastSatisfaction;
 }
 
@@ -614,6 +738,19 @@ export function advanceTownDemand(
       shortage[category] = miss;
       dayShortage += miss;
     }
+    // TWN-013: count goal-cargo units delivered since the last settlement and reset the
+    // day counter for the new day. This runs before settledDays increments so a fresh
+    // town counts all its day-0 deliveries.
+    const goal = getTownType(town.kind).growthGoal;
+    if (goal) {
+      const cumulative = progress.delivered[goal.category];
+      const deliveredToday = Math.max(0, cumulative - goalBaseline(progress, goal.category));
+      const goalMet = deliveredToday >= goal.amount;
+      progress.goalDeliveryBase = cumulative;
+      progress.lastDayGoalDelivered = deliveredToday;
+      progress.lastDayGoalMet = goalMet;
+      progress.goalDaysMet = (progress.goalDaysMet ?? 0) + (goalMet ? 1 : 0);
+    }
     progress.settledDays += 1;
     progress.lastDayDemand = dayDemand;
     progress.lastDayShortage = dayShortage;
@@ -643,6 +780,9 @@ export function advanceTownDemand(
       settleDay();
     }
   }
+  const goal = getTownType(town.kind).growthGoal;
+  const goalMet: boolean | null =
+    goal && progress.settledDays > 0 ? progress.lastDayGoalMet === true : null;
   return {
     townId: town.id,
     ticks,
@@ -652,6 +792,7 @@ export function advanceTownDemand(
     rating: townDemandRating(state, town.id),
     growthFactor: townGrowthFactor(state, town.id),
     paymentFactor: townPaymentFactor(state, town.id),
+    goalMet,
   };
 }
 
