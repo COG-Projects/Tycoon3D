@@ -1,3 +1,4 @@
+import { AIRPORT_KIND_DEFS, type AirportKind } from '../air/airports';
 import { STOP_KIND_FOR_TRANSPORT } from '../fleet/drafts';
 import {
   createStopQueueState,
@@ -11,12 +12,14 @@ import {
 } from '../fleet/queueState';
 import { isTransportKind, type TransportKind } from '../fleet/types';
 import type { ActionResult, GameState } from '../types';
+import { DOCK_KIND_DEFS, type DockKind } from '../water/docks';
 import { readStopBaysState, type ReadonlyStopBayRecord } from './stops';
 
 // RD-009 queues and bay reservation. Plain TypeScript, no Three.js.
 //
-// Stops come from RD-008 multi-bay records on GameState.stopBays. A vehicle requests a bay
-// for its transport kind at a matching stop:
+// Stop capacities come from RD-008 multi-bay records on GameState.stopBays, plus the legacy
+// live stops and stations (truck stops, rail stations, docks and airports) that older saves
+// keep in their own lists. A vehicle requests a bay for its transport kind at a matching stop:
 // - If a bay is free (and no earlier vehicle is waiting), it gets the lowest free bay with
 //   status 'reserved'.
 // - Otherwise it takes the next ticket and waits in arrival order with status 'waiting'.
@@ -58,6 +61,12 @@ export interface QueueReleaseResult extends ActionResult {
 
 export interface QueueLeaveResult extends ActionResult {
   removed?: ReadonlyQueueEntry;
+}
+
+export interface QueueAbandonResult extends ActionResult {
+  removed?: ReadonlyQueueEntry;
+  promoted?: readonly ReadonlyQueueEntry[];
+  deadlocked?: boolean;
 }
 
 export interface StopQueueView {
@@ -143,15 +152,57 @@ function promoteWaitingAtStop(queue: StopQueueState, stopId: number, bays: numbe
   return promoted;
 }
 
+interface QueueStop {
+  readonly id: number;
+  readonly kind: ReadonlyStopBayRecord['kind'];
+  readonly bays: number;
+}
+
 interface PreparedQueue {
   readonly ok: true;
   readonly queue: StopQueueState;
-  readonly stops: readonly ReadonlyStopBayRecord[];
+  readonly stops: readonly QueueStop[];
 }
 
 interface PreparedQueueError {
   readonly ok: false;
   readonly error: string;
+}
+
+function isBayCount(value: unknown): value is number {
+  return isWhole(value) && value >= 1 && value <= 4;
+}
+
+// Every stop that can hold a bay: RD-008 stopBays records first, then legacy truck stops,
+// rail stations, docks and airports. The first record for an id wins.
+function liveQueueStops(state: GameState): QueueStop[] {
+  const byId = new Map<number, QueueStop>();
+  const add = (id: unknown, kind: ReadonlyStopBayRecord['kind'], bays: unknown): void => {
+    if (!isPositiveInt(id) || byId.has(id) || !isBayCount(bays)) return;
+    byId.set(id, { id, kind, bays });
+  };
+  for (const stop of readStopBaysState(state)?.stops ?? []) add(stop.id, stop.kind, stop.bays);
+  for (const station of Array.isArray(state.stations) ? state.stations : []) {
+    if (!isRecord(station)) continue;
+    add(station.id, 'truck_stop', 1);
+  }
+  for (const station of Array.isArray(state.railStations?.stations) ? state.railStations.stations : []) {
+    if (!isRecord(station)) continue;
+    add(station.id, 'rail_station', station.bays);
+  }
+  for (const dock of Array.isArray(state.docks?.docks) ? state.docks.docks : []) {
+    if (!isRecord(dock)) continue;
+    const def = DOCK_KIND_DEFS[dock.kind as DockKind];
+    if (def?.role !== 'stop') continue;
+    add(dock.id, 'dock', dock.bays);
+  }
+  for (const airport of Array.isArray(state.airports?.airports) ? state.airports.airports : []) {
+    if (!isRecord(airport)) continue;
+    const def = AIRPORT_KIND_DEFS[airport.kind as AirportKind];
+    if (def?.role !== 'airport') continue;
+    add(airport.id, 'airport', airport.bays);
+  }
+  return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
 function prepareQueue(state: GameState): PreparedQueue | PreparedQueueError {
@@ -164,29 +215,28 @@ function prepareQueue(state: GameState): PreparedQueue | PreparedQueueError {
     if (!clean) return { ok: false, error: 'Invalid stop queue state.' };
     queue = clean;
   }
-  const stops = readStopBaysState(state)?.stops ?? [];
-  const sortedStops = [...stops].sort((a, b) => a.id - b.id);
+  const stops = liveQueueStops(state);
   // Promote waiting vehicles when a loaded state has free bays.
-  for (const stop of sortedStops) promoteWaitingAtStop(queue, stop.id, stop.bays);
+  for (const stop of stops) promoteWaitingAtStop(queue, stop.id, stop.bays);
   sortEntries(queue);
-  return { ok: true, queue, stops: sortedStops };
+  return { ok: true, queue, stops };
 }
 
 function findStop(
   prepared: PreparedQueue,
   stopId: unknown,
-): { ok: true; stop: ReadonlyStopBayRecord } | { ok: false; error: string } {
+): { ok: true; stop: QueueStop } | { ok: false; error: string } {
   if (!isPositiveInt(stopId)) return { ok: false, error: 'Stop id must be a positive whole number.' };
   const stop = prepared.stops.find((candidate) => candidate.id === stopId);
   if (!stop) return { ok: false, error: `Unknown stop ${stopId}.` };
   return { ok: true, stop };
 }
 
-function stopCapacities(stops: readonly ReadonlyStopBayRecord[]): readonly { id: number; bays: number }[] {
+function stopCapacities(stops: readonly QueueStop[]): readonly { id: number; bays: number }[] {
   return stops.map((stop) => ({ id: stop.id, bays: stop.bays }));
 }
 
-function isDeadlocked(queue: StopQueueState, stops: readonly ReadonlyStopBayRecord[]): boolean {
+function isDeadlocked(queue: StopQueueState, stops: readonly QueueStop[]): boolean {
   return detectQueueDeadlocks(queue, stopCapacities(stops)).deadlocked;
 }
 
@@ -195,6 +245,17 @@ function queueRuntimeSnapshot(queue: StopQueueState): ReadonlyQueueEntry[] {
     .filter((entry) => entry.status !== 'waiting' && entry.bay !== null)
     .sort((a, b) => (a.bay as number) - (b.bay as number) || a.ticket - b.ticket)
     .map(freezeEntry);
+}
+
+/**
+ * Promote waiting entries into any free bays and canonicalize the stored queue. Call after a
+ * load or an external edit. Returns an error when the stored queue is invalid.
+ */
+export function syncStopQueues(state: GameState): ActionResult {
+  const prepared = prepareQueue(state);
+  if (!prepared.ok) return { ok: false, error: prepared.error };
+  state.stopQueues = prepared.queue;
+  return { ok: true };
 }
 
 /**
@@ -372,6 +433,39 @@ export function releaseBay(
   };
 }
 
+/**
+ * Remove any queue entry for a vehicle at a stop, whatever its status. Promotes the next
+ * waiting vehicle when the stop still exists. Used for stale entries after a vehicle leaves
+ * or a stop is removed.
+ */
+export function abandonBay(
+  state: GameState,
+  stopId: number,
+  vehicleId: number,
+): QueueAbandonResult {
+  const prepared = prepareQueue(state);
+  if (!prepared.ok) return { ok: false, error: prepared.error };
+  if (!isPositiveInt(stopId) || !isPositiveInt(vehicleId)) {
+    return { ok: false, error: 'Stop and vehicle ids must be positive whole numbers.' };
+  }
+  const queue = prepared.queue;
+  const index = queue.entries.findIndex(
+    (entry) => entry.stopId === stopId && entry.vehicleId === vehicleId,
+  );
+  if (index === -1) return { ok: true, promoted: Object.freeze([]) };
+  const [entry] = queue.entries.splice(index, 1);
+  const foundStop = findStop(prepared, stopId);
+  const promoted = foundStop.ok ? promoteWaitingAtStop(queue, stopId, foundStop.stop.bays) : [];
+  sortEntries(queue);
+  state.stopQueues = queue;
+  return {
+    ok: true,
+    removed: freezeEntry(entry),
+    promoted: Object.freeze(promoted),
+    deadlocked: foundStop.ok ? isDeadlocked(queue, prepared.stops) : false,
+  };
+}
+
 /** Cancel a waiting request without changing any bay. */
 export function leaveQueue(
   state: GameState,
@@ -436,7 +530,7 @@ export function getStopQueuePosition(
 export function getStopQueue(state: GameState, stopId: number): StopQueueView | null {
   if (!isPositiveInt(stopId)) return null;
   if (!isRecord(state)) return null;
-  const stops = readStopBaysState(state)?.stops ?? [];
+  const stops = liveQueueStops(state);
   const stop = stops.find((candidate) => candidate.id === stopId);
   if (!stop) return null;
   const queueSnapshot = readStopQueueState(state);
@@ -464,7 +558,7 @@ export function getStopQueue(state: GameState, stopId: number): StopQueueView | 
   });
 }
 
-/** Deadlock report for the whole queue state, using the bay counts of stored RD-008 stops. */
+/** Deadlock report for the whole queue state, using live stop bay counts. */
 export function detectStopQueueDeadlocks(state: GameState): QueueDeadlockReport {
   if (!isRecord(state)) throw new Error('Game state is missing.');
   let queue: StopQueueState;
@@ -475,8 +569,7 @@ export function detectStopQueueDeadlocks(state: GameState): QueueDeadlockReport 
     if (!clean) throw new Error('Invalid stop queue state.');
     queue = clean;
   }
-  const stops = readStopBaysState(state)?.stops ?? [];
-  return detectQueueDeadlocks(queue, stopCapacities(stops));
+  return detectQueueDeadlocks(queue, stopCapacities(liveQueueStops(state)));
 }
 
 /** Snapshot of the canonical queue state (without normalizing promotions). */
