@@ -15,6 +15,11 @@ import { RAIL_GRAPH_RULES, type RailDirection, type RailEdge, type RailGraph } f
 // blocked-block signature. A graph version bump makes old keys miss, and syncVersion drops
 // stale entries. RailBlockController is the block queue: a second train that asks for an
 // occupied block waits in FIFO order and is granted the block when the holder leaves.
+//
+// RD-030 adds RailReservationView in options.reservations: tiles reserved by other trains
+// are skipped like walls while unreserved tiles in the same automatic block stay open.
+// options.oneWayEdges rejects reverse travel on directed one-way edges. Both options are
+// part of the path cache key; a reservation view without signature() skips the cache.
 
 export const TRAIN_HILL_MIN = 1;
 export const TRAIN_HILL_MAX = 5;
@@ -40,6 +45,20 @@ export function effectiveTrainHill(
 export interface BlockOccupancyView {
   // True when this block is held by a train other than trainId.
   isOccupied(blockId: number, trainId?: number | null): boolean;
+}
+
+// RD-030 view of reserved rail tiles. isReserved is true when (x, y) is reserved by a
+// train other than trainId. An optional signature() lets the path cache tell reservation
+// states and owners apart; without it a search with reservations skips the cache.
+export interface RailReservationView {
+  isReserved(x: number, y: number, trainId?: number | null): boolean;
+  signature?(trainId?: number | null): string;
+}
+
+// RD-030 one-way rail edge rule: travel from -> to is allowed, the reverse is rejected.
+export interface RailOneWayRule {
+  readonly from: TileCoord;
+  readonly to: TileCoord;
 }
 
 // Simple block holder table. One train can hold many blocks; each block has one holder.
@@ -218,9 +237,10 @@ export class RailBlockController implements BlockOccupancyView {
   }
 }
 
-// Cache of computed train paths, keyed by graph version, route, hill rating and blocked
-// automatic blocks. A newer rail graph version makes old keys unreachable; syncVersion
-// also drops stale entries so the cache does not grow without limit.
+// Cache of computed train paths, keyed by graph version, route, hill rating, blocked
+// automatic blocks and optional reservation/one-way signature. A newer rail graph version
+// makes old keys unreachable; syncVersion also drops stale entries so the cache does not
+// grow without limit.
 export class RailPathCache {
   private readonly entries = new Map<string, TrainPath>();
 
@@ -234,10 +254,12 @@ export class RailPathCache {
     to: TileCoord,
     hillPower: number,
     blockedBlocks: readonly number[],
+    signature = '',
   ): string {
     const blocked = [...blockedBlocks].sort((a, b) => a - b).join('.');
     const hill = Number.isFinite(hillPower) ? hillPower : 'inf';
-    return `${graphVersion}|${from.x},${from.y}>${to.x},${to.y}|h${hill}|b${blocked}`;
+    const base = `${graphVersion}|${from.x},${from.y}>${to.x},${to.y}|h${hill}|b${blocked}`;
+    return signature ? `${base}|${signature}` : base;
   }
 
   get(key: string): TrainPath | null {
@@ -287,6 +309,11 @@ export interface TrainPathOptions {
   occupancy?: BlockOccupancyView | null;
   // Train that owns this path search. Blocks held by this train are allowed.
   trainId?: number | null;
+  // RD-030 reserved tiles held by other trains. A path cannot enter or end on a tile
+  // reserved by another train; unreserved tiles in the same block stay open.
+  reservations?: RailReservationView | null;
+  // RD-030 one-way rails: travel from -> to is allowed, the reverse edge is rejected.
+  oneWayEdges?: readonly RailOneWayRule[] | null;
   // Path cache keyed by graph version, route, hill rating and blocked blocks.
   cache?: RailPathCache | null;
   turnCost?: number;
@@ -368,9 +395,63 @@ export function resolveTrainHill(options: TrainPathOptions = {}): number {
   );
 }
 
+function edgeKey(fromX: number, fromY: number, toX: number, toY: number): string {
+  return `${fromX},${fromY}>${toX},${toY}`;
+}
+
+// RD-030 one-way rules: each rule from -> to rejects travel to -> from. When both
+// directions are listed as rules, both stay allowed.
+function oneWayReverseEdges(
+  rules: readonly RailOneWayRule[] | null | undefined,
+): ReadonlySet<string> {
+  const allowed = new Set<string>();
+  const blocked = new Set<string>();
+  if (!rules) return blocked;
+  for (const rule of rules) {
+    if (!rule || typeof rule !== 'object' || !rule.from || !rule.to) continue;
+    const from = rule.from;
+    const to = rule.to;
+    if (
+      !Number.isInteger(from.x) ||
+      !Number.isInteger(from.y) ||
+      !Number.isInteger(to.x) ||
+      !Number.isInteger(to.y)
+    ) {
+      continue;
+    }
+    if (from.x === to.x && from.y === to.y) continue;
+    allowed.add(edgeKey(from.x, from.y, to.x, to.y));
+    blocked.add(edgeKey(to.x, to.y, from.x, from.y));
+  }
+  for (const key of allowed) blocked.delete(key);
+  return blocked;
+}
+
+function oneWayRuleSignature(rules: readonly RailOneWayRule[] | null | undefined): string {
+  if (!rules || rules.length === 0) return '';
+  const keys = new Set<string>();
+  for (const rule of rules) {
+    if (!rule || typeof rule !== 'object' || !rule.from || !rule.to) continue;
+    const from = rule.from;
+    const to = rule.to;
+    if (
+      !Number.isInteger(from.x) ||
+      !Number.isInteger(from.y) ||
+      !Number.isInteger(to.x) ||
+      !Number.isInteger(to.y)
+    ) {
+      continue;
+    }
+    keys.add(edgeKey(from.x, from.y, to.x, to.y));
+  }
+  if (keys.size === 0) return '';
+  return `ow:${[...keys].sort().join(',')}`;
+}
+
 // A* over the rail graph from one rail tile to another. Returns null when no usable path
-// exists (missing rail, too steep for the effective train hill rating, or a block held by
-// another train). Results are returned from and stored in options.cache when provided.
+// exists (missing rail, too steep for the effective train hill rating, a block held by
+// another train, a tile reserved by another train, or a blocked one-way edge). Results are
+// returned from and stored in options.cache when provided.
 export function findTrainPath(
   graph: RailGraph,
   from: TileCoord,
@@ -388,6 +469,11 @@ export function findTrainPath(
   const uTurnCost = normalizeNonNegative(options.uTurnCost, PATHFIND_RULES.uTurnCost);
   const occupancy = options.occupancy ?? null;
   const trainId = options.trainId ?? null;
+  const reservations = options.reservations ?? null;
+  const oneWayBlocked = oneWayReverseEdges(options.oneWayEdges);
+  const oneWaySignature = oneWayRuleSignature(options.oneWayEdges);
+  const reservedByOther = (x: number, y: number): boolean =>
+    reservations !== null && reservations.isReserved(x, y, trainId);
 
   const blockedBlocks: number[] = [];
   if (occupancy) {
@@ -398,14 +484,32 @@ export function findTrainPath(
   blockedBlocks.sort((a, b) => a - b);
   const blockedSet = new Set(blockedBlocks);
 
-  // A train cannot start or end inside a block held by another train.
+  // A train cannot start or end inside a block held by another train, or on a tile
+  // reserved by another train.
   const startBlock = graph.blockAt(from.x, from.y);
   const goalBlock = graph.blockAt(to.x, to.y);
   if (blockedSet.has(startBlock) || blockedSet.has(goalBlock)) return null;
+  if (reservedByOther(from.x, from.y) || reservedByOther(to.x, to.y)) return null;
 
   const cache = options.cache ?? null;
-  const cacheKey = cache
-    ? cache.key(graph.graphVersion, from, to, hillLimit, blockedBlocks)
+  // Reservation and one-way state is part of the cache key. The reservation signature
+  // includes the searching train id because a train may use its own reserved tiles.
+  // A reservation view without signature() disables the cache so stale paths never leak.
+  let cacheSignature = '';
+  let cacheAllowed = true;
+  if (reservations) {
+    if (typeof reservations.signature === 'function') {
+      const owner = trainId === null ? 'any' : String(trainId);
+      cacheSignature = `r${owner}:${reservations.signature(trainId)}`;
+    } else {
+      cacheAllowed = false;
+    }
+  }
+  if (oneWaySignature) {
+    cacheSignature = cacheSignature ? `${cacheSignature}|${oneWaySignature}` : oneWaySignature;
+  }
+  const cacheKey = cache && cacheAllowed
+    ? cache.key(graph.graphVersion, from, to, hillLimit, blockedBlocks, cacheSignature)
     : null;
   if (cache && cacheKey) {
     const hit = cache.get(cacheKey);
@@ -523,6 +627,8 @@ export function findTrainPath(
     for (const edge of graph.edgesFrom(tileIndex)) {
       if (blockedSet.has(edge.blockId)) continue;
       if (!edgeIsUsable(edge, hillLimit)) continue;
+      if (oneWayBlocked.has(edgeKey(edge.from.x, edge.from.y, edge.to.x, edge.to.y))) continue;
+      if (reservedByOther(edge.to.x, edge.to.y)) continue;
       const nextSlot = DIRECTION_SLOT[edge.direction];
       const nextState = edge.toIndex * STATE_STRIDE + nextSlot;
       if (closed[nextState] === 1) continue;
@@ -564,6 +670,8 @@ export function findTrainPath(
   for (let i = 1; i < tileIndexes.length; i++) {
     const edge = graph.edgeBetween(tileIndexes[i - 1]!, tileIndexes[i]!);
     if (!edge || !edgeIsUsable(edge, hillLimit) || blockedSet.has(edge.blockId)) return null;
+    if (oneWayBlocked.has(edgeKey(edge.from.x, edge.from.y, edge.to.x, edge.to.y))) return null;
+    if (reservedByOther(edge.to.x, edge.to.y)) return null;
     edges.push(edge);
     directions.push(edge.direction);
     if (!blocks.includes(edge.blockId)) blocks.push(edge.blockId);
