@@ -11,6 +11,7 @@ import {
   stationRecipeSupply,
   takeProductionOutput,
 } from '../cargo/runtime';
+import { recordLiveStationVisit } from '../cargo/rating';
 import { deriveHubs, hubForStop, hubStoreTotals, type RouteHub } from '../routes/hubs';
 import { DOCK_KIND_DEFS } from '../water/docks';
 import type { Route } from '../routes/types';
@@ -18,7 +19,7 @@ import type { GameState, StationState, TileCoord } from '../types';
 import type { AlertStopInfo } from './alerts';
 import type { SimContext } from '../core/state';
 import { advanceRefits } from './refit';
-import { applyVehicleWear, runReliabilityCheck } from './service';
+import { applyVehicleWear, getVehicleReliability, runReliabilityCheck } from './service';
 import {
   DEFAULT_MOVEMENT_HANDLERS,
   createMachineStore,
@@ -582,6 +583,13 @@ function serveLiveStopCore(
     }
     runtime.legDriven.set(vehicle.id, 0);
     runtime.arrivedThisTick.add(vehicle.id);
+    // CRG-025: record the live vehicle visit at the stop with its effective reliability.
+    try {
+      const reliability = getVehicleReliability(vehicle, LIVE_VEHICLE_REGISTRY);
+      recordLiveStationVisit(state, stop.id, visitTick, Math.min(1, Math.max(0, reliability)));
+    } catch {
+      // Malformed vehicle data never stops stop service.
+    }
   }
 
   // FLT-029: payment only counts cargo that has driven at least one real tile since it was
