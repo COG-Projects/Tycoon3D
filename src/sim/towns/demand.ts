@@ -23,10 +23,17 @@ import {
   type TownDemandCategory,
 } from '../../data/cargo/catalog';
 import { getTownType, type TownKind } from '../../data/towns';
+import { computeStopCoverage } from '../cargo/catchment';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
-import { TOWN_GROWTH_RULES, deliverTownCargo, type TownDeliveryResult } from './growth';
-import type { GameState, TownState } from '../types';
+import { townStopCoverage, townStopLinks } from '../roads/townStops';
+import {
+  TOWN_GROWTH_RULES,
+  advanceTownNaturalGrowth,
+  deliverTownCargo,
+  type TownDeliveryResult,
+} from './growth';
+import type { GameState, StationState, TownState } from '../types';
 
 export const TOWN_DEMAND_CATEGORIES: readonly TownDemandCategory[] = ['food', 'goods', 'fuel', 'mail'];
 
@@ -713,5 +720,213 @@ export function calculateTownDeliveryPayment(
     townId: town.id,
     basePayment: base.payment,
     demandFactor: factor,
+  };
+}
+
+// --- Live tick wiring (TWN-009) ---
+
+/** Live delivery into a town: the TWN-003 delivery result plus the current town factors. */
+export interface LiveTownDelivery extends TownDemandDeliveryResult {
+  /** Town demand rating 0..100 after this delivery. */
+  rating: number;
+  /** Town payment factor after this delivery from the existing TWN-003 rules. */
+  paymentFactor: number;
+}
+
+/** Live delivery through a town-linked stop, with the stop and town identifiers. */
+export interface LiveTownStopDelivery {
+  stopId: number;
+  townId: number;
+  cargoId: string;
+  category: TownDemandCategory;
+  amount: number;
+  demand: LiveTownDelivery;
+  rating: number;
+  paymentFactor: number;
+}
+
+/** CRG-010 payment for a town-linked stop with the town demand adjustment applied. */
+export interface LiveTownStopPayment extends TownPaymentResult {
+  stopId: number;
+}
+
+/**
+ * Advance town demand by one live tick for every town. tick.ts calls this once per live
+ * tick, so each town follows the live day clock and settles its day once on the live day
+ * rollover. A town with no saved demand progress starts in step with the live clock:
+ * state.tickInDay ticks of the current day have already passed before this tick.
+ *
+ * Each settled live day also advances the TWN-011 natural growth timer by one game day.
+ * A day with full demand counts timer days faster. The batch advanceTownDemandDays helper
+ * stays demand-only so pinned growth soaks keep their exact delivery path.
+ */
+export function advanceLiveTownDemand(state: GameState): TownDemandAdvanceResult[] {
+  if (!isRecord(state) || !Array.isArray(state.towns)) {
+    throw new Error('Town demand needs a game state with towns.');
+  }
+  if (state.towns.length === 0) return [];
+  const demand = getTownDemand(state);
+  const tickInDay =
+    typeof state.tickInDay === 'number' && Number.isInteger(state.tickInDay) && state.tickInDay >= 0
+      ? state.tickInDay % TICKS_PER_DAY
+      : 0;
+  const results: TownDemandAdvanceResult[] = [];
+  for (const town of state.towns) {
+    const key = String(town.id);
+    if (!demand.towns[key]) {
+      const progress = createTownDemandProgress(town.id);
+      progress.ticksIntoDay = tickInDay;
+      demand.towns[key] = progress;
+    }
+    const result = advanceTownDemand(state, town.id, 1);
+    for (const day of result.days) {
+      advanceTownNaturalGrowth(state, town.id, 1, { fullDemand: day.satisfaction >= 1 });
+    }
+    results.push(result);
+  }
+  return results;
+}
+
+/**
+ * Record a live delivery of cargo into a town's demand stock. Stock, growth, rating and the
+ * payment factor use the existing TWN-003 town rules.
+ */
+export function recordLiveTownDelivery(
+  state: GameState,
+  townId: number,
+  cargoId: string,
+  amount: number,
+): LiveTownDelivery {
+  const delivery = deliverToTownDemand(state, townId, cargoId, amount);
+  return {
+    ...delivery,
+    rating: townDemandRating(state, delivery.townId),
+    paymentFactor: townPaymentFactor(state, delivery.townId),
+  };
+}
+
+function requireLiveTownStop(state: GameState, stopId: number): number {
+  if (!Number.isInteger(stopId) || stopId < 1) {
+    throw new Error('Town stop id must be a positive integer.');
+  }
+  const link = townStopLinks(state).find((entry) => entry.stopId === stopId);
+  if (!link) throw new Error(`Unknown town stop: ${String(stopId)}.`);
+  const coverage = townStopCoverage(state, stopId);
+  if (!coverage.roadConnected) throw new Error('Town stop is not connected to a road.');
+  if (!coverage.servesTown) throw new Error('Town stop does not cover its town.');
+  return link.townId;
+}
+
+/**
+ * Record a live delivery of cargo to a stop linked to a town. The stop must be road connected
+ * and cover its town, as in the TWN-006 town stop rules. Stock, growth, rating and the
+ * payment factor use the existing TWN-003 town rules.
+ */
+export function recordLiveTownStopDelivery(
+  state: GameState,
+  stopId: number,
+  cargoId: string,
+  amount: number,
+): LiveTownStopDelivery {
+  const townId = requireLiveTownStop(state, stopId);
+  const demand = recordLiveTownDelivery(state, townId, cargoId, amount);
+  return {
+    stopId,
+    townId,
+    cargoId,
+    category: demand.category,
+    amount: demand.amount,
+    demand,
+    rating: demand.rating,
+    paymentFactor: demand.paymentFactor,
+  };
+}
+
+/**
+ * Full CRG-010 payment for a delivery to a town-linked stop, adjusted by the town payment
+ * factor from the existing TWN-003 town rules.
+ */
+export function calculateLiveTownStopPayment(
+  state: GameState,
+  stopId: number,
+  input: PaymentInput,
+): LiveTownStopPayment {
+  const townId = requireLiveTownStop(state, stopId);
+  return { ...calculateTownDeliveryPayment(state, townId, input), stopId };
+}
+
+/** Town coverage of a live truck stop (TWN-010). */
+export interface LiveStationTownCoverage {
+  stopId: number;
+  /** Town with the most covered buildings; ties pick the lowest town id. */
+  townId: number;
+  /** Every town with at least one building in the stop catchment, ascending. */
+  townIds: number[];
+  /** Covered buildings of the chosen town. */
+  buildingCount: number;
+}
+
+/**
+ * Town coverage for a live truck stop. The stop uses the CRG-007 catchment rules for a
+ * one-bay truck stop: local radius plus road-connected coverage from its entry tile.
+ * Returns null when no town building is in range.
+ */
+export function liveStationTownCoverage(
+  state: GameState,
+  stop: Pick<StationState, 'id' | 'tile' | 'orientation'>,
+): LiveStationTownCoverage | null {
+  if (!isRecord(state) || !Array.isArray(state.towns)) {
+    throw new Error('Town demand needs a game state with towns.');
+  }
+  if (!Number.isInteger(state.mapSize) || state.mapSize < 1) {
+    throw new Error('Town demand needs a map size.');
+  }
+  if (!Array.isArray(state.roads) || state.roads.length !== state.mapSize * state.mapSize) {
+    throw new Error('Town demand needs map roads.');
+  }
+  if (!isRecord(stop) || !isRecord(stop.tile)) {
+    throw new Error('Town demand needs a stop.');
+  }
+  const tile = { x: stop.tile.x, y: stop.tile.y };
+  const fleetStop = {
+    id: stop.id,
+    kind: 'truck_stop' as const,
+    name: '',
+    tile,
+    orientation: stop.orientation,
+    tiles: [{ ...tile }],
+    bays: 1,
+    industryId: null,
+  };
+  const coverage = computeStopCoverage(
+    fleetStop,
+    { mapSize: state.mapSize, roads: state.roads },
+    state.industries ?? [],
+    state.towns,
+  );
+  if (coverage.townIds.length === 0) return null;
+  const covered = new Set(coverage.catchment.tiles.map((entry) => `${entry.x},${entry.y}`));
+  let best: { townId: number; buildingCount: number } | null = null;
+  for (const town of state.towns) {
+    if (!Number.isInteger(town.id) || town.id < 1 || !Array.isArray(town.buildings)) continue;
+    let buildingCount = 0;
+    for (const building of town.buildings) {
+      if (covered.has(`${building.tile.x},${building.tile.y}`)) buildingCount++;
+    }
+    if (
+      buildingCount > 0 &&
+      (best === null ||
+        buildingCount > best.buildingCount ||
+        (buildingCount === best.buildingCount && town.id < best.townId))
+    ) {
+      best = { townId: town.id, buildingCount };
+    }
+  }
+  if (!best) return null;
+  return {
+    stopId: stop.id,
+    townId: best.townId,
+    townIds: [...coverage.townIds].sort((a, b) => a - b),
+    buildingCount: best.buildingCount,
   };
 }

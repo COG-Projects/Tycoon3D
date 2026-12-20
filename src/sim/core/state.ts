@@ -35,8 +35,8 @@ export interface SimContext {
   // Cached road component labels, rebuilt when graphVersion changes.
   compVersion: number;
   comps: Int32Array;
-  // Runtime-only live fleet state (order machines, hub transfer world, visit records). It is
-  // never saved and starts empty when a state is loaded.
+  // Runtime-only live fleet state (order machines, hub transfer world, visit records, rail
+  // blocks and the rail path cache). It is never saved and starts empty when a state is loaded.
   fleet?: LiveFleetRuntime;
 }
 
