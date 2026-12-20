@@ -22,7 +22,8 @@ describe('VEH-008 vehicle balance pass', () => {
   test('covers all 78 vehicle types across every mode, class and era', () => {
     expect(VEHICLE_BALANCE_ROSTER.length).toBe(78);
     expect(VEHICLE_BALANCE_COUNTS).toEqual({ total: 78, truck: 24, loco: 16, wagon: 6, plane: 16, boat: 16 });
-    // Truck e_tanker and boat e_tanker share a short id across modes; transport + id is unique.
+    // VEH-019: the boat E-Tanker is e_ship_tanker, so every vehicle id is unique on its own.
+    expect(new Set(VEHICLE_BALANCE_ROSTER.map((type) => type.id)).size).toBe(78);
     expect(new Set(VEHICLE_BALANCE_ROSTER.map((type) => `${type.transport}:${type.id}`)).size).toBe(78);
 
     const byTransport = VEHICLE_BALANCE_ROSTER.reduce<Record<TransportKind, number>>(
