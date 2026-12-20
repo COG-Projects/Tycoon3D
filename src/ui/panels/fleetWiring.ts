@@ -1,3 +1,5 @@
+import { getOrientation, isOrientation } from '../../data/orientation';
+import { isTrainLocoType, isTrainWagonType } from '../../data/vehicles/types';
 import {
   cloneVehicle,
   sellVehicle,
@@ -18,6 +20,13 @@ import {
   type GroupActionResult,
 } from '../../sim/fleet/groups';
 import { collectLiveAlertStops, collectLiveStops } from '../../sim/fleet/liveTick';
+import {
+  checkRefitVehicle,
+  startRefit,
+  type RefitVehicleRequest,
+} from '../../sim/fleet/refit';
+import { checkServiceVehicle, serviceVehicle } from '../../sim/fleet/service';
+import { getVehicleCapacity } from '../../sim/fleet/stats';
 import { DEFAULT_MOVEMENT_HANDLERS } from '../../sim/fleet/stateMachine';
 import type { Depot, DepotKind, TransportKind, VehicleState } from '../../sim/fleet/types';
 import type { StateMachineWorld } from '../../sim/fleet/stateMachine';
@@ -30,13 +39,22 @@ import {
   type AlertItem,
   type AlertTarget,
 } from './alerts';
+import {
+  AIRCRAFT_DEALER_REGISTRY,
+  createAircraftDealerActions,
+} from './aircraftDealer';
 import { collectFleetDepots } from './buyVehicle';
 import { DEALERSHIP_DEPOT_LABELS, DEALERSHIP_VEHICLE_REGISTRY } from './dealership';
 import {
   FleetPanel,
   type FleetPanelMode,
   type FleetPanelOutcome,
+  type FleetRefitTargetView,
+  type FleetRefitView,
+  type FleetServiceView,
 } from './fleetPanel';
+import { createShipDealerActions, SHIP_DEALER_REGISTRY } from './shipDealer';
+import { createTrainDepotActions } from './trainDepot';
 import {
   RoutePanel,
   type RouteGroupEdit,
@@ -136,6 +154,9 @@ export class FleetWiringController {
       onAssignRoute: (vehicleId, routeId) => this.assignRoute(vehicleId, routeId),
       onCloneVehicle: (vehicleId) => this.cloneVehicle(vehicleId),
       onSellVehicle: (vehicleId) => this.sellVehicle(vehicleId),
+      onServiceVehicle: (vehicleId) => this.serviceSelectedVehicle(vehicleId),
+      onRefitVehicle: (vehicleId, targetTypeId) =>
+        this.refitSelectedVehicle(vehicleId, targetTypeId),
       onModeChange: (mode) => {
         this.fleetMode = mode;
       },
@@ -169,11 +190,15 @@ export class FleetWiringController {
   }
 
   refreshFleet(): void {
+    const selected =
+      this.selectedVehicleId === null ? null : this.findVehicle(this.selectedVehicleId);
     this.fleetPanel.update({
       fleet: this.sim.fleet,
       registry: this.registry,
       mode: this.fleetMode,
       selectedId: this.selectedVehicleId,
+      service: selected ? this.servicePreviewFor(selected) : null,
+      refit: selected ? this.refitPreviewFor(selected) : null,
     });
   }
 
@@ -282,6 +307,8 @@ export class FleetWiringController {
       return this.fail('Camera focus is not connected.');
     }
     this.notify(`Focused ${found.vehicle.name}.`, 'info');
+    // Refresh so the Service and Refit previews match the newly selected vehicle.
+    this.refreshFleet();
     return { ok: true };
   }
 
@@ -387,6 +414,257 @@ export class FleetWiringController {
     );
     this.refreshFleet();
     this.refreshAlerts();
+    return { ok: true };
+  }
+
+  // --- Live service and refit actions (FLT-033) ---
+
+  // Registry that can resolve the vehicle's units and refit targets. The default wiring
+  // registry holds trucks and rail; boats and planes use their dealer registries.
+  private registryForVehicle(vehicle: VehicleState): VehicleRegistry {
+    const hasAllUnits = vehicle.units.every((unit) => this.registry.byId.has(unit.typeId));
+    if (hasAllUnits) return this.registry;
+    if (vehicle.transport === 'boat') return SHIP_DEALER_REGISTRY;
+    if (vehicle.transport === 'plane') return AIRCRAFT_DEALER_REGISTRY;
+    return this.registry;
+  }
+
+  // Matching-kind depot where the vehicle is parked right now, or null.
+  private parkedDepotFor(vehicle: VehicleState): Depot | null {
+    const tile = vehicle.tile;
+    if (!tile || typeof tile.x !== 'number' || typeof tile.y !== 'number') return null;
+    const kind = DEPOT_KIND_FOR_TRANSPORT[vehicle.transport];
+    for (const depot of collectFleetDepots(this.sim.state)) {
+      if (depot.kind !== kind) continue;
+      if (depot.tile.x === tile.x && depot.tile.y === tile.y) return depot;
+      if ((depot.tiles ?? []).some((entry) => entry.x === tile.x && entry.y === tile.y)) {
+        return depot;
+      }
+      if (isOrientation(depot.orientation)) {
+        const entry = getOrientation(depot.orientation);
+        if (depot.tile.x + entry.dx === tile.x && depot.tile.y + entry.dy === tile.y) {
+          return depot;
+        }
+      }
+    }
+    return null;
+  }
+
+  // Service preview: cost when valid, or a disabled reason.
+  servicePreviewFor(vehicle: VehicleState): FleetServiceView {
+    const depot = this.parkedDepotFor(vehicle);
+    if (!depot) {
+      return {
+        available: false,
+        cost: null,
+        reason: `Park the vehicle at a ${DEPOT_LABEL[vehicle.transport]} to service it.`,
+      };
+    }
+    const registry = this.registryForVehicle(vehicle);
+    try {
+      const check = checkServiceVehicle(
+        this.sim.state,
+        { vehicleId: vehicle.id, depotId: depot.id },
+        { registry, fleetDepots: extraFleetDepots(this.sim.state) },
+      );
+      if (!check.ok) {
+        return {
+          available: false,
+          cost: check.cost ?? null,
+          reason: check.error ?? 'Service is not available.',
+        };
+      }
+      return {
+        available: true,
+        cost: check.cost ?? check.quote?.cost ?? null,
+        reason: null,
+      };
+    } catch (error) {
+      return {
+        available: false,
+        cost: null,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  // Refit preview: valid targets with cost and total capacity after the refit, or a reason.
+  refitPreviewFor(vehicle: VehicleState): FleetRefitView {
+    const registry = this.registryForVehicle(vehicle);
+    const depot = this.parkedDepotFor(vehicle);
+    let currentCapacity = 0;
+    for (const unit of vehicle.units) {
+      const type = unit ? registry.byId.get(unit.typeId) : undefined;
+      if (type) currentCapacity += getVehicleCapacity(type);
+    }
+    const isTrain = vehicle.transport === 'train';
+    const unitLabel = isTrain ? 'Wagon 1' : 'Vehicle';
+    if (!depot) {
+      return {
+        available: false,
+        reason: `Park the vehicle at a ${DEPOT_LABEL[vehicle.transport]} to refit it.`,
+        currentCapacity,
+        unitLabel,
+        targets: [],
+      };
+    }
+    const unitIndex = isTrain ? 1 : 0;
+    const currentUnit = vehicle.units[unitIndex];
+    const currentType = currentUnit ? registry.byId.get(currentUnit.typeId) : undefined;
+    if (!currentUnit || !currentType) {
+      return {
+        available: false,
+        reason: isTrain
+          ? 'A train refit needs at least one wagon.'
+          : 'This vehicle cannot be refitted.',
+        currentCapacity,
+        unitLabel,
+        targets: [],
+      };
+    }
+    const options = { registry, fleetDepots: extraFleetDepots(this.sim.state) };
+    const targets: FleetRefitTargetView[] = [];
+    let firstError: string | null = null;
+    for (const type of registry.types) {
+      if (type.id === currentType.id) continue;
+      if (isTrain) {
+        if (!isTrainWagonType(type)) continue;
+      } else {
+        if (type.transport !== vehicle.transport) continue;
+        if (isTrainLocoType(type) || isTrainWagonType(type)) continue;
+      }
+      const capacity = getVehicleCapacity(type);
+      if (capacity <= 0) continue;
+      const request: RefitVehicleRequest = {
+        vehicleId: vehicle.id,
+        depotId: depot.id,
+        targetTypeId: type.id,
+        ...(isTrain ? { wagonIndex: 0 } : {}),
+      };
+      let check;
+      try {
+        check = checkRefitVehicle(this.sim.state, request, options);
+      } catch (error) {
+        firstError ??= error instanceof Error ? error.message : String(error);
+        continue;
+      }
+      if (!check.ok) {
+        firstError ??= check.error ?? 'Refit is not available.';
+        continue;
+      }
+      targets.push({
+        typeId: type.id,
+        name: type.name,
+        cost: check.cost ?? check.quote?.cost ?? 0,
+        capacity: Math.max(0, currentCapacity - getVehicleCapacity(currentType) + capacity),
+        durationTicks: check.durationTicks ?? check.quote?.durationTicks ?? 0,
+      });
+    }
+    if (targets.length === 0) {
+      return {
+        available: false,
+        reason: firstError ?? 'No refit targets are available for this vehicle.',
+        currentCapacity,
+        unitLabel,
+        targets: [],
+      };
+    }
+    return { available: true, reason: null, currentCapacity, unitLabel, targets };
+  }
+
+  // Live Service: call the real service action for the vehicle's parked depot and refresh.
+  serviceSelectedVehicle(vehicleId: number): FleetPanelOutcome {
+    const found = this.findVehicleForAction(vehicleId);
+    if ('error' in found) return this.fail(found.error);
+    const vehicle = found.vehicle;
+    const depot = this.parkedDepotFor(vehicle);
+    if (!depot) {
+      return this.fail(
+        `Servicing ${vehicle.name} needs a parked ${DEPOT_LABEL[vehicle.transport]}.`,
+      );
+    }
+    const registry = this.registryForVehicle(vehicle);
+    let result: { ok: boolean; error?: string; cost?: number };
+    try {
+      if (vehicle.transport === 'train') {
+        const actions = createTrainDepotActions(this.sim.state, { registry });
+        result = actions.serviceTrain?.({ vehicleId, depotId: depot.id }) ?? {
+          ok: false,
+          error: 'Train service is not connected.',
+        };
+      } else if (vehicle.transport === 'boat') {
+        result = createShipDealerActions(this.sim.state, { registry }).serviceShip({
+          vehicleId,
+          depotId: depot.id,
+        });
+      } else if (vehicle.transport === 'plane') {
+        result = createAircraftDealerActions(this.sim.state, { registry }).serviceAircraft({
+          vehicleId,
+          depotId: depot.id,
+        });
+      } else {
+        result = serviceVehicle(
+          this.sim.state,
+          { vehicleId, depotId: depot.id },
+          { registry, fleetDepots: extraFleetDepots(this.sim.state) },
+        );
+      }
+    } catch (error) {
+      return this.fail(error instanceof Error ? error.message : String(error));
+    }
+    if (!result.ok) return this.fail(result.error ?? 'Service failed.');
+    const cost =
+      typeof result.cost === 'number' ? ` for $${Math.round(result.cost).toLocaleString('en-US')}` : '';
+    this.notify(`Serviced ${vehicle.name}${cost}.`, 'info');
+    this.refreshFleet();
+    this.refreshAlerts();
+    this.refreshRoutes();
+    return { ok: true };
+  }
+
+  // Live Refit: call the real refit action for the vehicle's parked depot and refresh.
+  refitSelectedVehicle(vehicleId: number, targetTypeId: string): FleetPanelOutcome {
+    const found = this.findVehicleForAction(vehicleId);
+    if ('error' in found) return this.fail(found.error);
+    const vehicle = found.vehicle;
+    const depot = this.parkedDepotFor(vehicle);
+    if (!depot) {
+      return this.fail(
+        `Refitting ${vehicle.name} needs a parked ${DEPOT_LABEL[vehicle.transport]}.`,
+      );
+    }
+    const registry = this.registryForVehicle(vehicle);
+    const request: RefitVehicleRequest = { vehicleId, depotId: depot.id, targetTypeId };
+    if (vehicle.transport === 'train') request.wagonIndex = 0;
+    let result: { ok: boolean; error?: string; cost?: number };
+    try {
+      if (vehicle.transport === 'train') {
+        const actions = createTrainDepotActions(this.sim.state, { registry });
+        result = actions.refitTrain?.(request) ?? {
+          ok: false,
+          error: 'Train refit is not connected.',
+        };
+      } else if (vehicle.transport === 'boat') {
+        result = createShipDealerActions(this.sim.state, { registry }).refitShip(request);
+      } else if (vehicle.transport === 'plane') {
+        result = createAircraftDealerActions(this.sim.state, { registry }).refitAircraft(request);
+      } else {
+        result = startRefit(this.sim.state, request, {
+          registry,
+          fleetDepots: extraFleetDepots(this.sim.state),
+        });
+      }
+    } catch (error) {
+      return this.fail(error instanceof Error ? error.message : String(error));
+    }
+    if (!result.ok) return this.fail(result.error ?? 'Refit failed.');
+    const target = registry.byId.get(targetTypeId);
+    const cost =
+      typeof result.cost === 'number' ? ` for $${Math.round(result.cost).toLocaleString('en-US')}` : '';
+    this.notify(`Started ${target?.name ?? targetTypeId} refit${cost}.`, 'info');
+    this.refreshFleet();
+    this.refreshAlerts();
+    this.refreshRoutes();
     return { ok: true };
   }
 
