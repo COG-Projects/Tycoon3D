@@ -10,6 +10,10 @@
 // - Growth: each delivery also feeds TWN-001 town growth. A town that met all demand on
 //   the last settled day grows 25% faster (6 points per building); a town with shortage
 //   grows 50% slower (16 points per building); no demand history is neutral (8 points).
+//   Each town kind also has a daily growth cargo goal (TWN-013): a city needs goods, a town
+//   needs food and a village has no goal. The goal resets every day. A kind with an unmet
+//   goal cannot grow faster than neutral (factor 1, 8 points per building); fast growth
+//   needs the goal cargo on the last settled day.
 // - Rating: a 0..100 local demand rating combines cumulative satisfaction (60%) and the
 //   last settled day (40%). Full service gives 100, total shortage gives 0.
 // - Payments: town deliveries pay 20% more at rating 100, 20% less at rating 0 and the
@@ -22,7 +26,7 @@ import {
   getCargo,
   type TownDemandCategory,
 } from '../../data/cargo/catalog';
-import { getTownType, type TownKind } from '../../data/towns';
+import { getTownType, type TownGrowthGoal, type TownKind } from '../../data/towns';
 import { calculatePayment, type PaymentInput, type PaymentResult } from '../cargo/payments';
 import { TICKS_PER_DAY } from '../cargo/recipes';
 import { townStopCoverage, townStopLinks } from '../roads/townStops';
@@ -47,6 +51,8 @@ export const TOWN_DEMAND_RULES = Object.freeze({
   neutralSatisfaction: 1,
   growthFactorMin: 0.5,
   growthFactorMax: 1.25,
+  /** Growth factor ceiling when a kind has a growth goal that was not met. */
+  growthFactorNeutral: 1,
   paymentFactorMin: 0.8,
   paymentFactorMax: 1.2,
   /** Weight of lifetime satisfaction in the demand rating; the rest is the last day. */
@@ -79,6 +85,12 @@ export interface TownDemandProgress {
   lastDayShortage: number;
   /** Demand met share on the last settled day, 0..1 (1 before any day settles). */
   lastSatisfaction: number;
+  /** True when the last settled day met the kind's growth goal (TWN-013, optional for old saves). */
+  growthGoalMet?: boolean;
+  /** Whole units of the growth goal cargo consumed on the last settled day. */
+  goalConsumed?: number;
+  /** Whole units of the growth goal cargo wanted on the last settled day. */
+  goalDemand?: number;
 }
 
 export interface TownDemandState {
@@ -353,6 +365,14 @@ export function validateTownDemandState(
     ) {
       errors.push(`${where}: lastSatisfaction must be a number from 0 to 1.`);
     }
+    if (value.growthGoalMet !== undefined && typeof value.growthGoalMet !== 'boolean') {
+      errors.push(`${where}: growthGoalMet must be true or false.`);
+    }
+    for (const field of ['goalConsumed', 'goalDemand'] as const) {
+      if (value[field] !== undefined && !isNonNegativeInt(value[field])) {
+        errors.push(`${where}: ${field} must be a whole number that is zero or more.`);
+      }
+    }
   }
   return errors;
 }
@@ -467,14 +487,43 @@ export function townDemandRating(state: GameState, townId: number): number {
   return Math.max(0, Math.min(100, Math.round(score * 100)));
 }
 
+/** Daily growth cargo goal for a town kind: city goods, town food, village none. */
+export function townGrowthGoalForKind(kind: string): TownGrowthGoal {
+  return getTownType(kind).growthGoal;
+}
+
+/** Daily growth cargo goal for one town. */
+export function townGrowthGoal(state: GameState, townId: number): TownGrowthGoal {
+  return townGrowthGoalForKind(requireTown(state, townId).kind);
+}
+
+/**
+ * True when the town met its growth goal on the last settled day. Villages have no goal
+ * and always return true. Before any day settles the town is neutral and returns true.
+ */
+export function townGrowthGoalMet(state: GameState, townId: number): boolean {
+  const town = requireTown(state, townId);
+  if (townGrowthGoalForKind(town.kind) === null) return true;
+  const progress = getTownDemandProgress(state, town.id);
+  if (progress.settledDays === 0) return true;
+  return progress.growthGoalMet ?? false;
+}
+
 /**
  * Growth multiplier from demand: 1 with no settled day, else 0.5 + 0.75 * last-day
- * satisfaction (0.5 at total shortage, 1.25 at full service).
+ * satisfaction (0.5 at total shortage, 1.25 at full service). When a kind has a growth
+ * goal (TWN-013) and the last settled day missed it, the factor is capped at neutral 1,
+ * so fast growth (> 1) needs the goal cargo. A village has no goal and keeps the base rule.
  */
 export function townGrowthFactor(state: GameState, townId: number): number {
   const progress = getTownDemandProgress(state, townId);
   if (progress.settledDays === 0) return 1;
-  return TOWN_DEMAND_RULES.growthFactorMin + 0.75 * progress.lastSatisfaction;
+  const base = TOWN_DEMAND_RULES.growthFactorMin + 0.75 * progress.lastSatisfaction;
+  const goal = townGrowthGoal(state, townId);
+  if (goal !== null && !townGrowthGoalMet(state, townId)) {
+    return Math.min(base, TOWN_DEMAND_RULES.growthFactorNeutral);
+  }
+  return base;
 }
 
 /** Growth points TWN-001 growth spends per building, adjusted by demand. */
@@ -591,6 +640,7 @@ export function advanceTownDemand(
   }
   const progress = getTownDemandProgress(state, town.id);
   const rates = townDemandRatesFor(town.kind);
+  const growthGoal = townGrowthGoalForKind(town.kind);
   const days: TownDemandDay[] = [];
   const settleDay = (): void => {
     const demand = zeroCounts();
@@ -619,6 +669,11 @@ export function advanceTownDemand(
     progress.lastDayShortage = dayShortage;
     const satisfaction = dayDemand > 0 ? dayConsumed / dayDemand : 1;
     progress.lastSatisfaction = satisfaction;
+    // The growth goal is per day: every settlement overwrites the last day's result.
+    progress.goalDemand = growthGoal === null ? 0 : demand[growthGoal];
+    progress.goalConsumed = growthGoal === null ? 0 : consumed[growthGoal];
+    progress.growthGoalMet =
+      growthGoal === null || (demand[growthGoal] > 0 && consumed[growthGoal] >= demand[growthGoal]);
     if (dayShortage === 0) progress.fullDays += 1;
     else if (dayConsumed === 0) progress.shortageDays += 1;
     else progress.partialDays += 1;

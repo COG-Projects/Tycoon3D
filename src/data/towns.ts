@@ -1,6 +1,9 @@
 // Town and city types. Add a new entry to add a new kind of town to the map.
 export type TownKind = 'village' | 'town' | 'city';
 
+/** Daily cargo goal a town kind needs for fast growth; null means the kind has no goal. */
+export type TownGrowthGoal = 'food' | 'goods' | null;
+
 export interface TownType {
   id: TownKind;
   name: string;
@@ -8,6 +11,8 @@ export interface TownType {
   buildings: number;
   // How far buildings may spread from the town center, in tiles.
   radius: number;
+  // Daily cargo goal that must be met for fast growth (TWN-013).
+  growthGoal: TownGrowthGoal;
   floorsMin: number;
   floorsMax: number;
   wallColors: number[];
@@ -21,6 +26,7 @@ export const TOWN_TYPES: TownType[] = [
     name: 'Village',
     buildings: 7,
     radius: 3,
+    growthGoal: null,
     floorsMin: 1,
     floorsMax: 1,
     wallColors: [0xe6dcc3, 0xdccfb2, 0xd7dcc8, 0xe9d6c0],
@@ -32,6 +38,7 @@ export const TOWN_TYPES: TownType[] = [
     name: 'Town',
     buildings: 16,
     radius: 5,
+    growthGoal: 'food',
     floorsMin: 1,
     floorsMax: 2,
     wallColors: [0xe8dfca, 0xd9cdb4, 0xd6d2c4, 0xe3cfb4, 0xcfd6d4],
@@ -43,6 +50,7 @@ export const TOWN_TYPES: TownType[] = [
     name: 'City',
     buildings: 32,
     radius: 8,
+    growthGoal: 'goods',
     floorsMin: 2,
     floorsMax: 4,
     wallColors: [0xd9dad6, 0xc9d0d8, 0xe1ddd2, 0xbfc8cc, 0xd8cfc0],
