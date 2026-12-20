@@ -5,7 +5,7 @@ Stack: Three.js, TypeScript, Vite and Bun. Run commands from the project root.
 
 ## Invariants
 
-- **One chat = one main agent = one slot name.** Do not spawn subagents. Use only your slot name for every board command.
+- **One chat = one main agent = one slot name.** You may spawn read-only auditing subagents. They must not edit files, run board commands, spawn more subagents or change state. Use only your slot name for every board command.
 - **Open your slot before work** and keep it fresh. Any 5 of the 7 slots on one account may be open at once. The broker rejects a 6th `open` on the same account.
 - **Old names are history only.** Legacy lead, worker, chat and advisor names can be read in old history but cannot claim cards, open slots or write live lines. `--lead` and `--chat` are removed.
 - **The broker is the source of truth.** Run one broker from the canonical checkout. Never hand-edit `.agents/board/state.json` or `docs/backlog/**`.

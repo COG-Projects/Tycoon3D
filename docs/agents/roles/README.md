@@ -1,6 +1,6 @@
 # Agent roles (workflow v4)
 
-The project runs **2 accounts**, each with **7 slots** (2 taskmasters + 5 agents) and at most **5 active chats per account**. One chat = one main agent = one slot. Do not spawn subagents. More accounts are added in `packages/board/roster.ts` only.
+The project runs **2 accounts**, each with **7 slots** (2 taskmasters + 5 agents) and at most **5 active chats per account**. One chat = one main agent = one slot. You may spawn read-only auditing subagents; they must not edit files, run board commands or change state. More accounts are added in `packages/board/roster.ts` only.
 
 | Account | Taskmaster slots | Agent slots | Max open | Role files |
 |---|---|---|---|---|

@@ -14,7 +14,7 @@
 | Account A | `taskmaster-a1`, `taskmaster-a2` | `agent-a1` .. `agent-a5` |
 | Account B | `taskmaster-b1`, `taskmaster-b2` | `agent-b1` .. `agent-b5` |
 
-- One chat = one main agent = one slot. No subagents. More accounts are added in `packages/board/roster.ts` only.
+- One chat = one main agent = one slot. Read-only auditing subagents are allowed; no file edits, board commands or state changes. More accounts are added in `packages/board/roster.ts` only.
 - Open your slot before work (`bun run board open --agent <slot>`); max 5 open per account. If full, tell the user which chat to close.
 - Old lead, worker, chat and advisor names are history only. `--lead` and `--chat` are removed.
 - Agents are general: lanes are topic labels only; any current slot may claim any ready card, highest unlock first (ties: lower stage, lower ID).

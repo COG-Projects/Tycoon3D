@@ -3,7 +3,8 @@
 // The project runs on 2 accounts (A and B). Each account has 7 named slots:
 // 2 taskmaster slots and 5 agent slots. Freebuff allows at most 5 active
 // chats per account, so any 5 of the 7 slots may be open at one time.
-// One chat = one main agent. There are no subagents and no separate lead names.
+// One chat = one main agent. Only read-only auditing subagents are allowed;
+// there are no separate lead names.
 //
 // Account A: taskmaster-a1, taskmaster-a2, agent-a1..agent-a5
 // Account B: taskmaster-b1, taskmaster-b2, agent-b1..agent-b5

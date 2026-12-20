@@ -11,7 +11,7 @@ The project runs 2 accounts with 7 slots each: 2 taskmasters and 5 agents. At mo
 | Account A | `taskmaster-a1`, `taskmaster-a2` | `agent-a1` .. `agent-a5` | 5 |
 | Account B | `taskmaster-b1`, `taskmaster-b2` | `agent-b1` .. `agent-b5` | 5 |
 
-- One chat = one main agent = one slot. Do not spawn subagents.
+- One chat = one main agent = one slot. You may spawn read-only auditing subagents. They may read files, search code and run read-only checks. They must not edit files, run board commands, create branches, commit, push, spawn more subagents or change state. The main agent owns all writes and board commands with its slot name.
 - Use only your slot name in every command. Old lead, worker, chat and advisor names are history only; they cannot open slots, claim cards or write live lines.
 - More accounts are added in `packages/board/roster.ts` only.
 - The user can override any rule at any time. If the user asks for work outside a card or write path, do it, say which card normally covers it, and report the result.

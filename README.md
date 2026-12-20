@@ -55,7 +55,7 @@ Open http://127.0.0.1:5173/. The dev server binds to 127.0.0.1 only.
 
 ## Multi-agent workflow (v4)
 
-Two accounts work on the same project through a local broker and live board. Each account has 7 slots (2 taskmasters + 5 agents) and at most 5 active chats; one chat = one main agent, with no subagents. More accounts are added in `packages/board/roster.ts` only.
+Two accounts work on the same project through a local broker and live board. Each account has 7 slots (2 taskmasters + 5 agents) and at most 5 active chats; one chat = one main agent. Read-only auditing subagents are allowed; they must not edit files, run board commands, spawn more subagents or change state. More accounts are added in `packages/board/roster.ts` only.
 
 | Account | Taskmasters | Agents |
 | --- | --- | --- |
