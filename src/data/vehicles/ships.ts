@@ -344,7 +344,8 @@ export const SHIP_VEHICLE_TYPES: readonly BoatVehicleType[] = [
     },
   },
   {
-    id: 'e_tanker',
+    // VEH-019: the electric truck roster already uses e_tanker; the ship keeps its own id.
+    id: 'e_ship_tanker',
     name: 'E-Tanker',
     description: 'An electric coastal tanker for clean, high-volume liquid hauls.',
     transport: 'boat',
