@@ -7,6 +7,7 @@ import {
   type Leaderboard,
   type LeaderboardEntry,
   type LeaderboardMetric,
+  type RivalsMarketShareCargo,
 } from '../../sim/rivals/leaderboard';
 
 // RIV-005 rivals panel. Shows the rival leaderboard with one tab per metric (value,
@@ -23,11 +24,17 @@ export interface RivalsPanelView {
   leaderboards: Record<LeaderboardMetric, Leaderboard>;
   comparison: CompanyComparison;
   activeMetric: LeaderboardMetric;
+  day: number | null;
+  marketShare: RivalsMarketShareCargo[];
 }
 
 export interface RivalsPanelUpdate {
   leaderboards: Record<LeaderboardMetric, Leaderboard>;
   activeMetric?: LeaderboardMetric;
+  /** Live game day of the snapshot. Shown in the heading and used for refresh checks. */
+  day?: number;
+  /** Market share by cargo. Omitted keeps the RIV-005 five-block layout. */
+  marketShare?: RivalsMarketShareCargo[];
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -120,11 +127,31 @@ export function formatRivalsSummary(comparison: CompanyComparison): string {
   return `${comparison.playerCompanyName} · Rank #${comparison.playerRank} · ${comparison.strengths.length} ${strengthWord} · ${comparison.ties.length} ${tieWord} · ${comparison.gaps.length} ${gapWord}`;
 }
 
-function boardSignature(boards: RivalsPanelUpdate['leaderboards'] | null, metric: LeaderboardMetric, comparison: CompanyComparison): string {
+function boardSignature(
+  boards: RivalsPanelUpdate['leaderboards'] | null,
+  metric: LeaderboardMetric,
+  comparison: CompanyComparison,
+  day: number | null,
+  marketShare: RivalsMarketShareCargo[] | undefined,
+): string {
   if (!boards) return '';
   const board = boards[metric];
   return JSON.stringify({
     metric,
+    day,
+    marketShare: marketShare?.map((cargo) => ({
+      cargoId: cargo.cargoId,
+      cargoName: cargo.cargoName,
+      totalUnits: cargo.totalUnits,
+      rows: cargo.rows.map((row) => ({
+        companyId: row.companyId,
+        companyName: row.companyName,
+        player: row.isPlayer,
+        units: row.units,
+        share: row.share,
+        sharePercent: row.sharePercent,
+      })),
+    })),
     entries: board.entries.map((entry) => ({
       rank: entry.rank,
       tied: entry.tied,
@@ -164,6 +191,45 @@ function validateLeaderboards(boards: unknown): Record<LeaderboardMetric, Leader
   return boards as Record<LeaderboardMetric, Leaderboard>;
 }
 
+function validateMarketShare(raw: unknown): RivalsMarketShareCargo[] {
+  if (!Array.isArray(raw)) throw new TypeError('Rivals panel market share must be a list.');
+  for (const cargo of raw) {
+    if (!isRecord(cargo) || typeof cargo.cargoId !== 'string' || typeof cargo.cargoName !== 'string') {
+      throw new TypeError('Rivals panel market share cargo is invalid.');
+    }
+    if (!Array.isArray(cargo.rows)) {
+      throw new TypeError('Rivals panel market share cargo needs rows.');
+    }
+    for (const row of cargo.rows) {
+      if (
+        !isRecord(row) ||
+        typeof row.companyId !== 'number' ||
+        typeof row.companyName !== 'string' ||
+        typeof row.units !== 'number' ||
+        typeof row.sharePercent !== 'number'
+      ) {
+        throw new TypeError('Rivals panel market share row is invalid.');
+      }
+    }
+  }
+  return raw as RivalsMarketShareCargo[];
+}
+
+/** Percent with up to two decimals, for example "60.61%" or "50%". */
+export function formatSharePercent(percent: number): string {
+  const rounded = Math.round(percent * 100) / 100;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(2)}%`;
+}
+
+/** One market share row: company name, delivered units and percent share. */
+export function formatMarketShareLine(row: {
+  companyName: string;
+  units: number;
+  sharePercent: number;
+}): string {
+  return `${row.companyName} — ${formatCount(row.units)} units (${formatSharePercent(row.sharePercent)})`;
+}
+
 export class RivalsPanel {
   readonly id = 'rivals';
 
@@ -171,8 +237,12 @@ export class RivalsPanel {
   private root: HTMLElement | null = null;
   private leaderboards: Record<LeaderboardMetric, Leaderboard> | null = null;
   private activeMetric: LeaderboardMetric = 'value';
+  private day: number | null = null;
+  private marketShare: RivalsMarketShareCargo[] | undefined = undefined;
   private lastSignature = '';
   private renderCount = 0;
+  private refreshCount = 0;
+  private lastRefreshDay: number | null = null;
 
   constructor(callbacks: RivalsPanelCallbacks = {}) {
     this.callbacks = { ...callbacks };
@@ -208,6 +278,20 @@ export class RivalsPanel {
     if (update.activeMetric !== undefined && !isMetric(update.activeMetric)) {
       throw new TypeError(`Unknown leaderboard metric: ${String(update.activeMetric)}.`);
     }
+    if (update.day !== undefined) {
+      if (typeof update.day !== 'number' || !Number.isFinite(update.day)) {
+        throw new TypeError('Rivals panel day must be a finite number.');
+      }
+      const day = Math.floor(update.day);
+      if (day !== this.lastRefreshDay) {
+        this.lastRefreshDay = day;
+        this.refreshCount += 1;
+      }
+      this.day = day;
+    }
+    if (update.marketShare !== undefined) {
+      this.marketShare = validateMarketShare(update.marketShare);
+    }
     this.leaderboards = boards;
     if (update.activeMetric !== undefined) this.activeMetric = update.activeMetric;
     this.render(false);
@@ -219,7 +303,22 @@ export class RivalsPanel {
       leaderboards: this.leaderboards,
       comparison: this.getComparison(),
       activeMetric: this.activeMetric,
+      day: this.day,
+      marketShare: this.marketShare ?? [],
     };
+  }
+
+  getDay(): number | null {
+    return this.day;
+  }
+
+  getMarketShare(): RivalsMarketShareCargo[] {
+    return this.marketShare ?? [];
+  }
+
+  /** Number of update calls that carried a new game day. */
+  getRefreshCount(): number {
+    return this.refreshCount;
   }
 
   getComparison(): CompanyComparison {
@@ -252,14 +351,20 @@ export class RivalsPanel {
     if (!root || !boards) return;
     const board = boards[this.activeMetric];
     const comparison = comparePlayer(board);
-    const signature = boardSignature(boards, this.activeMetric, comparison);
+    const signature = boardSignature(
+      boards,
+      this.activeMetric,
+      comparison,
+      this.day,
+      this.marketShare,
+    );
     if (!force && signature === this.lastSignature) return;
     this.lastSignature = signature;
 
     root.replaceChildren();
 
     const header = el('div', 'rivals-heading');
-    header.textContent = 'Rivals';
+    header.textContent = this.day === null ? 'Rivals' : `Rivals · Day ${this.day}`;
 
     const summary = el('div', 'rivals-summary');
     summary.textContent = formatRivalsSummary(comparison);
@@ -298,5 +403,37 @@ export class RivalsPanel {
     }
 
     root.append(header, summary, metricsBar, leaderboard, comparisonEl);
+
+    if (this.marketShare !== undefined) {
+      const marketSection = el('div', 'rivals-market-share');
+      const marketHeading = el('div', 'rivals-market-heading');
+      marketHeading.textContent = 'Market share by cargo';
+      marketSection.append(marketHeading);
+      if (this.marketShare.length === 0) {
+        const empty = el('div', 'rivals-market-empty');
+        empty.textContent = 'No cargo delivered yet.';
+        marketSection.append(empty);
+      }
+      for (const cargo of this.marketShare) {
+        const cargoBlock = el('div', 'rivals-market-cargo');
+        cargoBlock.dataset.cargoId = cargo.cargoId;
+        const cargoName = el('div', 'rivals-market-cargo-name');
+        cargoName.textContent = cargo.cargoName;
+        cargoBlock.append(cargoName);
+        for (const row of cargo.rows) {
+          const line = el(
+            'div',
+            `rivals-market-row${row.isPlayer ? ' is-player' : ''}`,
+          );
+          line.dataset.companyId = String(row.companyId);
+          line.dataset.units = String(row.units);
+          line.dataset.sharePercent = String(row.sharePercent);
+          line.textContent = formatMarketShareLine(row);
+          cargoBlock.append(line);
+        }
+        marketSection.append(cargoBlock);
+      }
+      root.append(marketSection);
+    }
   }
 }
