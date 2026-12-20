@@ -37,10 +37,20 @@ describe('workflow v4 policy module (FND-044)', () => {
     }
   });
 
-  test('tooling paths include the new docs paths and never overlap src/**', () => {
-    expect(TOOLING_PATHS).toContain('docs/agent-requests/**');
-    expect(TOOLING_PATHS).toContain('docs/gates/**');
-    expect(TOOLING_PATHS).toContain('docs/handoff.md');
+  test('tooling paths cover the v4 docs, test areas and checks wiring and never overlap src/**', () => {
+    for (const pattern of [
+      'docs/agent-requests/**',
+      'docs/gates/**',
+      'docs/handoff.md',
+      'docs/archive/**',
+      'tests/e2e/**',
+      'tests/architecture/**',
+      'playwright.config.ts',
+      '.github/**',
+    ]) {
+      expect(TOOLING_PATHS).toContain(pattern);
+    }
+    expect(TOOLING_PATHS).not.toContain('src/**');
     for (const pattern of TOOLING_PATHS) {
       expect(pattern === 'src' || pattern.startsWith('src/')).toBe(false);
       expect(board.pathsOverlap(pattern, 'src/**')).toBe(false);
