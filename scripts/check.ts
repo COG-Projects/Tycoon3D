@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// Single worker gate for Tycoon 3D (FND-002, FND-030).
+// Single gate for Tycoon 3D (FND-002, FND-030). One check runs at a time via
+// the lock; the full test step uses parallel worker processes per test file.
 // Runs: typecheck, build, board verify, tests. Any failure exits non-zero.
 // `--fast` keeps the same steps but skips the slow test files in SLOW_TESTS.
 
@@ -34,11 +35,14 @@ export const SLOW_TESTS: readonly string[] = Object.freeze([
 
 export type CheckMode = 'full' | 'fast';
 
+/** Worker processes for the full test step. Kept modest so timing tests stay stable. */
+export const CHECK_TEST_PARALLEL = 4;
+
 export function buildTestCommand(mode: CheckMode = 'full'): string[] {
   if (mode === 'fast') {
     return ['bun', 'test', ...SLOW_TESTS.flatMap((file) => ['--path-ignore-patterns', file])];
   }
-  return ['bun', 'test'];
+  return ['bun', 'test', `--parallel=${CHECK_TEST_PARALLEL}`];
 }
 
 export function parseCheckMode(argv: readonly string[]): CheckMode {
@@ -129,7 +133,7 @@ const STEPS: Step[] = [
   { name: 'typecheck', cmd: ['bun', 'run', 'typecheck'] },
   { name: 'build', cmd: ['bun', 'run', 'build'] },
   { name: 'board verify', cmd: ['bun', 'packages/board/board.ts', 'verify'] },
-  { name: 'tests', cmd: ['bun', 'test'] },
+  { name: 'tests', cmd: buildTestCommand('full') },
 ];
 
 export const FAST_STEPS: Step[] = [

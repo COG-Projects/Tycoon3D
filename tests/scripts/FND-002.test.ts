@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STEPS } from '../../scripts/check';
+import { CHECK_TEST_PARALLEL, STEPS } from '../../scripts/check';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -20,7 +20,7 @@ describe('FND-002 bun run check', () => {
     expect(existsSync(path.join(ROOT, 'scripts', 'check.ts'))).toBe(true);
     const names = STEPS.map((step) => step.name);
     expect(names).toEqual(['typecheck', 'build', 'board verify', 'tests']);
-    expect(STEPS[3]?.cmd).toEqual(['bun', 'test']);
+    expect(STEPS[3]?.cmd).toEqual(['bun', 'test', `--parallel=${CHECK_TEST_PARALLEL}`]);
   });
 
   test('check stops on the first failing step and exits non-zero', () => {
