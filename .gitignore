@@ -34,10 +34,16 @@ Thumbs.db
 # local Freebuff workspace data
 .freebuff/
 
-# task board lock and temp files (state.json is tracked)
+# task board runtime state (FND-045 ignores it; the untrack-state PR removes it from the index)
+.agents/board/state.json
+.agents/board/state.pre-v4.json
+.agents/board/backups/
+.agents/board/snapshot.json
+.agents/board/snapshot.json.tmp-*
+.agents/board/state.json.tmp.*
+# task board lock and temp files
 .agents/board/board.lock
 .agents/board/check.lock
-.agents/board/state.json.tmp.*
 .agents/board/client.json
 .agents/board/client.json.tmp-*
 .agents/board/lan-token

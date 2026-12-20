@@ -8,13 +8,13 @@ import { cardSummary } from './queries';
 import { cmdAccept, cmdAllHands, cmdClose, cmdHeartbeat, cmdNote, cmdNow, cmdOpen, cmdRelease, cmdReopen, cmdSubmit } from './commands-core';
 import { cmdAdd, cmdApprove, cmdDecline, cmdDismiss, cmdPropose, cmdSuggest } from './commands-authoring';
 import { cmdClaim, cmdPark, formatNext, nextSelection } from './commands-next';
-import { cmdRoster, cmdStatus, cmdSwarm, cmdVerify } from './views';
+import { cmdRoster, cmdStatus, cmdSwarm, cmdVerify, cmdVerifyCardsOnly } from './views';
 import { forwardCliToBroker } from './client';
 import { BOARD_ROOT } from './root';
 import { loadCards } from './cards';
 import { makeCtx } from './types';
 import { parseArgs } from './args';
-import { readStateFile, withLock } from './state';
+import { assertStateFile, readStateFile, withLock } from './state';
 import {
   FULL_CHECK_IS_AUTHORITATIVE,
   FULL_CHECK_ON_EVERY_PR,
@@ -52,8 +52,8 @@ export { activeSlotEntries, pruneActiveSlots } from './slots';
 export { allHandsActive, isDeclinedProposal, isPendingProposal, isProposalCard, loadState } from './state';
 export { ACTIVE_SLOT_LEASE_MS, ALL_HANDS_NOTE_MAX, CLAIM_LEASE_MS, DEFAULT_REQUIRED_EVIDENCE, LANES, LIVE_LEASE_MS, LIVE_NOTE_MAX, LIVE_QUIET_MS, LOCK_STALE_MS, LOCK_WAIT_MS, PR_URL_PATTERN, STALL_MS, makeCtx } from './types';
 export type { AllHandsState, BoardNote, BoardState, Claim, Ctx, Decline, Flags, HistoryEntry, LaneDef, LaneId, LiveEntry, LiveLine, ParsedArgs, Proposal, Status, Suggestion, TaskCard, TaskState } from './types';
-export { validate } from './validate';
-export { cmdRoster, cmdStatus, cmdSwarm, cmdVerify } from './views';
+export { validate, validateCardsOnly } from './validate';
+export { cmdRoster, cmdStatus, cmdSwarm, cmdVerify, cmdVerifyCardsOnly } from './views';
 
 const ROOT = BOARD_ROOT;
 
@@ -185,7 +185,23 @@ export function run(
     // The CLI entry handles `serve` before calling run(); callers of run() use `server` via the CLI too.
     throw new Error('Use `bun run board server --no-open` (or `bun run board:server`) to start the board broker and live page.');
   }
+  if (command === 'roster') {
+    cmdRoster(flags);
+    return 0;
+  }
+  const cardsOnlyVerify = command === 'verify' && !!flags['cards-only'];
+  if (!cardsOnlyVerify) assertStateFile(ctx);
   const cards = loadCards(ctx);
+  if (cardsOnlyVerify) {
+    const prevExitCode = process.exitCode;
+    process.exitCode = 0;
+    try {
+      cmdVerifyCardsOnly(cards, flags);
+      return process.exitCode ?? 0;
+    } finally {
+      process.exitCode = prevExitCode;
+    }
+  }
   let exitCode = 0;
   const prevExitCode = process.exitCode;
   process.exitCode = 0;

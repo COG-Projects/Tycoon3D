@@ -28,6 +28,7 @@ import {
   withCapturedOutput,
 } from '../../packages/board/board';
 import { buildAccountRoster, ACCOUNTS as ROSTER_ACCOUNTS } from '../../packages/board/roster';
+import { initState } from '../../packages/board/state';
 import {
   BOARD_PAGE_HTML,
   DEFAULT_BOARD_PAGE_PORT,
@@ -70,6 +71,9 @@ function miniBoard(cards: Record<string, string>, state?: unknown): string {
   if (state !== undefined) {
     mkdirSync(path.join(dir, '.agents', 'board'), { recursive: true });
     writeFileSync(path.join(dir, '.agents', 'board', 'state.json'), typeof state === 'string' ? state : JSON.stringify(state, null, 2), 'utf8');
+  } else {
+    const ctx = makeCtx(dir);
+    writeState(dir, initState(ctx, loadCards(ctx)));
   }
   return dir;
 }
@@ -447,6 +451,7 @@ describe('live lines and swarm', () => {
 describe('live board page data and server', () => {
   test('buildBoardPageData is read-only, handles missing/corrupt state, shows accounts and slots', () => {
     const dir = miniBoard(testCards());
+    rmSync(path.join(dir, '.agents', 'board', 'state.json'), { force: true });
     const missing = buildBoardPageData(dir);
     expect(missing.accounts.length).toBe(2);
     expect(missing.accounts[0].slots.length).toBe(7);

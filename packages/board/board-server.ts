@@ -18,6 +18,8 @@ import { buildBoardPageData, openInBrowser, startBoardPageServer, DEFAULT_BOARD_
 import { loadCards, makeCtx, type BoardState, type TaskCard, type TaskState } from './board';
 import { clientConfigPath, type BoardClientConfig } from './client';
 import { GitHubSyncScheduler, ensureGitHubMap, refreshOpenPrs, runGitHubSync, type GitHubSyncResult } from './github-sync';
+import type { CommandRunner } from './gh';
+import { isSnapshotEnabled, StateSnapshotScheduler } from './snapshot';
 import {
   DEFAULT_CPU_SAMPLE_MS,
   SystemCpuSampler,
@@ -246,6 +248,13 @@ export interface BrokerOptions {
   syncDebounceMs?: number;
   syncMinIntervalMs?: number;
   syncMaxCards?: number;
+  /** Enable debounced state snapshots (default: on unless TYCOON_BOARD_SNAPSHOT=off). */
+  snapshot?: boolean;
+  snapshotDebounceMs?: number;
+  snapshotBackoffBaseMs?: number;
+  snapshotBackoffMaxMs?: number;
+  snapshotRemote?: string;
+  snapshotGitRunner?: CommandRunner;
   now?: () => number;
   /** Do not write client.json (tests). */
   writeClientFile?: boolean;
@@ -263,6 +272,7 @@ export interface BoardBroker {
   /** Present when LAN mode is on. */
   lan?: { host: string; commandUrl: string; pageUrl: string; token: string; code: string; joinFile: string };
   scheduler: GitHubSyncScheduler;
+  snapshotScheduler: StateSnapshotScheduler | null;
   notify: () => void;
   stop: () => void;
   enqueue: <T>(task: () => Promise<T> | T) => Promise<T>;
@@ -293,6 +303,18 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
   const pagePort = pageServer.port ?? options.pagePort ?? DEFAULT_BOARD_PAGE_PORT;
 
   const now = options.now ?? Date.now;
+  const snapshotOn = options.snapshot ?? isSnapshotEnabled(process.env);
+  const snapshotScheduler = snapshotOn
+    ? new StateSnapshotScheduler({
+        root,
+        debounceMs: options.snapshotDebounceMs,
+        backoffBaseMs: options.snapshotBackoffBaseMs,
+        backoffMaxMs: options.snapshotBackoffMaxMs,
+        remote: options.snapshotRemote,
+        gitRunner: options.snapshotGitRunner,
+        now,
+      })
+    : null;
   const githubOn = options.githubSync ?? (process.env.TYCOON_GITHUB_SYNC ?? 'on') !== 'off';
   // Persist the mirror baseline now, before any card change is flushed, so the
   // first lazy sync includes cards changed after the broker started. Old
@@ -455,6 +477,9 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       scheduler.schedule();
       scheduleOpenPrs();
     }
+    if (snapshotScheduler && !READ_ONLY_COMMANDS.has(request.argv[0]) && result.code === 0) {
+      snapshotScheduler.schedule();
+    }
     return result;
   };
 
@@ -611,6 +636,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
         // Ignore partial-start cleanup errors.
       }
       scheduler.stop();
+      snapshotScheduler?.stop();
       stopOpenPrs();
       stopCpu();
       throw error;
@@ -644,6 +670,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     if (stopped) return;
     stopped = true;
     scheduler.stop();
+    snapshotScheduler?.stop();
     stopOpenPrs();
     stopCpu();
     try {
@@ -695,6 +722,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     commandServer,
     ...(lan ? { lan } : {}),
     scheduler,
+    snapshotScheduler,
     notify,
     stop,
     enqueue,

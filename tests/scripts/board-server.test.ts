@@ -14,6 +14,8 @@ import {
   type BoardBroker,
 } from '../../packages/board/board-server';
 import { clientConfigPath, forwardCliToBroker, readClientConfig } from '../../packages/board/client';
+import { loadCards, makeCtx } from '../../packages/board/board';
+import { initState } from '../../packages/board/state';
 
 const temps: string[] = [];
 const brokers: BoardBroker[] = [];
@@ -41,11 +43,14 @@ function miniBoard(): string {
   writeFileSync(path.join(backlog, 'FND-090.md'), cardText('FND-090', 'src/sim/a.ts'), 'utf8');
   writeFileSync(path.join(backlog, 'FND-091.md'), cardText('FND-091', 'src/sim/b.ts'), 'utf8');
   writeFileSync(path.join(backlog, 'FND-092.md'), cardText('FND-092', 'src/sim/c.ts', ['FND-090']), 'utf8');
+  const ctx = makeCtx(dir);
+  mkdirSync(path.join(dir, '.agents', 'board'), { recursive: true });
+  writeFileSync(path.join(dir, '.agents', 'board', 'state.json'), JSON.stringify(initState(ctx, loadCards(ctx)), null, 2), 'utf8');
   return dir;
 }
 
 function start(root: string): BoardBroker {
-  const broker = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', githubSync: false, writeClientFile: true });
+  const broker = startBoardBroker({ root, port: 0, pagePort: 0, hostname: '127.0.0.1', githubSync: false, writeClientFile: true, snapshot: false });
   brokers.push(broker);
   return broker;
 }
@@ -106,6 +111,7 @@ describe('broker request validation and CLI args', () => {
 
   test('readStateSnapshot tolerates missing and corrupt state', () => {
     const dir = miniBoard();
+    rmSync(path.join(dir, '.agents', 'board', 'state.json'), { force: true });
     expect(readStateSnapshot(dir).tasks).toEqual({});
     mkdirSync(path.join(dir, '.agents', 'board'), { recursive: true });
     writeFileSync(path.join(dir, '.agents', 'board', 'state.json'), '{broken', 'utf8');

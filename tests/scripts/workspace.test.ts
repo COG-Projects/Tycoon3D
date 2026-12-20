@@ -6,6 +6,8 @@ import path from 'node:path';
 import { addAccountWorkspaces, joinCluster, main, parseJoinCode, readJoinCode, removeWorkspace } from '../../scripts/workspace';
 import { startBoardBroker, type BoardBroker } from '../../packages/board/board-server';
 import { clientConfigPath, forwardCliToBroker, readClientConfig } from '../../packages/board/client';
+import { loadCards, makeCtx } from '../../packages/board/board';
+import { initState } from '../../packages/board/state';
 
 const temps: string[] = [];
 const brokers: BoardBroker[] = [];
@@ -27,6 +29,9 @@ function miniBoard(): string {
     'deps: []', 'write_paths:', '  - src/sim/a.ts', 'acceptance:', '  - test only', '---', '',
   ].join('\n');
   writeFileSync(path.join(backlog, 'FND-090.md'), card, 'utf8');
+  const ctx = makeCtx(dir);
+  mkdirSync(path.join(dir, '.agents', 'board'), { recursive: true });
+  writeFileSync(path.join(dir, '.agents', 'board', 'state.json'), JSON.stringify(initState(ctx, loadCards(ctx)), null, 2), 'utf8');
   return dir;
 }
 

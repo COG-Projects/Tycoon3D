@@ -8,12 +8,10 @@ import { depsAccepted, isProposalCard } from './state';
 import { isTitleRepeatingText } from './commands-authoring';
 import type { BoardState, Decline, Proposal, TaskCard } from './types';
 
-export function validate(cards: TaskCard[], state: BoardState): { errors: string[]; warnings: string[] } {
+export function validateCardPool(cards: TaskCard[]): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const byId = new Map<string, TaskCard>();
-  const thinContext: string[] = [];
-  const thinTest: string[] = [];
 
   for (const card of cards) {
     if (byId.has(card.id)) errors.push(`Duplicate task id ${card.id}`);
@@ -144,6 +142,16 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       if (!expected.has(id)) errors.push(`${gateId}: unexpected gate dependency ${id}`);
     }
   }
+
+  return { errors, warnings };
+}
+
+export function validate(cards: TaskCard[], state: BoardState): { errors: string[]; warnings: string[] } {
+  const { errors, warnings } = validateCardPool(cards);
+  const byId = new Map<string, TaskCard>();
+  for (const card of cards) byId.set(card.id, card);
+  const thinContext: string[] = [];
+  const thinTest: string[] = [];
 
   if (!state || state.version !== 2 || typeof state.tasks !== 'object' || state.tasks === null) {
     errors.push('State: invalid shape (expected version 2)');
@@ -356,6 +364,21 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     }
   }
 
+  return { errors, warnings };
+}
+
+/** Card-only validation used by `board verify --cards-only` and CI before runtime state exists. */
+export function validateCardsOnly(cards: TaskCard[]): { errors: string[]; warnings: string[] } {
+  const { errors, warnings } = validateCardPool(cards);
+  const thinContext = cards.filter((card) => !card.context || isTitleRepeatingText(card.context, card.title)).map((card) => card.id);
+  const thinTest = cards.filter((card) => !card.testCommand).map((card) => card.id);
+  const listIds = (ids: string[]): string => `${ids.slice(0, 12).join(', ')}${ids.length > 12 ? `, and ${ids.length - 12} more` : ''}`;
+  if (thinContext.length > 0) {
+    warnings.push(`${thinContext.length} card(s) have no real Context / Why text (old thin cards still load and work): ${listIds(thinContext)}`);
+  }
+  if (thinTest.length > 0) {
+    warnings.push(`${thinTest.length} card(s) have no Test command (old thin cards still load and work): ${listIds(thinTest)}`);
+  }
   return { errors, warnings };
 }
 

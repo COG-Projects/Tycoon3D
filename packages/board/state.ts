@@ -11,6 +11,19 @@ import type { BoardNote, BoardState, Ctx, Status, TaskCard, TaskState } from './
 
 export const HELD_LOCKS = new Set<string>();
 
+export const STATE_MISSING_GUIDANCE =
+  'Run `bun run board:restore` to restore the latest snapshot or `bun run board:reconcile` to reconcile the state before using board commands.';
+
+/** Error text for a missing runtime state file. Board commands never auto-initialize state. */
+export function missingStateMessage(statePath: string): string {
+  return `Board state is missing: ${statePath}. ${STATE_MISSING_GUIDANCE} State is never auto-initialized.`;
+}
+
+/** Fail closed when runtime state is absent, before any lock or directory is created. */
+export function assertStateFile(ctx: Ctx): void {
+  if (!existsSync(ctx.statePath)) throw new Error(missingStateMessage(ctx.statePath));
+}
+
 /** Legacy all-hands flag kept readable for old state and the live page. */
 export function allHandsActive(state: BoardState): boolean {
   return state.allHands?.active === true;
@@ -153,11 +166,7 @@ export function writeState(ctx: Ctx, state: BoardState): void {
 }
 
 export function loadState(ctx: Ctx, cards: TaskCard[] = loadCards(ctx)): BoardState {
-  if (!existsSync(ctx.statePath)) {
-    const state = initState(ctx, cards);
-    writeState(ctx, state);
-    return state;
-  }
+  assertStateFile(ctx);
   const raw = readFileSync(ctx.statePath, 'utf8');
   const parsed = JSON.parse(raw) as { version?: number; tasks?: Record<string, TaskState>; notes?: BoardNote[] };
   if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
@@ -181,11 +190,7 @@ export function loadState(ctx: Ctx, cards: TaskCard[] = loadCards(ctx)): BoardSt
 }
 
 export function readStateFile(ctx: Ctx, cards: TaskCard[]): BoardState {
-  if (!existsSync(ctx.statePath)) {
-    const state = initState(ctx, cards);
-    writeState(ctx, state);
-    return state;
-  }
+  assertStateFile(ctx);
   const raw = readFileSync(ctx.statePath, 'utf8');
   const parsed = JSON.parse(raw) as { version?: number; tasks?: Record<string, TaskState>; notes?: BoardNote[] };
   if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
