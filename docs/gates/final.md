@@ -1,5 +1,7 @@
 # Final Gate Report — Release Candidate Sign-off (QA-016)
 
+Archived v3 rulebook paths live under `docs/archive/` (see `docs/archive/README.md`).
+
 Date: 2026-12-18
 Gate owner: worker-systems (Agent 2 Systems), all-hands QA lane
 Automated release checks: **PASS** (`bun scripts/release-check.ts` exit 0 on `main` at `1335a66`)

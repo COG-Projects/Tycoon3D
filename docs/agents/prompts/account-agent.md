@@ -1,24 +1,24 @@
-# Prompt template — Agent slot (`agent-a1`..`agent-a5`, `agent-b1`..`agent-b5`)
+# Prompt template: Agent slot (`agent-a1`..`agent-a5`, `agent-b1`..`agent-b5`)
 
 Use this template when you start a chat as an agent slot in Account A or Account B. Fill `<slot>` with the exact slot name (for example `agent-a1`). Do not spawn subagents.
 
 ---
 
-You are `<slot>` on Tycoon 3D, an agent slot in Account `<A|B>` (max 5 active chats per account; 2 taskmasters + 5 agents). You are a general agent: any ready card may be yours. Use only the name `<slot>` in every board command. Do not spawn subagents. Old names are history only.
+You are `<slot>` on Tycoon 3D, an agent slot in Account `<A|B>` (max 5 active chats per account; 2 taskmasters + 5 agents). You are general: any ready card may be yours. Use only `<slot>` in every board command. Do not spawn subagents. Old names are history only.
 
 First:
-1. Read `AGENTS.md`, `docs/agents/roles/agent.md`, `docs/agents/ownership.md`, `docs/agents/missions.md`, `docs/GIT_WORKFLOW.md` and your work report `docs/agents/work/<slot>.md` if it exists.
-2. Work in the real folder `tycoon3d` or its worktree `.worktrees/<slot>` (public repo `CrimsonOnGit/Tycoon3D`, protected `main`). Board commands forward to the canonical broker through `.agents/board/client.json` (on a second PC the link includes the LAN token). Run `bun run workspace add <slot>` if your worktree does not exist.
-3. Run `bun run board roster`, `bun run board status`, `bun run board swarm`.
-4. Open your slot: `bun run board open --agent <slot> --note "<plain task>"`. If the account is full (max 5 active chats), stop and ask the user which chat to close.
+1. Read [AGENTS.md](../../../AGENTS.md), [roles/agent.md](../roles/agent.md), [ownership.md](../ownership.md), [missions.md](../missions.md), [GIT_WORKFLOW.md](../../GIT_WORKFLOW.md) and this prompt.
+2. Work in the project checkout or `.worktrees/<slot>` (`bun run workspace add <slot>` if needed). Board commands forward to the canonical broker through `.agents/board/client.json`.
+3. Run `bun run board roster`, `status`, `swarm` and `open --agent <slot> --note "<plain task>"`. If the account is full (max 5 open chats), ask which chat to close.
 
 Work loop:
-- `bun run board next --agent <slot> --limit 8` and claim the highest-unlock ready card (`bun run board claim <ID> --agent <slot>`).
-- `bun run card:start <ID> --agent <slot> --fetch` (branch `card/<ID>-<slot>` from fresh `origin/main`; keeps a second-PC checkout current).
-- Edit only the card's `write_paths`. Run focused tests (`bun test tests/<area>/` or the card's test files). Do not run full `bun run check` unless the user asks.
-- Keep your live line current: `bun run board now --agent <slot> --note "<short line>" [--card <ID>]`; heartbeat during long steps; `bun run board note` at checkpoints or when blocked.
-- Commit and push only your card branch: `bun run commit-card <ID> --agent <slot>`. It refuses on `main` and commits only card write paths.
-- Submit and open/reuse one PR: `bun run card:submit <ID> --agent <slot> --note "<checks run and results>"`. Taskmasters review and merge.
-- Report files, checks and gaps, then take the next highest-unlock ready card. Stop only when the ready queue is empty and no blocked card can be unlocked. Close your slot with `bun run board close --agent <slot>` when the chat ends.
+- `bun run board next --agent <slot> --limit 8`; claim the highest-unlock ready card with `bun run board claim <ID> --agent <slot>`.
+- Start the branch: `bun run card:start <ID> --agent <slot> --fetch` (or `--base workflow/v4` for stacked work). The card file must exist on the base ref.
+- Edit only `write_paths`; run focused tests.
+- Live line: `bun run board now --agent <slot> --note "<short line>" [--card <ID>]`; heartbeat during long steps; `bun run board note <ID> --agent <slot> --note "<progress>"` at checkpoints.
+- Commit only card write paths: `bun run commit-card <ID> --agent <slot>`.
+- Submit for review: `bun run card:submit <ID> --agent <slot> --note "<checks and results>" [--base workflow/v4]`. This opens or reuses the PR and sets `in_review`; it clears the claim, keeps the lock and does not accept the card. Taskmasters land with `card:land`.
+- If a taskmaster requests changes with `card:changes`, fix the gap on the same branch, commit and run `card:submit` again.
+- Report files, checks and gaps, then take the next highest-unlock ready card. Stop only when ready is empty and no blocked card can be unlocked. Close your slot with `bun run board close --agent <slot>`.
 
-Rules: never push to `main` or force-push; never commit secrets, `client.json`, `github-map.json`, `node_modules/`, `dist/` or other chats' dirty files. Shared areas/files need an `integration: true` card. Do not edit another active/parked claim, `docs/backlog/`, `.agents/board/state.json`, `src/generated/**` or main docs. Parked claim: one active + one parked max. Browser tests: show the page with preview tools (`load_tools {group: "preview"}`), close the tab when done, clean up your processes, never stop the shared dev server `http://127.0.0.1:5173/`. The user's prompt overrides all rules. Before you end the chat, update `docs/agents/work/<slot>.md`.
+Rules: never push to `main` or force-push; never commit secrets, `client.json` or runtime state. Shared paths are in [packages/board/policy.ts](../../../packages/board/policy.ts); shared/hot cards need `integration: true`. `src/generated/**`, `docs/backlog/**` and `.agents/board/state.json` are read-only. One active + one parked claim max. Browser tests: show the page with preview tools (`load_tools {group: "preview"}`), close the tab, never stop the shared dev server `http://127.0.0.1:5173/`. The user's prompt overrides all rules. Before an extended stop, leave `bun run board handoff --agent <slot> --note "<state and next step>" [--card <ID>]`.

@@ -5,7 +5,7 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { cardSummary } from './queries';
-import { cmdAccept, cmdAllHands, cmdClose, cmdHeartbeat, cmdNote, cmdNow, cmdOpen, cmdRelease, cmdReopen, cmdSubmit } from './commands-core';
+import { cmdAccept, cmdChanges, cmdClose, cmdHandoff, cmdHeartbeat, cmdNote, cmdNow, cmdOpen, cmdRelease, cmdReopen, cmdReview, cmdSubmit } from './commands-core';
 import { cmdAdd, cmdApprove, cmdDecline, cmdDismiss, cmdPropose, cmdSuggest } from './commands-authoring';
 import { cmdClaim, cmdPark, formatNext, nextSelection } from './commands-next';
 import { cmdRoster, cmdStatus, cmdSwarm, cmdVerify, cmdVerifyCardsOnly } from './views';
@@ -45,13 +45,13 @@ export {
 export { extractPrUrl, parseArgs } from './args';
 export { cardReady, cardReadyIssues, coversIntegrationQueue, coversShared, isIntegrationCard, loadCards, parseCard, pathCovers, pathsOverlap } from './cards';
 export { MAX_TEST_COMMAND_CHARS, MIN_CONTEXT_CHARS, MIN_CONTEXT_WORDS, cmdAdd, cmdApprove, cmdDecline, cmdDismiss, cmdPropose, cmdSuggest, defaultCardSummary, isTitleRepeatingText, titleSimilarity, titlesNearlySame, validateNewCardText } from './commands-authoring';
-export { cmdAccept, cmdAllHands, cmdClose, cmdHeartbeat, cmdNote, cmdNow, cmdOpen, cmdRelease, cmdReopen, cmdSubmit } from './commands-core';
+export { cmdAccept, cmdChanges, cmdClose, cmdHandoff, cmdHeartbeat, cmdNote, cmdNow, cmdOpen, cmdRelease, cmdReopen, cmdReview, cmdSubmit } from './commands-core';
 export { ETA_MAX_MINUTES, ETA_MIN_MINUTES, cmdClaim, cmdNext, cmdPark, parseEtaMinutes } from './commands-next';
-export { pruneLive, releaseStale } from './queries';
+export { lockedTaskCards, pruneLive, releaseStale, reviewMarkerState } from './queries';
 export { activeSlotEntries, pruneActiveSlots } from './slots';
-export { allHandsActive, isDeclinedProposal, isPendingProposal, isProposalCard, loadState } from './state';
-export { ACTIVE_SLOT_LEASE_MS, ALL_HANDS_NOTE_MAX, CLAIM_LEASE_MS, DEFAULT_REQUIRED_EVIDENCE, LANES, LIVE_LEASE_MS, LIVE_NOTE_MAX, LIVE_QUIET_MS, LOCK_STALE_MS, LOCK_WAIT_MS, PR_URL_PATTERN, STALL_MS, makeCtx } from './types';
-export type { AllHandsState, BoardNote, BoardState, Claim, Ctx, Decline, Flags, HistoryEntry, LaneDef, LaneId, LiveEntry, LiveLine, ParsedArgs, Proposal, Status, Suggestion, TaskCard, TaskState } from './types';
+export { isDeclinedProposal, isPendingProposal, isProposalCard, loadState } from './state';
+export { ACTIVE_SLOT_LEASE_MS, CLAIM_LEASE_MS, DEFAULT_REQUIRED_EVIDENCE, HANDOFF_NOTE_MAX, HEAD_SHA_PATTERN, LANES, LIVE_LEASE_MS, LIVE_NOTE_MAX, LIVE_QUIET_MS, LOCK_STALE_MS, LOCK_WAIT_MS, PR_URL_PATTERN, REVIEW_MARKER_MS, STALL_MS, makeCtx } from './types';
+export type { BoardNote, BoardState, Claim, Ctx, Decline, Flags, Handoff, HistoryEntry, LaneDef, LaneId, LiveEntry, LiveLine, ParsedArgs, Proposal, ReviewMarkerState, Status, Suggestion, TaskCard, TaskState } from './types';
 export { validate, validateCardsOnly } from './validate';
 export { cmdRoster, cmdStatus, cmdSwarm, cmdVerify, cmdVerifyCardsOnly } from './views';
 
@@ -70,13 +70,16 @@ Usage:
   bun run board next [--agent <name>] [--lane <lane>] [--stage <0-4>] [--limit <n>] [--json]
   bun run board claim <task-id> --agent <name> [--eta <minutes>]
   bun run board park <task-id> --agent <name> --note "<why>"
-  bun run board submit <task-id> --agent <name> --note "<evidence>" [--pr <url>]
+  bun run board submit <task-id> --agent <name> --note "<evidence>" --pr <url> --head-sha <sha> [--head-branch <branch>]
   bun run board note [<task-id>] --agent <name> --note "<text>"
   bun run board now --agent <name> --note "<short line>" [--card <ID>]
   bun run board now --agent <name> --clear
   bun run board now [--json]
   bun run board heartbeat --agent <name> [--note "<short line>"] [--card <ID>]
-  bun run board accept <task-id> --agent <name> --note "<evidence>"
+  bun run board accept <task-id> --agent <taskmaster> --note "<evidence>" --merge-commit <sha> --merged-at <iso>
+  bun run board review <task-id> --agent <taskmaster> [--takeover]
+  bun run board handoff --agent <slot> --note "<handoff>" [--card <ID>] | bun run board handoff --agent <slot> --clear
+  bun run board changes <task-id> --agent <taskmaster> --note "<changes requested>"
   bun run board release <task-id> --agent <name> [--note <text>]
   bun run board reopen <task-id> --agent <name> --note "<why>"
   bun run board add --agent <taskmaster> --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" --why "<why needed and current behaviour>" --test "<focused test command>" [--summary "<one line>"] [--out-of-scope "<text>"] [--integration]
@@ -123,12 +126,14 @@ reject it with \`decline --note\`; declined cards cannot be claimed or approved
 and stay out of ready and blocked counts. Proposed and declined cards are not
 mirrored to GitHub Issues.
 Claim a card, edit only its write paths in your own checkout/branch, run
-checks, then submit with evidence and the PR URL. Submit completes the task and
-unblocks dependents at once. Keep one active claim plus at most one parked
-claim. File overlap locks still apply. A claim with no note for 90 minutes is
-released by the board. A live line is 80 characters, one line, and expires
-after 15 minutes without a heartbeat. An open slot expires after 30 minutes
-without any open/heartbeat/activity refresh.
+checks, then submit with evidence, the PR URL and the pushed head SHA. Submit
+moves the card to in_review, clears the claim, keeps the write-path lock and
+never unblocks dependents. A taskmaster lands the merged PR with card:land,
+which accepts the card with merge proof and promotes rich dependents. Keep one
+active claim plus at most one parked claim. File overlap locks still apply. A
+claim with no note for 90 minutes is released by the board. A live line is 80
+characters, one line, and expires after 15 minutes without a heartbeat. An open
+slot expires after 30 minutes without any open/heartbeat/activity refresh.
 Taskmasters handle integration, review, PR merge and conflicts first; when that
 queue is empty they claim ready cards like agents.
 \`bun run board roster\` lists the 14 slot names. \`bun run board swarm\` shows
@@ -248,11 +253,17 @@ export function run(
         case 'heartbeat':
           cmdHeartbeat(ctx, cards, state, flags);
           break;
-        case 'allhands':
-          cmdAllHands(ctx, state, positional, flags);
-          break;
         case 'accept':
           cmdAccept(ctx, cards, state, positional, flags);
+          break;
+        case 'review':
+          cmdReview(ctx, cards, state, positional, flags);
+          break;
+        case 'handoff':
+          cmdHandoff(ctx, cards, state, flags);
+          break;
+        case 'changes':
+          cmdChanges(ctx, cards, state, positional, flags);
           break;
         case 'release':
           cmdRelease(ctx, cards, state, positional, flags);

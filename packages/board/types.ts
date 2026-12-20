@@ -19,7 +19,10 @@ export const LIVE_QUIET_MS = 5 * 60 * 1000;
 // the live page and in `board swarm`. Long steps must send a heartbeat.
 export const STALL_MS = 10 * 60 * 1000;
 export const LIVE_NOTE_MAX = 80;
-export const ALL_HANDS_NOTE_MAX = 160;
+export const HANDOFF_NOTE_MAX = 240;
+/** Advisory review marker lifetime (30 minutes). */
+export const REVIEW_MARKER_MS = 30 * 60 * 1000;
+export const HEAD_SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
 export const DEFAULT_REQUIRED_EVIDENCE = 'bun run check';
 // An open chat slot stays active while it has activity. After 30 minutes with
 // no open/heartbeat refresh it releases its slot so a crashed chat cannot hold
@@ -75,7 +78,7 @@ export const GATE_IDS = ['QA-012', 'QA-013', 'QA-014', 'QA-015', 'QA-016'];
 export const FORBIDDEN_WRITE_PREFIXES = ['docs/backlog', '.agents/board', 'src/generated'];
 
 
-export const STATUSES = ['blocked', 'ready', 'claimed', 'accepted'] as const;
+export const STATUSES = ['blocked', 'ready', 'claimed', 'in_review', 'accepted'] as const;
 export type Status = (typeof STATUSES)[number];
 
 // Account model: 2 accounts, each with 7 slots (2 taskmasters + 5 agents).
@@ -155,6 +158,17 @@ export interface TaskState {
   acceptedAt?: string;
   acceptedBy?: string;
   prUrl?: string;
+  /** v4 review/lifecycle fields (state version 3). */
+  submittedAt?: string;
+  submittedBy?: string;
+  headSha?: string;
+  headBranch?: string;
+  mergedAt?: string;
+  mergeCommit?: string;
+  reviewRound?: number;
+  reviewingBy?: string;
+  reviewStartedAt?: string;
+  legacyAccepted?: boolean;
   /** Pending (or declined) proposal flag. Proposed cards reuse blocked status. */
   proposal?: Proposal;
   /** Set when a taskmaster declines a proposal. Declined cards stay blocked and cannot be claimed. */
@@ -180,22 +194,22 @@ export interface LiveLine {
   cardId?: string | null;
 }
 
-export interface AllHandsState {
-  active: boolean;
-  since: string;
-  by: string;
-  note?: string;
+/** Latest board handoff note for one slot. Advisory only; never active work. */
+export interface Handoff {
+  at: string;
+  note: string;
+  cardId?: string;
 }
 
 export interface BoardState {
-  version: 2;
+  version: 3;
   updatedAt: string;
   tasks: Record<string, TaskState>;
   notes: BoardNote[];
   live?: Record<string, LiveLine>;
   activity?: Record<string, AgentActivity>;
   activeSlots?: Record<string, string>;
-  allHands?: AllHandsState;
+  handoffs?: Record<string, Handoff>;
 }
 
 export interface LiveEntry {

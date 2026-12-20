@@ -8,7 +8,6 @@ import {
   ACCOUNT_GROUPS,
   ACTIVE_SLOT_LEASE_MS,
   AGENT_IDS,
-  ALL_HANDS_NOTE_MAX,
   CLAIM_LEASE_MS,
   LEGACY_AGENT_IDS,
   LIVE_LEASE_MS,
@@ -214,7 +213,7 @@ describe('account roster', () => {
 });
 
 describe('claims, submit and PR URL', () => {
-  test('agent claims, submits with evidence and PR URL, unblocks dependent', () => {
+  test('agent claims, submits for review with PR URL and head SHA, and only merge acceptance unblocks the dependent', () => {
     const dir = miniBoard(testCards());
     expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => T0 }))).toBe(0);
     expect(readState(dir).tasks['FND-090'].status).toBe('claimed');
@@ -222,23 +221,32 @@ describe('claims, submit and PR URL', () => {
     const log = console.log;
     console.log = (...args: unknown[]) => { out += args.join(' ') + '\n'; };
     try {
-      run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'bun test tests/sim pass; PR https://github.com/CrimsonOnGit/Tycoon3D/pull/42', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/42'], { now: () => T0 + 60_000 });
+      run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'bun test tests/sim pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/42', '--head-sha', 'abc1234'], { now: () => T0 + 60_000 });
     } finally { console.log = log; }
-    const state = readState(dir);
-    expect(state.tasks['FND-090'].status).toBe('accepted');
-    expect(state.tasks['FND-090'].acceptedBy).toBe('agent-a1');
+    let state = readState(dir);
+    expect(state.tasks['FND-090'].status).toBe('in_review');
+    expect(state.tasks['FND-090'].claim).toBeNull();
+    expect(state.tasks['FND-090'].submittedBy).toBe('agent-a1');
+    expect(state.tasks['FND-090'].headSha).toBe('abc1234');
     expect(state.tasks['FND-090'].prUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/pull/42');
-    expect(state.tasks['FND-091'].status).toBe('ready');
+    expect(state.tasks['FND-091'].status).toBe('blocked');
     expect(out).toContain('PR: https://github.com/CrimsonOnGit/Tycoon3D/pull/42');
     expect(out).not.toContain('Chat 1');
+    quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'taskmaster-a1', '--note', 'reviewed', '--merge-commit', 'deadbeef', '--merged-at', new Date(T0 + 120_000).toISOString()], { now: () => T0 + 120_000 }));
+    state = readState(dir);
+    expect(state.tasks['FND-090'].status).toBe('accepted');
+    expect(state.tasks['FND-090'].acceptedBy).toBe('taskmaster-a1');
+    expect(state.tasks['FND-091'].status).toBe('ready');
   });
 
-  test('PR URL can be parsed from the evidence note and non-PR text is ignored', () => {
+  test('submit requires an explicit PR URL and commit head SHA', () => {
     expect(extractPrUrl('done https://github.com/Owner/Repo/pull/1234 ok')).toBe('https://github.com/Owner/Repo/pull/1234');
     expect(extractPrUrl('no link here')).toBeNull();
     const dir = miniBoard(testCards());
     quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'agent-b2'], { now: () => T0 }));
-    quiet(() => run(dir, ['submit', 'FND-092', '--agent', 'agent-b2', '--note', 'tests green https://github.com/Owner/Repo/pull/7'], { now: () => T0 + 1 }));
+    expect(() => quiet(() => run(dir, ['submit', 'FND-092', '--agent', 'agent-b2', '--note', 'tests green https://github.com/Owner/Repo/pull/7'], { now: () => T0 + 1 }))).toThrow(/--pr/);
+    expect(() => quiet(() => run(dir, ['submit', 'FND-092', '--agent', 'agent-b2', '--note', 'tests green', '--pr', 'https://github.com/Owner/Repo/pull/7'], { now: () => T0 + 1 }))).toThrow(/--head-sha/);
+    quiet(() => run(dir, ['submit', 'FND-092', '--agent', 'agent-b2', '--note', 'tests green', '--pr', 'https://github.com/Owner/Repo/pull/7', '--head-sha', 'abc1234'], { now: () => T0 + 1 }));
     expect(readState(dir).tasks['FND-092'].prUrl).toBe('https://github.com/Owner/Repo/pull/7');
   });
 
@@ -268,8 +276,8 @@ describe('claims, submit and PR URL', () => {
     state.tasks['FND-090'].claim.agent = 'worker-systems';
     state.tasks['FND-090'].history.push({ at: new Date(T0).toISOString(), event: 'claimed', agent: 'worker-systems', note: '' });
     writeState(dir, state);
-    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-systems', '--note', 'legacy evidence'], { now: () => T0 + 1000 }));
-    expect(readState(dir).tasks['FND-090'].status).toBe('accepted');
+    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'worker-systems', '--note', 'legacy evidence', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/4', '--head-sha', 'abc1234'], { now: () => T0 + 1000 }));
+    expect(readState(dir).tasks['FND-090'].status).toBe('in_review');
     expect(() => quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'nobody-9']))).toThrow(/Unknown agent/);
     const bad = readState(dir);
     bad.tasks['FND-091'].status = 'claimed';
@@ -311,10 +319,14 @@ describe('claims, submit and PR URL', () => {
 
   test('accept, reopen and add are taskmaster-only for current slots', () => {
     const dir = miniBoard(testCards());
-    expect(() => quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'agent-a1', '--note', 'ok'], { now: () => T0 }))).toThrow(/not a taskmaster/i);
-    expect(() => quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'taskmaster-1', '--note', 'ok'], { now: () => T0 }))).toThrow(/legacy|history|old lead/i);
-    expect(() => quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'advisor', '--note', 'ok'], { now: () => T0 }))).toThrow(/legacy|history|old lead/i);
-    expect(quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'taskmaster-a1', '--note', 'ok'], { now: () => T0 }))).toBe(0);
+    quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => T0 }));
+    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/5', '--head-sha', 'abc1234'], { now: () => T0 }));
+    const mergedAt = new Date(T0).toISOString();
+    const acceptArgs = ['accept', 'FND-090', '--note', 'ok', '--merge-commit', 'deadbeef', '--merged-at', mergedAt];
+    expect(() => quiet(() => run(dir, [...acceptArgs, '--agent', 'agent-a1'], { now: () => T0 }))).toThrow(/not a taskmaster/i);
+    expect(() => quiet(() => run(dir, [...acceptArgs, '--agent', 'taskmaster-1'], { now: () => T0 }))).toThrow(/legacy|history|old lead/i);
+    expect(() => quiet(() => run(dir, [...acceptArgs, '--agent', 'advisor'], { now: () => T0 }))).toThrow(/legacy|history|old lead/i);
+    expect(quiet(() => run(dir, [...acceptArgs, '--agent', 'taskmaster-a1'], { now: () => T0 }))).toBe(0);
     expect(() => quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'agent-a1', '--note', 'gap'], { now: () => T0 + 1 }))).toThrow(/not a taskmaster/i);
     expect(() => quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'taskmaster-1', '--note', 'gap'], { now: () => T0 + 1 }))).toThrow(/legacy|history|old lead/i);
     expect(quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'taskmaster-b1', '--note', 'gap'], { now: () => T0 + 2 }))).toBe(0);
@@ -382,7 +394,7 @@ describe('open and close slots (max 5 active chats per account)', () => {
   test('verify rejects over-limit or non-roster active slots', () => {
     const dir = miniBoard(testCards());
     writeState(dir, {
-      version: 2,
+      version: 3,
       updatedAt: new Date(T0).toISOString(),
       tasks: {},
       notes: [],
@@ -446,13 +458,18 @@ describe('live lines and swarm', () => {
     expect(ROSTER_AGENTS.some((agent) => agent.id.startsWith('lead-'))).toBe(false);
   });
 
-  test('all-hands legacy flag still reads and toggles only for advisor', () => {
+  test('allhands is removed and state.allHands is rejected in state version 3', () => {
     const dir = miniBoard(testCards());
-    expect(quiet(() => run(dir, ['allhands', 'status']))).toBe(0);
-    expect(() => quiet(() => run(dir, ['allhands', 'on', '--agent', 'agent-a1']))).toThrow(/Only the Taskmaster/);
-    expect(quiet(() => run(dir, ['allhands', 'on', '--agent', 'advisor', '--note', `x`.repeat(ALL_HANDS_NOTE_MAX - 5)]))).toBe(0);
-    expect(quiet(() => run(dir, ['allhands', 'off', '--agent', 'advisor']))).toBe(0);
-    expect(readState(dir).allHands).toBeUndefined();
+    expect(() => quiet(() => run(dir, ['allhands', 'status']))).toThrow(/Unknown command/);
+    writeState(dir, {
+      version: 3,
+      updatedAt: new Date(T0).toISOString(),
+      tasks: {},
+      notes: [],
+      allHands: { active: true, by: 'advisor', since: new Date(T0).toISOString() },
+    });
+    const result = validate(loadCards(makeCtx(dir)), readState(dir));
+    expect(result.errors.some((message) => /allHands/.test(message))).toBe(true);
   });
 });
 
@@ -480,10 +497,11 @@ describe('live board page data and server', () => {
     quiet(() => run(good, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => baseNow }));
     quiet(() => run(good, ['now', '--agent', 'agent-a1', '--note', 'Building the gate'], { now: () => baseNow + 1000 }));
     quiet(() => run(good, ['claim', 'FND-092', '--agent', 'agent-b2'], { now: () => baseNow }));
-    quiet(() => run(good, ['submit', 'FND-092', '--agent', 'agent-b2', '--note', 'tests pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/9'], { now: () => baseNow + 2000 }));
+    quiet(() => run(good, ['submit', 'FND-092', '--agent', 'agent-b2', '--note', 'tests pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/9', '--head-sha', 'abc1234'], { now: () => baseNow + 2000 }));
     const data = buildBoardPageData(good);
     expect(data.counts.claimed).toBe(1);
-    expect(data.counts.accepted).toBe(1);
+    expect(data.counts.accepted).toBe(0);
+    expect(data.counts.inReview).toBe(1);
     expect(data.counts.ready).toBeGreaterThan(0);
     expect(data.accounts[0].openCount).toBe(2);
     expect(data.accounts[0].taskmasters[0].open).toBe(true);
@@ -499,7 +517,9 @@ describe('live board page data and server', () => {
     expect(tmA1.lastLane).toBeNull();
     expect(data.taskmasterQueue[0].id).toBe('FND-092');
     expect(data.taskmasterQueue[0].prUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/pull/9');
-    expect(data.taskmasterQueue[0].kind).toBe('merge');
+    expect(data.taskmasterQueue[0].submittedBy).toBe('agent-b2');
+    expect(data.taskmasterQueue[0].headSha).toBe('abc1234');
+    expect((data as unknown as Record<string, unknown>).openPrs).toBeUndefined();
     expect(data.events.some((event) => event.cardId === 'FND-092')).toBe(true);
     expect(data.readyByAgent['agent-a3'].length).toBe(data.ready.length);
     expect(data.agentLabels['worker-1']).toContain('legacy');
@@ -520,19 +540,14 @@ describe('live board page data and server', () => {
     const withMap = buildBoardPageData(good);
     expect(withMap.github.repoUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D');
     expect(withMap.cards.find((card) => card.id === 'FND-090')!.issueUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/issues/12');
-    expect(withMap.openPrs.updatedAt).toBeNull();
-    expect(withMap.cards.find((card) => card.id === 'FND-092')!.lastEvent).toBe('accepted');
-
-    const openPrFile = path.join(mapDir, 'open-prs.json');
+    expect((withMap as unknown as Record<string, unknown>).openPrs).toBeUndefined();
+    expect(withMap.cards.find((card) => card.id === 'FND-092')!.lastEvent).toBe('submitted');
+    // An open-prs.json file from old runs must not affect the state-driven queue.
     writeFileSync(
-      openPrFile,
-      JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [{ number: 9, title: 'FND-092', headRefName: 'card/FND-092-agent-b2' }] }),
+      path.join(mapDir, 'open-prs.json'),
+      JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [] }),
     );
-    const withOpen = buildBoardPageData(good);
-    expect(withOpen.openPrs.updatedAt).toBe(new Date(baseNow + 5000).toISOString());
-    expect(withOpen.taskmasterQueue.map((item) => item.id)).toEqual(['FND-092']);
-    writeFileSync(openPrFile, JSON.stringify({ version: 1, repo: 'CrimsonOnGit/Tycoon3D', updatedAt: new Date(baseNow + 5000).toISOString(), prs: [] }));
-    expect(buildBoardPageData(good).taskmasterQueue.length).toBe(0);
+    expect(buildBoardPageData(good).taskmasterQueue.map((item) => item.id)).toEqual(['FND-092']);
   });
 
   test('live page snapshot releases an expired claim in memory without writing state', () => {
@@ -727,8 +742,9 @@ describe('proposals, suggestions and declines', () => {
     expect(() => quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'worker-1', '--note', 'x'], { now: () => T0 + 2000 }))).toThrow(/legacy|history|old lead/i);
     expect(() => quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'agent-a1', '--note', '  '], { now: () => T0 + 2000 }))).toThrow(/--note/);
     // Completed cards reject suggestions.
-    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/1'], { now: () => T0 + 3000 }));
-    expect(() => quiet(() => run(dir, ['suggest', 'FND-090', '--agent', 'agent-b2', '--note', 'late'], { now: () => T0 + 3000 }))).toThrow(/completed/i);
+    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/1', '--head-sha', 'abc1234'], { now: () => T0 + 3000 }));
+    quiet(() => run(dir, ['accept', 'FND-090', '--agent', 'taskmaster-a1', '--note', 'landed', '--merge-commit', 'deadbeef', '--merged-at', new Date(T0 + 3500).toISOString()], { now: () => T0 + 3500 }));
+    expect(() => quiet(() => run(dir, ['suggest', 'FND-090', '--agent', 'agent-b2', '--note', 'late'], { now: () => T0 + 3600 }))).toThrow(/completed/i);
     // Dismiss is taskmaster-only.
     expect(() => quiet(() => run(dir, ['dismiss', 'FND-092', '--agent', 'agent-b2'], { now: () => T0 + 4000 }))).toThrow(/not a taskmaster/i);
     expect(() => quiet(() => run(dir, ['dismiss', 'FND-092', '--agent', 'taskmaster-1'], { now: () => T0 + 4000 }))).toThrow(/legacy|history|old lead/i);
@@ -1008,16 +1024,17 @@ describe('card descriptions: context, test command and acceptance checks', () =>
     const thinAcceptDep = stripSections(cardText('FND-097', 'foundation', 'src/sim/thinAcceptDep.ts', ['FND-092'], 0, 'Thin accept dependent'));
     const dir = miniBoard({ ...testCards(), 'FND-096': thinDep, 'FND-097': thinAcceptDep });
     quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => T0 }));
-    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/11'], { now: () => T0 + 1000 }));
+    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/11', '--head-sha', 'abc1234'], { now: () => T0 + 1000 }));
     expect(readState(dir).tasks['FND-096'].status).toBe('blocked');
     const afterSubmit = jsonRun(dir, ['status', '--json']);
-    expect(afterSubmit.needsRefinement).toContain('FND-096');
     expect(afterSubmit.ready).not.toContain('FND-096');
     const accepted = readState(dir);
     accepted.tasks['FND-090'].status = 'accepted';
     accepted.tasks['FND-096'].status = 'blocked';
     writeState(dir, accepted);
-    quiet(() => run(dir, ['accept', 'FND-092', '--agent', 'taskmaster-a1', '--note', 'ok'], { now: () => T0 + 2000 }));
+    quiet(() => run(dir, ['claim', 'FND-092', '--agent', 'agent-a2'], { now: () => T0 + 1500 }));
+    quiet(() => run(dir, ['submit', 'FND-092', '--agent', 'agent-a2', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/12', '--head-sha', 'abc1234'], { now: () => T0 + 1600 }));
+    quiet(() => run(dir, ['accept', 'FND-092', '--agent', 'taskmaster-a1', '--note', 'ok', '--merge-commit', 'deadbeef', '--merged-at', new Date(T0 + 2000).toISOString()], { now: () => T0 + 2000 }));
     expect(readState(dir).tasks['FND-097'].status).toBe('blocked');
     const afterAccept = jsonRun(dir, ['status', '--json']);
     expect(afterAccept.needsRefinement).toContain('FND-097');

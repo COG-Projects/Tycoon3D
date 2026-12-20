@@ -421,7 +421,6 @@ describe('FND-045 state snapshots', () => {
       pagePort: 0,
       hostname: '127.0.0.1',
       githubSync: false,
-      openPrsSync: false,
       cpuSampleIntervalMs: 0,
       writeClientFile: true,
       snapshot: true,

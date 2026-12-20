@@ -77,7 +77,7 @@ function readState(dir: string): any {
 function readyState(ids: string[]): any {
   const tasks: Record<string, any> = {};
   for (const id of ids) tasks[id] = { status: 'ready', claim: null, history: [] };
-  return { version: 2, updatedAt: new Date(T0).toISOString(), tasks, notes: [] };
+  return { version: 3, updatedAt: new Date(T0).toISOString(), tasks, notes: [] };
 }
 
 function captured<T>(fn: () => T): { out: string; result: T } {
@@ -242,7 +242,7 @@ describe('FND-043 fallback median and page data', () => {
       history: [{ at: new Date(now - 4 * 60_000).toISOString(), event: 'claimed', agent: 'agent-a2' }],
     };
     tasks['FND-407'] = { status: 'ready', claim: null, history: [] };
-    const dir = miniBoard(cards, { version: 2, updatedAt: new Date(now).toISOString(), tasks, notes: [] });
+    const dir = miniBoard(cards, { version: 3, updatedAt: new Date(now).toISOString(), tasks, notes: [] });
     const data = buildBoardPageData(dir);
     expect(data.etaFallbackMinutes).toBe(10);
     const withEta = data.cards.find((card) => card.id === 'FND-405')!;
@@ -257,7 +257,7 @@ describe('FND-043 fallback median and page data', () => {
     // With fewer than 5 usable completed cards the fallback is null.
     const thinTasks: Record<string, any> = { ...tasks };
     for (const index of [1, 2, 3, 4]) delete thinTasks[`FND-40${index}`];
-    const thin = miniBoard(cards, { version: 2, updatedAt: new Date(now).toISOString(), tasks: thinTasks, notes: [] });
+    const thin = miniBoard(cards, { version: 3, updatedAt: new Date(now).toISOString(), tasks: thinTasks, notes: [] });
     expect(buildBoardPageData(thin).etaFallbackMinutes).toBeNull();
   });
 });

@@ -183,12 +183,12 @@ describe('board broker end to end (real child CLI, loopback HTTP)', () => {
       expect(readState(root).tasks['FND-091'].status).toBe('ready');
 
       // Submit with PR URL reaches the canonical state through the broker.
-      const submit = await forwardCliToBroker(root, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'focused tests pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/11']);
+      const submit = await forwardCliToBroker(root, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'focused tests pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/11', '--head-sha', 'abc1234']);
       expect(submit?.code).toBe(0);
       const state = readState(root);
-      expect(state.tasks['FND-090'].status).toBe('accepted');
+      expect(state.tasks['FND-090'].status).toBe('in_review');
       expect(state.tasks['FND-090'].prUrl).toBe('https://github.com/CrimsonOnGit/Tycoon3D/pull/11');
-      expect(state.tasks['FND-092'].status).toBe('ready');
+      expect(state.tasks['FND-092'].status).toBe('blocked');
 
       // Direct HTTP command API: serialized and validated.
       const direct = await fetch(`${broker.commandUrl}/command`, {

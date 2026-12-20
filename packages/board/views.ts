@@ -1,10 +1,10 @@
 // Status, roster, swarm and verify output.
 
 import { ACCOUNT_GROUPS, ACCOUNTS, AGENT_IDS, LEGACY_AGENT_IDS, ROSTER_AGENTS } from './roster';
-import { activeClaims, activeTaskCards, compareByUnlock, findClaimConflict, lastActivityMs, needsRefinementCards, proposalCounts, statusCounts, unlockCounts } from './queries';
+import { activeClaims, activeTaskCards, compareByUnlock, findClaimConflict, lastActivityMs, lockedTaskCards, needsRefinementCards, proposalCounts, reviewMarkerState, statusCounts, unlockCounts } from './queries';
 import { activeSlotEntries, liveEntries, liveStartedIso, liveUpdatedIso } from './slots';
 import { activityFor, simplifyCardTitle } from './board-activity';
-import { allHandsActive, isPendingProposal, isProposalCard } from './state';
+import { isPendingProposal, isProposalCard } from './state';
 import { isIntegrationCard } from './cards';
 import { LANES, LIVE_LEASE_MS, LIVE_QUIET_MS, STALL_MS, STATUSES } from './types';
 import { validate, validateCardsOnly } from './validate';
@@ -17,7 +17,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   const extra = cards.length - planned;
   const byStage: Record<number, Record<Status, number>> = {};
   for (let stage = 0; stage <= 4; stage++) {
-    byStage[stage] = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
+    byStage[stage] = { blocked: 0, ready: 0, claimed: 0, in_review: 0, accepted: 0 };
     for (const card of cards) {
       if (card.stage !== stage) continue;
       const task = state.tasks[card.id];
@@ -28,7 +28,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   }
   const byLane: Record<string, Record<Status, number>> = {};
   for (const lane of LANES) {
-    byLane[lane.id] = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
+    byLane[lane.id] = { blocked: 0, ready: 0, claimed: 0, in_review: 0, accepted: 0 };
     for (const card of cards) {
       if (card.lane !== lane.id) continue;
       const task = state.tasks[card.id];
@@ -39,12 +39,15 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   }
   const active = activeClaims(cards, state);
   const activeCards = activeTaskCards(cards, state);
-  const allHands = allHandsActive(state);
+  const lockedCards = lockedTaskCards(cards, state);
   const unlocks = unlockCounts(cards, state);
   const readyCards = cards
     .filter((card) => state.tasks[card.id]?.status === 'ready')
     .sort((a, b) => compareByUnlock(a, b, unlocks));
-  const claimable = readyCards.filter((card) => findClaimConflict(card, activeCards) === null);
+  const claimable = readyCards.filter((card) => findClaimConflict(card, lockedCards) === null);
+  const inReview = cards
+    .filter((card) => state.tasks[card.id]?.status === 'in_review')
+    .sort((a, b) => (state.tasks[a.id]?.submittedAt ?? '').localeCompare(state.tasks[b.id]?.submittedAt ?? '') || a.id.localeCompare(b.id));
   const claimableIds = claimable.map((card) => card.id);
   const readyByAgent: Record<string, string[]> = {};
   for (const agent of AGENT_IDS) readyByAgent[agent] = [...claimableIds];
@@ -67,7 +70,18 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
           activeClaims: active,
           live: liveEntries(state),
           activity: state.activity ?? {},
-          allHands: state.allHands ?? null,
+          inReview: inReview.map((card) => ({
+            id: card.id,
+            title: card.title,
+            submittedAt: state.tasks[card.id]?.submittedAt ?? null,
+            submittedBy: state.tasks[card.id]?.submittedBy ?? null,
+            prUrl: state.tasks[card.id]?.prUrl ?? null,
+            headSha: state.tasks[card.id]?.headSha ?? null,
+            reviewRound: state.tasks[card.id]?.reviewRound ?? 0,
+            reviewingBy: state.tasks[card.id]?.reviewingBy ?? null,
+            reviewState: reviewMarkerState(state.tasks[card.id], state, Date.now()),
+          })),
+          handoffs: state.handoffs ?? {},
           readyByAgent,
           ready,
           needsRefinement,
@@ -85,22 +99,19 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   const proposalBits = proposalTotals.proposed > 0 || proposalTotals.declined > 0
     ? ` | proposed ${proposalTotals.proposed} | declined ${proposalTotals.declined}`
     : '';
-  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | completed ${counts.accepted} | blocked ${counts.blocked}${proposalBits}`);
+  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | in review ${counts.in_review} | completed ${counts.accepted} | blocked ${counts.blocked}${proposalBits}`);
   console.log(`Needs refinement (${needsRefinement.length}): ${needsRefinement.length > 0 ? needsRefinement.join(', ') : 'none'}`);
-  if (allHands && state.allHands) {
-    console.log(`All-hands legacy flag: ON since ${state.allHands.since} by ${state.allHands.by}${state.allHands.note ? ` — ${state.allHands.note}` : ''}. Claims are always open to every roster agent.`);
-  }
   console.log('');
   console.log('By stage:');
   for (let stage = 0; stage <= 4; stage++) {
     const row = byStage[stage];
-    console.log(`  Stage ${stage}: ready ${row.ready}, claimed ${row.claimed}, completed ${row.accepted}, blocked ${row.blocked}`);
+    console.log(`  Stage ${stage}: ready ${row.ready}, claimed ${row.claimed}, in review ${row.in_review}, completed ${row.accepted}, blocked ${row.blocked}`);
   }
   console.log('');
   console.log('By lane:');
   for (const lane of LANES) {
     const row = byLane[lane.id];
-    console.log(`  ${lane.id.padEnd(10)} ready ${String(row.ready).padStart(2)}, claimed ${row.claimed}, completed ${String(row.accepted).padStart(2)}, blocked ${String(row.blocked).padStart(2)}`);
+    console.log(`  ${lane.id.padEnd(10)} ready ${String(row.ready).padStart(2)}, claimed ${row.claimed}, in review ${String(row.in_review).padStart(2)}, completed ${String(row.accepted).padStart(2)}, blocked ${String(row.blocked).padStart(2)}`);
   }
   console.log('');
   const liveActive = active.filter((claim) => !claim.parked);
@@ -120,6 +131,18 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
       const note = claim.latestNote ? `  — note: ${claim.latestNote.note}` : '';
       console.log(`  ${claim.id}  ${claim.status}  ${claim.agent}  since ${claim.at}${note}`);
     }
+  }
+  console.log('');
+  if (inReview.length > 0) {
+    console.log(`In review queue (${inReview.length}, oldest first):`);
+    for (const card of inReview) {
+      const task = state.tasks[card.id];
+      const marker = reviewMarkerState(task, state, Date.now());
+      const reviewer = task?.reviewingBy ? `  · review: ${task.reviewingBy} (${marker})` : '';
+      console.log(`  ${card.id}  submitted ${task?.submittedAt ?? '?'} by ${task?.submittedBy ?? '?'}  · PR ${task?.prUrl ?? '?'}  · head ${String(task?.headSha ?? '?').slice(0, 7)}${reviewer}`);
+    }
+  } else {
+    console.log('In review queue: none');
   }
   console.log('');
   const live = liveEntries(state);
@@ -405,7 +428,7 @@ export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): v
     process.exitCode = 1;
     return;
   }
-  console.log(`Board verify passed: ${cards.length} cards (${planned} planned, ${extra} added); completed ${counts.accepted}, ready ${counts.ready}, claimed ${counts.claimed}, blocked ${counts.blocked}.`);
+  console.log(`Board verify passed: ${cards.length} cards (${planned} planned, ${extra} added); completed ${counts.accepted}, in review ${counts.in_review}, ready ${counts.ready}, claimed ${counts.claimed}, blocked ${counts.blocked}.`);
   if (warnings.length > 0) {
     console.log(`Warnings (${warnings.length}):`);
     for (const warning of warnings) console.log(`  - ${warning}`);

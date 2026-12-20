@@ -65,7 +65,7 @@ function watchPageErrors(page: Page): string[] {
 }
 
 if (IS_PLAYWRIGHT_RUN) {
-test('live board renders accounts, slots, flow columns and updates after a broker command', async ({ page }) => {
+test('live board renders the v4 lifecycle, FIFO review queue, handoff and live updates', async ({ page }) => {
   test.setTimeout(90_000);
   const fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'tycoon3d-e2e-board-'));
   let commandPort = await freePort();
@@ -103,7 +103,7 @@ test('live board renders accounts, slots, flow columns and updates after a broke
     const errors = watchPageErrors(page);
     await page.goto(pageUrl);
 
-    // Accounts and slots.
+    // Accounts and slots, including the closed slot and its handoff note.
     const accounts = page.locator('#accounts .account');
     await expect(accounts).toHaveCount(2);
     await expect(accounts.nth(0).locator('.account-name')).toHaveText('Account A');
@@ -114,20 +114,72 @@ test('live board renders accounts, slots, flow columns and updates after a broke
     await expect(accounts.nth(0).locator('.account-meta')).toContainText('2 of 5 chat slots open');
     await expect(accounts.nth(1).locator('.account-meta')).toContainText('1 of 5 chat slots open');
 
-    // Current flow columns and fixture cards in each state.
+    const closedSlot = page.locator('.slot-row[data-slot="agent-a2"]');
+    await expect(closedSlot).toHaveClass(/\bclosed\b/);
+    await expect(closedSlot).toContainText('Keep the v4 fixture fresh for the next chat');
+    await expect(page.locator('.slot-row[data-slot="agent-a1"]')).toContainText('FND-090');
+
+    // Five flow columns in v4 order.
     const columns = page.locator('#columns .col');
-    await expect(columns).toHaveCount(4);
+    await expect(columns).toHaveCount(5);
     await expect(page.locator('#columns .col[data-status="blocked"] .col-title')).toHaveText('Blocked');
     await expect(page.locator('#columns .col[data-status="ready"] .col-title')).toHaveText('Ready');
     await expect(page.locator('#columns .col[data-status="claimed"] .col-title')).toHaveText('In work');
-    await expect(page.locator('#columns .col[data-status="review"] .col-title')).toHaveText('Review & merge');
+    await expect(page.locator('#columns .col[data-status="review"] .col-title')).toHaveText('In review');
+    await expect(page.locator('#columns .col[data-status="accepted"] .col-title')).toHaveText('Completed');
+
+    // Blocked, ready and claimed fixture cards.
     await expect(page.locator('#columns .col[data-status="blocked"] [data-card="FND-092"]')).toBeVisible();
     await expect(page.locator('#columns .col[data-status="ready"] [data-card="FND-093"]')).toBeVisible();
     await expect(page.locator('#columns .col[data-status="claimed"] [data-card="FND-090"]')).toBeVisible();
-    await expect(page.locator('#columns .col[data-status="review"]')).toContainText('FND-091');
 
-    // The current board page is single-language (EN) by design; keep the language
-    // attribute and English chrome covered here until UI-048/FND-052 change the page.
+    // A thin blocked card stays out of Ready and shows needs refinement in Blocked.
+    await expect(page.locator('#columns .col[data-status="ready"] [data-card="FND-098"]')).toHaveCount(0);
+    const thinCard = page.locator('#columns .col[data-status="blocked"] [data-card="FND-098"]');
+    await expect(thinCard).toBeVisible();
+    await expect(thinCard).toContainText('Needs refinement');
+
+    // Review cards are only in the In review queue, oldest submittedAt first.
+    const reviewColumn = page.locator('#columns .col[data-status="review"]');
+    await expect(reviewColumn.locator('[data-card]')).toHaveCount(2);
+    await expect(reviewColumn.locator('[data-card]')).toHaveText([
+      /FND-094/,
+      /FND-095/,
+    ]);
+    expect(
+      await reviewColumn.locator('[data-card]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-card'))),
+    ).toEqual(['FND-094', 'FND-095']);
+    for (const id of ['FND-094', 'FND-095']) {
+      await expect(reviewColumn.locator(`[data-card="${id}"]`)).toBeVisible();
+      await expect(page.locator(`#columns .col[data-status="ready"] [data-card="${id}"]`)).toHaveCount(0);
+      await expect(page.locator(`#columns .col[data-status="blocked"] [data-card="${id}"]`)).toHaveCount(0);
+      await expect(page.locator(`#columns .col[data-status="claimed"] [data-card="${id}"]`)).toHaveCount(0);
+      await expect(page.locator(`#columns .col[data-status="accepted"] [data-card="${id}"]`)).toHaveCount(0);
+    }
+    await expect(reviewColumn.locator('[data-card="FND-095"]')).toContainText('Round 1');
+    await expect(reviewColumn.locator('[data-card="FND-095"]')).toContainText('Review: TM A1');
+
+    // Completed cards include merge metadata and the legacy completed marker.
+    const completed = page.locator('#columns .col[data-status="accepted"]');
+    await expect(completed.locator('[data-card="FND-091"]')).toBeVisible();
+    await expect(completed.locator('[data-card="FND-097"]')).toBeVisible();
+    await expect(completed.locator('[data-card="FND-096"]')).toBeVisible();
+    await expect(completed.locator('[data-card="FND-091"]')).toContainText('Landed by TM A1');
+    await expect(completed.locator('[data-card="FND-091"]')).toContainText('abc1234');
+    await expect(completed.locator('[data-card="FND-097"]')).toContainText('def5678');
+    await expect(completed.locator('[data-card="FND-096"]')).toContainText('Completed before v4');
+    expect(
+      await completed.locator('[data-card]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-card'))),
+    ).toEqual(['FND-097', 'FND-091', 'FND-096']);
+
+    // No retired all-hands banner and no open-PR polling footer.
+    await expect(page.locator('body')).not.toContainText(/all[- ]hands/i);
+    await expect(page.locator('body')).not.toContainText(/Open PRs checked/i);
+    await expect(page.locator('.all-hands')).toHaveCount(0);
+
+    // The current v4 page is single-language English. FND-052 forbids page or
+    // wording changes (layout and EN/DE stay with UI-048), so this smoke checks
+    // the real single-language chrome instead of a toggle that does not exist.
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.locator('.brand-sub')).toHaveText('Live Board');
     await expect(page.locator('#tab-live')).toContainText('Live');

@@ -1,6 +1,6 @@
 // Read-only board queries used by commands and views.
 
-import { CLAIM_LEASE_MS, LANE_ORDER, LIVE_LEASE_MS, STATUSES, nowIso } from './types';
+import { ACTIVE_SLOT_LEASE_MS, CLAIM_LEASE_MS, LANE_ORDER, LIVE_LEASE_MS, REVIEW_MARKER_MS, STATUSES, nowIso } from './types';
 import { depsAccepted, isDeclinedProposal, isPendingProposal, isProposalCard } from './state';
 import { liveUpdatedIso } from './slots';
 import { cardReady, pathsOverlap } from './cards';
@@ -53,7 +53,7 @@ export function cardSummary(card: TaskCard, unlocks = 0): Record<string, unknown
 }
 
 export function statusCounts(cards: TaskCard[], state: BoardState): Record<Status, number> {
-  const counts: Record<Status, number> = { blocked: 0, ready: 0, claimed: 0, accepted: 0 };
+  const counts: Record<Status, number> = { blocked: 0, ready: 0, claimed: 0, in_review: 0, accepted: 0 };
   for (const card of cards) {
     const task = state.tasks[card.id];
     if (!task || isProposalCard(task)) continue;
@@ -86,6 +86,27 @@ export function proposalCounts(cards: TaskCard[], state: BoardState): { proposed
 
 export function activeTaskCards(cards: TaskCard[], state: BoardState): TaskCard[] {
   return cards.filter((card) => state.tasks[card.id]?.status === 'claimed');
+}
+
+/** Cards that lock their write paths: claimed work and submissions waiting for review. */
+export function lockedTaskCards(cards: TaskCard[], state: BoardState): TaskCard[] {
+  return cards.filter((card) => {
+    const status = state.tasks[card.id]?.status;
+    return status === 'claimed' || status === 'in_review';
+  });
+}
+
+export type ReviewMarkerState = 'none' | 'fresh' | 'stale' | 'closed';
+
+/** Advisory review marker state: fresh under 30 minutes while the reviewer slot is open. */
+export function reviewMarkerState(task: TaskState | undefined, state: BoardState, now: number): ReviewMarkerState {
+  if (!task || !task.reviewingBy || !task.reviewStartedAt) return 'none';
+  const started = Date.parse(task.reviewStartedAt);
+  if (!Number.isFinite(started) || now - started > REVIEW_MARKER_MS) return 'stale';
+  const slotAt = state.activeSlots?.[task.reviewingBy];
+  const slotMs = typeof slotAt === 'string' ? Date.parse(slotAt) : NaN;
+  if (!Number.isFinite(slotMs) || now - slotMs > ACTIVE_SLOT_LEASE_MS) return 'closed';
+  return 'fresh';
 }
 
 export function findPathOverlap(a: TaskCard, b: TaskCard): { pa: string; pb: string } | null {

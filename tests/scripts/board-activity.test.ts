@@ -218,7 +218,7 @@ describe('board activity tracking', () => {
     });
     expect(() => quiet(() => run(dir, ['heartbeat', '--agent', 'agent-a2']))).toThrow(/Heartbeat needs a note/);
     // An agent that finished a card and now holds nothing must not revive the old finished note as live work.
-    expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'agent-a1', '--note', 'bun test pass'], { now: () => t0 + 4000 }))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'agent-a1', '--note', 'bun test pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/1', '--head-sha', 'abc1234'], { now: () => t0 + 4000 }))).toBe(0);
     expect(readState(dir).live?.['agent-a1']).toBeUndefined();
     expect(() => quiet(() => run(dir, ['heartbeat', '--agent', 'agent-a1'], { now: () => t0 + 5000 }))).toThrow(
       /Heartbeat needs a note/,
@@ -252,11 +252,11 @@ describe('board activity tracking', () => {
 
     // Submit records the finished card.
     expect(
-      quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'agent-a1', '--note', 'bun test pass'], { now: () => t0 + 3000 })),
+      quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'agent-a1', '--note', 'bun test pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/1', '--head-sha', 'abc1234'], { now: () => t0 + 3000 })),
     ).toBe(0);
     expect(readState(dir).activity?.['agent-a1']).toMatchObject({
       kind: 'submitted',
-      doing: 'Finished AUD-090',
+      doing: 'Submitted AUD-090 for review',
       cardId: 'AUD-090',
     });
 
@@ -299,14 +299,14 @@ describe('board activity tracking', () => {
     expect(readState(dir).live?.['agent-a1']).toMatchObject({ note: 'Working on the second audio card', cardId: 'AUD-091' });
 
     // Submitting the parked card keeps the live line for the active card AUD-091.
-    expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'agent-a1', '--note', 'bun test pass'], { now: () => t0 + 5000 }))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'AUD-090', '--agent', 'agent-a1', '--note', 'bun test pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/1', '--head-sha', 'abc1234'], { now: () => t0 + 5000 }))).toBe(0);
     expect(readState(dir).live?.['agent-a1']).toMatchObject({ note: 'Working on the second audio card', cardId: 'AUD-091' });
 
     // Submitting the active card ends its live line and leaves a finished activity.
-    expect(quiet(() => run(dir, ['submit', 'AUD-091', '--agent', 'agent-a1', '--note', 'bun test pass'], { now: () => t0 + 6000 }))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'AUD-091', '--agent', 'agent-a1', '--note', 'bun test pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/2', '--head-sha', 'abc1234'], { now: () => t0 + 6000 }))).toBe(0);
     state = readState(dir);
     expect(state.live?.['agent-a1']).toBeUndefined();
-    expect(state.activity?.['agent-a1']).toMatchObject({ kind: 'submitted', doing: 'Finished AUD-091', cardId: 'AUD-091' });
+    expect(state.activity?.['agent-a1']).toMatchObject({ kind: 'submitted', doing: 'Submitted AUD-091 for review', cardId: 'AUD-091' });
   });
 
   test('release and accept end the card live line and keep a live line for another active claim', () => {
@@ -326,10 +326,12 @@ describe('board activity tracking', () => {
     expect(quiet(() => run(dir, ['release', 'AUD-091', '--agent', 'agent-a1'], { now: () => t0 + 5000 }))).toBe(0);
     expect(readState(dir).live?.['agent-a1']).toBeUndefined();
 
-    // A taskmaster accepting a claimed card clears the claim owner's live line for it.
+    // Submitting a card clears a live line for it; accepting the submitted card needs merge proof.
     expect(quiet(() => run(dir, ['claim', 'AUD-092', '--agent', 'agent-a2'], { now: () => t0 + 6000 }))).toBe(0);
     expect(quiet(() => run(dir, ['now', '--agent', 'agent-a2', '--note', 'Checking the third audio card'], { now: () => t0 + 7000 }))).toBe(0);
-    expect(quiet(() => run(dir, ['accept', 'AUD-092', '--agent', 'taskmaster-a1', '--note', 'bun test pass'], { now: () => t0 + 8000 }))).toBe(0);
+    expect(quiet(() => run(dir, ['submit', 'AUD-092', '--agent', 'agent-a2', '--note', 'bun test pass', '--pr', 'https://github.com/CrimsonOnGit/Tycoon3D/pull/3', '--head-sha', 'abc1234'], { now: () => t0 + 7500 }))).toBe(0);
+    expect(readState(dir).live?.['agent-a2']).toBeUndefined();
+    expect(quiet(() => run(dir, ['accept', 'AUD-092', '--agent', 'taskmaster-a1', '--note', 'bun test pass', '--merge-commit', 'deadbeef', '--merged-at', new Date(t0 + 8000).toISOString()], { now: () => t0 + 8000 }))).toBe(0);
     const state = readState(dir);
     expect(state.tasks['AUD-092']?.status).toBe('accepted');
     expect(state.live?.['agent-a2']).toBeUndefined();
