@@ -96,12 +96,17 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -0.01em; }
 .gh-link { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted); padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); transition: color .15s ease, border-color .15s ease, background .15s ease; }
 .gh-link:hover { color: var(--text); border-color: var(--line-2); background: rgba(148, 163, 184, 0.08); text-decoration: none; }
 .gh-link[hidden] { display: none; }
-.conn { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(15, 23, 42, 0.6); color: var(--muted); }
-.conn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.conn { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(15, 23, 42, 0.6); color: var(--muted); transition: color .2s ease, border-color .2s ease, background .2s ease; }
+.conn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: none; transition: background .2s ease; }
 .conn.live { color: #b9f7df; border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08); }
 .conn.live .dot { background: var(--green); animation: livePulse 2.2s infinite; }
-.conn.offline { color: #fecdd3; border-color: rgba(251, 113, 133, 0.35); background: rgba(251, 113, 133, 0.08); }
-.conn.offline .dot { background: var(--red); }
+.conn.updating { color: #d9e8ff; border-color: rgba(91, 157, 255, 0.42); background: rgba(91, 157, 255, 0.11); }
+.conn.updating .dot { width: 10px; height: 10px; background: transparent; border: 2px solid rgba(125, 211, 252, 0.26); border-top-color: var(--cyan); border-right-color: var(--blue); animation: connSpin .8s linear infinite; }
+.conn.updating::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 25%, rgba(125, 211, 252, 0.26) 50%, transparent 75%); transform: translateX(-110%); animation: connSweep 1.5s ease-in-out infinite; pointer-events: none; }
+.conn.polling { color: #f9e2b3; border-color: rgba(246, 183, 60, 0.34); background: rgba(246, 183, 60, 0.08); }
+.conn.polling .dot { background: var(--amber); animation: connBlink 2s ease-in-out infinite; }
+.conn.offline { color: #d8c3a5; border-color: rgba(246, 183, 60, 0.24); background: rgba(148, 163, 184, 0.08); }
+.conn.offline .dot { background: var(--amber); animation: connBlink 2.4s ease-in-out infinite; }
 .updated { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 112px; text-align: right; }
 .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--line); background: rgba(148, 163, 184, 0.06); cursor: pointer; color: var(--muted); font-size: 15px; transition: color .15s ease, border-color .15s ease, transform .2s var(--ease), background .15s ease; }
 .icon-btn:hover { color: var(--text); border-color: var(--line-2); background: rgba(148, 163, 184, 0.12); }
@@ -171,8 +176,8 @@ main { padding-top: 20px; }
 }
 .slot-row:hover { background: rgba(148, 163, 184, 0.08); border-color: var(--line); }
 .slot-row:active { transform: scale(0.997); }
-.slot-row.has-lane { background: color-mix(in srgb, var(--lane) 6%, transparent); }
-.slot-row.has-lane:hover { background: color-mix(in srgb, var(--lane) 12%, transparent); border-color: color-mix(in srgb, var(--lane) 30%, transparent); }
+.slot-row.has-lane { background: color-mix(in srgb, var(--lane) 10%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--lane) 72%, transparent); }
+.slot-row.has-lane:hover { background: color-mix(in srgb, var(--lane) 17%, transparent); border-color: color-mix(in srgb, var(--lane) 38%, transparent); }
 .slot-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--dim); }
 .slot-row > .slot-dot { grid-column: 1; justify-self: center; }
 .slot-row.has-lane .slot-dot { background: var(--lane); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lane) 22%, transparent); }
@@ -191,10 +196,10 @@ main { padding-top: 20px; }
 .slot-head + .slot-sep { margin-top: 2px; }
 .slot-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .slot-row.working .slot-task, .slot-row.quiet .slot-task { color: #dbe5f4; }
-.slot-cat { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 118px; padding: 2px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--lane) 32%, transparent); background: color-mix(in srgb, var(--lane) 10%, transparent); font-size: 10px; font-weight: 700; color: #dbe4f3; white-space: nowrap; overflow: hidden; }
-.slot-cat i { width: 6px; height: 6px; border-radius: 2px; background: var(--lane); flex: none; }
+.slot-cat { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 118px; padding: 2px 8px 2px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--lane) 55%, transparent); background: color-mix(in srgb, var(--lane) 20%, transparent); font-size: 10px; font-weight: 750; color: color-mix(in srgb, var(--lane) 68%, #ffffff); white-space: nowrap; overflow: hidden; }
+.slot-cat i { width: 7px; height: 7px; border-radius: 2px; background: var(--lane); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lane) 24%, transparent); flex: none; }
 .slot-cat .cat-name { overflow: hidden; text-overflow: ellipsis; }
-.slot-cat.last { background: transparent; opacity: .88; }
+.slot-cat.last { border-color: var(--line); background: transparent; color: var(--muted); opacity: .88; }
 .slot-row > .slot-cat { grid-column: 4; justify-self: start; max-width: 100%; }
 .slot-side { display: flex; align-items: center; gap: 7px; flex: none; }
 .slot-row > .slot-side { display: contents; }
@@ -226,12 +231,13 @@ main { padding-top: 20px; }
 .col-foot { margin-top: 2px; padding: 5px 4px 2px; font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; line-height: 1.35; }
 .card {
   position: relative; display: block; width: 100%; text-align: left; cursor: pointer;
-  background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px 9px 13px;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--card-accent, var(--col-color)) 14%, var(--surface-2)) 0%, var(--surface-2) 48%);
+  border: 1px solid color-mix(in srgb, var(--card-accent, var(--col-color)) 24%, var(--line)); border-radius: 11px; padding: 10px 11px 9px 14px;
   transition: border-color .15s ease, background .15s ease, transform .18s var(--ease), box-shadow .18s ease;
   overflow: hidden; min-width: 0;
 }
-.card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--card-accent, var(--col-color)); opacity: .85; }
-.card:hover { background: var(--surface-3); border-color: var(--line-2); transform: translateY(-1px); box-shadow: var(--shadow); }
+.card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--card-accent, var(--col-color)); opacity: 1; box-shadow: 0 0 12px color-mix(in srgb, var(--card-accent, var(--col-color)) 50%, transparent); }
+.card:hover { background: linear-gradient(100deg, color-mix(in srgb, var(--card-accent, var(--col-color)) 20%, var(--surface-3)) 0%, var(--surface-3) 52%); border-color: color-mix(in srgb, var(--card-accent, var(--col-color)) 52%, var(--line-2)); transform: translateY(-1px); box-shadow: var(--shadow); }
 .card:active { transform: translateY(0) scale(0.995); }
 .card-top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
 .card-id { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.01em; }
@@ -242,8 +248,9 @@ main { padding-top: 20px; }
 .tag.int { color: #fcd34d; border-color: rgba(246, 183, 60, 0.26); background: rgba(246, 183, 60, 0.07); }
 .card-title { font-size: 12.5px; font-weight: 650; color: var(--text); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .card-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 7px; font-size: 11px; color: var(--dim); }
-.lane-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--muted); }
-.lane-dot { width: 6px; height: 6px; border-radius: 2px; background: var(--lane, var(--dim)); flex: none; }
+.lane-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 7px 2px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--lane, var(--dim)) 46%, transparent); background: color-mix(in srgb, var(--lane, var(--dim)) 15%, transparent); font-size: 10px; font-weight: 750; color: color-mix(in srgb, var(--lane, var(--muted)) 68%, #ffffff); white-space: nowrap; overflow: hidden; }
+.lane-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.lane-dot { width: 7px; height: 7px; border-radius: 2px; background: var(--lane, var(--dim)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--lane, var(--dim)) 24%, transparent); flex: none; }
 .owner { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); }
 .owner i { width: 6px; height: 6px; border-radius: 50%; background: var(--owner, var(--dim)); display: inline-block; }
 .card-note { margin-top: 6px; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -285,10 +292,10 @@ main { padding-top: 20px; }
 .lanes-strip { margin-bottom: 14px; }
 .lane-overview { padding: 12px 14px 14px; margin-bottom: 18px; }
 .lane-overview .section-head { margin: 0 0 10px; }
-.lane-stat { text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 10px; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .18s var(--ease); }
-.lane-stat:hover { border-color: var(--line-2); background: var(--surface-2); transform: translateY(-1px); }
-.lane-stat.on { border-color: color-mix(in srgb, var(--lane) 55%, transparent); background: color-mix(in srgb, var(--lane) 9%, var(--surface)); }
-.lane-stat-top { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
+.lane-stat { text-align: left; border: 1px solid color-mix(in srgb, var(--lane) 30%, var(--line)); background: linear-gradient(180deg, color-mix(in srgb, var(--lane) 11%, var(--surface)) 0%, var(--surface) 72%); border-radius: 10px; padding: 8px 10px; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .18s var(--ease); }
+.lane-stat:hover { border-color: color-mix(in srgb, var(--lane) 55%, var(--line-2)); background: linear-gradient(180deg, color-mix(in srgb, var(--lane) 17%, var(--surface-2)) 0%, var(--surface-2) 78%); transform: translateY(-1px); }
+.lane-stat.on { border-color: color-mix(in srgb, var(--lane) 70%, transparent); background: color-mix(in srgb, var(--lane) 16%, var(--surface)); }
+.lane-stat-top { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 750; color: color-mix(in srgb, var(--lane, var(--muted)) 52%, var(--text)); margin-bottom: 5px; }
 .lane-stat-top .n { margin-left: auto; font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .lane-bar { height: 4px; border-radius: 999px; background: rgba(148, 163, 184, 0.14); overflow: hidden; }
 .lane-bar i { display: block; height: 100%; border-radius: 999px; background: var(--lane); transition: width .6s var(--ease); }
@@ -296,9 +303,9 @@ main { padding-top: 20px; }
 .lib-group-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); background: rgba(148, 163, 184, 0.045); border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); }
 .lib-group-head:first-child { border-top: 0; }
 .lib-group-head .n { color: var(--dim); font-weight: 700; letter-spacing: 0; text-transform: none; }
-.lib-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) 118px 104px 104px; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 9px 14px; cursor: pointer; transition: background .12s ease; }
+.lib-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) 134px 104px 104px; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, color-mix(in srgb, var(--lane, transparent) 8%, transparent) 0%, transparent 30%); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--lane, transparent) 80%, transparent); padding: 9px 14px; cursor: pointer; transition: background .12s ease; }
 .lib-row:last-child { border-bottom: 0; }
-.lib-row:hover { background: rgba(148, 163, 184, 0.06); }
+.lib-row:hover { background: linear-gradient(90deg, color-mix(in srgb, var(--lane, transparent) 15%, rgba(148, 163, 184, 0.04)) 0%, rgba(148, 163, 184, 0.06) 45%); }
 .lib-row.enter { animation: popIn .3s var(--ease) both; }
 .lib-id { font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .lib-id i { width: 6px; height: 6px; border-radius: 50%; background: var(--st, var(--dim)); }
@@ -450,6 +457,9 @@ main { padding-top: 20px; }
 @keyframes popIn { from { opacity: 0; transform: scale(0.96) translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); } 70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); } }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes connSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes connSweep { from { transform: translateX(-110%); } to { transform: translateX(110%); } }
+@keyframes connBlink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes bump { 0% { transform: scale(1); } 35% { transform: scale(1.22); color: var(--text); } 100% { transform: scale(1); } }
 @keyframes flashDone { 0% { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.8), 0 0 26px rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.16); } 100% { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0); background: var(--surface-2); } }
 @keyframes flashStart { 0% { box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.55); background: rgba(52, 211, 153, 0.10); } 100% { box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0); background: var(--surface-2); } }
@@ -620,10 +630,13 @@ main { padding-top: 20px; }
 <script>
 (function () {
   'use strict';
+  // One clearly distinct color per category lane. Every pair is at least
+  // ~39 CIE Lab deltaE apart (the closest pairs are pale green vs lime and
+  // pink vs red), so cards are easy to tell apart at a glance.
   var LANE_COLORS = {
-    foundation: '#94a3b8', world: '#2dd4bf', roads: '#f59e0b', vehicles: '#fb923c', fleet: '#38bdf8',
-    cargo: '#4ade80', towns: '#f472b6', economy: '#a3e635', visuals: '#c084fc', ui: '#60a5fa',
-    audio: '#f87171', rivals: '#fb7185', qa: '#818cf8'
+    foundation: '#aab7cd', world: '#2dd4bf', roads: '#ffe14d', vehicles: '#f96a1b', fleet: '#3a9aee',
+    cargo: '#22c55e', towns: '#f472b6', economy: '#a3e635', visuals: '#8372f3', ui: '#e23aee',
+    audio: '#fbb688', rivals: '#f94d64', qa: '#c5ee96'
   };
   var COLUMNS = [
     { id: 'blocked', label: 'Blocked', color: '#8b97ab' },
@@ -663,6 +676,9 @@ main { padding-top: 20px; }
     lastProgress: -1,
     lastUpdatedAt: 0,
     connected: false,
+    connMode: '',
+    connTimer: null,
+    lastDataAt: 0,
     eventSource: null,
     pollTimer: null,
     clockTimer: null,
@@ -818,9 +834,34 @@ main { padding-top: 20px; }
     var conn = $('conn');
     var txt = $('conn-text');
     if (!conn || !txt) return;
-    conn.className = 'conn' + (mode === 'live' ? ' live' : mode === 'offline' ? ' offline' : '');
-    txt.textContent = mode === 'live' ? 'Live' : mode === 'offline' ? 'Reconnecting' : 'Connecting';
-    conn.title = mode === 'live' ? 'Receiving live updates from the board server' : 'Trying to reach the board server';
+    state.connMode = mode;
+    conn.className = 'conn' + (mode === 'live' ? ' live' : mode === 'updating' ? ' updating' : mode === 'polling' ? ' polling' : mode === 'offline' ? ' offline' : '');
+    txt.textContent = mode === 'live' ? 'Live' : mode === 'updating' ? 'Updating…' : mode === 'polling' ? 'Polling' : mode === 'offline' ? 'Offline' : 'Connecting';
+    conn.title = mode === 'live'
+      ? 'Receiving live updates from the board server'
+      : mode === 'updating'
+        ? 'Syncing with the board server. Updates resume on their own.'
+        : mode === 'polling'
+          ? 'Live stream is paused. The page refreshes every 5 seconds.'
+          : mode === 'offline'
+            ? 'Cannot reach the board server. The page keeps trying every 5 seconds.'
+            : 'Connecting to the board server';
+    conn.setAttribute('aria-busy', mode === 'updating' ? 'true' : 'false');
+  }
+  function markConnLive() {
+    state.connected = true;
+    if (state.connTimer) { window.clearTimeout(state.connTimer); state.connTimer = null; }
+    if (state.connMode !== 'live') setConn('live');
+  }
+  function markConnUpdating() {
+    if (state.connected || state.connMode === 'updating' || state.connMode === 'polling' || state.connMode === 'offline') return;
+    setConn('updating');
+    if (state.connTimer) window.clearTimeout(state.connTimer);
+    state.connTimer = window.setTimeout(function () {
+      state.connTimer = null;
+      if (state.connected) return;
+      setConn(Date.now() - state.lastDataAt < 15000 ? 'polling' : 'offline');
+    }, 20000);
   }
   function renderHeader() {
     var d = state.data;
@@ -1030,6 +1071,7 @@ main { padding-top: 20px; }
   }
   function laneChip(card) {
     var lane = el('span', 'lane-chip');
+    lane.style.setProperty('--lane', laneColor(card.lane));
     var dot = el('span', 'lane-dot');
     dot.style.setProperty('--lane', laneColor(card.lane));
     lane.appendChild(dot);
@@ -1360,6 +1402,7 @@ main { padding-top: 20px; }
     var row = el('button', 'lib-row');
     row.type = 'button';
     row.style.setProperty('--st', statusColor(st));
+    row.style.setProperty('--lane', laneColor(card.lane));
     row.title = card.id + ' · ' + card.title;
     if (state.enterCards[card.id]) {
       row.classList.add('enter');
@@ -1376,6 +1419,7 @@ main { padding-top: 20px; }
     if (ownerId) title.appendChild(el('span', 'sub', shortAgent(ownerId)));
     row.appendChild(title);
     var lane = el('span', 'lib-lane lane-chip');
+    lane.style.setProperty('--lane', laneColor(card.lane));
     var ld = el('span', 'lane-dot');
     ld.style.setProperty('--lane', laneColor(card.lane));
     lane.appendChild(ld);
@@ -2096,10 +2140,17 @@ main { padding-top: 20px; }
         if (!res.ok) throw new Error('Board request failed: ' + res.status);
         return res.json();
       })
-      .then(function (data) { applyData(data); })
+      .then(function (data) {
+        state.lastDataAt = Date.now();
+        if (!state.connected && state.connMode === 'offline') setConn('polling');
+        applyData(data);
+      })
       .catch(function (err) {
         if (typeof console !== 'undefined' && console.error) console.error('Board refresh failed:', err && err.message ? err.message : String(err));
-        if (!state.connected) setConn('offline');
+        if (!state.connected) {
+          if (state.connMode === 'polling' && Date.now() - state.lastDataAt > 15000) setConn('offline');
+          else markConnUpdating();
+        }
       });
   }
   function triggerRefresh() {
@@ -2112,15 +2163,15 @@ main { padding-top: 20px; }
     refresh();
   }
   function connectEvents() {
-    if (typeof EventSource !== 'function') { setConn('offline'); return; }
+    if (typeof EventSource !== 'function') { markConnUpdating(); return; }
     var es = new EventSource('/api/events');
     state.eventSource = es;
-    es.addEventListener('open', function () { state.connected = true; setConn('live'); });
-    es.addEventListener('hello', function () { state.connected = true; setConn('live'); refresh(); });
-    es.addEventListener('update', function () { state.connected = true; setConn('live'); refresh(); });
+    es.addEventListener('open', function () { markConnLive(); });
+    es.addEventListener('hello', function () { markConnLive(); refresh(); });
+    es.addEventListener('update', function () { markConnLive(); refresh(); });
     es.onerror = function () {
       state.connected = false;
-      setConn('offline');
+      markConnUpdating();
       if (es.readyState === 2) window.setTimeout(function () {
         if (state.eventSource === es) { try { es.close(); } catch (e) {} connectEvents(); }
       }, 5000);
