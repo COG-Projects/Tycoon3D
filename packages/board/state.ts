@@ -24,11 +24,6 @@ export function assertStateFile(ctx: Ctx): void {
   if (!existsSync(ctx.statePath)) throw new Error(missingStateMessage(ctx.statePath));
 }
 
-/** Legacy all-hands flag kept readable for old state and the live page. */
-export function allHandsActive(state: BoardState): boolean {
-  return state.allHands?.active === true;
-}
-
 /** Taskmaster override for notes/releases: current taskmasters and the historical advisor. */
 export function isTaskmasterName(agent: string): boolean {
   return agentRole(agent) === 'taskmaster' || agent === 'advisor';
@@ -52,7 +47,7 @@ export function isProposalCard(task: TaskState | undefined): boolean {
 export const KNOWN_AGENT_ORDER = [...AGENT_IDS, ...LEGACY_AGENT_IDS];
 
 export function emptyState(ctx: Ctx): BoardState {
-  return { version: 2, updatedAt: nowIso(ctx), tasks: {}, notes: [] };
+  return { version: 3, updatedAt: nowIso(ctx), tasks: {}, notes: [] };
 }
 
 export function freshTask(): TaskState {
@@ -66,6 +61,7 @@ export function seedStateEntry(ctx: Ctx): TaskState {
     claim: null,
     acceptedAt: at,
     acceptedBy: 'seed',
+    legacyAccepted: true,
     history: [{ at, event: 'accepted', agent: 'seed', note: 'Seed task from completed work' }],
   };
 }
@@ -100,14 +96,26 @@ export function migrateV1(raw: BoardState, ctx: Ctx): BoardState {
     if (old.acceptedBy) task.acceptedBy = old.acceptedBy;
     if (task.status === 'review') {
       // v1 review tasks are worker-submitted work. Move them back to ready
-      // without a claim so the worker can re-claim and self-accept, or the
-      // Taskmaster (board name `advisor`) can accept them with evidence.
+      // without a claim so the worker can re-claim and submit under v4.
       task.status = 'ready';
       task.claim = null;
-      task.history.push({ at, event: 'migrated', agent: 'board', note: 'v1 review -> ready: re-claim and submit with evidence, or Taskmaster (advisor) accepts with evidence' });
+      task.history.push({ at, event: 'migrated', agent: 'board', note: 'v1 review -> ready: re-claim and submit under the v4 review lifecycle' });
     }
     state.tasks[id] = task;
   }
+  return migrateToV3(state);
+}
+
+/** Migrate a v1/v2 state object to v3 in place: old accepted cards become legacyAccepted and allHands is removed. */
+export function migrateToV3(state: BoardState): BoardState {
+  if (state.version !== 3) {
+    for (const task of Object.values(state.tasks ?? {})) {
+      if (task && task.status === 'accepted' && task.legacyAccepted !== true) task.legacyAccepted = true;
+    }
+    state.version = 3;
+  }
+  const legacy = state as unknown as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(legacy, 'allHands')) delete legacy.allHands;
   return state;
 }
 
@@ -134,7 +142,7 @@ export function syncState(cards: TaskCard[], state: BoardState): boolean {
   }
   for (const card of cards) {
     const task = state.tasks[card.id];
-    if (task.status === 'accepted' || task.status === 'claimed') continue;
+    if (task.status === 'accepted' || task.status === 'claimed' || task.status === 'in_review') continue;
     if (isProposalCard(task)) {
       // Proposed and declined cards reuse blocked status and never become ready on their own.
       if (task.status !== 'blocked') {
@@ -171,7 +179,7 @@ export function loadState(ctx: Ctx, cards: TaskCard[] = loadCards(ctx)): BoardSt
   assertStateFile(ctx);
   const raw = readFileSync(ctx.statePath, 'utf8');
   const parsed = JSON.parse(raw) as { version?: number; tasks?: Record<string, TaskState>; notes?: BoardNote[] };
-  if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
+  if (!parsed || (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
     throw new Error('Board state is invalid. Restore .agents/board/state.json or remove it to reinitialize.');
   }
   let state: BoardState;
@@ -182,12 +190,14 @@ export function loadState(ctx: Ctx, cards: TaskCard[] = loadCards(ctx)): BoardSt
     writeState(ctx, state);
     return state;
   }
+  const migrated = parsed.version === 2;
   state = parsed as BoardState;
+  if (migrated) migrateToV3(state);
   const released = releaseStale(ctx, cards, state, { quiet: true });
   const synced = syncState(cards, state);
   const pruned = pruneLive(state, ctx.now());
   const slotsPruned = pruneActiveSlots(state, ctx.now());
-  if (released || synced || pruned || slotsPruned) writeState(ctx, state);
+  if (migrated || released || synced || pruned || slotsPruned) writeState(ctx, state);
   return state;
 }
 
@@ -195,7 +205,7 @@ export function readStateFile(ctx: Ctx, cards: TaskCard[]): BoardState {
   assertStateFile(ctx);
   const raw = readFileSync(ctx.statePath, 'utf8');
   const parsed = JSON.parse(raw) as { version?: number; tasks?: Record<string, TaskState>; notes?: BoardNote[] };
-  if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
+  if (!parsed || (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) || typeof parsed.tasks !== 'object' || parsed.tasks === null) {
     throw new Error('Board state is invalid. Restore .agents/board/state.json or remove it to reinitialize.');
   }
   let state: BoardState;
@@ -207,8 +217,10 @@ export function readStateFile(ctx: Ctx, cards: TaskCard[]): BoardState {
     if (changed) writeState(ctx, state);
     return state;
   }
+  const migrated = parsed.version === 2;
   state = parsed as BoardState;
-  let changed = releaseStale(ctx, cards, state, { quiet: true });
+  if (migrated) migrateToV3(state);
+  let changed = migrated || releaseStale(ctx, cards, state, { quiet: true });
   if (syncState(cards, state)) changed = true;
   if (pruneLive(state, ctx.now())) changed = true;
   if (pruneActiveSlots(state, ctx.now())) changed = true;

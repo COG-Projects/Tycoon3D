@@ -102,7 +102,8 @@ describe('workflow v4 policy module (FND-044)', () => {
       'CLAIM_LEASE_MS',
       'LIVE_LEASE_MS',
       'LIVE_NOTE_MAX',
-      'ALL_HANDS_NOTE_MAX',
+      'HANDOFF_NOTE_MAX',
+      'REVIEW_MARKER_MS',
     ]));
   });
 });

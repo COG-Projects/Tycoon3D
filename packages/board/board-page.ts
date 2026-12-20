@@ -19,6 +19,7 @@ import {
   isPendingProposal,
   loadCards,
   makeCtx,
+  cardReady,
   type BoardState,
   type LiveEntry,
   type LiveLine,
@@ -26,6 +27,7 @@ import {
   type TaskCard,
   type TaskState,
 } from './board';
+import { reviewMarkerState, type ReviewMarkerState } from './queries';
 import {
   ACCOUNT_GROUPS,
   ACCOUNTS,
@@ -70,6 +72,17 @@ export interface BoardPageSlot {
   lastActionKind: string | null;
   lastActionText: string | null;
   recentNotes: Array<{ at: string; kind: string; text: string }>;
+  /** Latest advisory handoff note for this slot, not active work. */
+  handoff: { at: string; note: string; cardId: string | null; cardTitle: string | null } | null;
+}
+
+export interface BoardPageHandoff {
+  agent: string;
+  agentLabel: string;
+  at: string;
+  note: string;
+  cardId: string | null;
+  cardTitle: string | null;
 }
 
 export interface BoardPageAccount {
@@ -108,6 +121,20 @@ export interface BoardPageCard {
   acceptedByLabel: string | null;
   prUrl: string | null;
   issueUrl: string | null;
+  submittedAt: string | null;
+  submittedBy: string | null;
+  submittedByLabel: string | null;
+  headSha: string | null;
+  headBranch: string | null;
+  mergedAt: string | null;
+  mergeCommit: string | null;
+  reviewRound: number;
+  reviewingBy: string | null;
+  reviewingByLabel: string | null;
+  reviewStartedAt: string | null;
+  reviewState: ReviewMarkerState;
+  legacyAccepted: boolean;
+  needsRefinement: boolean;
   parkedReason: string | null;
   deps: string[];
   blockedBy: string[];
@@ -158,15 +185,24 @@ export interface BoardPageQueueItem {
   title: string;
   agent: string;
   agentLabel: string;
-  acceptedAt: string;
+  submittedAt: string;
+  submittedBy: string;
+  submittedByLabel: string;
   prUrl: string | null;
-  kind: 'merge' | 'audit' | 'review';
+  headSha: string | null;
+  headBranch: string | null;
+  reviewRound: number;
+  reviewingBy: string | null;
+  reviewingByLabel: string | null;
+  reviewStartedAt: string | null;
+  reviewState: ReviewMarkerState;
 }
 
 export interface BoardPageProgress {
   total: number;
   accepted: number;
   claimed: number;
+  inReview: number;
   ready: number;
   blocked: number;
   percent: number;
@@ -181,6 +217,7 @@ export interface BoardPageData {
     added: number;
     accepted: number;
     claimed: number;
+    inReview: number;
     parked: number;
     ready: number;
     blocked: number;
@@ -214,11 +251,12 @@ export interface BoardPageData {
     byCategory: Array<{ id: string; label: string } & BoardPageProgress>;
   };
   taskmasterQueue: BoardPageQueueItem[];
+  needsRefinement: string[];
+  handoffs: BoardPageHandoff[];
   events: BoardPageEvent[];
   notes: Array<{ at: string; agent: string; agentLabel: string; note: string }>;
   stalled: Array<{ agent: string; agentLabel: string; doing: string; since: string | null; updatedAt: string | null; ageMs: number }>;
   github: { repoUrl: string | null };
-  openPrs: { updatedAt: string | null };
   requests: BoardPageRequest[];
   agentLabels: Record<string, string>;
   agentColors: Record<string, string>;
@@ -411,7 +449,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   const ctx = makeCtx(root);
   const cards = loadCards(ctx);
   const { state: rawState } = readRawState(root);
-  const state: Partial<BoardState> = rawState ?? { version: 2, updatedAt: new Date(nowMs).toISOString(), tasks: {}, notes: [] };
+  const state: Partial<BoardState> = rawState ?? { version: 3, updatedAt: new Date(nowMs).toISOString(), tasks: {}, notes: [] };
   const tasks = (state.tasks ?? {}) as Record<string, TaskState>;
   const laneLabel = new Map(PAGE_LANES.map((lane) => [lane.id, lane.label]));
 
@@ -424,12 +462,14 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     parked: boolean;
     proposed: boolean;
     declined: boolean;
+    needsRefinement: boolean;
   }> = [];
   for (const card of cards) {
     const task = tasks[card.id];
     let status: Status = task?.status ?? 'blocked';
     let claimAgent: string | null = null;
     let parked = false;
+    let needsRefinement = false;
     const declined = isDeclinedProposal(task);
     const proposed = isPendingProposal(task);
     if (proposed || declined) {
@@ -442,11 +482,24 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
         parked = task.claim?.parked === true;
       } else {
         status = depsAccepted(card) ? 'ready' : 'blocked';
+        if (status === 'ready' && !cardReady(card)) {
+          status = 'blocked';
+          needsRefinement = true;
+        }
       }
-    } else if (status !== 'accepted') {
-      status = depsAccepted(card) ? 'ready' : 'blocked';
+    } else if (status === 'accepted' || status === 'in_review') {
+      // Keep submitted and completed status; never downgrade in_review.
+      status = task?.status ?? status;
+    } else if (depsAccepted(card)) {
+      if (cardReady(card)) status = 'ready';
+      else {
+        status = 'blocked';
+        needsRefinement = true;
+      }
+    } else {
+      status = 'blocked';
     }
-    effective.push({ card, task, status, claimAgent, parked, proposed, declined });
+    effective.push({ card, task, status, claimAgent, parked, proposed, declined, needsRefinement });
   }
 
   // Unlock counts: how many blocked cards become ready when this card is accepted.
@@ -454,7 +507,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   const unlocks = new Map<string, number>();
   for (const { card, status, proposed, declined } of effective) {
     if (proposed || declined) continue;
-    if (status !== 'accepted' && status !== 'ready' && status !== 'claimed') continue;
+    if (status !== 'accepted' && status !== 'ready' && status !== 'claimed' && status !== 'in_review') continue;
     let count = 0;
     for (const other of effective) {
       if (other.status !== 'blocked' || other.proposed || other.declined || other.card.id === card.id) continue;
@@ -482,28 +535,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     // A missing or broken mirror map is not an error for the live page.
   }
 
-  // Open PR cache written by the broker every minute. It drives the Review &
-  // merge column, so merged PRs leave it and nothing is cut at ten items.
-  let openPrsUpdatedAt: string | null = null;
-  let openPrNumbers: Set<number> | null = null;
-  try {
-    const openPrFile = path.join(root, '.agents', 'board', 'open-prs.json');
-    if (existsSync(openPrFile)) {
-      const raw = JSON.parse(readFileSync(openPrFile, 'utf8')) as { updatedAt?: unknown; prs?: Array<{ number?: unknown }> };
-      if (raw && Array.isArray(raw.prs)) {
-        openPrNumbers = new Set<number>();
-        for (const item of raw.prs) {
-          const number = Number(item?.number);
-          if (Number.isInteger(number) && number > 0) openPrNumbers.add(number);
-        }
-        openPrsUpdatedAt = typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt)) ? raw.updatedAt : null;
-      }
-    }
-  } catch {
-    // A missing or broken cache falls back to recent PR submissions.
-  }
-
-  const pageCards: BoardPageCard[] = effective.map(({ card, task, status, claimAgent, parked, proposed, declined }) => {
+  const pageCards: BoardPageCard[] = effective.map(({ card, task, status, claimAgent, parked, proposed, declined, needsRefinement }) => {
     let summary = card.title;
     const file = path.join(root, 'docs', 'backlog', card.file);
     try {
@@ -515,6 +547,8 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     const latestNoteEntry = [...history].reverse().find((entry) => typeof entry.note === 'string' && entry.note.trim());
     const parkedEntry = parked ? [...history].reverse().find((entry) => entry.event === 'parked' && entry.note) : undefined;
     const prUrl = task?.prUrl ?? extractPrUrl(latestNoteEntry?.note ?? '') ?? null;
+    const markerState: ReviewMarkerState = task?.status === 'in_review' ? reviewMarkerState(task, state as BoardState, nowMs) : 'none';
+    const reviewer = task?.reviewingBy ?? null;
     return {
       id: card.id,
       title: card.title,
@@ -539,6 +573,20 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       acceptedByLabel: task?.acceptedBy ? agentLabel(task.acceptedBy) : null,
       prUrl,
       issueUrl: issueUrls.get(card.id) ?? null,
+      submittedAt: task?.submittedAt ?? null,
+      submittedBy: task?.submittedBy ?? null,
+      submittedByLabel: task?.submittedBy ? agentLabel(task.submittedBy) : null,
+      headSha: task?.headSha ?? null,
+      headBranch: task?.headBranch ?? null,
+      mergedAt: task?.mergedAt ?? null,
+      mergeCommit: task?.mergeCommit ?? null,
+      reviewRound: typeof task?.reviewRound === 'number' && Number.isFinite(task.reviewRound) ? task.reviewRound : 0,
+      reviewingBy: reviewer,
+      reviewingByLabel: reviewer ? agentLabel(reviewer) : null,
+      reviewStartedAt: task?.reviewStartedAt ?? null,
+      reviewState: markerState,
+      legacyAccepted: task?.legacyAccepted === true,
+      needsRefinement,
       parkedReason: parkedEntry?.note ?? null,
       deps: [...card.deps],
       blockedBy: card.deps.filter((dep) => tasks[dep]?.status !== 'accepted'),
@@ -595,9 +643,10 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     added: cards.filter((card) => !card.planned).length,
     accepted: pageCards.filter((card) => card.status === 'accepted').length,
     claimed: pageCards.filter((card) => card.status === 'claimed').length,
+    inReview: pageCards.filter((card) => card.status === 'in_review').length,
     parked: pageCards.filter((card) => card.status === 'claimed' && card.parked).length,
     ready: pageCards.filter((card) => card.status === 'ready' && !card.proposed && !card.declined).length,
-    blocked: pageCards.filter((card) => card.status === 'blocked' && !card.proposed && !card.declined).length,
+    blocked: pageCards.filter((card) => card.status === 'blocked' && !card.proposed && !card.declined && !card.needsRefinement).length,
     proposed: pageCards.filter((card) => card.proposed).length,
     declined: pageCards.filter((card) => card.declined).length,
   };
@@ -702,6 +751,16 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       }
     }
     if (stored?.doing && recentNotes.length < 3) recentNotes.push({ at: stored.at, kind: 'activity', text: simplifyText(stored.doing).slice(0, 180) });
+    const rawHandoff = (state.handoffs as Record<string, { at?: unknown; note?: unknown; cardId?: unknown }> | undefined)?.[agentDef.id];
+    const handoff =
+      rawHandoff && typeof rawHandoff.at === 'string' && typeof rawHandoff.note === 'string' && rawHandoff.note.trim()
+        ? {
+            at: rawHandoff.at,
+            note: simplifyText(rawHandoff.note),
+            cardId: typeof rawHandoff.cardId === 'string' ? rawHandoff.cardId : null,
+            cardTitle: typeof rawHandoff.cardId === 'string' ? byId.get(rawHandoff.cardId)?.title ?? null : null,
+          }
+        : null;
     const slot: BoardPageSlot = {
       id: agentDef.id,
       label: agentDef.label,
@@ -730,6 +789,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       lastActionKind: stored?.kind ?? (live ? 'live' : null),
       lastActionText: stored?.doing ? simplifyText(stored.doing) : live ? simplifyText(live.note) : null,
       recentNotes,
+      handoff,
     };
     if (isStalled) {
       stalled.push({
@@ -762,38 +822,47 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   });
 
   const allSlots = accounts.flatMap((account) => account.slots);
-  const prNumberOfUrl = (url: string): number | null => {
-    const match = /\/(\d+)\/?$/.exec(url);
-    if (!match) return null;
-    const value = Number.parseInt(match[1], 10);
-    return Number.isInteger(value) && value > 0 ? value : null;
-  };
-  const openPrsCheckedMs = openPrsUpdatedAt ? Date.parse(openPrsUpdatedAt) : NaN;
-  const inReviewQueue = (card: BoardPageCard): boolean => {
-    if (card.status !== 'accepted') return false;
-    const acceptedMs = card.acceptedAt ? Date.parse(card.acceptedAt) : NaN;
-    if (openPrNumbers) {
-      if (!card.prUrl) return false;
-      const pr = prNumberOfUrl(card.prUrl);
-      if (pr !== null && openPrNumbers.has(pr)) return true;
-      // A PR submitted after the last cache refresh is not listed yet.
-      return Number.isFinite(acceptedMs) && Number.isFinite(openPrsCheckedMs) && acceptedMs > openPrsCheckedMs;
-    }
-    // No cache yet (fresh checkout): fall back to recent PR submissions.
-    return !!card.prUrl && Number.isFinite(acceptedMs) && nowMs - acceptedMs < 6 * 60 * 60 * 1000;
-  };
+  // State-driven FIFO review queue: only in_review cards, oldest submission first.
   const taskmasterQueue: BoardPageQueueItem[] = pageCards
-    .filter(inReviewQueue)
-    .sort((a, b) => (b.acceptedAt ?? '').localeCompare(a.acceptedAt ?? ''))
+    .filter((card) => card.status === 'in_review' && !card.proposed && !card.declined)
+    .sort((a, b) => (a.submittedAt ?? '').localeCompare(b.submittedAt ?? '') || a.id.localeCompare(b.id))
     .map((card) => ({
       id: card.id,
       title: card.title,
-      agent: card.acceptedBy ?? card.claimAgent ?? '',
-      agentLabel: card.acceptedByLabel ?? (card.acceptedBy ? agentLabel(card.acceptedBy) : 'Unassigned'),
-      acceptedAt: card.acceptedAt ?? '',
+      agent: card.submittedBy ?? '',
+      agentLabel: card.submittedByLabel ?? (card.submittedBy ? agentLabel(card.submittedBy) : 'Unassigned'),
+      submittedAt: card.submittedAt ?? '',
+      submittedBy: card.submittedBy ?? '',
+      submittedByLabel: card.submittedByLabel ?? (card.submittedBy ? agentLabel(card.submittedBy) : 'Unassigned'),
       prUrl: card.prUrl,
-      kind: card.prUrl ? 'merge' : card.integration ? 'review' : 'audit',
+      headSha: card.headSha,
+      headBranch: card.headBranch,
+      reviewRound: card.reviewRound,
+      reviewingBy: card.reviewingBy,
+      reviewingByLabel: card.reviewingByLabel,
+      reviewStartedAt: card.reviewStartedAt,
+      reviewState: card.reviewState,
     }));
+
+  const handoffs: BoardPageHandoff[] = [];
+  const rawHandoffs = (state.handoffs ?? {}) as Record<string, { at?: unknown; note?: unknown; cardId?: unknown }>;
+  for (const [agent, raw] of Object.entries(rawHandoffs)) {
+    if (!raw || typeof raw.at !== 'string' || !Number.isFinite(Date.parse(raw.at)) || typeof raw.note !== 'string' || !raw.note.trim()) continue;
+    const cardId = typeof raw.cardId === 'string' ? raw.cardId : null;
+    handoffs.push({
+      agent,
+      agentLabel: agentLabel(agent),
+      at: raw.at,
+      note: simplifyText(raw.note),
+      cardId,
+      cardTitle: cardId ? byId.get(cardId)?.title ?? null : null,
+    });
+  }
+  handoffs.sort((a, b) => b.at.localeCompare(a.at));
+  const needsRefinement = pageCards
+    .filter((card) => card.status === 'blocked' && card.needsRefinement)
+    .map((card) => card.id)
+    .sort();
 
   const events: BoardPageEvent[] = [];
   const activity = (state.activity ?? {}) as Record<string, AgentActivity>;
@@ -825,6 +894,18 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       prUrl: null,
     }));
   for (const event of noteEvents) events.push(event);
+  for (const handoff of handoffs) {
+    events.push({
+      at: handoff.at,
+      agent: handoff.agent,
+      agentLabel: handoff.agentLabel,
+      kind: 'handoff',
+      text: simplifyText(`Handoff: ${handoff.note}`),
+      cardId: handoff.cardId,
+      cardTitle: handoff.cardTitle,
+      prUrl: handoff.cardId ? byId.get(handoff.cardId)?.prUrl ?? null : null,
+    });
+  }
   events.sort((a, b) => b.at.localeCompare(a.at));
 
   const progressFor = (list: BoardPageCard[]): BoardPageProgress => {
@@ -834,8 +915,9 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       total,
       accepted,
       claimed: list.filter((card) => card.status === 'claimed').length,
+      inReview: list.filter((card) => card.status === 'in_review').length,
       ready: list.filter((card) => card.status === 'ready' && !card.proposed && !card.declined).length,
-      blocked: list.filter((card) => card.status === 'blocked' && !card.proposed && !card.declined).length,
+      blocked: list.filter((card) => card.status === 'blocked' && !card.proposed && !card.declined && !card.needsRefinement).length,
       percent: total > 0 ? Math.round((accepted / total) * 100) : 0,
     };
   };
@@ -870,11 +952,12 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     stages: STAGE_LABELS,
     progress,
     taskmasterQueue,
+    needsRefinement,
+    handoffs,
     events: events.slice(0, 24),
     notes,
     stalled,
     github: { repoUrl: githubRepoUrl },
-    openPrs: { updatedAt: openPrsUpdatedAt },
     requests: readAgentRequests(root),
     agentLabels: agentLabelsMap(),
     agentColors: agentColorsMap(),
