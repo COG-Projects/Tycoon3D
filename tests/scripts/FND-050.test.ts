@@ -372,6 +372,43 @@ describe('FND-050 state version 3 migration and validation', () => {
     expect(stateErrors(dir, state)).toEqual([]);
   });
 
+  test('load cleans stale submission fields from non-review tasks, including existing v3 state', () => {
+    const prUrl = 'https://github.com/CrimsonOnGit/Tycoon3D/pull/174';
+    const dir = miniBoard({ 'FND-090': richCard('FND-090', 'src/a.ts'), 'FND-091': richCard('FND-091', 'src/b.ts') });
+    const at = new Date(T0).toISOString();
+    writeState(dir, {
+      version: 3,
+      updatedAt: at,
+      tasks: {
+        'FND-090': { status: 'ready', claim: null, history: [], prUrl },
+        'FND-091': {
+          status: 'in_review',
+          claim: null,
+          history: [],
+          prUrl,
+          submittedAt: at,
+          submittedBy: 'agent-a1',
+          headSha: 'abcdef1234567',
+          headBranch: 'card/FND-091-agent-a1',
+          mergedAt: at,
+          mergeCommit: 'deadbeef',
+        },
+      },
+      notes: [],
+    });
+    const state = loadState(makeCtx(dir, undefined, () => T0 + 1000));
+    expect(state.tasks['FND-090'].prUrl).toBeUndefined();
+    expect(state.tasks['FND-091'].prUrl).toBe(prUrl);
+    expect(state.tasks['FND-091'].headSha).toBe('abcdef1234567');
+    expect(state.tasks['FND-091'].mergedAt).toBeUndefined();
+    expect(state.tasks['FND-091'].mergeCommit).toBeUndefined();
+    const raw = readState(dir);
+    expect(raw.tasks['FND-090'].prUrl).toBeUndefined();
+    expect(raw.tasks['FND-091'].prUrl).toBe(prUrl);
+    expect(raw.tasks['FND-091'].mergedAt).toBeUndefined();
+    expect(stateErrors(dir, state)).toEqual([]);
+  });
+
   test('board verify rejects invalid v3 combinations', () => {
     const cards = {
       'FND-090': richCard('FND-090', 'src/a.ts'),

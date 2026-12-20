@@ -119,6 +119,33 @@ export function migrateToV3(state: BoardState): BoardState {
   return state;
 }
 
+const STALE_SUBMISSION_FIELDS = ['prUrl', 'submittedAt', 'submittedBy', 'headSha', 'headBranch', 'mergedAt', 'mergeCommit'] as const;
+const STALE_REVIEW_AND_ACCEPT_FIELDS = ['reviewingBy', 'reviewStartedAt', 'acceptedAt', 'acceptedBy', 'legacyAccepted'] as const;
+const IN_REVIEW_FORBIDDEN_FIELDS = ['mergedAt', 'mergeCommit', 'acceptedAt', 'acceptedBy', 'legacyAccepted'] as const;
+
+function deleteTaskField(task: TaskState, key: string): boolean {
+  if (!Object.prototype.hasOwnProperty.call(task, key)) return false;
+  delete (task as unknown as Record<string, unknown>)[key];
+  return true;
+}
+
+/**
+ * Remove fields that validation forbids on the current status. Old v2/v3
+ * reopens and submissions could leave a PR link or merge field on a ready,
+ * blocked or claimed card; sync and migration clean them up.
+ */
+export function clearStaleTaskFields(task: TaskState): boolean {
+  let changed = false;
+  if (task.status === 'accepted') return false;
+  if (task.status === 'in_review') {
+    for (const key of IN_REVIEW_FORBIDDEN_FIELDS) changed = deleteTaskField(task, key) || changed;
+    return changed;
+  }
+  for (const key of STALE_SUBMISSION_FIELDS) changed = deleteTaskField(task, key) || changed;
+  for (const key of STALE_REVIEW_AND_ACCEPT_FIELDS) changed = deleteTaskField(task, key) || changed;
+  return changed;
+}
+
 export function syncState(cards: TaskCard[], state: BoardState): boolean {
   let changed = false;
   if (!Array.isArray(state.notes)) {
@@ -131,6 +158,7 @@ export function syncState(cards: TaskCard[], state: BoardState): boolean {
       changed = true;
     }
     const task = state.tasks[card.id];
+    if (clearStaleTaskFields(task)) changed = true;
     if (task.claim === undefined) {
       task.claim = null;
       changed = true;
