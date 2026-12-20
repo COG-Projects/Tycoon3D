@@ -57,6 +57,28 @@ export function getTownType(kind: string): TownType {
   return type;
 }
 
+export type TownGrowthGoalCategory = 'food' | 'goods' | 'fuel' | 'mail';
+
+export interface TownGrowthGoal {
+  // Daily town-demand category that makes the town grow fast.
+  readonly category: TownGrowthGoalCategory;
+  // Units of that category needed in one day to meet the goal.
+  readonly amount: number;
+}
+
+// TWN-013: one daily growth cargo goal per town kind. A village has no goal.
+// Growth is fast only on a day when the goal category is delivered at least once.
+export const TOWN_GROWTH_GOALS: Readonly<Record<TownKind, TownGrowthGoal | null>> = Object.freeze({
+  village: null,
+  town: Object.freeze({ category: 'food' as const, amount: 1 }),
+  city: Object.freeze({ category: 'goods' as const, amount: 1 }),
+});
+
+/** Daily growth goal for one town kind, or null for a village. */
+export function townGrowthGoalFor(kind: string): TownGrowthGoal | null {
+  return TOWN_GROWTH_GOALS[getTownType(kind).id];
+}
+
 // The map gets these towns, in this order.
 export const TOWN_PLAN: readonly TownKind[] = ['city', 'town', 'town', 'village', 'village', 'village'];
 
