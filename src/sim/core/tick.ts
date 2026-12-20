@@ -12,6 +12,7 @@ import {
   runRecipe,
 } from '../cargo/recipes';
 import { advanceLiveTownDemand } from '../towns/demand';
+import { tickLiveRivals } from '../rivals/liveTick';
 import { tickLiveFleet } from '../fleet/liveTick';
 import { findTruckMirror, syncFleetFromTruck } from '../fleet/state';
 import { isStationActive } from './queries';
@@ -119,6 +120,9 @@ export function tick(ctx: SimContext): void {
       s.money -= cost;
       s.truck.runningCostTotal += cost;
     }
+    // RIV-016: on the live day rollover once, advance rival companies, market state and
+    // scenario goals. The runtime is idempotent per game day and safe for old saves.
+    tickLiveRivals(s);
   }
 
   // Legacy stock cache: producers make output from nothing; processors turn input into
