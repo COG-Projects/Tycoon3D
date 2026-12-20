@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluatePrScope, scopeFromEnv } from '../../scripts/ci-scope';
+import { evaluatePrScope, parseBasePolicy, scopeFromEnv } from '../../scripts/ci-scope';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const temps: string[] = [];
@@ -42,7 +42,39 @@ function cardMarkdown(id: string, writePaths: string[]): string {
   ].join('\n');
 }
 
-function makeRepo(cardId = 'FND-047', writePaths = ['scripts/ci-scope.ts', 'tests/scripts/**', 'packages/board/policy.ts']): string {
+const BASE_TOOLING = [
+  'packages/board/**',
+  'scripts/**',
+  'tests/scripts/**',
+  'docs/backlog/**',
+  'tests/e2e/**',
+  'tests/architecture/**',
+  'docs/archive/**',
+  'docs/agent-requests/**',
+  'docs/gates/**',
+  'docs/handoff.md',
+  'AGENTS.md',
+  'README.md',
+  'package.json',
+  'playwright.config.ts',
+];
+
+function policyText(toolingPaths: string[] = BASE_TOOLING, requiredChecks: string[] = ['PR check', 'E2E smoke']): string {
+  return [
+    '// fixture base policy',
+    'export const TOOLING_PATHS: readonly string[] = Object.freeze([',
+    ...toolingPaths.map((entry) => `  '${entry}',`),
+    ']);',
+    `export const REQUIRED_CHECKS: readonly string[] = Object.freeze([${requiredChecks.map((entry) => `'${entry}'`).join(', ')}]);`,
+    '',
+  ].join('\n');
+}
+
+function makeRepo(
+  cardId = 'FND-047',
+  writePaths = ['scripts/ci-scope.ts', 'tests/scripts/**', 'packages/board/policy.ts'],
+  policy: string | false = policyText(),
+): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'tycoon3d-ci-scope-'));
   temps.push(dir);
   git(dir, ['init', '-b', 'main']);
@@ -51,7 +83,13 @@ function makeRepo(cardId = 'FND-047', writePaths = ['scripts/ci-scope.ts', 'test
   mkdirSync(path.join(dir, 'docs', 'backlog'), { recursive: true });
   writeFileSync(path.join(dir, 'docs', 'backlog', `${cardId}.md`), cardMarkdown(cardId, writePaths), 'utf8');
   writeFileSync(path.join(dir, 'README.md'), '# fixture\n', 'utf8');
-  git(dir, ['add', 'docs/backlog', 'README.md']);
+  const baseFiles = ['docs/backlog', 'README.md'];
+  if (policy !== false) {
+    mkdirSync(path.join(dir, 'packages', 'board'), { recursive: true });
+    writeFileSync(path.join(dir, 'packages', 'board', 'policy.ts'), policy, 'utf8');
+    baseFiles.push('packages/board/policy.ts');
+  }
+  git(dir, ['add', ...baseFiles]);
   git(dir, ['commit', '-m', 'base']);
   git(dir, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
   return dir;
@@ -151,6 +189,57 @@ describe('PR scope check (FND-047)', () => {
     const result = scope(dir, 'Workflow: tooling', 'workflow/tooling-scope');
     expect(result.ok).toBe(false);
     expect(result.errors.join('\n')).toMatch(/outside TOOLING_PATHS: docs\/design\/notes\.md/);
+  });
+
+  test('loads TOOLING_PATHS and REQUIRED_CHECKS from base policy, not the PR head', () => {
+    const dir = makeRepo('FND-053', ['scripts/ci-scope.ts', 'tests/scripts/**', 'packages/board/policy.ts'], policyText(BASE_TOOLING, ['Base check', 'Other check']));
+    startBranch(dir, 'workflow/tooling-scope');
+    commitFile(dir, 'packages/board/policy.ts', policyText([...BASE_TOOLING, 'docs/design/**'], ['PR check', 'E2E smoke']));
+    commitFile(dir, 'docs/design/notes.md', 'widened in the PR head\n');
+    const result = scope(dir, 'Workflow: tooling', 'workflow/tooling-scope');
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toMatch(/outside TOOLING_PATHS: docs\/design\/notes\.md/);
+    expect(result.requiredChecks).toEqual(['Base check', 'Other check']);
+    expect(result.toolingPaths).not.toContain('docs/design/**');
+  });
+
+  test('fails clearly when the base policy cannot be read', () => {
+    const dir = makeRepo('FND-053', ['scripts/ci-scope.ts', 'tests/scripts/**', 'packages/board/policy.ts'], false);
+    startBranch(dir, 'workflow/tooling-scope');
+    commitFile(dir, 'tests/scripts/foo.test.ts', '// change\n');
+    const result = scope(dir, 'Workflow: tooling', 'workflow/tooling-scope');
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toMatch(/Could not read base policy packages\/board\/policy\.ts from origin\/main/);
+    expect(result.files).toEqual([]);
+  });
+
+  test('parses base policy arrays and rejects a policy that allows src/**', () => {
+    const parsed = parseBasePolicy(policyText(['scripts/**', 'AGENTS.md'], ['PR check', 'E2E smoke']));
+    expect(parsed).toEqual({ toolingPaths: ['scripts/**', 'AGENTS.md'], requiredChecks: ['PR check', 'E2E smoke'] });
+    expect(() => parseBasePolicy(policyText(['scripts/**', 'src/**']))).toThrow(/src/);
+    expect(() => parseBasePolicy('export const TOOLING_PATHS = [];')).toThrow(/TOOLING_PATHS/);
+    expect(() => parseBasePolicy("export const TOOLING_PATHS = ['scripts/**'];\nexport const REQUIRED_CHECKS = [];")).toThrow(/REQUIRED_CHECKS/);
+  });
+
+  test('supports local env overrides for tooling paths and required checks', () => {
+    const dir = makeRepo();
+    startBranch(dir, 'workflow/tooling-scope');
+    commitFile(dir, 'docs/design/notes.md', 'override path\n');
+    const base = scope(dir, 'Workflow: tooling', 'workflow/tooling-scope');
+    expect(base.ok).toBe(false);
+    const overridden = scopeFromEnv(
+      {
+        PR_BODY: 'Workflow: tooling',
+        PR_HEAD_REF: 'workflow/tooling-scope',
+        PR_BASE_REF: 'main',
+        CI_SCOPE_TOOLING_PATHS: 'docs/design/**,packages/board/**',
+        CI_SCOPE_REQUIRED_CHECKS: '["Local check"]',
+      },
+      { cwd: dir },
+    );
+    expect(overridden.ok).toBe(true);
+    expect(overridden.requiredChecks).toEqual(['Local check']);
+    expect(overridden.toolingPaths).toEqual(['docs/design/**', 'packages/board/**']);
   });
 
   test('fails a tooling PR that changes src/** and names the source file', () => {

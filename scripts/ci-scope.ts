@@ -1,20 +1,33 @@
 #!/usr/bin/env bun
-// PR scope gate (FND-047).
+// PR scope gate (FND-047, FND-053).
 //
 // Reads PR_BODY, PR_HEAD_REF and PR_BASE_REF from the environment. A Card line
 // checks the branch name and every changed file against the card's write_paths
 // loaded from origin/<base>. A non-card tooling PR needs "Workflow: tooling"
-// and may only change TOOLING_PATHS (never src/**). No shell interpolation is
-// used for PR data: git runs with an argument array and shell disabled.
+// and may only change TOOLING_PATHS loaded from origin/<base>:packages/board/policy.ts.
+// Required-check names also come from that base policy, never from the PR head.
+// Local runs may override the lists with CI_SCOPE_TOOLING_PATHS and
+// CI_SCOPE_REQUIRED_CHECKS (comma-separated or a JSON string array).
+// No shell interpolation is used for PR data: git runs with an argument array
+// and shell disabled.
 
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseCard } from '../packages/board/commit-card';
 import { pathCovers } from '../packages/board/cards';
-import { TOOLING_PATHS } from '../packages/board/policy';
 
 export type ScopeKind = 'card' | 'tooling';
+
+export interface BasePolicy {
+  toolingPaths: string[];
+  requiredChecks: string[];
+}
+
+export interface BasePolicyLoad {
+  policy?: BasePolicy;
+  error?: string;
+}
 
 export interface ScopeResult {
   ok: boolean;
@@ -24,6 +37,8 @@ export interface ScopeResult {
   base?: string;
   files: string[];
   errors: string[];
+  requiredChecks?: string[];
+  toolingPaths?: string[];
 }
 
 export interface GitRunnerResult {
@@ -40,6 +55,10 @@ export interface ScopeOptions {
   baseRef?: string;
   cwd?: string;
   gitRunner?: GitRunner;
+  /** Local override for TOOLING_PATHS; base policy is used when omitted. */
+  toolingPaths?: string[];
+  /** Local override for REQUIRED_CHECKS; base policy is used when omitted. */
+  requiredChecks?: string[];
 }
 
 const CARD_LINE_RE = /^[ \t]*Card:[ \t]*(.*)$/m;
@@ -47,6 +66,7 @@ const WORKFLOW_LINE_RE = /^[ \t]*Workflow:[ \t]*(.*)$/m;
 const CARD_ID_RE = /^([A-Z][A-Z0-9]*-\d{3})\b/;
 const CARD_BRANCH_RE = /^card\/([A-Z][A-Z0-9]*-\d{3})-(agent|taskmaster)-([ab][1-5])$/;
 const REF_SAFE_RE = /^[A-Za-z0-9._/-]+$/;
+const POLICY_PATH = 'packages/board/policy.ts';
 
 function defaultGitRunner(args: string[], cwd: string): GitRunnerResult {
   const result = spawnSync('git', args, {
@@ -60,6 +80,70 @@ function defaultGitRunner(args: string[], cwd: string): GitRunnerResult {
     stdout: result.stdout ?? '',
     stderr: result.stderr ?? '',
   };
+}
+
+function readPolicyList(source: string, name: 'TOOLING_PATHS' | 'REQUIRED_CHECKS'): string[] {
+  const declaration = new RegExp(
+    `export\\s+const\\s+${name}\\b[^=]*=\\s*(?:Object\\.freeze\\s*\\()?\\s*\\[([\\s\\S]*?)\\]\\s*\\)?\\s*;?`,
+    'm',
+  );
+  const match = declaration.exec(source);
+  if (!match) throw new Error(`Base policy is missing ${name}.`);
+  const body = (match[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const literal = /(['"`])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+  const values = [...body.matchAll(literal)].map((entry) => (entry[2] ?? '').replace(/\\(['"`\\])/g, '$1').trim());
+  const leftover = body.replace(new RegExp(literal.source, 'g'), '').replace(/,/g, '').trim();
+  if (leftover.length > 0) throw new Error(`Base policy ${name} contains an unsupported entry.`);
+  if (values.length === 0 || values.some((value) => value.length === 0)) {
+    throw new Error(`Base policy ${name} must be a non-empty list of strings.`);
+  }
+  return [...new Set(values)];
+}
+
+/** Parse the base policy source for tooling paths and required-check names. */
+export function parseBasePolicy(source: string): BasePolicy {
+  const toolingPaths = readPolicyList(source, 'TOOLING_PATHS');
+  const requiredChecks = readPolicyList(source, 'REQUIRED_CHECKS');
+  for (const pattern of toolingPaths) {
+    if (pattern === 'src' || pattern.startsWith('src/')) {
+      throw new Error('Base policy TOOLING_PATHS must never overlap src/**.');
+    }
+  }
+  return { toolingPaths, requiredChecks };
+}
+
+/** Read the policy from the base branch, never from the PR head checkout. */
+export function loadBasePolicy(baseRef: string, cwd: string, git: GitRunner): BasePolicyLoad {
+  const show = git(['show', `origin/${baseRef}:${POLICY_PATH}`], cwd);
+  if (show.status !== 0) {
+    const detail = (show.stderr || show.stdout).trim();
+    return {
+      error: `Could not read base policy ${POLICY_PATH} from origin/${baseRef}${detail ? `: ${detail}` : ''}. Fetch origin/${baseRef} and retry.`,
+    };
+  }
+  try {
+    return { policy: parseBasePolicy(show.stdout) };
+  } catch (error) {
+    return {
+      error: `Could not load base policy ${POLICY_PATH} from origin/${baseRef}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+/** Parse a local list override from env: comma-separated text or a JSON string array. */
+export function parseListOverride(value: string | undefined): string[] | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('[')) {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+      throw new Error('List override JSON must be an array of strings.');
+    }
+    const list = parsed.map((item) => item.trim()).filter(Boolean);
+    return list.length > 0 ? list : undefined;
+  }
+  const list = trimmed.split(',').map((item) => item.trim()).filter(Boolean);
+  return list.length > 0 ? list : undefined;
 }
 
 function changedFilesFromDiff(
@@ -169,6 +253,7 @@ function evaluateToolingScope(options: {
   baseRef: string;
   cwd: string;
   git: GitRunner;
+  policy: BasePolicy;
 }): ScopeResult {
   const errors: string[] = [];
   const normalizedBody = options.body.replace(/\r\n/g, '\n');
@@ -181,6 +266,8 @@ function evaluateToolingScope(options: {
     base: options.baseRef,
     files: [],
     errors,
+    requiredChecks: options.policy.requiredChecks,
+    toolingPaths: options.policy.toolingPaths,
   };
 
   if (!workflowLine || workflowValue.toLowerCase() !== 'tooling') {
@@ -195,8 +282,10 @@ function evaluateToolingScope(options: {
       errors.push(`Tooling PR cannot change src/**: ${file} is a game source file.`);
       continue;
     }
-    if (!TOOLING_PATHS.some((pattern) => pathCovers(pattern, file))) {
-      errors.push(`Tooling PR changes a file outside TOOLING_PATHS: ${file}.`);
+    if (!options.policy.toolingPaths.some((pattern) => pathCovers(pattern, file))) {
+      errors.push(
+        `Tooling PR changes a file outside TOOLING_PATHS: ${file} (base origin/${options.baseRef}:${POLICY_PATH}).`,
+      );
     }
   }
   result.ok = errors.length === 0;
@@ -233,8 +322,27 @@ export function evaluatePrScope(options: ScopeOptions = {}): ScopeResult {
     errors.push('PR body needs "Card: <CARD-ID> — <title>" for a card PR or "Workflow: tooling" for a tooling PR.');
   }
 
-  if (baseInvalid || headInvalid) {
+  if (baseInvalid || headInvalid || errors.length > 0) {
     return { ok: false, files: [], errors };
+  }
+
+  const kind: ScopeKind = hasCardLine ? 'card' : 'tooling';
+  const loaded = loadBasePolicy(baseRef, cwd, git);
+  const toolingOverride = options.toolingPaths && options.toolingPaths.length > 0 ? options.toolingPaths : undefined;
+  const checksOverride = options.requiredChecks && options.requiredChecks.length > 0 ? options.requiredChecks : undefined;
+  let policy = loaded.policy;
+  if (!policy) {
+    if (toolingOverride && checksOverride) {
+      policy = { toolingPaths: toolingOverride, requiredChecks: checksOverride };
+    } else {
+      errors.push(loaded.error ?? `Could not load base policy ${POLICY_PATH} from origin/${baseRef}.`);
+      return { ok: false, kind, branch: headRef, base: baseRef, files: [], errors };
+    }
+  } else {
+    policy = {
+      toolingPaths: toolingOverride ?? policy.toolingPaths,
+      requiredChecks: checksOverride ?? policy.requiredChecks,
+    };
   }
 
   if (hasCardLine) {
@@ -243,17 +351,19 @@ export function evaluatePrScope(options: ScopeOptions = {}): ScopeResult {
       ...evaluated,
       errors: [...errors, ...evaluated.errors],
       ok: errors.length === 0 && evaluated.ok,
+      requiredChecks: policy.requiredChecks,
+      toolingPaths: policy.toolingPaths,
     };
   }
   if (hasWorkflowLine) {
-    const evaluated = evaluateToolingScope({ body, headRef, baseRef, cwd, git });
+    const evaluated = evaluateToolingScope({ body, headRef, baseRef, cwd, git, policy });
     return {
       ...evaluated,
       errors: [...errors, ...evaluated.errors],
       ok: errors.length === 0 && evaluated.ok,
     };
   }
-  return { ok: false, files: [], errors };
+  return { ok: false, files: [], errors, requiredChecks: policy.requiredChecks, toolingPaths: policy.toolingPaths };
 }
 
 /** Read PR_BODY, PR_HEAD_REF and PR_BASE_REF directly from the environment. */
@@ -261,12 +371,26 @@ export function scopeFromEnv(
   env: Record<string, string | undefined> = process.env,
   options: { cwd?: string; gitRunner?: GitRunner } = {},
 ): ScopeResult {
+  let toolingPaths: string[] | undefined;
+  let requiredChecks: string[] | undefined;
+  try {
+    toolingPaths = parseListOverride(env.CI_SCOPE_TOOLING_PATHS ?? env.SCOPE_TOOLING_PATHS);
+    requiredChecks = parseListOverride(env.CI_SCOPE_REQUIRED_CHECKS ?? env.SCOPE_REQUIRED_CHECKS);
+  } catch (error) {
+    return {
+      ok: false,
+      files: [],
+      errors: [`Invalid local scope override: ${error instanceof Error ? error.message : String(error)}`],
+    };
+  }
   return evaluatePrScope({
     body: env.PR_BODY ?? '',
     headRef: env.PR_HEAD_REF ?? '',
     baseRef: env.PR_BASE_REF ?? '',
     cwd: options.cwd,
     gitRunner: options.gitRunner,
+    ...(toolingPaths ? { toolingPaths } : {}),
+    ...(requiredChecks ? { requiredChecks } : {}),
   });
 }
 
