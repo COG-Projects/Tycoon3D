@@ -174,7 +174,7 @@ describe('VEH-002 unlock rules', () => {
     expect(getVehicleUnlockProgress('mile_only', dirty, 2000, registry).milestones[0].remaining).toBe(100);
   });
 
-  test('contract-only and contract-plus-year rules: contract opens the type early', () => {
+  test('contract-only rules stay locked until the contract completes', () => {
     const state = createUnlockState();
 
     const locked = getVehicleUnlockProgress('contract_only', state, 2030, registry);
@@ -193,17 +193,21 @@ describe('VEH-002 unlock rules', () => {
     expect(unlocked.contract).toEqual({ id: 'chem_run', completed: true });
     expect(unlocked.remainingNeeds).toEqual([]);
 
-    // A year plus contract rule stays locked before the year, but the contract opens it early.
+    // A contract with no milestones is contract-only: its year is the intro year, not an
+    // unlock path, so every year stays locked and only the contract line is listed.
     const earlyState = createUnlockState();
-    const earlyLocked = getVehicleUnlockProgress('early_contract', earlyState, 2000, registry);
-    expect(earlyLocked.unlocked).toBe(false);
-    expect(earlyLocked.remainingNeeds).toEqual([
-      'Reach year 2005 (5 years to go)',
-      'or complete contract fuel_run',
-    ]);
+    for (const year of [2000, 2005, 2030]) {
+      const earlyLocked = getVehicleUnlockProgress('early_contract', earlyState, year, registry);
+      expect(earlyLocked.unlocked).toBe(false);
+      expect(earlyLocked.via).toBeNull();
+      expect(earlyLocked.requirementsMet).toBe(false);
+      expect(earlyLocked.year.required).toBe(2005);
+      expect(earlyLocked.remainingNeeds).toEqual(['or complete contract fuel_run']);
+    }
 
-    earlyState.completedContracts.push('fuel_run');
-    const early = getVehicleUnlockProgress('early_contract', earlyState, 2000, registry);
+    const earlyContract = createUnlockState();
+    earlyContract.completedContracts.push('fuel_run');
+    const early = getVehicleUnlockProgress('early_contract', earlyContract, 2000, registry);
     expect(early.unlocked).toBe(true);
     expect(early.via).toBe('contract');
     expect(early.year.met).toBe(false);
@@ -211,9 +215,10 @@ describe('VEH-002 unlock rules', () => {
     expect(early.remainingNeeds).toEqual([]);
 
     const byYear = getVehicleUnlockProgress('early_contract', createUnlockState(), 2005, registry);
-    expect(byYear.unlocked).toBe(true);
-    expect(byYear.via).toBe('requirements');
-    expect(byYear.requirementsMet).toBe(true);
+    expect(byYear.unlocked).toBe(false);
+    expect(byYear.via).toBeNull();
+    expect(byYear.requirementsMet).toBe(false);
+    expect(byYear.remainingNeeds).toEqual(['or complete contract fuel_run']);
   });
 
   test('combined rule: year, all milestones and contract as an early path', () => {
@@ -299,10 +304,7 @@ describe('VEH-002 unlock rules', () => {
       'routes: 0/5 (5 more needed)',
       'or complete contract clean_fuel',
     ]);
-    expect(locked[3].remainingNeeds).toEqual([
-      'Reach year 2005 (5 years to go)',
-      'or complete contract fuel_run',
-    ]);
+    expect(locked[3].remainingNeeds).toEqual(['or complete contract fuel_run']);
     for (const item of locked) {
       expect(item.progress.unlocked).toBe(false);
       expect(item.remainingNeeds).toEqual(item.progress.remainingNeeds);
@@ -347,13 +349,18 @@ describe('VEH-002 unlock rules', () => {
     expect(boxEarly.remainingNeeds).toEqual(['Reach year 2005 (1 year to go)']);
     expect(getVehicleUnlockProgress('box_truck', threeTrucks, 2005, stage1Registry).unlocked).toBe(true);
 
-    // Fuel Tanker: year 2005 + Fuel Run contract; contract opens it early.
+    // Fuel Tanker: contract-only (Fuel Run, no milestones); the year 2005 is the intro
+    // year, not an unlock path, so only the contract opens it.
     const fuel = getVehicleUnlockProgress('fuel_tanker', empty, 2000, stage1Registry);
     expect(fuel.unlocked).toBe(false);
-    expect(fuel.remainingNeeds).toEqual([
-      'Reach year 2005 (5 years to go)',
-      'or complete contract fuel_run',
-    ]);
+    expect(fuel.remainingNeeds).toEqual(['or complete contract fuel_run']);
+    for (const year of [2005, 2015]) {
+      const fuelByYear = getVehicleUnlockProgress('fuel_tanker', empty, year, stage1Registry);
+      expect(fuelByYear.unlocked).toBe(false);
+      expect(fuelByYear.via).toBeNull();
+      expect(fuelByYear.requirementsMet).toBe(false);
+      expect(fuelByYear.remainingNeeds).toEqual(['or complete contract fuel_run']);
+    }
     const fuelContract = createUnlockState();
     fuelContract.completedContracts.push('fuel_run');
     const fuelEarly = getVehicleUnlockProgress('fuel_tanker', fuelContract, 2000, stage1Registry);
