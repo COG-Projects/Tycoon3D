@@ -17,7 +17,7 @@ import { BOARD_ROOT } from './root';
 import { buildBoardPageData, openInBrowser, startBoardPageServer, DEFAULT_BOARD_PAGE_PORT } from './board-page';
 import { loadCards, makeCtx, type BoardState, type TaskCard, type TaskState } from './board';
 import { clientConfigPath, type BoardClientConfig } from './client';
-import { GitHubSyncScheduler, ensureGitHubMap, runGitHubSync, type GitHubSyncResult } from './github-sync';
+import { GitHubSyncScheduler, ensureGitHubMap, refreshOpenPrs, runGitHubSync, type GitHubSyncResult } from './github-sync';
 
 export const DEFAULT_BOARD_COMMAND_PORT = 5181;
 export const DEFAULT_BOARD_SERVER_PORT = DEFAULT_BOARD_PAGE_PORT;
@@ -215,6 +215,10 @@ export interface BrokerOptions {
   lanToken?: string;
   /** Enable the lazy GitHub Issues mirror (default: on unless TYCOON_GITHUB_SYNC=off). */
   githubSync?: boolean;
+  /** Refresh the open-PR cache for Review & merge (default: on unless TYCOON_OPEN_PRS_SYNC=off). */
+  openPrsSync?: boolean;
+  /** Open-PR cache refresh interval in ms (default 60000, minimum 15000). */
+  openPrsIntervalMs?: number;
   /** Test hooks. */
   syncRunner?: Parameters<typeof runGitHubSync>[0]['runner'];
   gitRunner?: Parameters<typeof runGitHubSync>[0]['gitRunner'];
@@ -335,10 +339,72 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     }
   };
 
+  // Open-PR cache for the Review & merge column. One cheap `gh pr list` call per
+  // interval plus a short debounce after card mutations. Failures back off.
+  const openPrsOn = options.openPrsSync ?? (process.env.TYCOON_OPEN_PRS_SYNC ?? 'on') !== 'off';
+  const openPrsIntervalMs = Math.max(15_000, options.openPrsIntervalMs ?? 60_000);
+  let openPrsBusy = false;
+  let openPrsFailures = 0;
+  let openPrsNextAt = 0;
+  let openPrsTimer: ReturnType<typeof setInterval> | null = null;
+  let openPrsKick: ReturnType<typeof setTimeout> | null = null;
+  const refreshOpenPrsNow = (): void => {
+    if (!openPrsOn || openPrsBusy) return;
+    const at = now();
+    if (at < openPrsNextAt) return;
+    openPrsBusy = true;
+    try {
+      const res = refreshOpenPrs({ root, now, runner: options.syncRunner, gitRunner: options.gitRunner, ghPath: options.ghPath });
+      if (res.ok) {
+        openPrsFailures = 0;
+        openPrsNextAt = 0;
+        notify();
+      } else if (res.skipped === 'no-repo') {
+        openPrsNextAt = at + 30 * 60_000;
+      } else {
+        openPrsFailures += 1;
+        openPrsNextAt = at + Math.min(10, 2 ** openPrsFailures) * 60_000;
+      }
+    } catch {
+      openPrsFailures += 1;
+      openPrsNextAt = at + Math.min(10, 2 ** openPrsFailures) * 60_000;
+    } finally {
+      openPrsBusy = false;
+    }
+  };
+  const scheduleOpenPrs = (): void => {
+    if (!openPrsOn || openPrsKick) return;
+    openPrsKick = setTimeout(() => {
+      openPrsKick = null;
+      refreshOpenPrsNow();
+    }, 1_200);
+    const kick = openPrsKick as unknown as { unref?: () => void };
+    if (typeof kick.unref === 'function') kick.unref();
+  };
+  const stopOpenPrs = (): void => {
+    if (openPrsTimer) {
+      clearInterval(openPrsTimer);
+      openPrsTimer = null;
+    }
+    if (openPrsKick) {
+      clearTimeout(openPrsKick);
+      openPrsKick = null;
+    }
+  };
+  if (openPrsOn) {
+    openPrsTimer = setInterval(refreshOpenPrsNow, openPrsIntervalMs);
+    const timer = openPrsTimer as unknown as { unref?: () => void };
+    if (typeof timer.unref === 'function') timer.unref();
+    scheduleOpenPrs();
+  }
+
   const handleCommand = async (request: BrokerCommandRequest): Promise<BrokerCommandResponse> => {
     const result = await executeBoardCommand(request, { root });
     notify();
-    if (CARD_MUTATION_COMMANDS.has(request.argv[0])) scheduler.schedule();
+    if (CARD_MUTATION_COMMANDS.has(request.argv[0])) {
+      scheduler.schedule();
+      scheduleOpenPrs();
+    }
     return result;
   };
 
@@ -473,6 +539,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
         // Ignore partial-start cleanup errors.
       }
       scheduler.stop();
+      stopOpenPrs();
       throw error;
     }
   } else {
@@ -504,6 +571,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     if (stopped) return;
     stopped = true;
     scheduler.stop();
+    stopOpenPrs();
     try {
       commandServer.stop(true);
     } catch {

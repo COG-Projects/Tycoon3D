@@ -108,6 +108,8 @@ export interface BoardPageCard {
   acceptance: string[];
   latestNote: string | null;
   history: Array<{ at: string; event: string; agent: string; agentLabel: string; note: string }>;
+  lastEventAt: string | null;
+  lastEvent: string | null;
   file: string;
 }
 
@@ -178,6 +180,7 @@ export interface BoardPageData {
   notes: Array<{ at: string; agent: string; agentLabel: string; note: string }>;
   stalled: Array<{ agent: string; agentLabel: string; doing: string; since: string | null; updatedAt: string | null; ageMs: number }>;
   github: { repoUrl: string | null };
+  openPrs: { updatedAt: string | null };
   requests: BoardPageRequest[];
   agentLabels: Record<string, string>;
   agentColors: Record<string, string>;
@@ -378,6 +381,27 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     // A missing or broken mirror map is not an error for the live page.
   }
 
+  // Open PR cache written by the broker every minute. It drives the Review &
+  // merge column, so merged PRs leave it and nothing is cut at ten items.
+  let openPrsUpdatedAt: string | null = null;
+  let openPrNumbers: Set<number> | null = null;
+  try {
+    const openPrFile = path.join(root, '.agents', 'board', 'open-prs.json');
+    if (existsSync(openPrFile)) {
+      const raw = JSON.parse(readFileSync(openPrFile, 'utf8')) as { updatedAt?: unknown; prs?: Array<{ number?: unknown }> };
+      if (raw && Array.isArray(raw.prs)) {
+        openPrNumbers = new Set<number>();
+        for (const item of raw.prs) {
+          const number = Number(item?.number);
+          if (Number.isInteger(number) && number > 0) openPrNumbers.add(number);
+        }
+        openPrsUpdatedAt = typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt)) ? raw.updatedAt : null;
+      }
+    }
+  } catch {
+    // A missing or broken cache falls back to recent PR submissions.
+  }
+
   const pageCards: BoardPageCard[] = effective.map(({ card, task, status, claimAgent, parked }) => {
     let summary = card.title;
     const file = path.join(root, 'docs', 'backlog', card.file);
@@ -424,6 +448,8 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
         agentLabel: entry.agent ? agentLabel(entry.agent) : '',
         note: typeof entry.note === 'string' ? simplifyText(entry.note).slice(0, 200) : '',
       })),
+      lastEventAt: history.length > 0 ? history[history.length - 1].at : null,
+      lastEvent: history.length > 0 ? history[history.length - 1].event : null,
       file: `docs/backlog/${card.file}`,
     };
   });
@@ -574,10 +600,29 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   });
 
   const allSlots = accounts.flatMap((account) => account.slots);
+  const prNumberOfUrl = (url: string): number | null => {
+    const match = /\/(\d+)\/?$/.exec(url);
+    if (!match) return null;
+    const value = Number.parseInt(match[1], 10);
+    return Number.isInteger(value) && value > 0 ? value : null;
+  };
+  const openPrsCheckedMs = openPrsUpdatedAt ? Date.parse(openPrsUpdatedAt) : NaN;
+  const inReviewQueue = (card: BoardPageCard): boolean => {
+    if (card.status !== 'accepted') return false;
+    const acceptedMs = card.acceptedAt ? Date.parse(card.acceptedAt) : NaN;
+    if (openPrNumbers) {
+      if (!card.prUrl) return false;
+      const pr = prNumberOfUrl(card.prUrl);
+      if (pr !== null && openPrNumbers.has(pr)) return true;
+      // A PR submitted after the last cache refresh is not listed yet.
+      return Number.isFinite(acceptedMs) && Number.isFinite(openPrsCheckedMs) && acceptedMs > openPrsCheckedMs;
+    }
+    // No cache yet (fresh checkout): fall back to recent PR submissions.
+    return !!card.prUrl && Number.isFinite(acceptedMs) && nowMs - acceptedMs < 6 * 60 * 60 * 1000;
+  };
   const taskmasterQueue: BoardPageQueueItem[] = pageCards
-    .filter((card) => card.status === 'accepted' && (card.prUrl || (card.acceptedAt && nowMs - Date.parse(card.acceptedAt) < 14 * 24 * 60 * 60 * 1000)))
+    .filter(inReviewQueue)
     .sort((a, b) => (b.acceptedAt ?? '').localeCompare(a.acceptedAt ?? ''))
-    .slice(0, 10)
     .map((card) => ({
       id: card.id,
       title: card.title,
@@ -660,10 +705,11 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     stages: STAGE_LABELS,
     progress,
     taskmasterQueue,
-    events: events.slice(0, 16),
+    events: events.slice(0, 24),
     notes,
     stalled,
     github: { repoUrl: githubRepoUrl },
+    openPrs: { updatedAt: openPrsUpdatedAt },
     requests: readAgentRequests(root),
     agentLabels: agentLabelsMap(),
     agentColors: agentColorsMap(),

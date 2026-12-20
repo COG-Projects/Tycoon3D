@@ -31,11 +31,32 @@ describe('live board HTML (mission control redesign)', () => {
     }
   });
 
-  test('has a progress ring, a compact team band and a four-column pipeline', () => {
+  test('has a progress ring, a full team band with every slot and a four-column pipeline', () => {
     for (const marker of [
       'id="progress-card"', 'ring-fill', 'stroke-dashoffset', 'id="accounts"', 'slot-meter', 'meter-dots',
-      'maxActiveChats', 'slotPresence', 'reserve-toggle', 'id="board"', 'id="columns"', 'id="flow-count"',
+      'maxActiveChats', 'slotPresence', 'slot-cat', 'has-lane', 'acc.taskmasters.concat(acc.agents)', 'id="board"', 'id="columns"', 'id="flow-count"',
       'cardTile', 'queueTile', 'Review & merge', 'In work', 'Ready', 'Blocked', 'lane-dot', 'data-flip',
+    ]) {
+      expect(html).toContain(marker);
+    }
+    expect(html).not.toContain("'account reveal");
+    expect(html).not.toContain('reserve-toggle');
+  });
+
+  test('shows a color-coded category overview on the Live view', () => {
+    for (const marker of [
+      'id="lane-overview"', 'id="lane-overview-grid"', 'renderLaneOverview', 'laneTileNode(lane, true)',
+      'lane-overview reveal reveal-1', "switchTab('library')", 'Accepted cards per category, color coded',
+    ]) {
+      expect(html).toContain(marker);
+    }
+  });
+
+  test('shows timestamps on cards, queue items, slots, library rows and activity', () => {
+    for (const marker of [
+      'function fmtStamp(iso)', 'function fmtShort(iso)', 'dayClock(iso)', 'slot-time', 'card-time',
+      "'Claimed '", "'Submitted '", "'Open PRs checked '", 'openPrs', 'col-foot', 'fmtStamp(ev.at)', 'fmtStamp(n.at)',
+      'Latest done: ', 'd-tl-meta', 'minuteBucket', 'sigAccounts', 'sigPipeline',
     ]) {
       expect(html).toContain(marker);
     }
