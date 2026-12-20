@@ -92,6 +92,8 @@ const NO_LOAD_RULE = { load: 'noLoad', waitTicks: 0, cargoId: null } as const;
 const SKIP_RULE = { load: 'skip', waitTicks: 0, cargoId: null } as const;
 const WAIT_RULE = { load: 'wait', waitTicks: 40, cargoId: null } as const;
 const TRANSFER_RULE = { load: 'transfer', waitTicks: 0, cargoId: null } as const;
+const NO_UNLOAD_RULE = { load: 'noUnload', waitTicks: 0, cargoId: null } as const;
+const SKIP_ALWAYS_RULE = { load: 'skipAlways', waitTicks: 0, cargoId: null } as const;
 
 const GRAIN_NAME = getCargoType('grain').name;
 const MILK_NAME = getCargoType('milk').name;
@@ -100,7 +102,7 @@ const MILK_NAME = getCargoType('milk').name;
 
 describe('order rule metadata and editor text', () => {
   test('base rules, labels and descriptions match the order editor', () => {
-    expect(BASE_ORDER_RULES).toEqual(['load', 'full', 'noLoad', 'skip', 'wait']);
+    expect(BASE_ORDER_RULES).toEqual(['load', 'full', 'noLoad', 'skip', 'wait', 'noUnload', 'skipAlways']);
     expect(DEFAULT_ORDER_RULE).toBe('load');
     expect(DEFAULT_WAIT_TICKS).toBe(40);
     for (const rule of BASE_ORDER_RULES) {
@@ -119,7 +121,18 @@ describe('order rule metadata and editor text', () => {
     expect(orderRuleLabel('skip')).toBe('Skip');
     expect(orderRuleLabel('wait')).toBe('Wait');
     expect(orderRuleLabel('transfer')).toBe('Transfer');
-    for (const rule of ['load', 'full', 'noLoad', 'skip', 'wait', 'transfer'] as OrderLoadRule[]) {
+    expect(orderRuleLabel('noUnload')).toBe('No unload');
+    expect(orderRuleLabel('skipAlways')).toBe('Skip always');
+    for (const rule of [
+      'load',
+      'full',
+      'noLoad',
+      'skip',
+      'wait',
+      'transfer',
+      'noUnload',
+      'skipAlways',
+    ] as OrderLoadRule[]) {
       const info = getOrderRuleInfo(rule);
       expect(info.rule).toBe(rule);
       expect(info.label).toBe(orderRuleLabel(rule));
@@ -154,17 +167,41 @@ describe('order rule metadata and editor text', () => {
       unloadsCargo: true,
       waitsForFullLoad: false,
     });
+    expect(ORDER_RULE_INFO.noUnload).toMatchObject({
+      usesWaitTicks: false,
+      allowsCargoFilter: false,
+      loadsCargo: false,
+      unloadsCargo: false,
+      waitsForFullLoad: false,
+    });
+    expect(ORDER_RULE_INFO.skipAlways).toMatchObject({
+      usesWaitTicks: false,
+      allowsCargoFilter: false,
+      loadsCargo: false,
+      unloadsCargo: false,
+      waitsForFullLoad: false,
+    });
   });
 
   test('rule options and one-line summaries drive the order editor display', () => {
     const baseOptions = getOrderRuleOptions();
-    expect(baseOptions.map((option) => option.rule)).toEqual(['load', 'full', 'noLoad', 'skip', 'wait']);
+    expect(baseOptions.map((option) => option.rule)).toEqual([
+      'load',
+      'full',
+      'noLoad',
+      'skip',
+      'wait',
+      'noUnload',
+      'skipAlways',
+    ]);
     expect(baseOptions.map((option) => option.label)).toEqual([
       'Load if available',
       'Full load',
       'No load',
       'Skip',
       'Wait',
+      'No unload',
+      'Skip always',
     ]);
     const waitOption = baseOptions.find((option) => option.rule === 'wait')!;
     expect(waitOption.usesWaitTicks).toBe(true);
@@ -176,8 +213,10 @@ describe('order rule metadata and editor text', () => {
 
     // Returned lists and option objects are fresh copies.
     baseOptions.pop();
-    expect(getOrderRuleOptions()).toHaveLength(5);
+    expect(getOrderRuleOptions()).toHaveLength(7);
 
+    // The hub transfer picker keeps the legacy rule list; saved noUnload and skipAlways orders
+    // are still listed by the view builder.
     const allOptions = getOrderRuleOptions(true);
     expect(allOptions.map((option) => option.rule)).toEqual(['load', 'full', 'noLoad', 'skip', 'wait', 'transfer']);
 
@@ -189,6 +228,8 @@ describe('order rule metadata and editor text', () => {
     expect(orderRuleSummary(WAIT_RULE)).toBe('Wait 40 ticks');
     expect(orderRuleSummary({ load: 'wait', waitTicks: 12 })).toBe('Wait 12 ticks');
     expect(orderRuleSummary({ load: 'transfer', cargoId: 'milk' })).toBe('Transfer (milk)');
+    expect(orderRuleSummary(NO_UNLOAD_RULE)).toBe('No unload');
+    expect(orderRuleSummary(SKIP_ALWAYS_RULE)).toBe('Skip always');
     expect(() => orderRuleSummary({ load: 'wait', waitTicks: 0 })).toThrow('Invalid order rule:');
     expect(() => orderRuleSummary({ load: 'teleport' })).toThrow('Unknown order rule: teleport.');
   });
@@ -241,6 +282,8 @@ describe('saved order rule fields', () => {
       [{ load: 'wait', waitTicks: 1, cargoId: null }, { load: 'wait', waitTicks: 1, cargoId: null }],
       [{ load: 'transfer', waitTicks: 0, cargoId: 'milk' }, { load: 'transfer', waitTicks: 0, cargoId: 'milk' }],
       [TRANSFER_RULE, { load: 'transfer', waitTicks: 0, cargoId: null }],
+      [NO_UNLOAD_RULE, { load: 'noUnload', waitTicks: 0, cargoId: null }],
+      [SKIP_ALWAYS_RULE, { load: 'skipAlways', waitTicks: 0, cargoId: null }],
     ];
     for (const [expected, input] of validRules) {
       expect(orderRuleErrors(input)).toEqual([]);
@@ -306,7 +349,7 @@ describe('saved order rule fields', () => {
     expect(orderRuleErrors({ load: 'load', cargoId: 9 })).toContain(
       'Order cargoId must be a non-empty string or null.',
     );
-    for (const rule of ['full', 'noLoad', 'skip', 'wait'] as const) {
+    for (const rule of ['full', 'noLoad', 'skip', 'wait', 'noUnload', 'skipAlways'] as const) {
       const order =
         rule === 'wait'
           ? { load: rule, waitTicks: 5, cargoId: 'grain' }
@@ -366,6 +409,16 @@ describe('order editor rule updates', () => {
     expect(expectRuleOk(setOrderRule(filteredLoad, 'full'))).toEqual({ load: 'full', waitTicks: 0, cargoId: null });
     expect(expectRuleOk(setOrderRule(filteredLoad, 'noLoad'))).toEqual({ load: 'noLoad', waitTicks: 0, cargoId: null });
     expect(expectRuleOk(setOrderRule(filteredLoad, 'skip'))).toEqual({ load: 'skip', waitTicks: 0, cargoId: null });
+    expect(expectRuleOk(setOrderRule(filteredLoad, 'noUnload'))).toEqual({
+      load: 'noUnload',
+      waitTicks: 0,
+      cargoId: null,
+    });
+    expect(expectRuleOk(setOrderRule(filteredLoad, 'skipAlways'))).toEqual({
+      load: 'skipAlways',
+      waitTicks: 0,
+      cargoId: null,
+    });
     expect(expectRuleOk(setOrderRule(FULL_RULE, 'load'))).toEqual({ load: 'load', waitTicks: 0, cargoId: null });
     expect(expectRuleOk(setOrderRule(GRAIN_FILTERED_TRANSFER, 'skip'))).toEqual({
       load: 'skip',
@@ -741,6 +794,49 @@ describe('stop service plans for each rule', () => {
     expect(makePlan(SKIP_RULE, truck(10, 'grain', 10), noRoomStop).action).toBe('skip');
   });
 
+  test('noUnload: unloads nothing and loads nothing', () => {
+    const stop: StopGoods = {
+      unload: [{ cargoId: 'grain' }],
+      available: { grain: 10 },
+      refill: { grain: 5 },
+    };
+    const plan = makePlan(NO_UNLOAD_RULE, truck(10, 'grain', 4), stop);
+    expect(plan).toEqual({
+      rule: 'noUnload',
+      cargoFilter: null,
+      action: 'service',
+      unload: false,
+      transfer: false,
+      loadCargo: false,
+      waitForFullLoad: false,
+      dwellTicks: DWELL,
+      alert: null,
+    });
+    expect(makePlan(NO_UNLOAD_RULE, truck(10), stop).dwellTicks).toBe(DWELL);
+    expect(makePlan(NO_UNLOAD_RULE, truck(10), stop, { dwellTicks: 3 }).dwellTicks).toBe(3);
+  });
+
+  test('skipAlways: passes every stop without service or dwell', () => {
+    const stop: StopGoods = {
+      unload: [{ cargoId: 'grain' }],
+      available: { grain: 10 },
+      refill: { grain: 5 },
+    };
+    expect(makePlan(SKIP_ALWAYS_RULE, truck(10), stop)).toEqual({
+      rule: 'skipAlways',
+      cargoFilter: null,
+      action: 'skip',
+      unload: false,
+      transfer: false,
+      loadCargo: false,
+      waitForFullLoad: false,
+      dwellTicks: 0,
+      alert: null,
+    });
+    expect(makePlan(SKIP_ALWAYS_RULE, truck(10, 'grain', 10), stop).action).toBe('skip');
+    expect(makePlan(SKIP_ALWAYS_RULE, truck(10), stop, { dwellTicks: 9 }).dwellTicks).toBe(0);
+  });
+
   test('wait: loads if available and stays for waitTicks', () => {
     const plan = makePlan(WAIT_RULE, truck(10), { unload: [{ cargoId: 'grain' }], available: { grain: 5 } });
     expect(plan).toEqual({
@@ -1057,6 +1153,42 @@ describe('stop service execution', () => {
     expect(badExecution.ok).toBe(false);
     if (!badExecution.ok) expect(badExecution.errors).toContain('Wait orders need waitTicks of at least 1.');
   });
+
+  test('noUnload and skipAlways move no cargo and keep their inputs unchanged', () => {
+    const vehicle = truck(10, 'grain', 4);
+    const stop = { unload: [{ cargoId: 'grain' }], available: { grain: 10 } };
+    const before = JSON.stringify(vehicle);
+
+    const noUnload = makeExecution(NO_UNLOAD_RULE, vehicle, stop);
+    expect(noUnload.plan).toMatchObject({
+      rule: 'noUnload',
+      action: 'service',
+      unload: false,
+      loadCargo: false,
+      dwellTicks: DWELL,
+    });
+    expect(noUnload.unloaded).toEqual([]);
+    expect(noUnload.transferred).toEqual([]);
+    expect(noUnload.loaded).toEqual([]);
+    expect(noUnload.available).toEqual({ grain: 10 });
+    expect(noUnload.holds).toEqual([{ cargoId: 'grain', amount: 4, free: 6, accepts: null }]);
+    expect(JSON.stringify(vehicle)).toBe(before);
+
+    const skipAlways = makeExecution(SKIP_ALWAYS_RULE, vehicle, stop);
+    expect(skipAlways.plan).toMatchObject({
+      rule: 'skipAlways',
+      action: 'skip',
+      unload: false,
+      loadCargo: false,
+      dwellTicks: 0,
+    });
+    expect(skipAlways.unloaded).toEqual([]);
+    expect(skipAlways.transferred).toEqual([]);
+    expect(skipAlways.loaded).toEqual([]);
+    expect(skipAlways.available).toEqual({ grain: 10 });
+    expect(skipAlways.holds).toEqual([{ cargoId: 'grain', amount: 4, free: 6, accepts: null }]);
+    expect(JSON.stringify(vehicle)).toBe(before);
+  });
 });
 
 describe('depot order targets', () => {
@@ -1116,7 +1248,7 @@ describe('depot order targets', () => {
   });
 
   test('depot orders cannot be combined with load rules or load fields', () => {
-    for (const load of ['load', 'full', 'skip', 'wait', 'transfer'] as const) {
+    for (const load of ['load', 'full', 'skip', 'wait', 'transfer', 'noUnload', 'skipAlways'] as const) {
       const errors = validateRouteOrder(depotOrder({ load, waitTicks: load === 'wait' ? 40 : 0 }));
       expect(errors.join(' ')).toContain('depot orders cannot be combined with load rules.');
     }

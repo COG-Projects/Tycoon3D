@@ -141,7 +141,7 @@ export interface OrderEditorView {
   readonly count: number;
   // Conditional rules of the route, if any, with branch rows and authoring choices.
   readonly conditional: OrderEditorConditionalView;
-  // Rule choices for the picker. The five base rules come first. 'transfer' is added when
+  // Rule choices for the picker. The base rules come first. 'transfer' is added when
   // includeTransfer is true, and any rule already used by an order is always listed.
   readonly ruleOptions: readonly OrderRuleOption[];
   readonly stops: readonly OrderEditorStopOption[];

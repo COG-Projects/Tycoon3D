@@ -156,7 +156,16 @@ describe('FND-006 fleet and route state types', () => {
     expect([...CARGO_CLASSES]).toEqual(['general', 'bulk', 'liquid', 'chilled', 'heavy', 'mail']);
     expect([...STOP_KINDS]).toEqual(['truck_stop', 'rail_station', 'dock', 'airport']);
     expect([...DEPOT_KINDS]).toEqual(['road_depot', 'rail_depot', 'boatyard', 'hangar']);
-    expect([...ORDER_LOAD_RULES]).toEqual(['load', 'full', 'noLoad', 'skip', 'wait', 'transfer']);
+    expect([...ORDER_LOAD_RULES]).toEqual([
+      'load',
+      'full',
+      'noLoad',
+      'skip',
+      'wait',
+      'transfer',
+      'noUnload',
+      'skipAlways',
+    ]);
     expect(VEHICLE_STATUSES).toContain('paused');
 
     for (const kind of TRANSPORT_KINDS) expect(isTransportKind(kind)).toBe(true);

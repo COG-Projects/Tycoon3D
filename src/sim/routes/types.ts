@@ -5,7 +5,17 @@ import type { GroupId, RouteId, RouteOrderId, StopId, TransportKind, VehicleId }
 // 'load' = load what is there and leave. 'full' = wait until full.
 // 'noLoad' = pass without loading. 'skip' = skip this order when the vehicle is empty or full of
 // another cargo. 'wait' = stay for waitTicks. 'transfer' = unload into a hub store without payment.
-export const ORDER_LOAD_RULES = ['load', 'full', 'noLoad', 'skip', 'wait', 'transfer'] as const;
+// 'noUnload' = unload nothing and load nothing. 'skipAlways' = pass without service.
+export const ORDER_LOAD_RULES = [
+  'load',
+  'full',
+  'noLoad',
+  'skip',
+  'wait',
+  'transfer',
+  'noUnload',
+  'skipAlways',
+] as const;
 export type OrderLoadRule = (typeof ORDER_LOAD_RULES)[number];
 
 export function isOrderLoadRule(v: unknown): v is OrderLoadRule {

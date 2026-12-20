@@ -58,6 +58,8 @@ export const ORDER_LOAD_LABELS: Readonly<Record<RouteOrder['load'], string>> = {
   skip: 'Skip when full or empty',
   wait: 'Wait',
   transfer: 'Transfer',
+  noUnload: 'No unload',
+  skipAlways: 'Skip always',
 };
 
 export const ORDER_STATUS_LABELS: Readonly<Record<RouteOrder['status'], string>> = {
