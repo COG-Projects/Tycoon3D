@@ -35,8 +35,8 @@ export const SLOW_TESTS: readonly string[] = Object.freeze([
 
 export type CheckMode = 'full' | 'fast';
 
-/** Worker processes for the full test step. Kept modest so timing tests stay stable. */
-export const CHECK_TEST_PARALLEL = 4;
+/** Worker processes for the full test step. 16 stayed green on timing tests in repeated 16-core runs. */
+export const CHECK_TEST_PARALLEL = 16;
 
 export function buildTestCommand(mode: CheckMode = 'full'): string[] {
   if (mode === 'fast') {

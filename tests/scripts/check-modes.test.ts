@@ -72,12 +72,12 @@ describe('check modes (FND-030)', () => {
 
   test('full mode keeps STEPS order and runs the full bun test command in parallel', () => {
     expect(STEPS.map((step) => step.name)).toEqual(['typecheck', 'build', 'board verify', 'tests']);
-    expect(CHECK_TEST_PARALLEL).toBe(4);
-    expect(STEPS[3]?.cmd).toEqual(['bun', 'test', '--parallel=4']);
+    expect(CHECK_TEST_PARALLEL).toBe(16);
+    expect(STEPS[3]?.cmd).toEqual(['bun', 'test', '--parallel=16']);
     expect(parseCheckMode([])).toBe('full');
     expect(parseCheckMode(['--other'])).toBe('full');
     expect(stepsForMode('full')).toBe(STEPS);
-    expect(buildTestCommand('full')).toEqual(['bun', 'test', '--parallel=4']);
+    expect(buildTestCommand('full')).toEqual(['bun', 'test', '--parallel=16']);
   });
 
   test('fast mode keeps STEPS order and ignores exactly SLOW_TESTS', () => {
