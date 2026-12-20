@@ -2,6 +2,11 @@
   "name": "tycoon3d",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": ">=1.4.5"
+  },
   "type": "module",
   "scripts": {
     "dev": "bun scripts/gen-registries.ts && vite",
@@ -23,12 +28,12 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "three": "^0.187.0"
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
-    "@types/three": "^0.187.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.4"
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
   }
 }

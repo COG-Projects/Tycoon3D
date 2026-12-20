@@ -74,3 +74,7 @@ CI: pull requests run `PR check` (`check:fast` normally, full `bun run check` wh
 - `docs/ARCHITECTURE.md` — architecture and target state
 - `docs/ROADMAP.md` — stages, lanes and card plan
 - `docs/PLAYTEST.md` — playtest notes
+
+## License
+
+Released under the [MIT License](LICENSE). Copyright (c) 2026 CrimsonOnGit.

@@ -52,6 +52,9 @@ function makeCard(id: string, title = `Card ${id}`): TaskCard {
     seed: false,
     planned: false,
     file: `${id}.md`,
+    context: '',
+    testCommand: '',
+    outOfScope: '',
   };
 }
 
@@ -163,28 +166,117 @@ describe('GitHub mirror candidate selection', () => {
     expect(cardTouchedSince(tasks['FND-010'], new Date(T0).toISOString())).toBe(true);
   });
 
-  test('issue text includes status, claim, PR, acceptance and a card marker', () => {
-    const card = makeCard('FND-020', 'A useful card');
+  test('issue body mirrors only metadata and never notes, evidence, context, acceptance or history', () => {
+    const card: TaskCard = {
+      ...makeCard('FND-020', 'A useful card'),
+      writePaths: ['src/private-path.ts'],
+      acceptance: ['ACCEPTANCE_SECRET_SHOULD_NOT_APPEAR'],
+      context: 'CONTEXT_SECRET_SHOULD_NOT_APPEAR',
+      testCommand: 'TEST_COMMAND_SECRET',
+      outOfScope: 'OUT_OF_SCOPE_SECRET',
+      integration: true,
+    };
     const task: TaskState = {
       status: 'claimed',
-      claim: { agent: 'agent-a1', at: new Date(T0).toISOString(), parked: false },
+      claim: { agent: 'agent-a1', at: new Date(T0).toISOString(), parked: true },
       history: [
-        { at: new Date(T0).toISOString(), event: 'claimed', agent: 'agent-a1', note: '' },
-        { at: new Date(T0 + 1000).toISOString(), event: 'note', agent: 'agent-a1', note: `Halfway ${'x'.repeat(400)}` },
+        { at: new Date(T0).toISOString(), event: 'claimed', agent: 'agent-a1', note: 'CLAIM_NOTE_SECRET' },
+        { at: new Date(T0 + 1000).toISOString(), event: 'note', agent: 'agent-a1', note: 'NOTE_SECRET_SHOULD_NOT_APPEAR' },
+        { at: new Date(T0 + 2000).toISOString(), event: 'accepted', agent: 'agent-a1', note: 'EVIDENCE_SECRET_SHOULD_NOT_APPEAR' },
       ],
     };
     expect(buildIssueTitle(card, task)).toBe('[claimed] FND-020: A useful card');
-    const body = buildIssueBody(card, task, (id) => (id === 'agent-a1' ? 'Account A · Agent 1' : id));
+    const body = buildIssueBody(card, task);
     expect(body).toContain('<!-- tycoon-card:FND-020 -->');
+    expect(body).toContain('Card: FND-020 — A useful card');
     expect(body).toContain('Status: **claimed**');
-    expect(body).toContain('Account A · Agent 1');
-    expect(body).toContain('src/fnd-020.ts');
-    expect(body).toContain('focused test passes');
-    expect(body).not.toContain('x'.repeat(300));
-    const acceptedBody = buildIssueBody(card, { ...task, status: 'accepted', acceptedAt: new Date(T0).toISOString(), acceptedBy: 'agent-a1', prUrl: 'https://github.com/Owner/Repo/pull/5' });
-    expect(acceptedBody).toContain('https://github.com/Owner/Repo/pull/5');
+    expect(body).toContain('Stage: 1 | Lane: foundation | Size: S | integration');
+    expect(body).not.toContain('http');
+    for (const forbidden of [
+      'ACCEPTANCE_SECRET_SHOULD_NOT_APPEAR',
+      'CONTEXT_SECRET_SHOULD_NOT_APPEAR',
+      'TEST_COMMAND_SECRET',
+      'OUT_OF_SCOPE_SECRET',
+      'CLAIM_NOTE_SECRET',
+      'NOTE_SECRET_SHOULD_NOT_APPEAR',
+      'EVIDENCE_SECRET_SHOULD_NOT_APPEAR',
+      'src/private-path.ts',
+      '#fnd-020.ts',
+      'agent-a1',
+      'Account A',
+      'Claim:',
+      'parked',
+      'Write paths',
+      '## Acceptance checks',
+      '## Recent board notes',
+    ]) {
+      expect(body).not.toContain(forbidden);
+    }
+    // Notes and claim details never change the mirrored hash.
+    const withExtraNote: TaskState = {
+      ...task,
+      history: [...task.history, { at: new Date(T0 + 3000).toISOString(), event: 'note', agent: 'agent-a1', note: 'ANOTHER_NOTE_SECRET' }],
+    };
+    expect(cardMirrorHash(card, withExtraNote)).toBe(cardMirrorHash(card, task));
+
+    const acceptedTask: TaskState = {
+      ...task,
+      status: 'accepted',
+      claim: null,
+      acceptedAt: new Date(T0 + 3000).toISOString(),
+      acceptedBy: 'agent-a1',
+      prUrl: 'https://github.com/Owner/Repo/pull/5',
+      history: [...task.history, { at: new Date(T0 + 3000).toISOString(), event: 'accepted', agent: 'agent-a1', note: 'ACCEPTED_EVIDENCE_SECRET' }],
+    };
+    const acceptedBody = buildIssueBody(card, acceptedTask);
+    expect(acceptedBody).toContain('PR: https://github.com/Owner/Repo/pull/5');
     expect(acceptedBody).toContain('Status: **completed**');
-    expect(buildIssueTitle(card, { ...task, status: 'accepted' })).toStartWith('[completed]');
+    expect(acceptedBody).not.toContain('ACCEPTED_EVIDENCE_SECRET');
+    expect(acceptedBody).not.toContain('agent-a1');
+    expect(buildIssueTitle(card, acceptedTask)).toStartWith('[completed]');
+    const plainBody = buildIssueBody({ ...card, integration: false }, task);
+    expect(plainBody).toContain('Stage: 1 | Lane: foundation | Size: S\n');
+    expect(plainBody).not.toContain('| integration');
+  });
+
+  test('a card with notes and evidence mirrors cleanly without leaking them', () => {
+    const root = tmpDir();
+    saveGitHubMap(root, createGitHubMap(new Date(T0).toISOString(), 'CrimsonOnGit/Tycoon3D'));
+    const card: TaskCard = {
+      ...makeCard('FND-021', 'Card with history'),
+      acceptance: ['ACCEPTANCE_SECRET'],
+      context: 'CONTEXT_SECRET',
+      integration: true,
+    };
+    const state = makeState({
+      'FND-021': makeTask('ready', new Date(T0 + 1500).toISOString(), {
+        history: [
+          { at: new Date(T0).toISOString(), event: 'added', agent: 'taskmaster-a1', note: 'NOTE_SECRET' },
+          { at: new Date(T0 + 1000).toISOString(), event: 'note', agent: 'agent-a1', note: 'EVIDENCE_SECRET' },
+          { at: new Date(T0 + 1500).toISOString(), event: 'reopened', agent: 'taskmaster-a1', note: 'REOPEN_CONTEXT_SECRET' },
+        ],
+      }),
+    });
+    const gh = fakeGh((args) => {
+      if (args[0] === 'issue' && args[1] === 'create') return ok('https://github.com/CrimsonOnGit/Tycoon3D/issues/21\n');
+      return ok('');
+    });
+    const result = runGitHubSync({ root, cards: [card], state, repo: 'CrimsonOnGit/Tycoon3D', runner: gh.runner, now: () => T0 + 5000 });
+    expect(result.ok).toBe(true);
+    expect(result.created).toEqual(['FND-021']);
+    expect(gh.calls.length).toBe(1);
+    const call = gh.calls[0];
+    expect(call.slice(0, 3)).toEqual(['issue', 'create', '--repo']);
+    const bodyIndex = call.indexOf('--body');
+    expect(bodyIndex).toBeGreaterThan(-1);
+    const mirrored = call[bodyIndex + 1];
+    expect(mirrored).toContain('<!-- tycoon-card:FND-021 -->');
+    expect(mirrored).toContain('Card: FND-021 — Card with history');
+    expect(mirrored).toContain('Status: **ready**');
+    expect(mirrored).toContain('Stage: 1 | Lane: foundation | Size: S | integration');
+    for (const secret of ['NOTE_SECRET', 'EVIDENCE_SECRET', 'CONTEXT_SECRET', 'ACCEPTANCE_SECRET', 'REOPEN_CONTEXT_SECRET']) {
+      expect(mirrored).not.toContain(secret);
+    }
   });
 });
 
