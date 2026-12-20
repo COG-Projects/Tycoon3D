@@ -255,6 +255,9 @@ main { padding-top: 20px; }
 .owner i { width: 6px; height: 6px; border-radius: 50%; background: var(--owner, var(--dim)); display: inline-block; }
 .card-note { margin-top: 6px; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-time { margin-top: 5px; font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-eta { margin-top: 3px; font-size: 10.5px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-eta.typical { font-weight: 600; color: var(--dim); }
+.card-eta.over { color: #fcd34d; }
 .card-wait { color: #fcd34d; }
 .card.enter { animation: popIn .32s var(--ease) both; }
 .card.flash-done { animation: flashDone 2.2s var(--ease); }
@@ -755,6 +758,28 @@ main { padding-top: 20px; }
     }
     return dayClock(iso);
   }
+  function fmtElapsedMinutes(iso) {
+    if (!iso) return null;
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return null;
+    return Math.max(0, Math.floor((Date.now() - t) / 60000));
+  }
+  function etaLine(card, colId) {
+    var fallback = state.data && typeof state.data.etaFallbackMinutes === 'number' && isFinite(state.data.etaFallbackMinutes) ? state.data.etaFallbackMinutes : null;
+    if (colId === 'claimed' && card.claimedAt) {
+      var elapsed = fmtElapsedMinutes(card.claimedAt);
+      if (elapsed === null) return null;
+      var eta = typeof card.etaMinutes === 'number' && isFinite(card.etaMinutes) ? card.etaMinutes : null;
+      if (eta !== null) {
+        if (elapsed > eta) return { text: elapsed + 'm elapsed · ' + eta + 'm ETA · running long', cls: 'over' };
+        return { text: 'ETA ' + eta + 'm · ' + elapsed + 'm elapsed', cls: '' };
+      }
+      if (fallback !== null) return { text: '~' + fallback + 'm typical · ' + elapsed + 'm elapsed', cls: 'typical' };
+      return null;
+    }
+    if (colId === 'ready' && fallback !== null) return { text: '~' + fallback + 'm typical', cls: 'typical' };
+    return null;
+  }
   function shortAgent(id) {
     if (!id) return '';
     var tm = /^taskmaster-([ab])(\\d)$/.exec(id);
@@ -1128,6 +1153,8 @@ main { padding-top: 20px; }
       }
     }
     if (timeText) tile.appendChild(el('div', 'card-time', timeText));
+    var eta = etaLine(card, colId);
+    if (eta) tile.appendChild(el('div', 'card-eta' + (eta.cls ? ' ' + eta.cls : ''), eta.text));
     return tile;
   }
   function queueTile(item, index) {
@@ -2057,8 +2084,8 @@ main { padding-top: 20px; }
   function pipelineSig() {
     var d = state.data;
     return minuteBucket() + '|' + (d.openPrs && d.openPrs.updatedAt ? d.openPrs.updatedAt : '') + '|' + d.cards.map(function (c) {
-      return [c.id, c.status, c.claimedAt || '', c.acceptedAt || '', c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title, c.proposed ? 1 : 0, c.declined ? 1 : 0, (c.suggestions || []).length, (c.proposal && c.proposal.why) || '', (c.decline && c.decline.note) || ''].join('~');
-    }).join(';') + '|' + d.taskmasterQueue.map(function (q) { return q.id + ':' + q.acceptedAt + ':' + (q.prUrl ? 1 : 0) + ':' + q.kind; }).join(';');
+      return [c.id, c.status, c.claimedAt || '', c.etaMinutes === null || c.etaMinutes === undefined ? '' : c.etaMinutes, c.acceptedAt || '', c.latestNote || '', c.unlocks, (c.blockedBy || []).join('+'), c.lastEventAt || '', c.lastEvent || '', c.prUrl ? 1 : 0, c.claimAgent || '', c.title, c.proposed ? 1 : 0, c.declined ? 1 : 0, (c.suggestions || []).length, (c.proposal && c.proposal.why) || '', (c.decline && c.decline.note) || ''].join('~');
+    }).join(';') + '|' + (d.etaFallbackMinutes === null || d.etaFallbackMinutes === undefined ? '' : d.etaFallbackMinutes) + '|' + d.taskmasterQueue.map(function (q) { return q.id + ':' + q.acceptedAt + ':' + (q.prUrl ? 1 : 0) + ':' + q.kind; }).join(';');
   }
   function librarySig() {
     var d = state.data;
