@@ -49,6 +49,16 @@ import {
   type LiveRailRuntime,
 } from './liveMovement';
 import { RailBlockController, RailPathCache } from '../rail/path';
+import {
+  abandonBay,
+  beginService,
+  getQueueEntry,
+  readStopQueue,
+  releaseBay,
+  requestBay,
+  syncStopQueues,
+} from '../roads/queues';
+import { STOP_KIND_FOR_TRANSPORT } from './drafts';
 import { MilestoneUnlockHooks, applyLiveDeliveryMilestones } from './milestoneHooks';
 import type { CargoLot, Stop, VehicleState } from './types';
 
@@ -78,6 +88,9 @@ export interface LiveFleetRuntime extends LiveRailRuntime {
   milestones: MilestoneUnlockHooks;
   // Rail block id space the block controller was last reset for (FLT-036).
   railBlocksVersion: number | null;
+  // Stop queue status per vehicle, refreshed once per tick (FLT-037).
+  stopQueueCache: Map<number, { stopId: number; status: 'waiting' | 'reserved' | 'servicing' }>;
+  queueNormalized: boolean;
 }
 
 function companyIdOf(state: GameState): number {
@@ -103,6 +116,8 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     railGridVersion: null,
     railGrid: null,
     railBlocksVersion: null,
+    stopQueueCache: new Map(),
+    queueNormalized: false,
   };
 }
 
@@ -522,14 +537,16 @@ function localSupplyAt(state: GameState, stopId: number): { station: StationStat
   return { station, supply };
 }
 
-function serveLiveStop(
+type LiveStopOutcome = StopArrivalOutcome & StopDwellOutcome;
+
+function serveLiveStopCore(
   ctx: SimContext,
   definitions: readonly Stop[],
   vehicle: VehicleState,
   order: StopArrivalRequest['order'],
   stop: StopInfo,
   isDwell: boolean,
-): StopArrivalOutcome & StopDwellOutcome {
+): LiveStopOutcome {
   const state = ctx.state;
   const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
   const tv = ensureTransferVehicle(ctx, vehicle);
@@ -700,14 +717,177 @@ function serveLiveStop(
     : { dwellTicks: Math.max(0, result.dwellTicks), dwellReason: 'dwell', alert: null };
 }
 
+// A stop takes a bay queue only when the live stop kind fits the vehicle transport. Legacy
+// routes to a mismatched stop kind keep the old unqueued service so saves and tests do not
+// break.
+function usesStopBayQueue(
+  definitions: readonly Stop[],
+  vehicle: VehicleState,
+  stopId: number,
+): boolean {
+  const definition = definitions.find((candidate) => candidate.id === stopId);
+  return (
+    !!definition &&
+    definition.kind === STOP_KIND_FOR_TRANSPORT[vehicle.transport] &&
+    definition.bays >= 1
+  );
+}
+
+function stopBayWaitAlert(stop: StopInfo): string {
+  const place = stop.kind === 'rail_station' ? `station ${stop.id}` : `stop ${stop.id}`;
+  return `Waiting for a free bay at ${place}.`;
+}
+
+function serveLiveStopArrival(
+  ctx: SimContext,
+  definitions: readonly Stop[],
+  request: StopArrivalRequest,
+): LiveStopOutcome {
+  const state = ctx.state;
+  const vehicle = request.vehicle;
+  const stop = request.stop;
+  if (!usesStopBayQueue(definitions, vehicle, stop.id)) {
+    return serveLiveStopCore(ctx, definitions, vehicle, request.order, stop, false);
+  }
+  let entry = getQueueEntry(state, stop.id, vehicle.id);
+  if (entry?.status === 'servicing') {
+    // A stale bay from an earlier visit: free it and take a place in line again.
+    const released = releaseBay(state, stop.id, vehicle.id);
+    if (!released.ok) abandonBay(state, stop.id, vehicle.id);
+    entry = null;
+  }
+  if (!entry) {
+    const requested = requestBay(state, stop.id, vehicle.transport, vehicle.id, {
+      arrivedTick: currentTick(state),
+    });
+    if (!requested.ok) {
+      return {
+        dwellTicks: 0,
+        dwellReason: 'fullLoad',
+        alert: `Stop bay request failed: ${requested.error}`,
+      };
+    }
+    entry = getQueueEntry(state, stop.id, vehicle.id) ?? requested.entry ?? null;
+  }
+  if (entry?.status === 'waiting') {
+    return {
+      dwellTicks: 0,
+      dwellReason: 'fullLoad',
+      alert: stopBayWaitAlert(stop),
+    };
+  }
+  if (!entry) {
+    return serveLiveStopCore(ctx, definitions, vehicle, request.order, stop, false);
+  }
+  const begun = beginService(state, stop.id, vehicle.id);
+  if (!begun.ok) {
+    abandonBay(state, stop.id, vehicle.id);
+    return {
+      dwellTicks: 0,
+      dwellReason: 'fullLoad',
+      alert: `Stop bay service failed: ${begun.error}`,
+    };
+  }
+  return serveLiveStopCore(ctx, definitions, vehicle, request.order, stop, false);
+}
+
+function serveLiveStopDwell(
+  ctx: SimContext,
+  definitions: readonly Stop[],
+  request: StopDwellRequest,
+): StopDwellOutcome | void {
+  const state = ctx.state;
+  const vehicle = request.vehicle;
+  const stop = request.stop;
+  if (!usesStopBayQueue(definitions, vehicle, stop.id)) {
+    if (vehicle.dwellReason !== 'fullLoad') return undefined;
+    return serveLiveStopCore(ctx, definitions, vehicle, request.order, stop, true);
+  }
+  const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
+  const cached = runtime.stopQueueCache.get(vehicle.id);
+  const entry =
+    cached && cached.stopId === stop.id
+      ? cached
+      : getQueueEntry(state, stop.id, vehicle.id);
+  if (!entry) {
+    return serveLiveStopArrival(ctx, definitions, request);
+  }
+  if (entry.status === 'waiting') {
+    return {
+      dwellTicks: 0,
+      dwellReason: 'fullLoad',
+      alert: stopBayWaitAlert(stop),
+    };
+  }
+  if (entry.status === 'reserved') {
+    const begun = beginService(state, stop.id, vehicle.id);
+    if (!begun.ok) {
+      abandonBay(state, stop.id, vehicle.id);
+      return { leave: true, alert: `Stop bay service failed: ${begun.error}` };
+    }
+    return serveLiveStopCore(ctx, definitions, vehicle, request.order, stop, false);
+  }
+  if (vehicle.dwellReason === 'fullLoad') {
+    const outcome = serveLiveStopCore(ctx, definitions, vehicle, request.order, stop, true);
+    if (outcome.leave === true || outcome.dwellReason !== 'fullLoad') {
+      const released = releaseBay(state, stop.id, vehicle.id);
+      if (!released.ok) abandonBay(state, stop.id, vehicle.id);
+      return { ...outcome, leave: true };
+    }
+    return outcome;
+  }
+  if (vehicle.dwellTicks > 0) return undefined;
+  const released = releaseBay(state, stop.id, vehicle.id);
+  if (!released.ok) abandonBay(state, stop.id, vehicle.id);
+  return { leave: true, alert: null };
+}
+
+// Drop queue entries for vehicles that are no longer dwelling at that stop, or whose stop or
+// order disappeared. This keeps bays from staying occupied after route edits or stop removal.
+function reconcileLiveStopBays(
+  ctx: SimContext,
+  infos: readonly StopInfo[],
+  runtime: LiveFleetRuntime,
+): void {
+  const state = ctx.state;
+  runtime.stopQueueCache.clear();
+  if (!runtime.queueNormalized) {
+    runtime.queueNormalized = true;
+    if (state.stopQueues !== undefined) syncStopQueues(state);
+  }
+  const snapshot = readStopQueue(state);
+  if (!snapshot || snapshot.entries.length === 0) return;
+  const vehiclesById = new Map(state.vehicles.map((vehicle) => [vehicle.id, vehicle]));
+  const infosById = new Map(infos.map((info) => [info.id, info]));
+  const routesById = new Map(state.routes.map((route) => [route.id, route]));
+  for (const entry of snapshot.entries) {
+    const vehicle = vehiclesById.get(entry.vehicleId);
+    const info = infosById.get(entry.stopId);
+    let stale = !vehicle || !info || vehicle.status !== 'dwelling';
+    if (!stale && vehicle && info) {
+      if (vehicle.tile.x !== info.entryTile.x || vehicle.tile.y !== info.entryTile.y) stale = true;
+      const route = routesById.get(vehicle.routeId as number);
+      const order = route?.orders[vehicle.currentOrder];
+      if (!route || !order || order.stopId !== entry.stopId) stale = true;
+    }
+    if (stale) {
+      abandonBay(state, entry.stopId, entry.vehicleId);
+    } else {
+      runtime.stopQueueCache.set(entry.vehicleId, {
+        stopId: entry.stopId,
+        status: entry.status,
+      });
+    }
+  }
+}
+
 function createLiveStopService(ctx: SimContext, definitions: readonly Stop[]): StopService {
   return {
     arrive(request: StopArrivalRequest): StopArrivalOutcome {
-      return serveLiveStop(ctx, definitions, request.vehicle, request.order, request.stop, false);
+      return serveLiveStopArrival(ctx, definitions, request);
     },
     dwell(request: StopDwellRequest): StopDwellOutcome | void {
-      if (request.vehicle.dwellReason !== 'fullLoad') return undefined;
-      return serveLiveStop(ctx, definitions, request.vehicle, request.order, request.stop, true);
+      return serveLiveStopDwell(ctx, definitions, request);
     },
   };
 }
@@ -773,6 +953,7 @@ export function tickLiveFleet(
   }
 
   const { infos, definitions } = collectLiveStops(state);
+  reconcileLiveStopBays(ctx, infos, runtime);
   const roadWorld: StateMachineWorld = {
     mapSize: state.mapSize,
     roads: state.roads,
