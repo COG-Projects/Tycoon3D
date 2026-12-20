@@ -38,6 +38,9 @@ import { OnboardingGuide, PolishController, applyPolishToDocument } from './ui/p
 import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';
 import { SaveUiController } from './ui/panels/saveUi';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
+import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';
+import { RivalsPanel } from './ui/panels/rivals';
+import { buildLiveRivalsView } from './sim/rivals/leaderboard';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
@@ -166,6 +169,9 @@ let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
+let financePanel: FinancePanel | null = null;
+let rivalsPanel: RivalsPanel | null = null;
+let lastRivalsDay: number | null = null;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
@@ -1271,6 +1277,11 @@ window.addEventListener('keydown', (event) => {
     case 'KeyH':
       liveView?.toggleFollowSelected();
       break;
+    case 'KeyG':
+      // UI-037: the finance hotkey resolves through the remappable openFinance keybind action.
+      if (saveUi?.isOpen || onboarding?.isOpen) break;
+      hudShell?.toggle('finance');
+      break;
     case 'KeyI':
       if (liveView) liveView.toggleIsometric();
       else renderer.rig.toggleIsometric();
@@ -1347,6 +1358,8 @@ function handleLoad(): void {
   railAnchor = null;
   createBuildToolsForState();
   if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
+  if (hudShell?.getActivePanel() === 'finance') hudShell.open('finance');
+  if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -1749,7 +1762,7 @@ function renderShellPanel(body: HTMLElement, panelId: HudPanelId): void {
   shellParagraph(
     body,
     'hud-shell-hint',
-    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview. U cycles overlays, C toggles top-down, H follows the selected vehicle. Esc closes this panel.',
+    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview, G finance. U cycles overlays, C toggles top-down, H follows the selected vehicle. Esc closes this panel.',
   );
 }
 
@@ -1800,6 +1813,29 @@ hudShell.registerPanel('routes', (body) => {
 hudShell.registerPanel('alerts', (body) => {
   fleetWiring?.mountAlerts(body);
 });
+hudShell.registerPanel('finance', (body) => {
+  const panel = financePanel ?? createFinancePanel();
+  financePanel = panel;
+  panel.mount(body);
+  panel.update({ state: sim.state });
+  return () => {
+    panel.unmount();
+  };
+});
+function buildRivalsUpdateFor(state: GameState) {
+  const view = buildLiveRivalsView(state);
+  return { leaderboards: view.leaderboards, marketShare: view.marketShare, day: view.day };
+}
+hudShell.registerPanel('rivals', (body) => {
+  const panel = rivalsPanel ?? new RivalsPanel();
+  rivalsPanel = panel;
+  lastRivalsDay = Math.floor(sim.state.day);
+  panel.update(buildRivalsUpdateFor(sim.state));
+  panel.mount(body);
+  return () => {
+    panel.unmount();
+  };
+});
 
 createBuildToolsForState();
 bindBuildToolUi();
@@ -1828,6 +1864,7 @@ const STEP_MS = 1000 / SETTINGS.ticksPerSecond;
 let lastTime = performance.now();
 let accumulator = 0;
 let lastTutorialUpdate = 0;
+let lastFinanceUpdate = 0;
 
 function updateTutorialPanel(): void {
   if (!tutorialPanel) return;
@@ -1885,6 +1922,21 @@ function frame(now: number): void {
     });
     errorBoundary.run('frame.orderEditor', () => {
       orderWiring?.sync();
+    });
+    errorBoundary.run('frame.finance', () => {
+      // UI-037: keep the open finance panel live at two updates per second.
+      if (hudShell?.getActivePanel() !== 'finance') return;
+      if (now - lastFinanceUpdate < 500) return;
+      lastFinanceUpdate = now;
+      financePanel?.update({ state: sim.state });
+    });
+    errorBoundary.run('frame.rivals', () => {
+      // RIV-015: refresh the Rivals panel on day rollover only, never every frame.
+      if (hudShell?.getActivePanel() !== 'rivals' || !rivalsPanel) return;
+      const day = Math.floor(sim.state.day);
+      if (day === lastRivalsDay) return;
+      lastRivalsDay = day;
+      rivalsPanel.update(buildRivalsUpdateFor(sim.state));
     });
     errorBoundary.run('frame.selection', () => {
       selection?.refreshIfChanged();
