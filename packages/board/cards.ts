@@ -122,6 +122,94 @@ export function parseCard(filePath: string, file: string): TaskCard {
   };
 }
 
+export const TITLE_STOP_WORDS = new Set(['a', 'an', 'the', 'and', 'or', 'for', 'of', 'to', 'in', 'on', 'with', 'via', 'from', 'by', 'at', 'new']);
+
+export function titleTokens(title: string): string[] {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .map((token) => token.trim())
+    .filter((token) => token.length > 1 && !TITLE_STOP_WORDS.has(token));
+}
+
+/** Word overlap score (Jaccard) between two titles, 0..1. */
+export function titleSimilarity(a: string, b: string): number {
+  const ta = new Set(titleTokens(a));
+  const tb = new Set(titleTokens(b));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let common = 0;
+  for (const token of ta) if (tb.has(token)) common++;
+  return common / (ta.size + tb.size - common);
+}
+
+/** True when two titles are the same or nearly the same (shared words, not spelling). */
+export function titlesNearlySame(a: string, b: string): boolean {
+  const na = a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const nb = b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  return titleSimilarity(a, b) >= 0.6;
+}
+
+/** True when context text is empty or only repeats the card title (no real reason). */
+export function isTitleRepeatingText(text: string, title: string): boolean {
+  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = norm(text);
+  const h = norm(title);
+  if (!t) return true;
+  if (t === h) return true;
+  const titleTokens = new Set(h.split(' ').filter(Boolean));
+  const textTokens = t.split(' ').filter(Boolean);
+  if (textTokens.length > 0 && textTokens.every((token) => titleTokens.has(token) || TITLE_STOP_WORDS.has(token))) return true;
+  return titlesNearlySame(text, title) && titleSimilarity(text, title) >= 0.85;
+}
+
+export const MIN_CONTEXT_CHARS = 80;
+export const MIN_CONTEXT_WORDS = 10;
+export const MAX_TEST_COMMAND_CHARS = 200;
+
+export function contextWordCount(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
+}
+
+export function contextProblem(context: string, title: string): string | null {
+  const text = (context ?? '').trim();
+  if (!text) return 'Context / Why is missing';
+  if (isTitleRepeatingText(text, title)) return 'Context / Why only repeats the title';
+  const words = contextWordCount(text);
+  if (text.length < MIN_CONTEXT_CHARS || words < MIN_CONTEXT_WORDS) {
+    return `Context / Why is too short (${text.length} characters, ${words} words; need at least ${MIN_CONTEXT_CHARS} characters and ${MIN_CONTEXT_WORDS} words)`;
+  }
+  return null;
+}
+
+export function testCommandProblem(testCommand: string): string | null {
+  const raw = testCommand ?? '';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Test command is missing';
+  if (/[\r\n]/.test(raw)) return 'Test command must be on one line';
+  if (!/^bun(\s|$)/.test(trimmed)) return 'Test command must start with bun';
+  if (trimmed.length > MAX_TEST_COMMAND_CHARS) return `Test command is longer than ${MAX_TEST_COMMAND_CHARS} characters`;
+  return null;
+}
+
+/** Why a card is not ready (empty list means ready). */
+export function cardReadyIssues(card: Pick<TaskCard, 'title' | 'context' | 'testCommand'>): string[] {
+  const issues: string[] = [];
+  const context = contextProblem(card.context ?? '', card.title ?? '');
+  if (context) issues.push(context);
+  const test = testCommandProblem(card.testCommand ?? '');
+  if (test) issues.push(test);
+  return issues;
+}
+
+/** A card is ready only with real Context / Why and a focused bun Test command. */
+export function cardReady(card: Pick<TaskCard, 'title' | 'context' | 'testCommand'>): boolean {
+  return cardReadyIssues(card).length === 0;
+}
+
 /** Split a card markdown body into sections keyed by their lower-case ## heading. */
 export function cardSections(text: string): Map<string, string> {
   const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');

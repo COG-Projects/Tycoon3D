@@ -3,7 +3,31 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { activeTaskCards, findClaimConflict, findPathOverlap } from './queries';
-import { coversIntegrationQueue, coversShared, isIntegrationCard, pathsOverlap } from './cards';
+import {
+  MAX_TEST_COMMAND_CHARS,
+  MIN_CONTEXT_CHARS,
+  MIN_CONTEXT_WORDS,
+  cardReady,
+  contextWordCount,
+  coversIntegrationQueue,
+  coversShared,
+  isIntegrationCard,
+  isTitleRepeatingText,
+  pathsOverlap,
+  titleSimilarity,
+  titlesNearlySame,
+} from './cards';
+
+export {
+  MAX_TEST_COMMAND_CHARS,
+  MIN_CONTEXT_CHARS,
+  MIN_CONTEXT_WORDS,
+  TITLE_STOP_WORDS,
+  isTitleRepeatingText,
+  titleSimilarity,
+  titleTokens,
+  titlesNearlySame,
+} from './cards';
 import { depsAccepted, isDeclinedProposal, isPendingProposal, isProposalCard, writeState } from './state';
 import { LANE_BY_ID, nowIso } from './types';
 import { recordActivity } from './slots';
@@ -87,61 +111,17 @@ export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Fl
   const card: TaskCard = {
     id, title, stage, lane: lane as LaneId, size: size as 'S' | 'M' | 'L', deps,
     writePaths, acceptance, integration, seed: false, planned: false, file: `${id}.md`,
+    context: why, testCommand, outOfScope,
   };
   cards.push(card);
   const at = nowIso(ctx);
   state.tasks[id] = {
-    status: depsAccepted(card, state) ? 'ready' : 'blocked',
+    status: depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked',
     claim: null,
     history: [{ at, event: 'added', agent, note: title }],
   };
   writeState(ctx, state);
   return id;
-}
-
-export const TITLE_STOP_WORDS = new Set(['a', 'an', 'the', 'and', 'or', 'for', 'of', 'to', 'in', 'on', 'with', 'via', 'from', 'by', 'at', 'new']);
-
-export function titleTokens(title: string): string[] {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .split(' ')
-    .map((token) => token.trim())
-    .filter((token) => token.length > 1 && !TITLE_STOP_WORDS.has(token));
-}
-
-/** Word overlap score (Jaccard) between two card titles, 0..1. */
-export function titleSimilarity(a: string, b: string): number {
-  const ta = new Set(titleTokens(a));
-  const tb = new Set(titleTokens(b));
-  if (ta.size === 0 || tb.size === 0) return 0;
-  let common = 0;
-  for (const token of ta) if (tb.has(token)) common++;
-  return common / (ta.size + tb.size - common);
-}
-
-/** True when two titles are the same or nearly the same (shared words, not spelling). */
-export function titlesNearlySame(a: string, b: string): boolean {
-  const na = a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const nb = b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  if (!na || !nb) return false;
-  if (na === nb) return true;
-  return titleSimilarity(a, b) >= 0.6;
-}
-
-export const MIN_CONTEXT_CHARS = 12;
-
-/** True when context text is empty or only repeats the card title (no real reason). */
-export function isTitleRepeatingText(text: string, title: string): boolean {
-  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const t = norm(text);
-  const h = norm(title);
-  if (!t) return true;
-  if (t === h) return true;
-  const titleTokens = new Set(h.split(' ').filter(Boolean));
-  const textTokens = t.split(' ').filter(Boolean);
-  if (textTokens.length > 0 && textTokens.every((token) => titleTokens.has(token) || TITLE_STOP_WORDS.has(token))) return true;
-  return titlesNearlySame(text, title) && titleSimilarity(text, title) >= 0.85;
 }
 
 /** Rules for new cards and proposals: real --why context that is not the title, plus a focused --test command. */
@@ -152,18 +132,24 @@ export function validateNewCardText(input: { title: string; why: string; testCom
     errors.push('--why is required: say why the change is needed and what the current behaviour is');
   } else if (/[\r\n]/.test(why)) {
     errors.push('Keep --why on one line.');
-  } else if (why.length < MIN_CONTEXT_CHARS) {
-    errors.push(`--why is too short (${why.length} characters): give at least ${MIN_CONTEXT_CHARS} characters of context`);
   } else if (isTitleRepeatingText(why, input.title)) {
     errors.push('--why only repeats the title: say why the change is needed and what the current behaviour is');
+  } else if (why.length < MIN_CONTEXT_CHARS || contextWordCount(why) < MIN_CONTEXT_WORDS) {
+    errors.push(
+      `--why is too short (${why.length} characters, ${contextWordCount(why)} words): give at least ${MIN_CONTEXT_CHARS} characters and ${MIN_CONTEXT_WORDS} words of context`,
+    );
   }
   const test = input.testCommand.trim();
   if (!test) {
     errors.push('--test is required: name the focused test command, for example bun test tests/<area>/');
-  } else if (/[\r\n]/.test(test)) {
+  } else if (/[\r\n]/.test(input.testCommand)) {
     errors.push('Keep --test on one line.');
   } else if (test.length < 3) {
     errors.push('--test is too short: name the focused test command.');
+  } else if (!/^bun(\s|$)/.test(test)) {
+    errors.push('--test must start with bun, for example bun test tests/<area>/');
+  } else if (test.length > MAX_TEST_COMMAND_CHARS) {
+    errors.push(`--test is too long (${test.length} characters): keep it at most ${MAX_TEST_COMMAND_CHARS} characters`);
   }
   return errors;
 }
@@ -358,6 +344,7 @@ export function cmdPropose(ctx: Ctx, cards: TaskCard[], state: BoardState, flags
   const card: TaskCard = {
     id, title, stage, lane: laneId as LaneId, size: size as 'S' | 'M' | 'L', deps: [],
     writePaths: effectiveWrite, acceptance: effectiveAccept, integration, seed: false, planned: false, file: `${id}.md`,
+    context: why, testCommand, outOfScope,
   };
   cards.push(card);
   state.tasks[id] = {
@@ -500,7 +487,7 @@ export function cmdApprove(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
   const proposer = task.proposal?.by ?? 'unknown';
   const at = nowIso(ctx);
   delete task.proposal;
-  task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  task.status = depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked';
   task.history.push({ at, event: 'approved', agent, note: `Approved proposal from ${proposer}` });
   recordActivity(state, agent, at, 'note', simplifyText(`Approved ${id}`), id, card.title);
   writeState(ctx, state);

@@ -3,7 +3,7 @@
 import { CLAIM_LEASE_MS, LANE_ORDER, LIVE_LEASE_MS, STATUSES, nowIso } from './types';
 import { depsAccepted, isDeclinedProposal, isPendingProposal, isProposalCard } from './state';
 import { liveUpdatedIso } from './slots';
-import { pathsOverlap } from './cards';
+import { cardReady, pathsOverlap } from './cards';
 import type { BoardState, Ctx, Status, TaskCard, TaskState } from './types';
 
 export function compareTasks(a: TaskCard, b: TaskCard): number {
@@ -21,6 +21,7 @@ export function unlockCounts(cards: TaskCard[], state: BoardState): Map<string, 
   for (const card of cards) {
     const task = state.tasks[card.id];
     if (task?.status !== 'blocked' || isProposalCard(task)) continue;
+    if (!cardReady(card)) continue;
     const unmet = card.deps.filter((dep) => state.tasks[dep]?.status !== 'accepted');
     if (unmet.length === 1) counts.set(unmet[0], (counts.get(unmet[0]) ?? 0) + 1);
   }
@@ -60,6 +61,15 @@ export function statusCounts(cards: TaskCard[], state: BoardState): Record<Statu
     if (status && (STATUSES as readonly string[]).includes(status)) counts[status]++;
   }
   return counts;
+}
+
+/** Blocked cards whose dependencies are met but which still lack real context or a bun test command. */
+export function needsRefinementCards(cards: TaskCard[], state: BoardState): TaskCard[] {
+  return cards.filter((card) => {
+    const task = state.tasks[card.id];
+    if (!task || task.status !== 'blocked' || isProposalCard(task)) return false;
+    return depsAccepted(card, state) && !cardReady(card);
+  });
 }
 
 export function proposalCounts(cards: TaskCard[], state: BoardState): { proposed: number; declined: number } {
@@ -161,7 +171,7 @@ export function releaseStale(ctx: Ctx, cards: TaskCard[], state: BoardState, opt
       note: `Auto-released: claim lease expired after ${Math.round(CLAIM_LEASE_MS / 60000)} minutes without activity`,
     });
     task.claim = null;
-    task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+    task.status = depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked';
     changed = true;
     if (!options.quiet) console.log(`Auto-released stale claim ${card.id} (${task.status}).`);
   }

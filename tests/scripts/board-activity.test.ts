@@ -31,6 +31,14 @@ function cardText(id: string, title: string, writePath: string): string {
     '  - test only',
     '---',
     '',
+    '## Context / Why',
+    '',
+    `Workers need a reliable audio fixture card for ${id} so activity, live lines and slot heartbeat tests can run without touching the real project backlog.`,
+    '',
+    '## Test command',
+    '',
+    '`bun test tests/scripts/board-activity.test.ts`',
+    '',
   ].join('\n');
 }
 

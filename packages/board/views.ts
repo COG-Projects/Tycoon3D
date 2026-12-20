@@ -1,7 +1,7 @@
 // Status, roster, swarm and verify output.
 
 import { ACCOUNT_GROUPS, ACCOUNTS, AGENT_IDS, LEGACY_AGENT_IDS, ROSTER_AGENTS } from './roster';
-import { activeClaims, activeTaskCards, compareByUnlock, findClaimConflict, lastActivityMs, proposalCounts, statusCounts, unlockCounts } from './queries';
+import { activeClaims, activeTaskCards, compareByUnlock, findClaimConflict, lastActivityMs, needsRefinementCards, proposalCounts, statusCounts, unlockCounts } from './queries';
 import { activeSlotEntries, liveEntries, liveStartedIso, liveUpdatedIso } from './slots';
 import { activityFor, simplifyCardTitle } from './board-activity';
 import { allHandsActive, isPendingProposal, isProposalCard } from './state';
@@ -50,6 +50,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   for (const agent of AGENT_IDS) readyByAgent[agent] = [...claimableIds];
   const ready = readyCards.map((card) => card.id);
   const checkins = state.notes.slice(-10);
+  const needsRefinement = needsRefinementCards(cards, state).map((card) => card.id);
 
   if (flags.json) {
     console.log(
@@ -69,6 +70,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
           allHands: state.allHands ?? null,
           readyByAgent,
           ready,
+          needsRefinement,
           unlocks: Object.fromEntries(readyCards.map((card) => [card.id, unlocks.get(card.id) ?? 0])),
           checkins,
         },
@@ -84,6 +86,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
     ? ` | proposed ${proposalTotals.proposed} | declined ${proposalTotals.declined}`
     : '';
   console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | completed ${counts.accepted} | blocked ${counts.blocked}${proposalBits}`);
+  console.log(`Needs refinement (${needsRefinement.length}): ${needsRefinement.length > 0 ? needsRefinement.join(', ') : 'none'}`);
   if (allHands && state.allHands) {
     console.log(`All-hands legacy flag: ON since ${state.allHands.since} by ${state.allHands.by}${state.allHands.note ? ` — ${state.allHands.note}` : ''}. Claims are always open to every roster agent.`);
   }
@@ -383,12 +386,12 @@ export function cmdSwarm(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: 
 }
 
 export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): void {
-  const { errors, warnings } = validate(cards, state);
+  const { errors, warnings, needsRefinement } = validate(cards, state);
   const counts = statusCounts(cards, state);
   const planned = cards.filter((card) => card.planned).length;
   const extra = cards.length - planned;
   if (flags.json) {
-    console.log(JSON.stringify({ ok: errors.length === 0, planned, extra, total: cards.length, counts, errors, warnings }, null, 2));
+    console.log(JSON.stringify({ ok: errors.length === 0, planned, extra, total: cards.length, counts, errors, warnings, needsRefinement }, null, 2));
     if (errors.length > 0) process.exitCode = 1;
     return;
   }
@@ -411,11 +414,11 @@ export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): v
 
 /** Validate card files only (no runtime state file needed); used by `verify --cards-only` and CI. */
 export function cmdVerifyCardsOnly(cards: TaskCard[], flags: Flags): void {
-  const { errors, warnings } = validateCardsOnly(cards);
+  const { errors, warnings, needsRefinement } = validateCardsOnly(cards);
   const planned = cards.filter((card) => card.planned).length;
   const extra = cards.length - planned;
   if (flags.json) {
-    console.log(JSON.stringify({ ok: errors.length === 0, cardsOnly: true, planned, extra, total: cards.length, errors, warnings }, null, 2));
+    console.log(JSON.stringify({ ok: errors.length === 0, cardsOnly: true, planned, extra, total: cards.length, errors, warnings, needsRefinement }, null, 2));
     if (errors.length > 0) process.exitCode = 1;
     return;
   }

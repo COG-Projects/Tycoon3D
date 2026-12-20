@@ -107,6 +107,14 @@ function cardText(id: string, lane: string, writePath: string, deps: string[] = 
     '',
     `Summary for ${id}.`,
     '',
+    '## Context / Why',
+    '',
+    `Workers need a reliable fixture for ${id} so board behaviour tests can run without relying on the real project backlog or state files.`,
+    '',
+    '## Test command',
+    '',
+    '`bun test tests/scripts/board.test.ts`',
+    '',
   ].join('\n');
 }
 
@@ -310,7 +318,7 @@ describe('claims, submit and PR URL', () => {
     expect(() => quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'agent-a1', '--note', 'gap'], { now: () => T0 + 1 }))).toThrow(/not a taskmaster/i);
     expect(() => quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'taskmaster-1', '--note', 'gap'], { now: () => T0 + 1 }))).toThrow(/legacy|history|old lead/i);
     expect(quiet(() => run(dir, ['reopen', 'FND-090', '--agent', 'taskmaster-b1', '--note', 'gap'], { now: () => T0 + 2 }))).toBe(0);
-    const add = ['add', '--id', 'FND-099', '--title', 'Extra card', '--stage', '0', '--lane', 'foundation', '--size', 'S', '--deps', '', '--write', 'src/extraCard.ts', '--accept', 'focused test passes', '--why', 'The gate has no card for the extra helper and workers rebuild it by hand', '--test', 'bun test tests/sim/extraCard.test.ts'];
+    const add = ['add', '--id', 'FND-099', '--title', 'Extra card', '--stage', '0', '--lane', 'foundation', '--size', 'S', '--deps', '', '--write', 'src/extraCard.ts', '--accept', 'focused test passes', '--why', 'The gate has no card for the extra helper, so every worker rebuilds the same helper by hand and the board cannot track that work', '--test', 'bun test tests/sim/extraCard.test.ts'];
     expect(() => quiet(() => run(dir, [...add, '--agent', 'agent-a1']))).toThrow(/not a taskmaster/i);
     expect(() => quiet(() => run(dir, [...add, '--agent', 'taskmaster-1']))).toThrow(/legacy|history|old lead/i);
     expect(() => quiet(() => run(dir, [...add, '--agent', 'taskmaster-a1']))).not.toThrow();
@@ -640,16 +648,17 @@ describe('proposals, suggestions and declines', () => {
   test('any roster slot can propose a blocked card with a proposal flag in state and docs/backlog', () => {
     const dir = miniBoard(testCards());
     const before = jsonRun(dir, ['status', '--json']);
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Add a weather system to the world', '--lane', 'world', '--why', 'OpenTTD has seasons (PR #12)', '--test', 'bun test tests/sim/weather.test.ts', '--stage', '2', '--size', 'M', '--write', 'src/sim/weather.ts', '--accept', 'focused test passes|check passes'], { now: () => T0 }));
+    const weatherWhy = 'OpenTTD has changing seasons and weather that affects vehicle speed, so routes need a weather system to react to rain and snow';
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Add a weather system to the world', '--lane', 'world', '--why', weatherWhy, '--test', 'bun test tests/sim/weather.test.ts', '--stage', '2', '--size', 'M', '--write', 'src/sim/weather.ts', '--accept', 'focused test passes|check passes'], { now: () => T0 }));
     const state = readState(dir);
     const task = state.tasks['WLD-001'];
     expect(task.status).toBe('blocked');
-    expect(task.proposal).toEqual({ by: 'agent-a1', at: new Date(T0).toISOString(), why: 'OpenTTD has seasons (PR #12)' });
+    expect(task.proposal).toEqual({ by: 'agent-a1', at: new Date(T0).toISOString(), why: weatherWhy });
     expect(task.claim).toBeNull();
     expect(task.history[0].event).toBe('proposed');
     const file = readFileSync(path.join(dir, 'docs', 'backlog', 'WLD-001.md'), 'utf8');
     expect(file).toContain('## Context / Why');
-    expect(file).toContain('OpenTTD has seasons (PR #12)');
+    expect(file).toContain(weatherWhy);
     expect(file).toContain('## Test command');
     expect(file).toContain('bun test tests/sim/weather.test.ts');
     expect(file).toContain('Proposed by agent-a1');
@@ -681,7 +690,7 @@ describe('proposals, suggestions and declines', () => {
 
   test('proposed cards do not lock write paths of other cards', () => {
     const dir = miniBoard(testCards());
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique idea for lock check', '--lane', 'foundation', '--why', 'A shared idea lock keeps two agents from editing one helper', '--test', 'bun test tests/sim/sharedIdea.test.ts', '--write', 'src/sim/sharedIdea.ts'], { now: () => T0 }));
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique idea for lock check', '--lane', 'foundation', '--why', 'A shared idea lock keeps two agents from editing one helper at the same time and prevents conflicting changes during review', '--test', 'bun test tests/sim/sharedIdea.test.ts', '--write', 'src/sim/sharedIdea.ts'], { now: () => T0 }));
     // Another card now covers the same path and is integration; it can still be claimed.
     const other = cardText('FND-092', 'foundation', 'src/sim/sharedIdea.ts', [], 0, 'Another card on the same path').replace(/\n---\n/, '\nintegration: true\n---\n');
     writeFileSync(path.join(dir, 'docs', 'backlog', 'FND-092.md'), other, 'utf8');
@@ -692,15 +701,15 @@ describe('proposals, suggestions and declines', () => {
 
   test('propose rejects duplicate write paths, ID and nearly same title and offers suggest', () => {
     const dir = miniBoard(testCards());
-    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'A completely new thing', '--lane', 'foundation', '--why', 'Needs a new gate helper for the tests', '--test', 'bun test tests/sim/gate.test.ts', '--write', 'src/sim/testGate.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a1 --note/);
-    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Test gate card', '--lane', 'foundation', '--why', 'Needs a gate helper with another path', '--test', 'bun test tests/sim/gate.test.ts', '--write', 'src/sim/somethingElse.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a2 --note/);
-    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Another unique title here', '--lane', 'foundation', '--why', 'Needs a unique helper for the duplicate ID check', '--test', 'bun test tests/sim/unique.test.ts', '--id', 'FND-090', '--write', 'src/sim/unique.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a2 --note/);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'A completely new thing', '--lane', 'foundation', '--why', 'Workers need a new gate helper for the tests because the current gate logic is copied in several places', '--test', 'bun test tests/sim/gate.test.ts', '--write', 'src/sim/testGate.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a1 --note/);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Test gate card', '--lane', 'foundation', '--why', 'Workers need a gate helper with another path for the dedicated test helper module to avoid duplicate code', '--test', 'bun test tests/sim/gate.test.ts', '--write', 'src/sim/somethingElse.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a2 --note/);
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Another unique title here', '--lane', 'foundation', '--why', 'Workers need a unique helper for the duplicate ID check so the card pool keeps distinct identifiers for every job', '--test', 'bun test tests/sim/unique.test.ts', '--id', 'FND-090', '--write', 'src/sim/unique.ts'], { now: () => T0 }))).toThrow(/suggest FND-090 --agent agent-a2 --note/);
     // Nothing was created by a rejected propose.
     expect(loadCards(makeCtx(dir)).length).toBe(6);
     expect(Object.keys(readState(dir).tasks).sort()).toEqual(['FND-090', 'FND-091', 'FND-092', 'FND-093', 'FND-094', 'FND-095']);
     // Pending proposals are part of the duplicate pool too.
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique proposal for the pool', '--lane', 'foundation', '--why', 'Needs a pool helper so proposals can share paths', '--test', 'bun test tests/sim/pool.test.ts', '--write', 'src/sim/uniqueProposal.ts'], { now: () => T0 }));
-    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Another thing entirely', '--lane', 'foundation', '--why', 'Needs the same pool helper for a different job', '--test', 'bun test tests/sim/pool.test.ts', '--write', 'src/sim/uniqueProposal.ts'], { now: () => T0 + 1 }))).toThrow(/suggest FND-096 --agent agent-a2 --note/);
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique proposal for the pool', '--lane', 'foundation', '--why', 'Workers need a pool helper so proposals can share paths without blocking each other during review and merge work', '--test', 'bun test tests/sim/pool.test.ts', '--write', 'src/sim/uniqueProposal.ts'], { now: () => T0 }));
+    expect(() => quiet(() => run(dir, ['propose', '--agent', 'agent-a2', '--title', 'Another thing entirely', '--lane', 'foundation', '--why', 'Workers need the same pool helper for a different job so duplicate coverage is rejected before new cards are created', '--test', 'bun test tests/sim/pool.test.ts', '--write', 'src/sim/uniqueProposal.ts'], { now: () => T0 + 1 }))).toThrow(/suggest FND-096 --agent agent-a2 --note/);
     expect(loadCards(makeCtx(dir)).length).toBe(7);
   });
 
@@ -734,7 +743,7 @@ describe('proposals, suggestions and declines', () => {
 
   test('approve is taskmaster-only, checks lane prefix, deps and overlap, clears the flag and makes the card claimable', () => {
     const dir = miniBoard(testCards());
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique new foundation card', '--lane', 'foundation', '--why', 'Needs a new area helper before other cards can use it', '--test', 'bun test tests/sim/newArea.test.ts', '--write', 'src/sim/newArea.ts'], { now: () => T0 }));
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique new foundation card', '--lane', 'foundation', '--why', 'Workers need a new area helper before other cards can use it, because the shared helper does not exist yet', '--test', 'bun test tests/sim/newArea.test.ts', '--write', 'src/sim/newArea.ts'], { now: () => T0 }));
     expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'agent-a1']))).toThrow(/not a taskmaster/i);
     expect(() => quiet(() => run(dir, ['approve', 'FND-096', '--agent', 'taskmaster-1']))).toThrow(/legacy|history|old lead/i);
     const file = path.join(dir, 'docs', 'backlog', 'FND-096.md');
@@ -772,7 +781,7 @@ describe('proposals, suggestions and declines', () => {
     quiet(() => run(dir, ['claim', 'FND-096', '--agent', 'agent-a3'], { now: () => T0 + 6 }));
     expect(readState(dir).tasks['FND-096'].status).toBe('claimed');
     // Approved card with unmet deps goes to blocked, not ready.
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Second unique proposal', '--lane', 'foundation', '--why', 'Needs a second area helper with unmet dependencies', '--test', 'bun test tests/sim/secondNew.test.ts', '--write', 'src/sim/secondNew.ts'], { now: () => T0 + 7 }));
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Second unique proposal', '--lane', 'foundation', '--why', 'Workers need a second area helper with unmet dependencies so the approval path can test blocked cards properly', '--test', 'bun test tests/sim/secondNew.test.ts', '--write', 'src/sim/secondNew.ts'], { now: () => T0 + 7 }));
     const file2 = path.join(dir, 'docs', 'backlog', 'FND-097.md');
     writeFileSync(file2, readFileSync(file2, 'utf8').replace('deps: []', 'deps: [FND-091]'), 'utf8');
     quiet(() => run(dir, ['approve', 'FND-097', '--agent', 'taskmaster-a1'], { now: () => T0 + 8 }));
@@ -783,7 +792,7 @@ describe('proposals, suggestions and declines', () => {
 
   test('decline is taskmaster-only and removes the proposal from counts, claim and approve', () => {
     const dir = miniBoard(testCards());
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Idea to decline', '--lane', 'foundation', '--why', 'Low value idea that a taskmaster may decline', '--test', 'bun test tests/sim/decline.test.ts', '--write', 'src/sim/declineMe.ts'], { now: () => T0 }));
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Idea to decline', '--lane', 'foundation', '--why', 'This low value idea is described only so a taskmaster may decline it during the proposal workflow test', '--test', 'bun test tests/sim/decline.test.ts', '--write', 'src/sim/declineMe.ts'], { now: () => T0 }));
     expect(() => quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'agent-a1', '--note', 'no'], { now: () => T0 + 1 }))).toThrow(/not a taskmaster/i);
     expect(() => quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'taskmaster-a1'], { now: () => T0 + 1 }))).toThrow(/reason/i);
     quiet(() => run(dir, ['decline', 'FND-096', '--agent', 'taskmaster-a1', '--note', 'Not needed now'], { now: () => T0 + 2 }));
@@ -818,7 +827,8 @@ describe('proposals, suggestions and declines', () => {
 
   test('live board page data keeps proposals separate with proposer, why, timestamp and suggestions', () => {
     const dir = miniBoard(testCards());
-    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique proposal for the page', '--lane', 'foundation', '--why', 'Found on the live page and needs a panel helper', '--test', 'bun test tests/ui/pageArea.test.ts', '--write', 'src/sim/pageArea.ts'], { now: () => T0 }));
+    const pageWhy = 'Found on the live page and needs a panel helper so proposals stay visible with their reason, author and timestamp';
+    quiet(() => run(dir, ['propose', '--agent', 'agent-a1', '--title', 'Unique proposal for the page', '--lane', 'foundation', '--why', pageWhy, '--test', 'bun test tests/ui/pageArea.test.ts', '--write', 'src/sim/pageArea.ts'], { now: () => T0 }));
     quiet(() => run(dir, ['suggest', 'FND-092', '--agent', 'agent-b2', '--note', 'Cover the empty route'], { now: () => T0 + 1000 }));
     const data = buildBoardPageData(dir);
     expect(data.counts.proposed).toBe(1);
@@ -829,7 +839,7 @@ describe('proposals, suggestions and declines', () => {
       id: 'FND-096',
       title: 'Unique proposal for the page',
       by: 'agent-a1',
-      why: 'Found on the live page and needs a panel helper',
+      why: pageWhy,
       at: new Date(T0).toISOString(),
     });
     expect(data.proposed[0].byLabel).toContain('Account A');
@@ -839,7 +849,7 @@ describe('proposals, suggestions and declines', () => {
     expect(prop.proposed).toBe(true);
     expect(prop.declined).toBeNull();
     expect(prop.status).toBe('blocked');
-    expect(prop.proposal?.why).toBe('Found on the live page and needs a panel helper');
+    expect(prop.proposal?.why).toBe(pageWhy);
     const withSuggestion = data.cards.find((card) => card.id === 'FND-092')!;
     expect(withSuggestion.suggestions.length).toBe(1);
     expect(withSuggestion.suggestions[0]).toMatchObject({ agent: 'agent-b2', note: 'Cover the empty route', dismissed: false });
@@ -864,16 +874,21 @@ describe('card descriptions: context, test command and acceptance checks', () =>
     '--stage', '1', '--lane', 'foundation', '--size', 'S', '--deps', '',
     '--write', 'src/sim/bodyCard.ts', '--accept', 'focused test passes|board verify passes',
   ];
-  const realWhy = 'Signals reset to green after load, so trains crash on the first tick';
+  const realWhy = 'Signals reset to green after load, so trains crash on the first tick and every route must be rebuilt before service resumes';
   const realTest = 'bun test tests/sim/bodyCard.test.ts';
 
   test('board add rejects missing, too short or title-repeating context and a missing test command', () => {
     const dir = miniBoard(testCards());
     expect(() => quiet(() => run(dir, addBase))).toThrow(/--why is required/);
     expect(() => quiet(() => run(dir, [...addBase, '--why', 'gap']))).toThrow(/too short/);
+    expect(() => quiet(() => run(dir, [...addBase, '--why', 'x'.repeat(90)]))).toThrow(/too short/);
     expect(() => quiet(() => run(dir, [...addBase, '--why', 'Keep rail signals in sync after a save load']))).toThrow(/only repeats the title/);
     expect(() => quiet(() => run(dir, [...addBase, '--why', realWhy]))).toThrow(/--test is required/);
     expect(() => quiet(() => run(dir, [...addBase, '--why', realWhy, '--test', '  ']))).toThrow(/--test is required/);
+    expect(() => quiet(() => run(dir, [...addBase, '--why', realWhy, '--test', 'node --test tests/sim/bodyCard.test.ts']))).toThrow(/start with bun/);
+    expect(() => quiet(() => run(dir, [...addBase, '--why', realWhy, '--test', `bun test ${'x'.repeat(200)}`]))).toThrow(/too long/);
+    expect(() => quiet(() => run(dir, [...addBase, '--why', `${realWhy}\nsecond line`, '--test', realTest]))).toThrow(/one line/);
+    expect(() => quiet(() => run(dir, [...addBase, '--why', realWhy, '--test', `${realTest}\nsecond line`]))).toThrow(/one line/);
     expect(loadCards(makeCtx(dir)).some((card) => card.id === 'FND-097')).toBe(false);
     expect(isTitleRepeatingText('Keep rail signals in sync after a save load.', 'Keep rail signals in sync after a save load')).toBe(true);
     expect(isTitleRepeatingText('Signals reset to green after load, so trains crash', 'Keep rail signals in sync after a save load')).toBe(false);
@@ -882,12 +897,16 @@ describe('card descriptions: context, test command and acceptance checks', () =>
   test('board propose rejects a title-repeating reason and a missing test command', () => {
     const dir = miniBoard(testCards());
     const base = ['propose', '--agent', 'agent-a1', '--title', 'Add a weather system to the world', '--lane', 'world', '--stage', '2', '--write', 'src/sim/weather.ts', '--accept', 'focused test passes'];
+    const weatherWhy = 'OpenTTD has changing seasons and weather that affects vehicle speed, so routes need a weather system to react to rain and snow';
     expect(() => quiet(() => run(dir, [...base, '--why', 'Add a weather system to the world', '--test', 'bun test tests/sim/weather.test.ts']))).toThrow(/only repeats the title/);
-    expect(() => quiet(() => run(dir, [...base, '--why', 'OpenTTD has seasons and weather affects speed']))).toThrow(/--test is required/);
+    expect(() => quiet(() => run(dir, [...base, '--why', 'Too short reason']))).toThrow(/too short/);
+    expect(() => quiet(() => run(dir, [...base, '--why', weatherWhy]))).toThrow(/--test is required/);
+    expect(() => quiet(() => run(dir, [...base, '--why', weatherWhy, '--test', 'node --test tests/sim/weather.test.ts']))).toThrow(/start with bun/);
+    expect(() => quiet(() => run(dir, [...base, '--why', weatherWhy, '--test', `bun test ${'x'.repeat(200)}`]))).toThrow(/too long/);
     expect(loadCards(makeCtx(dir)).some((card) => card.id === 'WLD-001')).toBe(false);
-    quiet(() => run(dir, [...base, '--why', 'OpenTTD has seasons and weather affects speed', '--test', 'bun test tests/sim/weather.test.ts'], { now: () => T0 }));
+    quiet(() => run(dir, [...base, '--why', weatherWhy, '--test', 'bun test tests/sim/weather.test.ts'], { now: () => T0 }));
     const card = loadCards(makeCtx(dir)).find((item) => item.id === 'WLD-001')!;
-    expect(card.context).toBe('OpenTTD has seasons and weather affects speed');
+    expect(card.context).toBe(weatherWhy);
     expect(card.testCommand).toBe('bun test tests/sim/weather.test.ts');
   });
 
@@ -914,7 +933,7 @@ describe('card descriptions: context, test command and acceptance checks', () =>
     const text = withCapturedOutput({}, () => { run(dir, ['next', '--agent', 'agent-a1', '--limit', '8'], { now: () => T0 }); });
     expect(text).toContain('context: ' + realWhy);
     expect(text).toContain('acceptance: focused test passes | board verify passes');
-    expect(text).toContain('context: (none recorded)');
+    expect(text).not.toContain('FND-096');
     const json = JSON.parse(withCapturedOutput({}, () => { run(dir, ['next', '--json', '--limit', '8'], { now: () => T0 }); })) as Array<Record<string, unknown>>;
     const row = json.find((item) => item.id === 'FND-097')!;
     expect(row.context).toBe(realWhy);
@@ -924,27 +943,91 @@ describe('card descriptions: context, test command and acceptance checks', () =>
     expect(row.id).toBe('FND-097');
   });
 
-  test('old cards without context or test command load and work; verify warns but does not fail', () => {
-    const dir = miniBoard(testCards());
-    const cards = loadCards(makeCtx(dir));
-    expect(cards.find((card) => card.id === 'FND-090')!.context).toBe('');
-    expect(cards.find((card) => card.id === 'FND-090')!.testCommand).toBe('');
-    const result = validate(cards, loadState(makeCtx(dir)));
-    // Thin old cards only produce warnings, never errors.
-    expect(result.errors.some((message) => /context|test command|thin/i.test(message))).toBe(false);
-    expect(result.warnings.some((warning) => /Context \/ Why/.test(warning) && /FND-090/.test(warning))).toBe(true);
-    expect(result.warnings.some((warning) => /Test command/.test(warning))).toBe(true);
-    const verify = jsonRun(dir, ['verify', '--json']) as { ok: boolean; errors: string[]; warnings: string[] };
-    expect(verify.errors.some((message) => /context|test command|thin/i.test(message))).toBe(false);
-    expect(verify.warnings.length).toBeGreaterThan(0);
+  test('a thin blocked card with met dependencies stays blocked under needs refinement; enriching promotes it', () => {
+    const thinText = cardText('FND-096', 'foundation', 'src/sim/thinGate.ts', [], 0, 'Thin gate card')
+      .replace(/## Context \/ Why\n\n[^\n]+\n/, '')
+      .replace(/## Test command\n\n[^\n]+\n/, '');
+    const dir = miniBoard({ ...testCards(), 'FND-096': thinText });
+    const seed = readState(dir);
+    seed.tasks['FND-096'] = { status: 'blocked', claim: null, history: [] };
+    writeState(dir, seed);
+    const loaded = loadState(makeCtx(dir));
+    expect(loaded.tasks['FND-096'].status).toBe('blocked');
+    const status = jsonRun(dir, ['status', '--json']);
+    expect(status.needsRefinement).toContain('FND-096');
+    expect(status.ready).not.toContain('FND-096');
+    const nextOut = withCapturedOutput({}, () => { run(dir, ['next', '--agent', 'agent-a1', '--limit', '20'], { now: () => T0 }); });
+    expect(nextOut).not.toContain('FND-096');
+    expect(() => quiet(() => run(dir, ['claim', 'FND-096', '--agent', 'agent-a1'], { now: () => T0 }))).toThrow(/needs refinement/i);
+    const result = validate(loadCards(makeCtx(dir)), readState(dir));
+    expect(result.errors.some((message) => /FND-096/.test(message))).toBe(false);
+    expect(result.needsRefinement).toContain('FND-096');
+    expect(result.warnings.some((warning) => /needs refinement/i.test(warning) && /FND-096/.test(warning))).toBe(true);
+    const verify = jsonRun(dir, ['verify', '--json']) as { ok: boolean; errors: string[]; warnings: string[]; needsRefinement: string[] };
+    expect(verify.errors.some((message) => /FND-096|needs refinement/i.test(message))).toBe(false);
+    expect(verify.needsRefinement).toContain('FND-096');
+    expect(verify.warnings.some((warning) => /needs refinement/i.test(warning))).toBe(true);
+    let statusText = '';
+    const log = console.log;
+    console.log = (...args: unknown[]) => { statusText += args.map(String).join(' ') + '\n'; };
+    try { run(dir, ['status'], { now: () => T0 }); } finally { console.log = log; }
+    expect(statusText).toMatch(/Needs refinement \(1\): FND-096/);
+
+    writeFileSync(path.join(dir, 'docs', 'backlog', 'FND-096.md'), cardText('FND-096', 'foundation', 'src/sim/thinGate.ts', [], 0, 'Thin gate card'), 'utf8');
+    expect(loadState(makeCtx(dir)).tasks['FND-096'].status).toBe('ready');
+    expect(jsonRun(dir, ['status', '--json']).needsRefinement).not.toContain('FND-096');
     process.exitCode = 0;
-    // The old card can still be claimed with no description sections.
-    expect(quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => T0 }))).toBe(0);
+  });
+
+  test('thin ready cards are verify errors and never appear in next', () => {
+    const thinText = ['---', 'id: FND-098', 'title: Thin ready card', 'stage: 0', 'lane: foundation', 'size: S', 'planned: false', 'deps: []', 'write_paths:', '  - src/sim/thinReady.ts', 'acceptance:', '  - test only', '---', ''].join('\n');
+    const dir = miniBoard({ ...testCards(), 'FND-098': thinText });
+    const ctx = makeCtx(dir);
+    const seeded = initState(ctx, loadCards(ctx));
+    seeded.tasks['FND-098'] = { status: 'ready', claim: null, history: [] };
+    writeState(dir, seeded);
+    const loaded = loadState(makeCtx(dir));
+    expect(loaded.tasks['FND-098'].status).toBe('ready');
+    const result = validate(loadCards(makeCtx(dir)), loaded);
+    expect(result.errors.some((message) => /FND-098/.test(message) && /needs refinement/i.test(message))).toBe(true);
+    const nextOut = withCapturedOutput({}, () => { run(dir, ['next', '--agent', 'agent-a1', '--limit', '20'], { now: () => T0 }); });
+    expect(nextOut).not.toContain('FND-098');
+    const nextJson = JSON.parse(withCapturedOutput({}, () => { run(dir, ['next', '--json', '--limit', '20'], { now: () => T0 }); })) as Array<{ id: string }>;
+    expect(nextJson.some((row) => row.id === 'FND-098')).toBe(false);
+    const verify = jsonRun(dir, ['verify', '--json']) as { ok: boolean; errors: string[] };
+    expect(verify.ok).toBe(false);
+    expect(verify.errors.some((message) => /FND-098/.test(message))).toBe(true);
+    process.exitCode = 0;
+  });
+
+  test('submitting or accepting a dependency does not promote a thin dependent', () => {
+    const stripSections = (text: string): string => text
+      .replace(/## Context \/ Why\n\n[^\n]+\n/, '')
+      .replace(/## Test command\n\n[^\n]+\n/, '');
+    const thinDep = stripSections(cardText('FND-096', 'foundation', 'src/sim/thinDep.ts', ['FND-090'], 0, 'Thin dependent card'));
+    const thinAcceptDep = stripSections(cardText('FND-097', 'foundation', 'src/sim/thinAcceptDep.ts', ['FND-092'], 0, 'Thin accept dependent'));
+    const dir = miniBoard({ ...testCards(), 'FND-096': thinDep, 'FND-097': thinAcceptDep });
+    quiet(() => run(dir, ['claim', 'FND-090', '--agent', 'agent-a1'], { now: () => T0 }));
+    quiet(() => run(dir, ['submit', 'FND-090', '--agent', 'agent-a1', '--note', 'done', '--pr', 'https://github.com/Owner/Repo/pull/11'], { now: () => T0 + 1000 }));
+    expect(readState(dir).tasks['FND-096'].status).toBe('blocked');
+    const afterSubmit = jsonRun(dir, ['status', '--json']);
+    expect(afterSubmit.needsRefinement).toContain('FND-096');
+    expect(afterSubmit.ready).not.toContain('FND-096');
+    const accepted = readState(dir);
+    accepted.tasks['FND-090'].status = 'accepted';
+    accepted.tasks['FND-096'].status = 'blocked';
+    writeState(dir, accepted);
+    quiet(() => run(dir, ['accept', 'FND-092', '--agent', 'taskmaster-a1', '--note', 'ok'], { now: () => T0 + 2000 }));
+    expect(readState(dir).tasks['FND-097'].status).toBe('blocked');
+    const afterAccept = jsonRun(dir, ['status', '--json']);
+    expect(afterAccept.needsRefinement).toContain('FND-097');
+    expect(afterAccept.needsRefinement).toContain('FND-096');
+    process.exitCode = 0;
   });
 
   test('proposed and declined cards stay out of next and ready counts with the new context rules', () => {
     const dir = miniBoard(testCards());
-    const base = ['propose', '--agent', 'agent-a1', '--title', 'Add a weather system to the world', '--lane', 'world', '--stage', '2', '--write', 'src/sim/weather.ts', '--accept', 'focused test passes', '--why', 'OpenTTD has seasons and weather affects speed', '--test', 'bun test tests/sim/weather.test.ts'];
+    const base = ['propose', '--agent', 'agent-a1', '--title', 'Add a weather system to the world', '--lane', 'world', '--stage', '2', '--write', 'src/sim/weather.ts', '--accept', 'focused test passes', '--why', 'OpenTTD has changing seasons and weather that affects vehicle speed, so routes need a weather system to react to rain and snow', '--test', 'bun test tests/sim/weather.test.ts'];
     quiet(() => run(dir, base, { now: () => T0 }));
     let next = withCapturedOutput({}, () => { run(dir, ['next']); });
     expect(next).not.toContain('WLD-001');
