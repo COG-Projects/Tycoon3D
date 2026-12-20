@@ -1213,9 +1213,9 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     }
     const depsOk = depsAccepted(card, state);
     if (task.status === 'accepted') {
-      if (!depsOk) errors.push(`State: accepted task ${card.id} has unmet dependencies`);
-      if (task.claim) errors.push(`State: accepted task ${card.id} still has a claim`);
-      if (!task.acceptedAt) errors.push(`State: accepted task ${card.id} has no acceptedAt`);
+      if (!depsOk) errors.push(`State: completed task ${card.id} has unmet dependencies`);
+      if (task.claim) errors.push(`State: completed task ${card.id} still has a claim`);
+      if (!task.acceptedAt) errors.push(`State: completed task ${card.id} has no acceptedAt`);
     } else if (task.status === 'claimed') {
       if (!depsOk) errors.push(`State: claimed task ${card.id} has unmet dependencies`);
       if (!task.claim || !task.claim.agent) errors.push(`State: claimed task ${card.id} has no claim`);
@@ -1225,10 +1225,10 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
     } else if (task.status === 'blocked') {
-      if (depsOk) errors.push(`State: blocked task ${card.id} has all dependencies accepted`);
+      if (depsOk) errors.push(`State: blocked task ${card.id} has all dependencies completed`);
       if (task.claim) errors.push(`State: blocked task ${card.id} has a claim`);
     }
-    if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be accepted`);
+    if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be completed`);
   }
   for (const id of Object.keys(state.tasks)) {
     if (!byId.has(id)) errors.push(`State: unknown task ${id}`);
@@ -1405,7 +1405,7 @@ function formatNext(ready: TaskCard[], shown: TaskCard[], unlocks: Map<string, n
     lines.push('');
     lines.push(`${card.id}  ${card.title}`);
     lines.push(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
-    lines.push(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when accepted`);
+    lines.push(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when completed`);
     if (card.deps.length > 0) lines.push(`  deps: ${card.deps.join(', ')}`);
     lines.push(`  write paths: ${card.writePaths.join(', ')}`);
   }
@@ -1452,7 +1452,7 @@ function printCardList(shown: TaskCard[], unlocks: Map<string, number>): void {
     console.log('');
     console.log(`${card.id}  ${card.title}`);
     console.log(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
-    console.log(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when accepted`);
+    console.log(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when completed`);
     if (card.deps.length > 0) console.log(`  deps: ${card.deps.join(', ')}`);
     console.log(`  write paths: ${card.writePaths.join(', ')}`);
   }
@@ -1500,7 +1500,7 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
     throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
   }
   if (task.status === 'claimed') throw new Error(`Task ${id} is already claimed by ${task.claim?.agent ?? 'unknown'}.`);
-  if (task.status === 'accepted') throw new Error(`Task ${id} is already accepted.`);
+  if (task.status === 'accepted') throw new Error(`Task ${id} is already completed.`);
   if (task.status !== 'ready') throw new Error(`Task ${id} is ${task.status}, not ready.`);
 
   const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
@@ -1582,7 +1582,7 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   if (unmet.length > 0) throw new Error(`Task ${id} has unmet dependencies: ${unmet.join(', ')}`);
 
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
-  if (!note) throw new Error('Submit needs evidence: use --note "<checks run and results>". This note is the audit trail for the accepted task.');
+  if (!note) throw new Error('Submit needs evidence: use --note "<checks run and results>". This note is the audit trail for the completed task.');
   const fromFlag = typeof flags.pr === 'string' ? flags.pr.trim() : '';
   const prUrl = fromFlag ? extractPrUrl(fromFlag) : null;
   const finalPrUrl = prUrl ?? extractPrUrl(note);
@@ -1606,11 +1606,11 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
     }
   }
   writeState(ctx, state);
-  console.log(`Accepted ${id} by ${agent} (self-certified with evidence).`);
+  console.log(`Completed ${id} by ${agent} (self-certified with evidence).`);
   console.log(`Evidence: ${note}`);
   if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
   if (finalPrUrl) console.log(`PR: ${finalPrUrl}`);
-  console.log('A taskmaster on Account A or B may audit accepted work and merge the card PR; it will reopen the card if it finds a real gap.');
+  console.log('A taskmaster on Account A or B may audit completed work and merge the card PR; it will reopen the card if it finds a real gap.');
 }
 
 /** Open a chat slot on an account (max 5 active chats per account). */
@@ -1699,7 +1699,7 @@ export function cmdNote(ctx: Ctx, cards: TaskCard[], state: BoardState, position
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
   if (task.status !== 'claimed' && task.status !== 'accepted' && task.status !== 'ready') {
-    throw new Error(`Task ${id} is ${task.status}; task notes are only for claimed, ready or accepted tasks.`);
+    throw new Error(`Task ${id} is ${task.status}; task notes are only for claimed, ready or completed tasks.`);
   }
   if (!isTaskmasterName(agent) && task.status === 'claimed' && task.claim?.agent !== agent) {
     throw new Error(`Only the claim owner or a taskmaster can add a note to claimed task ${id}.`);
@@ -1936,7 +1936,7 @@ export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
-  if (task.status === 'accepted') throw new Error(`Task ${id} is already accepted.`);
+  if (task.status === 'accepted') throw new Error(`Task ${id} is already completed.`);
   if (task.status === 'blocked') {
     const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
     throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
@@ -1962,7 +1962,7 @@ export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
     }
   }
   writeState(ctx, state);
-  console.log(`Accepted ${id} by ${agent}.`);
+  console.log(`Completed ${id} by ${agent}.`);
   if (unblocked.length > 0) console.log(`Unblocked: ${unblocked.join(', ')}`);
 }
 
@@ -1998,7 +1998,7 @@ export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   if (!card) throw new Error(`Unknown task: ${id}`);
   const task = state.tasks[id];
   if (!task) throw new Error(`State has no entry for ${id}. Run \`bun run board verify\`.`);
-  if (task.status !== 'accepted') throw new Error(`Task ${id} is ${task.status}; only accepted tasks can be reopened.`);
+  if (task.status !== 'accepted') throw new Error(`Task ${id} is ${task.status}; only completed tasks can be reopened.`);
   if (card.seed) throw new Error(`Seed task ${id} cannot be reopened.`);
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Reopen needs a reason: use --note "<why>".');
@@ -2189,7 +2189,7 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   }
 
   console.log(`Tycoon 3D board: ${cards.length} cards (${planned} planned, ${extra} added)`);
-  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | accepted ${counts.accepted} | blocked ${counts.blocked}`);
+  console.log(`Status: ready ${counts.ready} | claimed ${counts.claimed} | completed ${counts.accepted} | blocked ${counts.blocked}`);
   if (allHands && state.allHands) {
     console.log(`All-hands legacy flag: ON since ${state.allHands.since} by ${state.allHands.by}${state.allHands.note ? ` — ${state.allHands.note}` : ''}. Claims are always open to every roster agent.`);
   }
@@ -2197,13 +2197,13 @@ export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): v
   console.log('By stage:');
   for (let stage = 0; stage <= 4; stage++) {
     const row = byStage[stage];
-    console.log(`  Stage ${stage}: ready ${row.ready}, claimed ${row.claimed}, accepted ${row.accepted}, blocked ${row.blocked}`);
+    console.log(`  Stage ${stage}: ready ${row.ready}, claimed ${row.claimed}, completed ${row.accepted}, blocked ${row.blocked}`);
   }
   console.log('');
   console.log('By lane:');
   for (const lane of LANES) {
     const row = byLane[lane.id];
-    console.log(`  ${lane.id.padEnd(10)} ready ${String(row.ready).padStart(2)}, claimed ${row.claimed}, accepted ${String(row.accepted).padStart(2)}, blocked ${String(row.blocked).padStart(2)}`);
+    console.log(`  ${lane.id.padEnd(10)} ready ${String(row.ready).padStart(2)}, claimed ${row.claimed}, completed ${String(row.accepted).padStart(2)}, blocked ${String(row.blocked).padStart(2)}`);
   }
   console.log('');
   const liveActive = active.filter((claim) => !claim.parked);
@@ -2497,7 +2497,7 @@ export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): v
     process.exitCode = 1;
     return;
   }
-  console.log(`Board verify passed: ${cards.length} cards (${planned} planned, ${extra} added); accepted ${counts.accepted}, ready ${counts.ready}, claimed ${counts.claimed}, blocked ${counts.blocked}.`);
+  console.log(`Board verify passed: ${cards.length} cards (${planned} planned, ${extra} added); completed ${counts.accepted}, ready ${counts.ready}, claimed ${counts.claimed}, blocked ${counts.blocked}.`);
   if (warnings.length > 0) {
     console.log(`Warnings (${warnings.length}):`);
     for (const warning of warnings) console.log(`  - ${warning}`);
@@ -2543,9 +2543,9 @@ worker-systems, worker-audio, worker-industry, worker-graphics, worker-fleet)
 are history only: they can still be read in old state and notes, but they
 cannot claim new cards or write new live lines. --lead and --chat are removed.
 
-Flow: blocked -> ready -> claimed -> accepted.
+Flow: blocked -> ready -> claimed -> completed.
 Claim a card, edit only its write paths in your own checkout/branch, run
-checks, then submit with evidence and the PR URL. Submit accepts the task and
+checks, then submit with evidence and the PR URL. Submit completes the task and
 unblocks dependents at once. Keep one active claim plus at most one parked
 claim. File overlap locks still apply. A claim with no note for 90 minutes is
 released by the board. A live line is 80 characters, one line, and expires

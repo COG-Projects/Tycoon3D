@@ -182,7 +182,7 @@ export function collectSyncCandidates(
 }
 
 export function buildIssueTitle(card: TaskCard, task: TaskState): string {
-  const prefix = task.status === 'accepted' ? '[accepted]' : task.status === 'claimed' ? '[claimed]' : task.status === 'blocked' ? '[blocked]' : '[ready]';
+  const prefix = task.status === 'accepted' ? '[completed]' : task.status === 'claimed' ? '[claimed]' : task.status === 'blocked' ? '[blocked]' : '[ready]';
   return `${prefix} ${card.id}: ${card.title}`;
 }
 
@@ -190,7 +190,7 @@ export function buildIssueBody(card: TaskCard, task: TaskState, agentLabelFor: (
   const lines: string[] = [];
   lines.push(`<!-- tycoon-card:${card.id} -->`);
   lines.push(`Card: ${card.id} — ${card.title}`);
-  lines.push(`Status: **${task.status}**`);
+  lines.push(`Status: **${task.status === 'accepted' ? 'completed' : task.status}**`);
   if (task.claim) {
     lines.push(`Claim: ${agentLabelFor(task.claim.agent)} (\`${task.claim.agent}\`) since ${task.claim.at}${task.claim.parked ? ' — parked' : ''}`);
   }

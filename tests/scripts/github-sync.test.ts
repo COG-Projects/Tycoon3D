@@ -142,7 +142,8 @@ describe('GitHub mirror candidate selection', () => {
     expect(body).not.toContain('x'.repeat(300));
     const acceptedBody = buildIssueBody(card, { ...task, status: 'accepted', acceptedAt: new Date(T0).toISOString(), acceptedBy: 'agent-a1', prUrl: 'https://github.com/Owner/Repo/pull/5' });
     expect(acceptedBody).toContain('https://github.com/Owner/Repo/pull/5');
-    expect(buildIssueTitle(card, { ...task, status: 'accepted' })).toStartWith('[accepted]');
+    expect(acceptedBody).toContain('Status: **completed**');
+    expect(buildIssueTitle(card, { ...task, status: 'accepted' })).toStartWith('[completed]');
   });
 });
 

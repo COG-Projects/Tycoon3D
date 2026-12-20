@@ -489,7 +489,7 @@ main { padding-top: 20px; }
       <section class="panel lane-overview reveal reveal-1" id="lane-overview" aria-label="Progress by category">
         <div class="section-head">
           <h2>Categories</h2>
-          <span class="count">Accepted cards per category, color coded · select one to open it in the Library</span>
+          <span class="count">Completed cards per category, color coded · select one to open it in the Library</span>
         </div>
         <div class="lane-grid" id="lane-overview-grid"></div>
       </section>
@@ -560,7 +560,7 @@ main { padding-top: 20px; }
     { id: 'claimed', label: 'In work', color: '#f6b73c' },
     { id: 'review', label: 'Review & merge', color: '#a78bfa' }
   ];
-  var STATUS_LABEL = { blocked: 'Blocked', ready: 'Ready', claimed: 'In work', accepted: 'Accepted' };
+  var STATUS_LABEL = { blocked: 'Blocked', ready: 'Ready', claimed: 'In work', accepted: 'Completed' };
   var EVENT_COLORS = {
     claimed: '#f6b73c', added: '#64748b', submitted: '#a78bfa', accepted: '#34d399', parked: '#a78bfa',
     released: '#94a3b8', reopened: '#fb7185', note: '#5b9dff', 'check-in': '#5b9dff', activity: '#38bdf8',
@@ -684,6 +684,10 @@ main { padding-top: 20px; }
     for (var i = 0; i < state.data.lanes.length; i++) if (state.data.lanes[i].id === id) return state.data.lanes[i].label;
     return id;
   }
+  function eventLabel(kind) {
+    var k = String(kind || 'update').replace(/-/g, ' ');
+    return k === 'accepted' ? 'completed' : k;
+  }
   function cardById(id) {
     if (!state.data) return null;
     for (var i = 0; i < state.data.cards.length; i++) if (state.data.cards[i].id === id) return state.data.cards[i];
@@ -770,7 +774,7 @@ main { padding-top: 20px; }
     fill.setAttribute('stroke-dashoffset', (c * (1 - pct / 100)).toFixed(2));
     state.lastProgress = pct;
     $('ring-value').textContent = pct + '%';
-    $('progress-title').textContent = p.accepted + ' of ' + p.total + ' cards accepted';
+    $('progress-title').textContent = p.accepted + ' of ' + p.total + ' cards completed';
     $('progress-sub').textContent = (p.total - p.accepted) + ' cards still open across ' + state.data.progress.byCategory.length + ' lanes';
     var latest = null;
     state.data.cards.forEach(function (card) {
@@ -779,7 +783,7 @@ main { padding-top: 20px; }
     });
     var note = $('progress-note');
     if (latest) note.textContent = 'Latest done: ' + latest.id + ' · ' + latest.title + (latest.acceptedAt ? ' · ' + fmtStamp(latest.acceptedAt) : '');
-    else note.textContent = 'No cards accepted yet';
+    else note.textContent = 'No cards completed yet';
   }
 
   /* Team band: every slot of both accounts, color coded by card category */
@@ -941,7 +945,7 @@ main { padding-top: 20px; }
         evLabel = evLabel.charAt(0).toUpperCase() + evLabel.slice(1);
         timeText = evLabel + ' ' + fmtStamp(card.lastEventAt);
       } else if (card.acceptedAt) {
-        timeText = 'Accepted ' + fmtStamp(card.acceptedAt);
+        timeText = 'Completed ' + fmtStamp(card.acceptedAt);
       }
     }
     if (timeText) tile.appendChild(el('div', 'card-time', timeText));
@@ -1088,7 +1092,7 @@ main { padding-top: 20px; }
     { id: 'review', label: 'Review' }, { id: 'done', label: 'Done' }, { id: 'all', label: 'All' }
   ];
   var GROUP_ORDER = ['claimed', 'review', 'ready', 'blocked', 'done'];
-  var GROUP_LABEL = { claimed: 'In work', review: 'Review & merge', ready: 'Ready queue', blocked: 'Blocked', done: 'Accepted' };
+  var GROUP_LABEL = { claimed: 'In work', review: 'Review & merge', ready: 'Ready queue', blocked: 'Blocked', done: 'Completed' };
   function statusColor(st) {
     if (st === 'ready') return '#38bdf8';
     if (st === 'claimed') return '#f6b73c';
@@ -1099,7 +1103,7 @@ main { padding-top: 20px; }
   function statusText(st) {
     if (st === 'claimed') return 'In work';
     if (st === 'review') return 'In review';
-    if (st === 'done' || st === 'accepted') return 'Accepted';
+    if (st === 'done' || st === 'accepted') return 'Completed';
     if (st === 'blocked') return 'Blocked';
     return 'Ready';
   }
@@ -1311,7 +1315,7 @@ main { padding-top: 20px; }
       body.appendChild(el('div', 't-text', ev.text || ev.kind));
       var meta = el('div', 't-meta');
       meta.appendChild(el('span', '', ev.agentLabel || shortAgent(ev.agent)));
-      if (ev.kind && ev.kind !== 'activity') meta.appendChild(el('span', 't-tag', ev.kind));
+      if (ev.kind && ev.kind !== 'activity') meta.appendChild(el('span', 't-tag', eventLabel(ev.kind)));
       var tm = el('span', 't-time', fmtStamp(ev.at));
       tm.title = dateTime(ev.at) + (ago(ev.at) ? ' · ' + ago(ev.at) : '');
       meta.appendChild(tm);
@@ -1464,7 +1468,7 @@ main { padding-top: 20px; }
         ? 'In work' + (card.claimedAt ? ' · claimed ' + ago(card.claimedAt) : '')
         : q
           ? 'Submitted for review' + (q.acceptedAt ? ' · ' + ago(q.acceptedAt) : '')
-          : 'Accepted' + (card.acceptedAt ? ' · ' + ago(card.acceptedAt) : '');
+          : 'Completed' + (card.acceptedAt ? ' · ' + ago(card.acceptedAt) : '');
       om.appendChild(el('span', 'slot-task', os));
       oc.appendChild(om);
       oc.appendChild(el('span', 'slot-tag', 'View slot'));
@@ -1473,7 +1477,7 @@ main { padding-top: 20px; }
 
     if ((card.status === 'blocked' || st === 'claimed') && card.blockedBy && card.blockedBy.length) {
       var co = el('div', 'd-callout');
-      co.appendChild(el('div', '', 'Waiting on these cards to be accepted:'));
+      co.appendChild(el('div', '', 'Waiting on these cards to be completed:'));
       var wchips = el('div', 'chips');
       wchips.style.marginTop = '7px';
       card.blockedBy.forEach(function (depId) { wchips.appendChild(cardChip(depId, true)); });
@@ -1508,7 +1512,7 @@ main { padding-top: 20px; }
       ['Stage', stage ? stage.label : String(card.stage)],
       ['Size', card.size || ''],
       ['Claimed', card.claimedAt ? dateTime(card.claimedAt) + ' · ' + ago(card.claimedAt) : ''],
-      ['Accepted', card.acceptedAt ? dateTime(card.acceptedAt) + ' · ' + ago(card.acceptedAt) : ''],
+      ['Completed', card.acceptedAt ? dateTime(card.acceptedAt) + ' · ' + ago(card.acceptedAt) : ''],
       ['File', card.file]
     ]));
     body.appendChild(meta);
@@ -1615,7 +1619,7 @@ main { padding-top: 20px; }
         it.appendChild(nd);
         var b = el('div', 'd-tl-body');
         var top = el('div', 'd-tl-top');
-        top.appendChild(el('span', 'd-tl-event', String(n.kind || 'update').replace(/-/g, ' ')));
+        top.appendChild(el('span', 'd-tl-event', eventLabel(n.kind || 'update')));
         top.appendChild(el('span', 'd-tl-meta', dateTime(n.at) + (ago(n.at) ? ' · ' + ago(n.at) : '')));
         b.appendChild(top);
         b.appendChild(el('div', 'd-tl-note', n.text));
@@ -1626,14 +1630,14 @@ main { padding-top: 20px; }
       body.appendChild(ns);
     }
     var done = d.cards.filter(function (c) { return c.acceptedBy === slot.id; }).sort(function (a, b) { return String(b.acceptedAt || '').localeCompare(String(a.acceptedAt || '')); });
-    var doneSec = dSection('Accepted by this slot · ' + done.length);
+    var doneSec = dSection('Completed by this slot · ' + done.length);
     if (done.length) {
       var chips = el('div', 'chips');
       done.slice(0, 12).forEach(function (c) { chips.appendChild(cardChip(c.id, false)); });
       doneSec.appendChild(chips);
       if (done.length > 12) doneSec.appendChild(el('p', 'd-more', '… and ' + (done.length - 12) + ' more'));
     } else {
-      doneSec.appendChild(el('p', '', 'No accepted cards from this slot yet.'));
+      doneSec.appendChild(el('p', '', 'No completed cards from this slot yet.'));
     }
     body.appendChild(doneSec);
   }
