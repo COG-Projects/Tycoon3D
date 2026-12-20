@@ -10,7 +10,7 @@
 // one atomic board state in the canonical main checkout.
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { networkInterfaces } from 'node:os';
+import { hostname as osHostname, networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOARD_ROOT } from './root';
@@ -18,6 +18,16 @@ import { buildBoardPageData, openInBrowser, startBoardPageServer, DEFAULT_BOARD_
 import { loadCards, makeCtx, type BoardState, type TaskCard, type TaskState } from './board';
 import { clientConfigPath, type BoardClientConfig } from './client';
 import { GitHubSyncScheduler, ensureGitHubMap, refreshOpenPrs, runGitHubSync, type GitHubSyncResult } from './github-sync';
+import {
+  DEFAULT_CPU_SAMPLE_MS,
+  SystemCpuSampler,
+  accountIds,
+  isKnownAccount,
+  recordCpuSample,
+  resetCpuSamples,
+  validateCpuReport,
+  type CpuTimes,
+} from './cpu-monitor';
 
 export const DEFAULT_BOARD_COMMAND_PORT = 5181;
 export const DEFAULT_BOARD_SERVER_PORT = DEFAULT_BOARD_PAGE_PORT;
@@ -219,6 +229,12 @@ export interface BrokerOptions {
   openPrsSync?: boolean;
   /** Open-PR cache refresh interval in ms (default 60000, minimum 15000). */
   openPrsIntervalMs?: number;
+  /** Account id of this PC (the broker host) for the CPU meter. Default: first account ("a"). */
+  cpuAccount?: string;
+  /** Local CPU sampling interval in ms (default 3000; 0 disables local sampling). Test hook. */
+  cpuSampleIntervalMs?: number;
+  /** CPU times reader override (tests). */
+  cpuTimesReader?: () => CpuTimes;
   /** Test hooks. */
   syncRunner?: Parameters<typeof runGitHubSync>[0]['runner'];
   gitRunner?: Parameters<typeof runGitHubSync>[0]['gitRunner'];
@@ -254,6 +270,12 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
   const hostname = options.hostname ?? '127.0.0.1';
   const writeClientFile = options.writeClientFile ?? true;
   const clientFile = clientConfigPath(root);
+  const localCpuAccount = options.cpuAccount ?? accountIds()[0] ?? 'a';
+  if (!isKnownAccount(localCpuAccount)) {
+    throw new Error(`Unknown CPU account "${localCpuAccount}". Valid accounts: ${accountIds().join(', ')}.`);
+  }
+  // CPU samples live only in broker memory; a fresh broker starts empty.
+  resetCpuSamples();
 
   const notifyPages: Array<() => void> = [];
   const pageServer = startBoardPageServer({
@@ -338,6 +360,30 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       }
     }
   };
+
+  // Local CPU sampling for this PC (Account A by default). PC 2 posts its own
+  // samples to /cpu/report with the LAN join token.
+  const cpuSampler = new SystemCpuSampler({ readTimes: options.cpuTimesReader });
+  const cpuIntervalMs = options.cpuSampleIntervalMs ?? DEFAULT_CPU_SAMPLE_MS;
+  let cpuTimer: ReturnType<typeof setInterval> | null = null;
+  const sampleLocalCpu = (): void => {
+    const sample = cpuSampler.sample();
+    if (!sample) return;
+    const stored = recordCpuSample({ account: localCpuAccount, percent: sample.percent, cores: sample.cores, host: osHostname(), source: 'local', at: now() });
+    if (stored) notify();
+  };
+  const stopCpu = (): void => {
+    if (cpuTimer) {
+      clearInterval(cpuTimer);
+      cpuTimer = null;
+    }
+  };
+  if (cpuIntervalMs > 0) {
+    cpuSampler.sample(); // baseline for the first computed sample
+    cpuTimer = setInterval(sampleLocalCpu, Math.max(10, cpuIntervalMs));
+    const timer = cpuTimer as unknown as { unref?: () => void };
+    if (typeof timer.unref === 'function') timer.unref();
+  }
 
   // Open-PR cache for the Review & merge column. One cheap `gh pr list` call per
   // interval plus a short debounce after card mutations. Failures back off.
@@ -437,6 +483,28 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
           pageUrl: info.pageUrl,
           sync: scheduler.last ? { ok: scheduler.last.ok, skipped: scheduler.last.skipped, lastSyncAt: scheduler.last.map.lastSyncAt, pendingFailures: scheduler.last.map.failures.count, error: scheduler.last.error } : null,
         });
+      }
+      if (url.pathname === '/cpu/report') {
+        if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
+        const contentType = req.headers.get('content-type') ?? '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          return Response.json({ ok: false, error: 'Use Content-Type: application/json.' }, { status: 415 });
+        }
+        const length = Number(req.headers.get('content-length') ?? '0');
+        if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
+          return Response.json({ ok: false, error: 'Request body too large.' }, { status: 413 });
+        }
+        try {
+          const text = await req.text();
+          if (text.length > MAX_BODY_BYTES) throw new Error('Request body too large.');
+          const report = validateCpuReport(JSON.parse(text), localCpuAccount);
+          const stored = recordCpuSample({ ...report, source: 'report', at: now() });
+          if (!stored) throw new Error('CPU report could not be stored.');
+          notify();
+          return Response.json({ ok: true, at: new Date(stored.at).toISOString() });
+        } catch (error) {
+          return Response.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+        }
       }
       if (url.pathname !== '/command') return new Response('Not found', { status: 404 });
       if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
@@ -540,6 +608,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
       }
       scheduler.stop();
       stopOpenPrs();
+      stopCpu();
       throw error;
     }
   } else {
@@ -572,6 +641,7 @@ export function startBoardBroker(options: BrokerOptions = {}): BoardBroker {
     stopped = true;
     scheduler.stop();
     stopOpenPrs();
+    stopCpu();
     try {
       commandServer.stop(true);
     } catch {
@@ -697,6 +767,8 @@ Options:
                    (auto-detects the IP, or takes one such as 192.168.1.20).
                    LAN commands need the join token; join code goes to
                    .agents/board/join.json. Use only on a trusted local network.
+  CPU meters       PC 1 (Account A) is sampled by the broker. On PC 2 keep
+                   running: bun run board cpu-watch --account b
   --no-open        Do not open the page in a browser.
   --no-github      Disable the GitHub Issues mirror this run.
   --help           Show this help.`;
@@ -731,6 +803,7 @@ export async function runBoardBrokerCli(argv: string[] = process.argv.slice(2), 
         console.log(`LAN live page:     ${broker.lan.pageUrl}`);
         console.log(`Join code:         ${broker.lan.code}`);
         console.log(`PC 2 setup:        bun run workspace join "${broker.lan.code}" --account b`);
+        console.log(`PC 2 CPU meter:    on PC 2 keep running: bun run board cpu-watch --account b`);
         console.log(`Join file:         ${broker.lan.joinFile}`);
       } else {
         console.log('LAN sharing:       off (local only). Add --lan to connect a second PC.');

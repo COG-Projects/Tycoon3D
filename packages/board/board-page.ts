@@ -7,6 +7,7 @@ import { BOARD_ROOT } from './root';
 import { BOARD_PAGE_HTML } from './board-page-view';
 export { BOARD_PAGE_HTML };
 import { simplifyCardTitle, simplifyText, type AgentActivity } from './board-activity';
+import { cpuStatusFor, type CpuStatus } from './cpu-monitor';
 import {
   CLAIM_LEASE_MS,
   LIVE_LEASE_MS,
@@ -76,6 +77,8 @@ export interface BoardPageAccount {
   maxActiveChats: number;
   openCount: number;
   activeCount: number;
+  /** Current CPU usage of this account's PC; null values until a fresh sample arrives. */
+  cpu: CpuStatus;
   slots: BoardPageSlot[];
   taskmasters: BoardPageSlot[];
   agents: BoardPageSlot[];
@@ -603,6 +606,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       maxActiveChats: group.maxActiveChats,
       openCount,
       activeCount: openCount,
+      cpu: cpuStatusFor(group.account, nowMs),
       slots,
       taskmasters: slots.filter((slot) => slot.role === 'taskmaster'),
       agents: slots.filter((slot) => slot.role === 'agent'),

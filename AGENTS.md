@@ -57,6 +57,7 @@ The project moved from the old 8-chat × 4-subagent swarm to **2 accounts with 7
 - `bun run commit-card <ID> --agent <name> [--type <type>] [--no-push]`: commit only the card's `write_paths` on the current card branch, then push that branch. Refuses to commit on `main`. Shared board state and missions never ride along.
 - `bun run card:submit <ID> --agent <name> --note "<evidence>"`: push the card branch, reuse or create one PR via `gh`, then submit the card on the board with the PR URL. Idempotent; cached per card branch.
 - `bun run workspace add|add-account|join|list|remove|link`: chat worktrees and broker client config. `add-account a|b` creates all 7 slot worktrees for one account. `join "<url#token>" [--account a|b]` links a second-PC checkout to the LAN broker and optionally creates its worktrees (`join-cluster.cmd` is the Windows launcher).
+  - `bun run board cpu-watch --account b [--interval <seconds>] [--once]`: run on PC 2 (after `workspace join`) to post this PC's CPU usage to the PC 1 broker. The live board shows one CPU meter per account (PC); PC 1 is sampled by the broker itself.
 - `bun run board now --agent <name> --note "<short line>" [--card <ID>]`: live line (80 characters, one line). `--clear` clears it. `heartbeat` refreshes without changing the note. A live line expires after 15 minutes without a heartbeat; an open slot expires after 30 minutes without an `open` or `now`/`heartbeat` refresh while open (heartbeat during long steps; if it expired, run `board open` again).
 - `bun test`: run tests (focused folder for card work).
 

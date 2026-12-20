@@ -2528,6 +2528,7 @@ Usage:
   bun run board reopen <task-id> --agent <name> --note "<why>"
   bun run board add --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration]
   bun run board verify [--json]
+  bun run board cpu-watch --account b [--interval <seconds>] [--once]
   bun run board help
 
 Account roster: 2 accounts x 7 slots (2 taskmasters + 5 agents).
@@ -2559,7 +2560,10 @@ State lives in .agents/board/state.json on the canonical main checkout. With
 the board server running, CLI commands from any chat checkout forward to the
 broker (POST http://127.0.0.1:5181/command) and the live board is at
 http://127.0.0.1:5180/ with instant SSE updates.
-Task cards in docs/backlog/ are read-only for agents.`);
+Task cards in docs/backlog/ are read-only for agents.
+The live page shows one CPU meter per account (PC). The broker samples PC 1
+(Account A) itself; on PC 2 keep \`bun run board cpu-watch --account b\` running
+to post PC 2 CPU to the broker over the LAN join token.`);
 }
 
 const outputBuffers = new WeakMap<object, string[]>();
@@ -2699,6 +2703,10 @@ if (isCli) {
     } else if (argv[0] === 'server') {
       const { runBoardBrokerCli } = await import('./board-server');
       const code = await runBoardBrokerCli(argv.slice(1));
+      if (code !== 0) process.exit(code);
+    } else if (argv[0] === 'cpu-watch') {
+      const { runCpuWatchCli } = await import('./cpu-monitor');
+      const code = await runCpuWatchCli(argv.slice(1));
       if (code !== 0) process.exit(code);
     } else {
       const cliRoot = (process.env.TYCOON_BOARD_ROOT ?? '').trim() || ROOT;
