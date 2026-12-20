@@ -1,6 +1,6 @@
 import { getCargoType } from '../../data/cargoTypes';
 import { SETTINGS } from '../../data/settings';
-import { ORDER_LOAD_RULES, isOrderLoadRule } from '../routes/types';
+import { isOrderLoadRule } from '../routes/types';
 import type { OrderLoadRule } from '../routes/types';
 
 // FLT-004 full order rules. Plain TypeScript, no Three.js.
@@ -17,21 +17,23 @@ import type { OrderLoadRule } from '../routes/types';
 //    lists. Nothing is paid and no hub store is updated here; the caller books payment or hub
 //    storage from transferred/unloaded and loaded.
 //
-// The five base rules (FLT-004):
-// - load:   unload accepted cargo, load what is available, dwell the normal stop time.
-// - full:   unload accepted cargo, load available compatible cargo, and wait with zero dwell
-//           ticks until the vehicle is full. When the stop cannot fill it, leave after the
-//           normal dwell with an alert.
-// - noLoad: unload accepted cargo, load nothing, dwell the normal stop time.
-// - skip:   skip the whole stop when the vehicle is empty or full of other cargo. Otherwise the
-//           stop is served like load.
-// - wait:   unload accepted cargo, load what is available, then stay for waitTicks.
+// Base rules (FLT-004 and FLT-035):
+// - load:       unload accepted cargo, load what is available, dwell the normal stop time.
+// - full:       unload accepted cargo, load available compatible cargo, and wait with zero dwell
+//               ticks until the vehicle is full. When the stop cannot fill it, leave after the
+//               normal dwell with an alert.
+// - noLoad:     unload accepted cargo, load nothing, dwell the normal stop time.
+// - skip:       skip the whole stop when the vehicle is empty or full of other cargo. Otherwise the
+//               stop is served like load.
+// - wait:       unload accepted cargo, load what is available, then stay for waitTicks.
+// - noUnload:   unload nothing, load nothing and leave after the normal stop dwell.
+// - skipAlways: pass the stop without service, with no dwell, unload or load.
 // 'transfer' (FLT-021) is also accepted in saved data: unload matching cargo into a hub store
 // without payment and do not load. Hub storage and payment rules belong to FLT-021.
 
 // --- Rule metadata for the order editor ---
 
-export const BASE_ORDER_RULES = ['load', 'full', 'noLoad', 'skip', 'wait'] as const;
+export const BASE_ORDER_RULES = ['load', 'full', 'noLoad', 'skip', 'wait', 'noUnload', 'skipAlways'] as const;
 export type BaseOrderRule = (typeof BASE_ORDER_RULES)[number];
 
 export const DEFAULT_ORDER_RULE: OrderLoadRule = 'load';
@@ -112,6 +114,26 @@ export const ORDER_RULE_INFO: Readonly<Record<OrderLoadRule, OrderRuleInfo>> = {
     unloadsCargo: true,
     waitsForFullLoad: false,
   },
+  noUnload: {
+    rule: 'noUnload',
+    label: 'No unload',
+    description: 'Unload nothing and load nothing at this stop; leave after the normal stop wait.',
+    usesWaitTicks: false,
+    allowsCargoFilter: false,
+    loadsCargo: false,
+    unloadsCargo: false,
+    waitsForFullLoad: false,
+  },
+  skipAlways: {
+    rule: 'skipAlways',
+    label: 'Skip always',
+    description: 'Pass this stop without service: unload nothing, load nothing and do not dwell.',
+    usesWaitTicks: false,
+    allowsCargoFilter: false,
+    loadsCargo: false,
+    unloadsCargo: false,
+    waitsForFullLoad: false,
+  },
 };
 
 export interface OrderRuleOption {
@@ -144,10 +166,12 @@ export function orderRuleDescription(rule: unknown): string {
   return getOrderRuleInfo(rule).description;
 }
 
-// Options for the rule picker in the order editor. The five base rules are listed first, in
-// order. Pass includeTransfer true to also offer the hub transfer rule (FLT-021).
+// Options for the rule picker in the order editor. The base rules are listed first, in order.
+// Pass includeTransfer true to offer the legacy base rules plus the hub transfer rule (FLT-021).
+// noUnload and skipAlways are in the default base list; a saved order with them always shows them.
+const TRANSFER_PICKER_RULES: readonly OrderLoadRule[] = ['load', 'full', 'noLoad', 'skip', 'wait', 'transfer'];
 export function getOrderRuleOptions(includeTransfer = false): OrderRuleOption[] {
-  const rules: readonly OrderLoadRule[] = includeTransfer ? ORDER_LOAD_RULES : BASE_ORDER_RULES;
+  const rules: readonly OrderLoadRule[] = includeTransfer ? TRANSFER_PICKER_RULES : BASE_ORDER_RULES;
   return rules.map((rule) => {
     const info = ORDER_RULE_INFO[rule];
     return {
@@ -384,9 +408,25 @@ export function planStopService(
     case 'load':
     case 'full':
     case 'noLoad':
+    case 'noUnload':
     case 'wait':
     case 'transfer':
       return { ok: true, plan: buildServicePlan(rule, holds, goods, defaultDwell) };
+    case 'skipAlways':
+      return {
+        ok: true,
+        plan: {
+          rule: 'skipAlways',
+          cargoFilter: rule.cargoId,
+          action: 'skip',
+          unload: false,
+          transfer: false,
+          loadCargo: false,
+          waitForFullLoad: false,
+          dwellTicks: 0,
+          alert: null,
+        },
+      };
     case 'skip':
       if (shouldSkipStop(holds, goods)) {
         return {
@@ -678,7 +718,7 @@ function amountUnloaded(hold: SafeHold, goods: SafeGoods): number {
 
 // Skip rule: skip when the vehicle is empty, or when it is full and none of its cargo is useful
 // at this stop (cargo the stop unloads or cargo the stop can load). A vehicle that is not full
-// always visits the stop.
+// always visits the stop. skipAlways is handled before this check and always skips.
 function shouldSkipStop(holds: readonly SafeHold[], goods: SafeGoods): boolean {
   let total = 0;
   let free = 0;

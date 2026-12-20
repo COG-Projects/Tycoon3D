@@ -1036,6 +1036,16 @@ function arriveAtStop(
   updateAlert(vehicle, null);
   vehicle.status = 'dwelling';
 
+  // skipAlways passes the stop without stop service, dwell, unloading or loading. The next
+  // tick advances straight to the next order (see dwellTick).
+  if (order.load === 'skipAlways') {
+    vehicle.dwellTicks = 0;
+    vehicle.dwellReason = 'dwell';
+    clearPlannedLeg(machine);
+    machine.plannedVersion = version;
+    return;
+  }
+
   let outcome: StopArrivalOutcome | void = undefined;
   const service = options.stopService;
   if (service?.arrive) {
@@ -1124,7 +1134,7 @@ function dwellTick(
   machine.plannedVersion = version;
   let leaveNow = false;
   const service = options.stopService;
-  if (service?.dwell) {
+  if (order.load !== 'skipAlways' && service?.dwell) {
     let outcome: StopDwellOutcome | void = undefined;
     try {
       outcome = service.dwell({ vehicle, order, stop, route, world });

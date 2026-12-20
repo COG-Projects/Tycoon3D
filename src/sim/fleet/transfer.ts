@@ -452,6 +452,13 @@ export function serveHubStop(
     hubStore: hub ? hubStoreTotals(nextWorld.lots, hubStopIds, nextWorld.companyId) : {},
   });
 
+  // skipAlways: pass every stop without service, dwell, unloading or loading.
+  if (rule.load === 'skipAlways') {
+    skipped = true;
+    dwellTicks = 0;
+    return result();
+  }
+
   // transfer: unload matching cargo into the shared hub store, no payment.
   if (rule.load === 'transfer') {
     if (!hub) return fail(['Transfer order needs a stop in a hub.'], world, vehicle);

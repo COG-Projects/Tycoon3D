@@ -212,6 +212,58 @@ describe('UI-022 order editor selection wiring', () => {
     expect(order.getCurrentRouteId()).toBe(900);
   });
 
+  test('shows noUnload and skipAlways labels and applies them from the live editor', () => {
+    const sim = makeSim();
+    addStation(sim, 701, 5, 5);
+    addStation(sim, 702, 7, 8);
+    const route = addRoute(sim, 901, 'Rule Route');
+    route.orders = [
+      {
+        id: 1,
+        stopId: 701,
+        tile: { x: 5, y: 5 },
+        load: 'noUnload',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+      {
+        id: 2,
+        stopId: 702,
+        tile: { x: 7, y: 8 },
+        load: 'skipAlways',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+    ];
+    const { fleet, order, root } = makeWiring(sim);
+    fleet.mountRoutes(fakeEl() as unknown as HTMLElement);
+    order.setActivePanel('routes');
+    expect(fleet.routePanel.selectRoute(901)).toBe(true);
+    order.sync();
+    const view = order.editor.getView();
+    expect(view?.orders[0]?.loadLabel).toBe('No unload');
+    expect(view?.orders[0]?.summary).toBe('No unload');
+    expect(view?.orders[1]?.loadLabel).toBe('Skip always');
+    expect(view?.orders[1]?.summary).toBe('Skip always');
+    const rules = view?.ruleOptions.map((option) => option.rule) ?? [];
+    expect(rules).toContain('noUnload' as never);
+    expect(rules).toContain('skipAlways' as never);
+    expect(allText(root)).toContain('No unload');
+    expect(allText(root)).toContain('Skip always');
+
+    // The live editor accepts both new rules and saves them through the wiring.
+    expect(order.editor.setRule(0, 'load')).toBe(true);
+    expect(route.orders[0]?.load).toBe('load');
+    expect(order.editor.setRule(0, 'noUnload')).toBe(true);
+    expect(route.orders[0]?.load).toBe('noUnload');
+    expect(order.editor.setRule(0, 'skipAlways')).toBe(true);
+    expect(route.orders[0]?.load).toBe('skipAlways');
+  });
+
   test('edits opened from a route show wait ticks and cargo filters in the editor', () => {
     const sim = makeSim();
     addStation(sim, 701, 5, 5);
