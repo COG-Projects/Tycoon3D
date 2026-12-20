@@ -33,8 +33,8 @@ export interface CargoTypeDef {
 export const CARGO_AGE_PROFILES = {
   dry: { freshDays: 30, decayPerDay: 0.01, spoilDays: 130 },
   post: { freshDays: 5, decayPerDay: 0.05, spoilDays: 25 },
-  bread: { freshDays: 2, decayPerDay: 0.2, spoilDays: 7 },
-  milk: { freshDays: 1, decayPerDay: 0.25, spoilDays: 5 },
+  bread: { freshDays: 4, decayPerDay: 0.1, spoilDays: 14 },
+  milk: { freshDays: 3, decayPerDay: 0.1, spoilDays: 13 },
   medicine: { freshDays: 10, decayPerDay: 0.1, spoilDays: 20 },
 } as const satisfies Record<string, CargoAgeProfile>;
 

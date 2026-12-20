@@ -27,9 +27,10 @@ export const ECONOMY = {
   // Fixed part of every delivery payment. It keeps short routes worth driving.
   deliveryFee: 140,
   timeFactorMax: 1.2,
-  timeFactorMin: 0.8,
-  // Each 100% of extra trip time lowers the factor by this much.
-  timeFactorDrop: 0.4,
+  timeFactorMin: 0.5,
+  // Each 100% of extra trip time lowers the factor by this much; the floor is reached at
+  // 200% extra trip time.
+  timeFactorDrop: 0.35,
 } as const;
 
 // Payment multiplier for each cargo class (CRG-010). Pay rates already tier the cargos;
