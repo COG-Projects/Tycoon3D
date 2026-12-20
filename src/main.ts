@@ -1,6 +1,7 @@
 import './style.css';
 import './ui/panels/polish.css';
 import './ui/panels/tutorial.css';
+import { createErrorBoundary } from './app/errorBoundary';
 import { cameraListenerSource, registerPositionalCamera, wireAudio } from './app/wiring/audio';
 import { wireSim } from './app/wiring/sim';
 import { COSTS } from './data/costs';
@@ -101,6 +102,15 @@ const sim = Simulation.newGame();
 wireAudio(sim);
 const wiring = wireSim(sim);
 const actions = wiring.actions;
+// FND-038 live-loop error boundary. It reports each unique failure once and lets the frame
+// loop and HUD keep running. The notify callback reads hudForErrors, set right after the HUD
+// is constructed, so HUD callbacks can be guarded during construction too.
+let hudForErrors: Hud | null = null;
+const errorBoundary = createErrorBoundary({
+  notify: (text, kind) => {
+    hudForErrors?.toast(text, kind ?? 'error');
+  },
+});
 const labelContainer = document.getElementById('label-layer');
 let labelOverlay: LabelOverlay | null = null;
 let labelViewKey = '';
@@ -1364,57 +1374,72 @@ function handleLoad(): void {
 }
 
 const hud = new Hud({
-  onTool: (next) => setTool(next),
-  onSpeed: (next) => setSpeed(next),
-  onSave: () => {
-    const res = saveGame(sim.state);
-    if (!res.ok) {
-      hud.toast(res.error, 'error');
-      return;
-    }
-    hud.setLoadAvailable(true);
-    const fleetCount = wiring.fleet.vehicles.length;
-    hud.toast(
-      `Game saved in this browser. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`,
-      'info',
-    );
-  },
-  onLoad: () => handleLoad(),
-  onRoadMode: (mode) => {
-    if (roadMode === mode) return;
-    roadMode = mode;
-    resetRoadLine();
-    hud.setRoadMode(mode);
-    updateHoverVisual();
-    if (tileCursorActive) announceTileCursor();
-  },
-  onOrderAdd: () => {
-    if (!sim.state.truck) return;
-    if (tool !== 'orders') setTool('orders');
-    else hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
-  },
-  onOrderRemove: (index) => {
-    const res = actions.removeOrder(index);
-    if (!res.ok && res.error) hud.toast(res.error, 'error');
-    updateHoverVisual();
-  },
-  onOrderMove: (index, dir) => {
-    const res = actions.moveOrder(index, dir);
-    if (!res.ok && res.error) hud.toast(res.error, 'error');
-  },
-  onOrderLoad: (index) => {
-    actions.toggleOrderLoad(index);
-  },
-  onOrdersClear: () => {
-    actions.clearOrders();
-    hud.toast('Orders cleared. Truck stopped.', 'info');
-    updateHoverVisual();
-  },
+  onTool: (next) => errorBoundary.run('hud.onTool', () => setTool(next)),
+  onSpeed: (next) => errorBoundary.run('hud.onSpeed', () => setSpeed(next)),
+  onSave: () =>
+    errorBoundary.run('hud.onSave', () => {
+      const res = saveGame(sim.state);
+      if (!res.ok) {
+        hud.toast(res.error, 'error');
+        return;
+      }
+      hud.setLoadAvailable(true);
+      const fleetCount = wiring.fleet.vehicles.length;
+      hud.toast(
+        `Game saved in this browser. Fleet: ${fleetCount} vehicle${fleetCount === 1 ? '' : 's'}.`,
+        'info',
+      );
+    }),
+  onLoad: () => errorBoundary.run('hud.onLoad', () => handleLoad()),
+  onRoadMode: (mode) =>
+    errorBoundary.run('hud.onRoadMode', () => {
+      if (roadMode === mode) return;
+      roadMode = mode;
+      resetRoadLine();
+      hud.setRoadMode(mode);
+      updateHoverVisual();
+      if (tileCursorActive) announceTileCursor();
+    }),
+  onOrderAdd: () =>
+    errorBoundary.run('hud.onOrderAdd', () => {
+      if (!sim.state.truck) return;
+      if (tool !== 'orders') setTool('orders');
+      else hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
+    }),
+  onOrderRemove: (index) =>
+    errorBoundary.run('hud.onOrderRemove', () => {
+      const res = actions.removeOrder(index);
+      if (!res.ok && res.error) hud.toast(res.error, 'error');
+      updateHoverVisual();
+    }),
+  onOrderMove: (index, dir) =>
+    errorBoundary.run('hud.onOrderMove', () => {
+      const res = actions.moveOrder(index, dir);
+      if (!res.ok && res.error) hud.toast(res.error, 'error');
+    }),
+  onOrderLoad: (index) =>
+    errorBoundary.run('hud.onOrderLoad', () => {
+      actions.toggleOrderLoad(index);
+    }),
+  onOrdersClear: () =>
+    errorBoundary.run('hud.onOrdersClear', () => {
+      actions.clearOrders();
+      hud.toast('Orders cleared. Truck stopped.', 'info');
+      updateHoverVisual();
+    }),
 });
+hudForErrors = hud;
 
 // The HUD also refreshes from simulation events, so actions outside the frame loop
-// (buttons, load, menu) show up at once. Paid deliveries show an info toast.
-wireHudEvents({ hud, sim, events: wiring.ui.events });
+// (buttons, load, menu) show up at once. Paid deliveries show an info toast. The event
+// handler goes through the boundary so a HUD throw still shows a toast and logs once.
+const eventHud = {
+  update: errorBoundary.guard('hud.events.update', (target: Simulation) => hud.update(target)),
+  toast: errorBoundary.guard('hud.events.toast', (text: string, kind?: 'info' | 'error') =>
+    hud.toast(text, kind),
+  ),
+};
+wireHudEvents({ hud: eventHud, sim, events: wiring.ui.events });
 
 buyVehicle = new BuyVehicleController({
   onSelect: (selection) => onBuyModelSelected(selection),
@@ -1598,9 +1623,12 @@ saveUi = new SaveUiController({
   },
   notify: (text, kind) => hud.toast(text, kind ?? 'info'),
 });
-document.getElementById('btn-saves')?.addEventListener('click', () => {
-  saveUi?.toggle();
-});
+document.getElementById('btn-saves')?.addEventListener(
+  'click',
+  errorBoundary.guard('hud.savesButton', () => {
+    saveUi?.toggle();
+  }),
+);
 
 // UI-014: first-run new-player guide from the main menu plus the live Getting started panel.
 onboarding = new OnboardingGuide({
@@ -1736,13 +1764,13 @@ function registerShellPanels(shell: HudShell): void {
 hudShell = new HudShell({
   isBlocked: () => menu.isOpen || settingsController?.isOpen === true ||
     saveUi?.isOpen === true || onboarding?.isOpen === true,
-  onOpen: (panelId) => {
+  onOpen: errorBoundary.guard('hud.shellOpen', (panelId: HudPanelId) => {
     orderWiring?.setActivePanel(panelId);
-  },
-  onClose: (panelId) => {
+  }),
+  onClose: errorBoundary.guard('hud.shellClose', (panelId: HudPanelId) => {
     orderWiring?.setActivePanel(null);
     if (panelId === 'buy') activeDealer = null;
-  },
+  }),
 });
 registerShellPanels(hudShell);
 hudShell.registerPanel('buy', (body) => {
@@ -1801,38 +1829,71 @@ let lastTime = performance.now();
 let accumulator = 0;
 let lastTutorialUpdate = 0;
 
+function updateTutorialPanel(): void {
+  if (!tutorialPanel) return;
+  tutorialPanel.update(sim.state);
+  syncRootStateClasses();
+}
+
 function frame(now: number): void {
-  const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
-  lastTime = now;
-  if (liveView) liveView.update(dt, keys);
-  else renderer.rig.update(dt, keys);
+  try {
+    const dt = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+    lastTime = now;
+    errorBoundary.run('frame.camera', () => {
+      if (liveView) liveView.update(dt, keys);
+      else renderer.rig.update(dt, keys);
+    });
 
-  if (speed > 0 && !menu.isOpen) {
-    accumulator += dt * 1000 * speed;
-    let steps = 0;
-    while (accumulator >= STEP_MS && steps < 40) {
-      actions.tick();
-      accumulator -= STEP_MS;
-      steps++;
+    if (speed > 0 && !menu.isOpen) {
+      accumulator += dt * 1000 * speed;
+      let steps = 0;
+      while (accumulator >= STEP_MS && steps < 40) {
+        errorBoundary.run('frame.tick', () => {
+          actions.tick();
+        });
+        accumulator -= STEP_MS;
+        steps++;
+      }
+      if (steps >= 40) accumulator = 0;
+    } else {
+      accumulator = 0;
     }
-    if (steps >= 40) accumulator = 0;
-  } else {
-    accumulator = 0;
-  }
-  if (speed > 0 && !menu.isOpen) saveUi?.maybeAutosave(sim.state);
-  if (tutorialPanel && !menu.isOpen && now - lastTutorialUpdate > 500) {
-    lastTutorialUpdate = now;
-    tutorialPanel.update(sim.state);
-    syncRootStateClasses();
-  }
+    if (speed > 0 && !menu.isOpen) {
+      errorBoundary.run('frame.autosave', () => {
+        saveUi?.maybeAutosave(sim.state);
+      });
+    }
+    if (tutorialPanel && !menu.isOpen && now - lastTutorialUpdate > 500) {
+      lastTutorialUpdate = now;
+      errorBoundary.run('frame.tutorial', () => updateTutorialPanel());
+    }
 
-  renderer.sync(sim);
-  renderer.render();
-  labelOverlay?.update(sim, renderer.rig.camera, { width: window.innerWidth, height: window.innerHeight });
-  hud.update(sim);
-  orderWiring?.sync();
-  selection?.refreshIfChanged();
-  requestAnimationFrame(frame);
+    errorBoundary.run('frame.rendererSync', () => {
+      renderer.sync(sim);
+    });
+    errorBoundary.run('frame.render', () => {
+      renderer.render();
+    });
+    errorBoundary.run('frame.labels', () => {
+      labelOverlay?.update(sim, renderer.rig.camera, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    });
+    errorBoundary.run('frame.hud', () => {
+      hud.update(sim);
+    });
+    errorBoundary.run('frame.orderEditor', () => {
+      orderWiring?.sync();
+    });
+    errorBoundary.run('frame.selection', () => {
+      selection?.refreshIfChanged();
+    });
+  } catch (error) {
+    errorBoundary.report('frame.loop', error);
+  } finally {
+    requestAnimationFrame(frame);
+  }
 }
 
 requestAnimationFrame(frame);
