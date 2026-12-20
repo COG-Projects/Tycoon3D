@@ -150,7 +150,7 @@ export interface Step {
 const STEPS: Step[] = [
   { name: 'typecheck', cmd: ['bun', 'run', 'typecheck'] },
   { name: 'build', cmd: ['bun', 'run', 'build'] },
-  { name: 'board verify', cmd: ['bun', 'packages/board/board.ts', 'verify'] },
+  { name: 'board verify', cmd: ['bun', 'packages/board/board.ts', 'verify', '--cards-only'] },
   { name: 'tests', cmd: buildTestCommand('full') },
 ];
 

@@ -7,7 +7,7 @@ import { activityFor, simplifyCardTitle } from './board-activity';
 import { allHandsActive, isPendingProposal, isProposalCard } from './state';
 import { isIntegrationCard } from './cards';
 import { LANES, LIVE_LEASE_MS, LIVE_QUIET_MS, STALL_MS, STATUSES } from './types';
-import { validate } from './validate';
+import { validate, validateCardsOnly } from './validate';
 import type { BoardState, Ctx, Flags, LiveEntry, Status, TaskCard } from './types';
 
 export function cmdStatus(cards: TaskCard[], state: BoardState, flags: Flags): void {
@@ -403,6 +403,33 @@ export function cmdVerify(cards: TaskCard[], state: BoardState, flags: Flags): v
     return;
   }
   console.log(`Board verify passed: ${cards.length} cards (${planned} planned, ${extra} added); completed ${counts.accepted}, ready ${counts.ready}, claimed ${counts.claimed}, blocked ${counts.blocked}.`);
+  if (warnings.length > 0) {
+    console.log(`Warnings (${warnings.length}):`);
+    for (const warning of warnings) console.log(`  - ${warning}`);
+  }
+}
+
+/** Validate card files only (no runtime state file needed); used by `verify --cards-only` and CI. */
+export function cmdVerifyCardsOnly(cards: TaskCard[], flags: Flags): void {
+  const { errors, warnings } = validateCardsOnly(cards);
+  const planned = cards.filter((card) => card.planned).length;
+  const extra = cards.length - planned;
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: errors.length === 0, cardsOnly: true, planned, extra, total: cards.length, errors, warnings }, null, 2));
+    if (errors.length > 0) process.exitCode = 1;
+    return;
+  }
+  if (errors.length > 0) {
+    console.error(`Board verify (cards only) failed with ${errors.length} error(s):`);
+    for (const error of errors) console.error(`  - ${error}`);
+    if (warnings.length > 0) {
+      console.error(`Warnings (${warnings.length}):`);
+      for (const warning of warnings) console.error(`  - ${warning}`);
+    }
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Board verify (cards only) passed: ${cards.length} cards (${planned} planned, ${extra} added).`);
   if (warnings.length > 0) {
     console.log(`Warnings (${warnings.length}):`);
     for (const warning of warnings) console.log(`  - ${warning}`);

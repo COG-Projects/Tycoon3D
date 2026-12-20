@@ -4,11 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   activityFor,
+  loadCards,
+  makeCtx,
   run,
   simplifyCardTitle,
   simplifyText,
   type AgentActivity,
 } from '../../packages/board/board';
+import { initState } from '../../packages/board/state';
 
 const temps: string[] = [];
 
@@ -37,6 +40,10 @@ function miniBoard(cards: Record<string, string>): string {
   const backlog = path.join(dir, 'docs', 'backlog');
   mkdirSync(backlog, { recursive: true });
   for (const [id, text] of Object.entries(cards)) writeFileSync(path.join(backlog, `${id}.md`), text, 'utf8');
+  const ctx = makeCtx(dir);
+  const state = initState(ctx, loadCards(ctx));
+  mkdirSync(path.join(dir, '.agents', 'board'), { recursive: true });
+  writeFileSync(path.join(dir, '.agents', 'board', 'state.json'), JSON.stringify(state, null, 2), 'utf8');
   return dir;
 }
 
