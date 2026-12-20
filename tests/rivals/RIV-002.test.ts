@@ -1044,19 +1044,20 @@ describe('RIV-002 AI network planner', () => {
   });
 
   test('rejects plane routes beyond the aircraft range limit', () => {
-    const size = 280;
+    // Use a lane longer than the 340-tile range of the longest-range real plane (e_jumbo).
+    const size = 400;
     const state = makeWorld({
       size,
       industries: [{ typeId: 'bakery', x: 4, y: 5 }],
       towns: [
         {
           kind: 'town',
-          x: 271,
+          x: 391,
           y: 5,
           buildings: [
-            { x: 271, y: 5 },
-            { x: 272, y: 5 },
-            { x: 271, y: 6 },
+            { x: 391, y: 5 },
+            { x: 392, y: 5 },
+            { x: 391, y: 6 },
           ],
         },
       ],
