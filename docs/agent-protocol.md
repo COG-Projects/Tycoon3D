@@ -44,6 +44,17 @@ The user can ask for anything at any time. The user's prompt overrides role, slo
 
 Each card file `docs/backlog/<ID>.md` has front matter with `id`, `title`, `lane`, `stage`, `size`, `planned`, `deps`, `write_paths`, `acceptance` and optional `integration: true`. Added cards omit `planned: true`. The 160 planned cards and gate dependencies do not change without user approval. `lane` is a topic label only; it does not limit who may claim the card.
 
+New cards (`board add` and `board propose`) must also carry real description text so an independent worker can start from the card:
+
+- `--why "<text>"` is required. It gives the context: why the change is needed, what the current behaviour is and which design note or report applies. It is rejected when missing, too short or only a copy of the title (for example `"Wire town demand into the live tick"` for the title `Wire town demand into the live tick`).
+- `--test "<command>"` is required. It names the focused test command a worker should run, for example `bun test tests/towns/`.
+- Optional `--summary "<one line>"` sets the Summary. Without it the Summary is the first sentence of `--why`.
+- Optional `--out-of-scope "<text>"` records what the card must not change.
+
+The card body has these sections in order: `## Summary`, `## Context / Why`, `## Scope`, `## Acceptance checks` (from `--accept`), `## Test command`, optional `## Out of scope`, and `## Notes`.
+
+Old cards that do not have `Context / Why` or `Test command` still load, claim, submit and verify. `bun run board verify` prints one warning that lists thin old cards; it does not fail because of them. Only cards created after this rule need the new sections. `bun run board next` shows each ready card's context and acceptance checks in a compact form (and `board next --json` adds `context` and `test_command` next to the existing keys).
+
 ## 5. Claims and slots
 
 - `bun run board open --agent <name> [--note "<short line>"]` opens your slot (max 5 per account).
@@ -78,7 +89,7 @@ Run from any chat worktree (broker forwarding applies automatically) or the cano
 - `bun run board accept <id> --agent <name> --note "<evidence>"` (taskmaster audit)
 - `bun run board release <id> --agent <name> [--note "<text>"]`
 - `bun run board reopen <id> --agent <name> --note "<gap>"` (taskmaster; reopens dependents too)
-- `bun run board add --id <ID> --title "<text>" --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration] --agent <name>`
+- `bun run board add --id <ID> --title "<text>" --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" --why "<why needed and current behaviour>" --test "<focused test command>" [--summary "<one line>"] [--out-of-scope "<text>"] [--integration] --agent <name>`
 - `bun run board verify [--json]` — cards, dependencies, locks, live lines, open slots.
 - `bun run card:start <ID> --agent <name> [--base main] [--fetch]`
 - `bun run commit-card <ID> --agent <name> [--type <type>] [--no-push]` — commits only card write paths on the current card branch and pushes that branch; refuses on `main`.

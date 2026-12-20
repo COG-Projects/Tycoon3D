@@ -181,6 +181,12 @@ export interface TaskCard {
   seed: boolean;
   planned: boolean;
   file: string;
+  /** Real context/problem text from the card body (Context / Why section). Old cards may have ''. */
+  context: string;
+  /** Focused test command from the card body (Test command section). Old cards may have ''. */
+  testCommand: string;
+  /** Optional Out of scope notes from the card body. */
+  outOfScope: string;
 }
 
 export interface Claim {
@@ -397,6 +403,23 @@ export function parseCard(filePath: string, file: string): TaskCard {
     return [];
   };
 
+  const sections = cardSections(text);
+  let context = firstCardSection(sections, /^(context(\s*\/\s*(why|problem))?|why|problem(\s*\/\s*why)?)$/i);
+  if (!context) {
+    // FND-040 proposals keep the reason in a Proposal section: "- Why: ...".
+    const proposal = sections.get('proposal') ?? '';
+    const whyLine = proposal.match(/^\s*-\s*Why:\s*(.+)$/mi);
+    if (whyLine) context = whyLine[1].trim();
+  }
+  const rawTest = firstCardSection(sections, /^test command(s)?$/i);
+  const testCommand = rawTest
+    .replace(/^```[a-z]*\s*/i, '')
+    .replace(/```$/, '')
+    .split(/\r?\n/)[0]
+    .replace(/`/g, '')
+    .trim();
+  const outOfScope = firstCardSection(sections, /^out of scope/i);
+
   const stageRaw = data.stage;
   const stage = typeof stageRaw === 'number' ? stageRaw : Number(stageRaw);
 
@@ -413,7 +436,40 @@ export function parseCard(filePath: string, file: string): TaskCard {
     seed: data.seed === true,
     planned: data.planned === true,
     file,
+    context,
+    testCommand,
+    outOfScope,
   };
+}
+
+/** Split a card markdown body into sections keyed by their lower-case ## heading. */
+function cardSections(text: string): Map<string, string> {
+  const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+  const sections = new Map<string, string>();
+  let key: string | null = null;
+  let buf: string[] = [];
+  const flush = () => {
+    if (key !== null) sections.set(key, buf.join('\n').trim());
+  };
+  for (const line of body.split(/\r?\n/)) {
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      flush();
+      key = heading[1].trim().toLowerCase();
+      buf = [];
+    } else if (key !== null) {
+      buf.push(line);
+    }
+  }
+  flush();
+  return sections;
+}
+
+function firstCardSection(sections: Map<string, string>, names: RegExp): string {
+  for (const [key, value] of sections) {
+    if (names.test(key) && value.trim()) return value.trim();
+  }
+  return '';
 }
 
 export function loadCards(ctx: Ctx): TaskCard[] {
@@ -989,6 +1045,8 @@ function cardSummary(card: TaskCard, unlocks = 0): Record<string, unknown> {
     unlocks,
     write_paths: card.writePaths,
     acceptance: card.acceptance,
+    context: card.context,
+    test_command: card.testCommand,
     integration: card.integration,
     seed: card.seed,
     planned: card.planned,
@@ -1135,6 +1193,8 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
   const errors: string[] = [];
   const warnings: string[] = [];
   const byId = new Map<string, TaskCard>();
+  const thinContext: string[] = [];
+  const thinTest: string[] = [];
 
   for (const card of cards) {
     if (byId.has(card.id)) errors.push(`Duplicate task id ${card.id}`);
@@ -1346,6 +1406,16 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       }
     }
     if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be completed`);
+    // Thin old cards only warn; only new cards must carry context and a test command.
+    if (!card.context || isTitleRepeatingText(card.context, card.title)) thinContext.push(card.id);
+    if (!card.testCommand) thinTest.push(card.id);
+  }
+  const listIds = (ids: string[]): string => `${ids.slice(0, 12).join(', ')}${ids.length > 12 ? `, and ${ids.length - 12} more` : ''}`;
+  if (thinContext.length > 0) {
+    warnings.push(`${thinContext.length} card(s) have no real Context / Why text (old thin cards still load and work): ${listIds(thinContext)}`);
+  }
+  if (thinTest.length > 0) {
+    warnings.push(`${thinTest.length} card(s) have no Test command (old thin cards still load and work): ${listIds(thinTest)}`);
   }
   for (const id of Object.keys(state.tasks)) {
     if (!byId.has(id)) errors.push(`State: unknown task ${id}`);
@@ -1506,6 +1576,31 @@ function validateCardInput(input: {
   return errors;
 }
 
+function compactText(text: string, max = 160): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 3).trimEnd()}...` : flat;
+}
+
+function compactAcceptance(card: TaskCard, max = 200): string {
+  const checks = card.acceptance.map((check) => check.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (checks.length === 0) return '(none recorded)';
+  const shown = checks.length <= 2 ? checks.join(' | ') : `${checks.slice(0, 2).join(' | ')} (+${checks.length - 2} more)`;
+  return compactText(shown, max);
+}
+
+/** Shared card list lines for `board next` and the captured-output next view. */
+function cardListLines(card: TaskCard, unlocks: Map<string, number>): string[] {
+  return [
+    `${card.id}  ${card.title}`,
+    `  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`,
+    `  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when completed`,
+    ...(card.deps.length > 0 ? [`  deps: ${card.deps.join(', ')}`] : []),
+    `  write paths: ${card.writePaths.join(', ')}`,
+    `  context: ${card.context ? compactText(card.context, 160) : '(none recorded)'}`,
+    `  acceptance: ${compactAcceptance(card)}`,
+  ];
+}
+
 function formatNext(ready: TaskCard[], shown: TaskCard[], unlocks: Map<string, number>, agent = ''): string {
   if (shown.length === 0) {
     if (ready.length === 0) {
@@ -1520,11 +1615,7 @@ function formatNext(ready: TaskCard[], shown: TaskCard[], unlocks: Map<string, n
   lines.push(header);
   for (const card of shown) {
     lines.push('');
-    lines.push(`${card.id}  ${card.title}`);
-    lines.push(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
-    lines.push(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when completed`);
-    if (card.deps.length > 0) lines.push(`  deps: ${card.deps.join(', ')}`);
-    lines.push(`  write paths: ${card.writePaths.join(', ')}`);
+    lines.push(...cardListLines(card, unlocks));
   }
   lines.push('', 'Claim one with: bun run board claim <task-id> --agent <name>');
   return `${lines.join('\n')}\n`;
@@ -1568,11 +1659,7 @@ function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags): { re
 function printCardList(shown: TaskCard[], unlocks: Map<string, number>): void {
   for (const card of shown) {
     console.log('');
-    console.log(`${card.id}  ${card.title}`);
-    console.log(`  stage ${card.stage} | ${card.lane} | size ${card.size}${isIntegrationCard(card) ? ' | integration/queue' : ''}`);
-    console.log(`  unlocks: ${unlocks.get(card.id) ?? 0} card(s) when completed`);
-    if (card.deps.length > 0) console.log(`  deps: ${card.deps.join(', ')}`);
-    console.log(`  write paths: ${card.writePaths.join(', ')}`);
+    for (const line of cardListLines(card, unlocks)) console.log(line);
   }
 }
 
@@ -2166,10 +2253,14 @@ export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Fl
   const rawAccept = flags.accept;
   const acceptance = Array.isArray(rawAccept) ? rawAccept.map(String) : typeof rawAccept === 'string' ? rawAccept.split('|').map((s) => s.trim()).filter(Boolean) : [];
   const integration = flags.integration === true || flags.integration === 'true';
+  const why = typeof flags.why === 'string' ? flags.why.trim() : '';
+  const testCommand = typeof flags.test === 'string' ? flags.test.trim() : '';
+  const summary = typeof flags.summary === 'string' ? flags.summary.trim() : '';
+  const outOfScope = typeof flags['out-of-scope'] === 'string' ? flags['out-of-scope'].trim() : '';
   const agent = requireTaskmaster(ctx, flags);
 
   const input = { id, title, stage, lane, size, deps, writePaths, acceptance, integration };
-  const errors = validateCardInput(input);
+  const errors = [...validateNewCardText({ title, why, testCommand }), ...validateCardInput(input)];
   if (errors.length > 0) throw new Error(`Cannot add card:\n  - ${errors.join('\n  - ')}`);
   if (cards.some((card) => card.id === id)) throw new Error(`Card ${id} already exists.`);
   const unknownDeps = deps.filter((dep) => !cards.some((card) => card.id === dep));
@@ -2202,33 +2293,22 @@ export function cmdAdd(ctx: Ctx, cards: TaskCard[], state: BoardState, flags: Fl
   ];
   if (integration) fm.push('integration: true');
   fm.push('---', '');
-  const first = title.charAt(0).toUpperCase();
-  const sentence = `${first}${title.slice(1)}${/[.!?]$/.test(title) ? '' : '.'}`;
-  const body = [
-    `# ${id} — ${title}`,
-    '',
-    '## Summary',
-    '',
-    sentence,
-    '',
-    '## Scope',
-    '',
-    `- Stage: ${stage}`,
-    `- Lane: ${lane}`,
-    `- Size: ${size}`,
-    `- Dependencies: ${deps.length > 0 ? deps.join(', ') : 'none'}`,
-    `- Write paths: ${writePaths.join(', ')}`,
-    ...(integration ? ['- Integration task: yes (shared file, shared area or integration queue file)'] : []),
-    '',
-    '## Acceptance checks',
-    '',
-    ...acceptance.map((check) => `- ${check}`),
-    '',
-    '## Notes',
-    '',
-    `Added by ${agent} (board add). Edit only the write paths above. Run \`bun run check\` and the acceptance checks before you submit. Do not edit task cards or board state.`,
-    '',
-  ].join('\n');
+  const body = buildCardBody({
+    id,
+    title,
+    summary: defaultCardSummary(why, title, summary),
+    why,
+    stage,
+    lane,
+    size,
+    deps,
+    writePaths,
+    acceptance,
+    integration,
+    testCommand,
+    outOfScope,
+    notes: `Added by ${agent} (board add). The Context / Why and acceptance checks above are the worker's brief. Edit only the write paths. Run the Test command and \`bun run check\` before you submit. Do not edit task cards or board state.`,
+  });
   const file = path.join(ctx.backlogDir, `${id}.md`);
   if (!existsSync(ctx.backlogDir)) throw new Error(`Backlog folder not found: ${ctx.backlogDir}`);
   writeFileSync(file, `${fm.join('\n')}\n${body}`, 'utf8');
@@ -2276,6 +2356,107 @@ export function titlesNearlySame(a: string, b: string): boolean {
   if (!na || !nb) return false;
   if (na === nb) return true;
   return titleSimilarity(a, b) >= 0.6;
+}
+
+export const MIN_CONTEXT_CHARS = 12;
+
+/** True when context text is empty or only repeats the card title (no real reason). */
+export function isTitleRepeatingText(text: string, title: string): boolean {
+  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = norm(text);
+  const h = norm(title);
+  if (!t) return true;
+  if (t === h) return true;
+  const titleTokens = new Set(h.split(' ').filter(Boolean));
+  const textTokens = t.split(' ').filter(Boolean);
+  if (textTokens.length > 0 && textTokens.every((token) => titleTokens.has(token) || TITLE_STOP_WORDS.has(token))) return true;
+  return titlesNearlySame(text, title) && titleSimilarity(text, title) >= 0.85;
+}
+
+/** Rules for new cards and proposals: real --why context that is not the title, plus a focused --test command. */
+export function validateNewCardText(input: { title: string; why: string; testCommand: string }): string[] {
+  const errors: string[] = [];
+  const why = input.why.trim();
+  if (!why) {
+    errors.push('--why is required: say why the change is needed and what the current behaviour is');
+  } else if (/[\r\n]/.test(why)) {
+    errors.push('Keep --why on one line.');
+  } else if (why.length < MIN_CONTEXT_CHARS) {
+    errors.push(`--why is too short (${why.length} characters): give at least ${MIN_CONTEXT_CHARS} characters of context`);
+  } else if (isTitleRepeatingText(why, input.title)) {
+    errors.push('--why only repeats the title: say why the change is needed and what the current behaviour is');
+  }
+  const test = input.testCommand.trim();
+  if (!test) {
+    errors.push('--test is required: name the focused test command, for example bun test tests/<area>/');
+  } else if (/[\r\n]/.test(test)) {
+    errors.push('Keep --test on one line.');
+  } else if (test.length < 3) {
+    errors.push('--test is too short: name the focused test command.');
+  }
+  return errors;
+}
+
+/** Summary for a new card: explicit --summary, else the first sentence of the context. */
+export function defaultCardSummary(why: string, title: string, explicit = ''): string {
+  const given = explicit.replace(/\s+/g, ' ').trim();
+  if (given) return /[.!?]$/.test(given) ? given : `${given}.`;
+  const flat = why.replace(/\s+/g, ' ').trim();
+  const first = flat ? flat.split(/(?<=[.!?])\s/)[0].trim() : '';
+  const sentence = first || title;
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+/** Markdown body for a new card or proposal: Summary, Context / Why, Scope, Acceptance checks, Test command, optional Out of scope, Notes. */
+function buildCardBody(input: {
+  id: string;
+  title: string;
+  summary: string;
+  why: string;
+  stage: number;
+  lane: string;
+  size: string;
+  deps: string[];
+  writePaths: string[];
+  acceptance: string[];
+  integration: boolean;
+  testCommand: string;
+  outOfScope: string;
+  notes: string;
+}): string {
+  const lines: string[] = [
+    `# ${input.id} — ${input.title}`,
+    '',
+    '## Summary',
+    '',
+    input.summary,
+    '',
+    '## Context / Why',
+    '',
+    input.why,
+    '',
+    '## Scope',
+    '',
+    `- Stage: ${input.stage}`,
+    `- Lane: ${input.lane}`,
+    `- Size: ${input.size}`,
+    `- Dependencies: ${input.deps.length > 0 ? input.deps.join(', ') : 'none'}`,
+    `- Write paths: ${input.writePaths.join(', ')}`,
+    ...(input.integration ? ['- Integration task: yes (shared file, shared area or integration queue file)'] : []),
+    '',
+    '## Acceptance checks',
+    '',
+    ...input.acceptance.map((check) => `- ${check}`),
+    '',
+    '## Test command',
+    '',
+    `\`${input.testCommand}\``,
+    '',
+  ];
+  const outOfScope = input.outOfScope.trim();
+  if (outOfScope) lines.push('## Out of scope', '', outOfScope, '');
+  lines.push('## Notes', '', input.notes, '');
+  return lines.join('\n');
 }
 
 function nextCardId(cards: TaskCard[], lane: LaneDef): string {
@@ -2328,6 +2509,9 @@ export function cmdPropose(ctx: Ctx, cards: TaskCard[], state: BoardState, flags
   if (!lane) throw new Error(`Unknown lane: ${laneId || '(missing)'}. Use --lane <lane>.`);
   if (!why) throw new Error('Propose needs a reason: use --why "<reason and source card or PR>".');
   if (/[\r\n]/.test(why)) throw new Error('Keep --why on one line.');
+  const testCommand = typeof flags.test === 'string' ? flags.test.trim() : '';
+  const summary = typeof flags.summary === 'string' ? flags.summary.trim() : '';
+  const outOfScope = typeof flags['out-of-scope'] === 'string' ? flags['out-of-scope'].trim() : '';
   const stage = flags.stage === undefined ? 4 : Number(flags.stage);
   const size = flags.size === undefined ? 'M' : String(flags.size).trim();
   const rawWrite = flags.write;
@@ -2352,7 +2536,7 @@ export function cmdPropose(ctx: Ctx, cards: TaskCard[], state: BoardState, flags
     effectiveWrite.some((writePath) => coversShared(writePath) !== null || coversIntegrationQueue(writePath) !== null);
 
   const input = { id, title, stage, lane: laneId, size, deps: [], writePaths: effectiveWrite, acceptance: effectiveAccept, integration };
-  const errors = validateCardInput(input);
+  const errors = [...validateNewCardText({ title, why, testCommand }), ...validateCardInput(input)];
   if (errors.length > 0) throw new Error(`Cannot propose card:\n  - ${errors.join('\n  - ')}`);
 
   const duplicate = findProposalDuplicate(cards, { id, title, writePaths: effectiveWrite });
@@ -2380,39 +2564,22 @@ export function cmdPropose(ctx: Ctx, cards: TaskCard[], state: BoardState, flags
   ];
   if (integration) fm.push('integration: true');
   fm.push('---', '');
-  const first = title.charAt(0).toUpperCase();
-  const sentence = `${first}${title.slice(1)}${/[.!?]$/.test(title) ? '' : '.'}`;
-  const body = [
-    `# ${id} — ${title}`,
-    '',
-    '## Summary',
-    '',
-    sentence,
-    '',
-    '## Proposal',
-    '',
-    `- Proposer: ${agent}`,
-    `- Proposed: ${at}`,
-    `- Why: ${why}`,
-    '',
-    '## Scope',
-    '',
-    `- Stage: ${stage}`,
-    `- Lane: ${laneId}`,
-    `- Size: ${size}`,
-    '- Dependencies: none',
-    `- Write paths: ${effectiveWrite.join(', ')}`,
-    ...(integration ? ['- Integration task: yes (shared file, shared area or integration queue file)'] : []),
-    '',
-    '## Acceptance checks',
-    '',
-    ...effectiveAccept.map((check) => `- ${check}`),
-    '',
-    '## Notes',
-    '',
-    `Proposed by ${agent}. This card stays blocked and cannot be claimed until a taskmaster approves it: \`bun run board approve ${id} --agent <taskmaster>\`. A taskmaster can decline it with \`bun run board decline ${id} --agent <taskmaster> --note "<why>"\`. Do not edit task cards or board state.`,
-    '',
-  ].join('\n');
+  const body = buildCardBody({
+    id,
+    title,
+    summary: defaultCardSummary(why, title, summary),
+    why,
+    stage,
+    lane: laneId,
+    size,
+    deps: [],
+    writePaths: effectiveWrite,
+    acceptance: effectiveAccept,
+    integration,
+    testCommand,
+    outOfScope,
+    notes: `Proposed by ${agent} at ${at}. This card stays blocked and cannot be claimed until a taskmaster approves it: \`bun run board approve ${id} --agent <taskmaster>\`. A taskmaster can decline it with \`bun run board decline ${id} --agent <taskmaster> --note "<why>"\`. Do not edit task cards or board state.`,
+  });
   const file = path.join(ctx.backlogDir, `${id}.md`);
   if (!existsSync(ctx.backlogDir)) throw new Error(`Backlog folder not found: ${ctx.backlogDir}`);
   writeFileSync(file, `${fm.join('\n')}\n${body}`, 'utf8');
@@ -3014,8 +3181,8 @@ Usage:
   bun run board accept <task-id> --agent <name> --note "<evidence>"
   bun run board release <task-id> --agent <name> [--note <text>]
   bun run board reopen <task-id> --agent <name> --note "<why>"
-  bun run board add --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" [--integration]
-  bun run board propose --agent <slot> --title "<text>" --lane <lane> --why "<reason and source card or PR>" [--stage <0-4>] [--size S|M|L] [--write "a,b"] [--accept "check|check"]
+  bun run board add --agent <taskmaster> --id <ID> --title <text> --stage <0-4> --lane <lane> --size S|M|L --deps "A,B" --write "path,path" --accept "check|check" --why "<why needed and current behaviour>" --test "<focused test command>" [--summary "<one line>"] [--out-of-scope "<text>"] [--integration]
+  bun run board propose --agent <slot> --title "<text>" --lane <lane> --why "<why needed and current behaviour>" --test "<focused test command>" [--stage <0-4>] [--size S|M|L] [--write "a,b"] [--accept "check|check"] [--summary "<one line>"] [--out-of-scope "<text>"]
   bun run board suggest <task-id> --agent <slot> --note "<change>"
   bun run board dismiss <task-id> --agent <taskmaster> [--index <n>] [--note "<why>"]
   bun run board approve <task-id> --agent <taskmaster>
@@ -3038,6 +3205,12 @@ are history only: they can still be read in old state and notes, but they
 cannot claim new cards or write new live lines. --lead and --chat are removed.
 
 Flow: blocked -> ready -> claimed -> completed.
+Card text for new cards (add and propose): --why must give real context that
+is not missing, too short or only the title; --test must name the focused test
+command. New card bodies have Summary, Context / Why, Scope, Acceptance checks,
+Test command and optional Out of scope sections. \`board next\` shows a compact
+context line and the acceptance checks for each ready card. Old cards without
+these sections still load and work; \`board verify\` only warns about them.
 Any current slot can propose new work with \`propose\`; a proposed card reuses
 blocked status, carries a proposal flag (proposer, time, why), stays out of
 next and ready/blocked counts, adds no unlocks, locks no write paths and cannot

@@ -240,7 +240,7 @@ describe('board broker end to end (real child CLI, loopback HTTP)', () => {
     const prevInternal = process.env.TYCOON_BOARD_INTERNAL;
     delete process.env.TYCOON_BOARD_INTERNAL;
     try {
-      const propose = await forwardCliToBroker(root, ['propose', '--agent', 'agent-a1', '--title', 'Broker proposal card', '--lane', 'foundation', '--why', 'Gap from broker test', '--write', 'src/sim/brokerProp.ts']);
+      const propose = await forwardCliToBroker(root, ['propose', '--agent', 'agent-a1', '--title', 'Broker proposal card', '--lane', 'foundation', '--why', 'Gap from broker test needs a broker helper', '--test', 'bun test tests/scripts/board-server.test.ts', '--write', 'src/sim/brokerProp.ts']);
       expect(propose?.code).toBe(0);
       expect(propose?.stdout).toContain('Proposed FND-093');
       expect(existsSync(path.join(root, 'docs', 'backlog', 'FND-093.md'))).toBe(true);

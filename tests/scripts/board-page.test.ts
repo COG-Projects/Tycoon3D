@@ -63,6 +63,21 @@ describe('live board HTML (mission control redesign)', () => {
     }
   });
 
+  test('stacks full-width account panels and aligns slot rows into table columns', () => {
+    for (const marker of [
+      '.accounts { display: flex; flex-direction: column; gap: 14px; }',
+      '.slot-head, .slot-row { display: grid; grid-template-columns: 10px 96px minmax(0, 1fr) 164px 88px 132px;',
+      '.slot-row > .slot-main { display: contents; }', '.slot-row > .slot-side { display: contents; }',
+      '.slot-row > .slot-side > .slot-tag { grid-column: 5;', '.slot-row > .slot-side > .slot-time { grid-column: 6;',
+      'slotHeadNode', "'Current work'", "'Category'", "'Status'", "'Updated'",
+      "'Taskmasters · '", "'Agents · '", 'task.title = taskText',
+    ]) {
+      expect(html).toContain(marker);
+    }
+    expect(html).not.toContain('.accounts { display: grid');
+    expect(html).not.toContain('grid-template-columns: 340px minmax(0, 1fr)');
+  });
+
   test('shows a slim CPU meter per account (PC) fed by the board server and the PC 2 reporter', () => {
     for (const marker of [
       'cpu-meter', 'cpu-label', 'cpu-bar', 'cpu-val', 'cpuMeterNode', 'updateCpuMeter', 'renderCpuMeters',
