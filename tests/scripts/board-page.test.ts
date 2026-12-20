@@ -34,7 +34,7 @@ describe('live board HTML (mission control redesign)', () => {
   test('has a progress ring, a full team band with every slot and a four-column pipeline', () => {
     for (const marker of [
       'id="progress-card"', 'ring-fill', 'stroke-dashoffset', 'id="accounts"', 'slot-meter', 'meter-dots',
-      'maxActiveChats', 'slotPresence', 'slot-cat', 'has-lane', 'acc.taskmasters.concat(acc.agents)', 'id="board"', 'id="columns"', 'id="flow-count"',
+      'maxActiveChats', 'slotPresence', 'slot-cat', 'has-lane', 'slot-sep', 'lastLane', 'isLastLane', 'acc.agents.forEach', 'id="board"', 'id="columns"', 'id="flow-count"',
       'cardTile', 'queueTile', 'Review & merge', 'In work', 'Ready', 'Blocked', 'lane-dot', 'data-flip',
     ]) {
       expect(html).toContain(marker);
