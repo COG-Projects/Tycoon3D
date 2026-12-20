@@ -12,6 +12,8 @@ import { migrateV12ToV13 } from '../../src/sim/save/v13';
 import { migrateV13ToV14 } from '../../src/sim/save/v14';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type { GameState, TileCoord } from '../../src/sim/types';
+import { deleteSaveSlot, saveGameToSlot } from '../../src/ui/panels/menu';
+import { AUTOSAVE_KEY, clearAutosave, writeAutosave } from '../../src/ui/panels/saveUi';
 
 const SEED = 2024;
 const CURRENT_KEY = `tycoon3d.save.v${SAVE_VERSION}`;
@@ -716,6 +718,113 @@ describe('FND-015 save migration regression suite', () => {
         expect(loaded.ok).toBe(true);
         if (loaded.ok) expect(loaded.state).toEqual(current);
       }
+    } finally {
+      storage.restore();
+    }
+  });
+
+  test('saveGame validates a JSON copy and never replaces a good save with an invalid state', () => {
+    const valid = validateGameState(cloneFixture(FIXTURES[2]));
+    if (!valid) throw new Error('v7 fixture was rejected');
+    const storage = installMemoryStorage();
+    try {
+      // An unsupported version is rejected before storage is touched.
+      expect(saveGame({ ...valid, version: SAVE_VERSION + 1 } as GameState)).toEqual({
+        ok: false,
+        error: 'This game state cannot be saved.',
+      });
+      expect(hasSave()).toBe(false);
+      expect(storage.store.has(CURRENT_KEY)).toBe(false);
+
+      expect(saveGame(valid)).toEqual({ ok: true });
+      const goodJson = storage.store.get(CURRENT_KEY);
+      expect(goodJson).toBe(JSON.stringify(valid));
+
+      // Invalid numeric data and circular objects are rejected by the JSON-copy validation.
+      expect(saveGame({ ...valid, money: Number.NaN } as GameState)).toEqual({
+        ok: false,
+        error: 'This game state cannot be saved.',
+      });
+      const circular: Record<string, unknown> = { ...valid };
+      circular.self = circular;
+      expect(saveGame(circular as unknown as GameState)).toEqual({
+        ok: false,
+        error: 'This game state cannot be saved.',
+      });
+      expect(storage.store.get(CURRENT_KEY)).toBe(goodJson);
+      const loaded = loadGame();
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok) expect(loaded.state).toEqual(valid);
+    } finally {
+      storage.restore();
+    }
+  });
+
+  test('a corrupt newest legacy key falls through to a valid older key', () => {
+    const older = FIXTURES[2];
+    const newerVersion = SAVE_VERSION - 1;
+    const state = validateGameState(cloneFixture(older));
+    if (!state) throw new Error('v7 fixture was rejected');
+    const storage = installMemoryStorage();
+    try {
+      // Invalid JSON under the newest legacy key must not block a valid older backup.
+      storage.store.set(legacyKey(newerVersion), '{"version":13,"broken":true}');
+      storage.store.set(legacyKey(7), older.json);
+      expect(hasSave()).toBe(true);
+      const loaded = loadGame();
+      expect(loaded.ok).toBe(true);
+      if (loaded.ok) expect(loaded.state).toEqual(state);
+      expect(storage.store.get(CURRENT_KEY)).toBe(JSON.stringify(state));
+      expect(storage.store.get(legacyKey(newerVersion))).toBe('{"version":13,"broken":true}');
+
+      // Unparseable JSON under a newer legacy key also falls through.
+      storage.store.clear();
+      storage.store.set(legacyKey(newerVersion), '{broken');
+      storage.store.set(legacyKey(6), FIXTURES[1].json);
+      const fromV6 = loadGame();
+      expect(fromV6.ok).toBe(true);
+      if (fromV6.ok) expect(fromV6.state.version).toBe(SAVE_VERSION);
+
+      // When every legacy key is corrupt, loadGame still reports an invalid save.
+      storage.store.clear();
+      storage.store.set(legacyKey(newerVersion), '{broken');
+      storage.store.set(legacyKey(5), '{"bad":true}');
+      expect(loadGame()).toEqual({ ok: false, error: 'Saved game is not valid.' });
+    } finally {
+      storage.restore();
+    }
+  });
+
+  test('hasSave reflects all three save channels: legacy, manual slots and autosave', () => {
+    const state = validateGameState(cloneFixture(FIXTURES[2]));
+    if (!state) throw new Error('v7 fixture was rejected');
+    const storage = installMemoryStorage();
+    try {
+      expect(hasSave()).toBe(false);
+
+      // Manual slot only.
+      expect(saveGameToSlot(1, state).ok).toBe(true);
+      expect(hasSave()).toBe(true);
+      expect(deleteSaveSlot(1).ok).toBe(true);
+      expect(hasSave()).toBe(false);
+
+      // Autosave only.
+      expect(writeAutosave(state, 1234).ok).toBe(true);
+      expect(hasSave()).toBe(true);
+      expect(clearAutosave().ok).toBe(true);
+      expect(hasSave()).toBe(false);
+
+      // Legacy save only.
+      expect(saveGame(state)).toEqual({ ok: true });
+      expect(hasSave()).toBe(true);
+      storage.store.clear();
+
+      // Slot or autosave keys that exist still mark that channel as present.
+      storage.store.set('tycoon3d.save.slot.2', '{broken');
+      expect(hasSave()).toBe(true);
+      storage.store.clear();
+      storage.store.set(AUTOSAVE_KEY, '{broken');
+      expect(hasSave()).toBe(true);
     } finally {
       storage.restore();
     }

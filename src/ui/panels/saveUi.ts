@@ -1,4 +1,5 @@
 import { validateGameState } from '../../save';
+import { AUTOSAVE_KEY } from '../../save';
 import { SAVE_VERSION } from '../../sim/simulation';
 import type { GameState } from '../../sim/types';
 import { formatMoney } from '../core/widgets';
@@ -22,7 +23,7 @@ import {
 // The panel is a thin DOM controller over static markup in index.html; all game state stays
 // outside the panel and arrives through callbacks.
 
-export const AUTOSAVE_KEY = 'tycoon3d.autosave.v1';
+export { AUTOSAVE_KEY } from '../../save';
 export const AUTOSAVE_RECORD_VERSION = 1;
 export const AUTOSAVE_INTERVAL_DAYS = 2;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -359,6 +360,7 @@ interface ImportFileLike {
 export interface SaveUiCallbacks {
   readonly getState: () => GameState | null;
   readonly onLoadState: (state: GameState, message: string) => void;
+  readonly onSaved?: () => void;
   readonly notify?: (text: string, kind?: 'info' | 'error') => void;
   readonly download?: (fileName: string, content: string) => boolean;
   readonly doc?: Document;
@@ -558,6 +560,7 @@ export class SaveUiController {
     }
     this.setMessage(`Saved slot ${slot}.`);
     this.notify(`Saved slot ${slot}.`);
+    this.cb.onSaved?.();
     this.refresh();
     return true;
   }
@@ -694,6 +697,7 @@ export class SaveUiController {
     if (!result) return null;
     if (result.ok) {
       this.lastAutosaveNotice = null;
+      this.cb.onSaved?.();
       this.renderAutosave();
     } else if (result.error !== this.lastAutosaveNotice) {
       this.lastAutosaveNotice = result.error;
