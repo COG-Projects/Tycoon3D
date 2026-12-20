@@ -57,6 +57,7 @@ export interface BoardPageSlot {
   cardId: string | null;
   cardTitle: string | null;
   parkedCard: string | null;
+  lastLane: string | null;
   live: string | null;
   doing: string | null;
   plainDoing: string | null;
@@ -476,11 +477,19 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   const activeEntries = activeSlotEntries(state as BoardState, nowMs);
   const openAt = new Map(activeEntries.map((entry) => [entry.agent, entry.at]));
   const claimsByAgent = new Map<string, BoardPageCard[]>();
+  const lastWorkByAgent = new Map<string, BoardPageCard>();
   for (const card of pageCards) {
-    if (!card.claimAgent) continue;
-    const list = claimsByAgent.get(card.claimAgent) ?? [];
-    list.push(card);
-    claimsByAgent.set(card.claimAgent, list);
+    if (card.claimAgent) {
+      const list = claimsByAgent.get(card.claimAgent) ?? [];
+      list.push(card);
+      claimsByAgent.set(card.claimAgent, list);
+    }
+    const stamp = card.acceptedAt ?? card.claimedAt ?? '';
+    for (const id of [card.acceptedBy, card.claimAgent]) {
+      if (!id) continue;
+      const prev = lastWorkByAgent.get(id);
+      if (!prev || stamp > (prev.acceptedAt ?? prev.claimedAt ?? '')) lastWorkByAgent.set(id, card);
+    }
   }
 
   const stalled: BoardPageData['stalled'] = [];
@@ -560,6 +569,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       cardId: currentCardId,
       cardTitle: currentCardTitle,
       parkedCard: parkedClaim?.id ?? null,
+      lastLane: (currentCardId ? byId.get(currentCardId)?.lane ?? null : null) ?? lastWorkByAgent.get(agentDef.id)?.lane ?? null,
       live: live?.note ?? null,
       doing: parts.length > 0 ? parts.join(' | ') : stored?.doing ?? null,
       plainDoing,
