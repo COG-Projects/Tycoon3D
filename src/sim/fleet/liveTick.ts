@@ -551,6 +551,7 @@ function serveLiveStopCore(
   const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
   const tv = ensureTransferVehicle(ctx, vehicle);
   const { station, supply } = localSupplyAt(state, stop.id);
+  const stopDefinition = definitions.find((entry) => entry.id === stop.id) ?? null;
 
   let hubs: RouteHub[];
   try {
@@ -639,6 +640,12 @@ function serveLiveStopCore(
     paymentVehicle: vehiclePaymentVehicle(vehicle),
     localSupply: supply.entries.map((entry) => entry.lot),
     refill,
+    loading: {
+      ticksPerCargoUnit: SETTINGS.loadingTicksPerCargoUnit,
+      vehicleLength: Math.max(1, vehicle.units.length),
+      platformLength: Math.max(1, stopDefinition?.tiles.length ?? 1),
+      ticksPerExtraLength: SETTINGS.loadingTicksPerOverflowUnit,
+    },
   });
 
   if (!result.ok) {
