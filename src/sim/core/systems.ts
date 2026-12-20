@@ -8,6 +8,7 @@ import { CONSUMER_STOCK_CAP } from '../cargo/consumerDemand';
 import { recordRuntimeDelivery, runtimeAcceptsCargo } from '../cargo/runtime';
 import { recordLedgerEntry } from '../economy/ledger';
 import { syncLiveDeliveryMilestones } from '../fleet/liveTick';
+import { recordTownActionInArea, stationAuthorityGate } from '../towns/authority';
 import { findPath } from '../pathfinding';
 import type {
   ActionResult,
@@ -553,7 +554,10 @@ export function buildRoadLine(ctx: SimContext, from: TileCoord, to: TileCoord): 
 export function removeRoadLine(ctx: SimContext, from: TileCoord, to: TileCoord): ActionResult {
   const plan = checkRoadLine(ctx, from, to, 'remove');
   if (!plan.ok) return { ok: false, error: plan.error };
-  for (const c of plan.tiles) ctx.state.roads[indexOf(ctx, c.x, c.y)] = false;
+  for (const c of plan.tiles) {
+    ctx.state.roads[indexOf(ctx, c.x, c.y)] = false;
+    recordTownActionInArea(ctx.state, c, 'bulldoze-road');
+  }
   ctx.roadVersion++;
   handleGraphChange(ctx);
   return { ok: true };
@@ -621,6 +625,9 @@ export function checkStation(ctx: SimContext, x: number, y: number): ActionResul
   if (hasStructureAt(ctx, x, y) || townBuildingAt(ctx, x, y)) {
     return { ok: false, error: 'This tile is already in use.' };
   }
+  // TWN-012: towns refuse new stops while their local authority rating is below -200.
+  const authority = stationAuthorityGate(ctx.state, { x, y });
+  if (!authority.ok) return authority;
   if (ctx.state.money < COSTS.stationBuild) {
     return { ok: false, error: 'Not enough money for a truck stop.' };
   }
@@ -670,6 +677,7 @@ export function bulldoze(ctx: SimContext, x: number, y: number): ActionResult {
   // Roads can be removed even when the truck is on them or driving over them.
   if (ctx.state.roads[i]) {
     ctx.state.roads[i] = false;
+    recordTownActionInArea(ctx.state, { x, y }, 'bulldoze-road');
     ctx.roadVersion++;
     handleGraphChange(ctx);
     return { ok: true };
@@ -677,6 +685,7 @@ export function bulldoze(ctx: SimContext, x: number, y: number): ActionResult {
 
   const depot = depotAt(ctx, x, y);
   if (depot) {
+    recordTownActionInArea(ctx.state, { x, y }, 'bulldoze-building');
     ctx.state.depots = ctx.state.depots.filter((d) => d.id !== depot.id);
     ctx.structureVersion++;
     handleGraphChange(ctx);
@@ -685,6 +694,7 @@ export function bulldoze(ctx: SimContext, x: number, y: number): ActionResult {
 
   const station = stationAt(ctx, x, y);
   if (station) {
+    recordTownActionInArea(ctx.state, { x, y }, 'bulldoze-building');
     // Give waiting cargo back to the industry, up to its cap.
     if (station.industryId !== null && station.waiting > 0) {
       const ind = ctx.state.industries.find((v) => v.id === station.industryId);
