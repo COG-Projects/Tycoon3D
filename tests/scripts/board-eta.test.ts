@@ -46,6 +46,14 @@ function cardText(id: string, writePath = 'src/sim/etaTest.ts'): string {
     '',
     `Summary for ${id}.`,
     '',
+    '## Context / Why',
+    '',
+    `Workers need a reliable fixture card for ${id} so claim timing, release and completion checks can run without the real project backlog.`,
+    '',
+    '## Test command',
+    '',
+    '`bun test tests/scripts/board-eta.test.ts`',
+    '',
   ].join('\n');
 }
 

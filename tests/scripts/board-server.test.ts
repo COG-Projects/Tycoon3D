@@ -32,6 +32,10 @@ function cardText(id: string, writePath: string, deps: string[] = []): string {
     '---', `id: ${id}`, `title: Test card ${id}`, 'stage: 1', 'lane: foundation', 'size: S', 'planned: false',
     deps.length > 0 ? `deps: [${deps.join(', ')}]` : 'deps: []',
     'write_paths:', `  - ${writePath}`, 'acceptance:', '  - test only', '---', '',
+    '## Context / Why', '',
+    `Workers need a reliable broker fixture card for ${id} so command forwarding, limits and state updates can run without the real project backlog files.`, '',
+    '## Test command', '',
+    '`bun test tests/scripts/board-server.test.ts`', '',
   ].join('\n');
 }
 
@@ -246,7 +250,7 @@ describe('board broker end to end (real child CLI, loopback HTTP)', () => {
     const prevInternal = process.env.TYCOON_BOARD_INTERNAL;
     delete process.env.TYCOON_BOARD_INTERNAL;
     try {
-      const propose = await forwardCliToBroker(root, ['propose', '--agent', 'agent-a1', '--title', 'Broker proposal card', '--lane', 'foundation', '--why', 'Gap from broker test needs a broker helper', '--test', 'bun test tests/scripts/board-server.test.ts', '--write', 'src/sim/brokerProp.ts']);
+      const propose = await forwardCliToBroker(root, ['propose', '--agent', 'agent-a1', '--title', 'Broker proposal card', '--lane', 'foundation', '--why', 'The broker test needs a broker helper card because the current proposal path must work through the forwarded broker CLI without gaps', '--test', 'bun test tests/scripts/board-server.test.ts', '--write', 'src/sim/brokerProp.ts']);
       expect(propose?.code).toBe(0);
       expect(propose?.stdout).toContain('Proposed FND-093');
       expect(existsSync(path.join(root, 'docs', 'backlog', 'FND-093.md'))).toBe(true);

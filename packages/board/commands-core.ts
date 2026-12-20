@@ -6,7 +6,7 @@ import { activeTaskCards } from './queries';
 import { ALL_HANDS_NOTE_MAX, LIVE_LEASE_MS, LIVE_NOTE_MAX, nowIso } from './types';
 import { clearHint, extractPrUrl, requireAgent, requireKnownAgent, requireRosterAgent, requireTaskmaster } from './args';
 import { depsAccepted, isTaskmasterName, writeState } from './state';
-import { loadCards } from './cards';
+import { cardReady, loadCards } from './cards';
 import { simplifyCardTitle, simplifyText } from './board-activity';
 import type { BoardState, Ctx, Flags, TaskCard } from './types';
 
@@ -42,7 +42,7 @@ export function cmdSubmit(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   for (const other of cards) {
     const otherState = state.tasks[other.id];
     if (!otherState || otherState.status !== 'blocked') continue;
-    if (depsAccepted(other, state)) {
+    if (depsAccepted(other, state) && cardReady(other)) {
       otherState.status = 'ready';
       unblocked.push(other.id);
     }
@@ -398,7 +398,7 @@ export function cmdAccept(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   for (const other of cards) {
     const otherState = state.tasks[other.id];
     if (!otherState || otherState.status !== 'blocked') continue;
-    if (depsAccepted(other, state)) {
+    if (depsAccepted(other, state) && cardReady(other)) {
       otherState.status = 'ready';
       unblocked.push(other.id);
     }
@@ -424,7 +424,7 @@ export function cmdRelease(ctx: Ctx, cards: TaskCard[], state: BoardState, posit
   const at = nowIso(ctx);
   const claimOwner = task.claim?.agent ?? null;
   task.claim = null;
-  task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  task.status = depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked';
   task.history.push({ at, event: 'released', agent, note });
   if (claimOwner) clearCardLiveLine(cards, state, claimOwner, id);
   writeState(ctx, state);
@@ -445,7 +445,7 @@ export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
   const note = typeof flags.note === 'string' ? flags.note.trim() : '';
   if (!note) throw new Error('Reopen needs a reason: use --note "<why>".');
   const at = nowIso(ctx);
-  task.status = depsAccepted(card, state) ? 'ready' : 'blocked';
+  task.status = depsAccepted(card, state) && cardReady(card) ? 'ready' : 'blocked';
   task.claim = null;
   delete task.acceptedAt;
   delete task.acceptedBy;
@@ -459,7 +459,7 @@ export function cmdReopen(ctx: Ctx, cards: TaskCard[], state: BoardState, positi
       const otherState = state.tasks[other.id];
       if (!otherState || otherState.status !== 'accepted' || other.seed) continue;
       if (!depsAccepted(other, state)) {
-        otherState.status = 'ready';
+        otherState.status = 'blocked';
         otherState.claim = null;
         delete otherState.acceptedAt;
         delete otherState.acceptedBy;

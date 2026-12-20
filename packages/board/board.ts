@@ -43,8 +43,8 @@ export {
   TOOLING_PATHS,
 };
 export { extractPrUrl, parseArgs } from './args';
-export { coversIntegrationQueue, coversShared, isIntegrationCard, loadCards, parseCard, pathCovers, pathsOverlap } from './cards';
-export { MIN_CONTEXT_CHARS, cmdAdd, cmdApprove, cmdDecline, cmdDismiss, cmdPropose, cmdSuggest, defaultCardSummary, isTitleRepeatingText, titleSimilarity, titlesNearlySame, validateNewCardText } from './commands-authoring';
+export { cardReady, cardReadyIssues, coversIntegrationQueue, coversShared, isIntegrationCard, loadCards, parseCard, pathCovers, pathsOverlap } from './cards';
+export { MAX_TEST_COMMAND_CHARS, MIN_CONTEXT_CHARS, MIN_CONTEXT_WORDS, cmdAdd, cmdApprove, cmdDecline, cmdDismiss, cmdPropose, cmdSuggest, defaultCardSummary, isTitleRepeatingText, titleSimilarity, titlesNearlySame, validateNewCardText } from './commands-authoring';
 export { cmdAccept, cmdAllHands, cmdClose, cmdHeartbeat, cmdNote, cmdNow, cmdOpen, cmdRelease, cmdReopen, cmdSubmit } from './commands-core';
 export { ETA_MAX_MINUTES, ETA_MIN_MINUTES, cmdClaim, cmdNext, cmdPark, parseEtaMinutes } from './commands-next';
 export { pruneLive, releaseStale } from './queries';

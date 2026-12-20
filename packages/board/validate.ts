@@ -3,9 +3,8 @@
 import { ACCOUNT_GROUPS, agentAccount, isKnownAgent, isLeadAgent, isRosterAgent } from './roster';
 import { activeTaskCards, findPathOverlap } from './queries';
 import { ALL_HANDS_NOTE_MAX, FORBIDDEN_WRITE_PREFIXES, GATE_IDS, LANES, LANE_BY_ID, LIVE_NOTE_MAX, PLANNED_TOTAL, STAGE_PLANNED, STATUSES } from './types';
-import { coversIntegrationQueue, coversShared, hasGlob, normalizePath, pathCovers } from './cards';
+import { cardReady, cardReadyIssues, coversIntegrationQueue, coversShared, hasGlob, normalizePath, pathCovers } from './cards';
 import { depsAccepted, isProposalCard } from './state';
-import { isTitleRepeatingText } from './commands-authoring';
 import type { BoardState, Decline, Proposal, TaskCard } from './types';
 
 export function validateCardPool(cards: TaskCard[]): { errors: string[]; warnings: string[] } {
@@ -146,16 +145,16 @@ export function validateCardPool(cards: TaskCard[]): { errors: string[]; warning
   return { errors, warnings };
 }
 
-export function validate(cards: TaskCard[], state: BoardState): { errors: string[]; warnings: string[] } {
+export function validate(cards: TaskCard[], state: BoardState): { errors: string[]; warnings: string[]; needsRefinement: string[] } {
   const { errors, warnings } = validateCardPool(cards);
   const byId = new Map<string, TaskCard>();
   for (const card of cards) byId.set(card.id, card);
-  const thinContext: string[] = [];
-  const thinTest: string[] = [];
+  const needsRefinement: string[] = [];
+  const thinOther: string[] = [];
 
   if (!state || state.version !== 2 || typeof state.tasks !== 'object' || state.tasks === null) {
     errors.push('State: invalid shape (expected version 2)');
-    return { errors, warnings };
+    return { errors, warnings, needsRefinement };
   }
 
   for (const card of cards) {
@@ -182,7 +181,7 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       if (!depsOk) errors.push(`State: ready task ${card.id} has unmet dependencies`);
       if (task.claim) errors.push(`State: ready task ${card.id} has a claim`);
     } else if (task.status === 'blocked') {
-      if (!isProposalCard(task) && depsOk) errors.push(`State: blocked task ${card.id} has all dependencies completed`);
+      if (!isProposalCard(task) && depsOk && cardReady(card)) errors.push(`State: blocked task ${card.id} has all dependencies completed`);
       if (task.claim) errors.push(`State: blocked task ${card.id} has a claim`);
     }
     if (isProposalCard(task) && task.status !== 'blocked') {
@@ -233,16 +232,23 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
       }
     }
     if (card.seed && task.status !== 'accepted') errors.push(`State: seed task ${card.id} must be completed`);
-    // Thin old cards only warn; only new cards must carry context and a test command.
-    if (!card.context || isTitleRepeatingText(card.context, card.title)) thinContext.push(card.id);
-    if (!card.testCommand) thinTest.push(card.id);
+    const issues = cardReadyIssues(card);
+    if (issues.length > 0) {
+      if (task.status === 'ready') {
+        errors.push(`State: ready task ${card.id} needs refinement: ${issues.join('; ')}`);
+      } else if (task.status === 'blocked' && depsOk && !isProposalCard(task)) {
+        needsRefinement.push(card.id);
+      } else {
+        thinOther.push(card.id);
+      }
+    }
   }
   const listIds = (ids: string[]): string => `${ids.slice(0, 12).join(', ')}${ids.length > 12 ? `, and ${ids.length - 12} more` : ''}`;
-  if (thinContext.length > 0) {
-    warnings.push(`${thinContext.length} card(s) have no real Context / Why text (old thin cards still load and work): ${listIds(thinContext)}`);
+  if (needsRefinement.length > 0) {
+    warnings.push(`Needs refinement (${needsRefinement.length}): ${listIds(needsRefinement)} (dependencies met, but the card lacks real Context / Why or a bun Test command)`);
   }
-  if (thinTest.length > 0) {
-    warnings.push(`${thinTest.length} card(s) have no Test command (old thin cards still load and work): ${listIds(thinTest)}`);
+  if (thinOther.length > 0) {
+    warnings.push(`${thinOther.length} card(s) have thin Context / Why or Test command: ${listIds(thinOther)}`);
   }
   for (const id of Object.keys(state.tasks)) {
     if (!byId.has(id)) errors.push(`State: unknown task ${id}`);
@@ -364,22 +370,18 @@ export function validate(cards: TaskCard[], state: BoardState): { errors: string
     }
   }
 
-  return { errors, warnings };
+  return { errors, warnings, needsRefinement };
 }
 
 /** Card-only validation used by `board verify --cards-only` and CI before runtime state exists. */
-export function validateCardsOnly(cards: TaskCard[]): { errors: string[]; warnings: string[] } {
+export function validateCardsOnly(cards: TaskCard[]): { errors: string[]; warnings: string[]; needsRefinement: string[] } {
   const { errors, warnings } = validateCardPool(cards);
-  const thinContext = cards.filter((card) => !card.context || isTitleRepeatingText(card.context, card.title)).map((card) => card.id);
-  const thinTest = cards.filter((card) => !card.testCommand).map((card) => card.id);
+  const needsRefinement = cards.filter((card) => !cardReady(card)).map((card) => card.id);
   const listIds = (ids: string[]): string => `${ids.slice(0, 12).join(', ')}${ids.length > 12 ? `, and ${ids.length - 12} more` : ''}`;
-  if (thinContext.length > 0) {
-    warnings.push(`${thinContext.length} card(s) have no real Context / Why text (old thin cards still load and work): ${listIds(thinContext)}`);
+  if (needsRefinement.length > 0) {
+    warnings.push(`Needs refinement (${needsRefinement.length}): ${listIds(needsRefinement)} (missing real Context / Why or a bun Test command)`);
   }
-  if (thinTest.length > 0) {
-    warnings.push(`${thinTest.length} card(s) have no Test command (old thin cards still load and work): ${listIds(thinTest)}`);
-  }
-  return { errors, warnings };
+  return { errors, warnings, needsRefinement };
 }
 
 export function validateCardInput(input: {

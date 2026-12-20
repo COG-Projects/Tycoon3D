@@ -5,7 +5,7 @@ import { activeTaskCards, cardSummary, compareByUnlock, findClaimConflict, unloc
 import { allHandsActive, isDeclinedProposal, isPendingProposal, isProposalCard, writeState } from './state';
 import { clearCardLiveLine } from './commands-core';
 import { clearLiveLine, recordActivity } from './slots';
-import { isIntegrationCard } from './cards';
+import { cardReady, cardReadyIssues, isIntegrationCard } from './cards';
 import { LANE_BY_ID, nowIso } from './types';
 import { requireAgent, requireKnownAgent } from './args';
 import { simplifyCardTitle, simplifyText } from './board-activity';
@@ -83,6 +83,7 @@ export function nextSelection(cards: TaskCard[], state: BoardState, flags: Flags
     .filter((card) => {
       const task = state.tasks[card.id];
       if (task?.status !== 'ready' || isProposalCard(task)) return false;
+      if (!cardReady(card)) return false;
       if (lane && card.lane !== lane) return false;
       if (stage !== null && card.stage !== stage) return false;
       return findClaimConflict(card, active) === null;
@@ -158,7 +159,9 @@ export function cmdClaim(ctx: Ctx, cards: TaskCard[], state: BoardState, positio
   }
   if (task.status === 'blocked') {
     const unmet = card.deps.filter((depId) => state.tasks[depId]?.status !== 'accepted');
-    throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
+    if (unmet.length > 0) throw new Error(`Task ${id} is blocked by: ${unmet.join(', ')}`);
+    if (!cardReady(card)) throw new Error(`Task ${id} is blocked and needs refinement: ${cardReadyIssues(card).join('; ')}`);
+    throw new Error(`Task ${id} is blocked.`);
   }
   if (task.status === 'claimed') throw new Error(`Task ${id} is already claimed by ${task.claim?.agent ?? 'unknown'}.`);
   if (task.status === 'accepted') throw new Error(`Task ${id} is already completed.`);

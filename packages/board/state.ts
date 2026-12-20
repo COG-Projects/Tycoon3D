@@ -3,7 +3,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AGENT_IDS, LEGACY_AGENT_IDS, agentRole } from './roster';
-import { loadCards } from './cards';
+import { cardReady, loadCards } from './cards';
 import { LOCK_STALE_MS, LOCK_WAIT_MS, nowIso } from './types';
 import { pruneActiveSlots } from './slots';
 import { pruneLive, releaseStale } from './queries';
@@ -143,7 +143,9 @@ export function syncState(cards: TaskCard[], state: BoardState): boolean {
       }
       continue;
     }
-    const next: Status = depsAccepted(card, state) ? 'ready' : 'blocked';
+    // Thin cards with met dependencies stay blocked as needs refinement. An
+    // existing ready card is left ready so verify can report the invalid state.
+    const next: Status = depsAccepted(card, state) && (cardReady(card) || task.status === 'ready') ? 'ready' : 'blocked';
     if (task.status !== next) {
       task.status = next;
       changed = true;
