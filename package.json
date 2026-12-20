@@ -26,6 +26,7 @@
     "commit-card": "bun packages/board/commit-card.ts",
     "ci:scope": "bun scripts/ci-scope.ts",
     "github:protect": "bun scripts/github-protect.ts",
+    "cutover:check": "bun scripts/v4-cutover-check.ts",
     "check": "bun scripts/check.ts",
     "check:fast": "bun scripts/check.ts --fast",
     "test:e2e": "playwright test"
