@@ -101,6 +101,8 @@ export interface BoardPageCard {
   claimLabel: string | null;
   parked: boolean;
   claimedAt: string | null;
+  /** Rough claim-time estimate in whole minutes, set by the claimer; null when unset. */
+  etaMinutes: number | null;
   acceptedAt: string | null;
   acceptedBy: string | null;
   acceptedByLabel: string | null;
@@ -188,6 +190,8 @@ export interface BoardPageData {
   activeSlots: { open: number; limit: number; perAccount: number };
   accounts: BoardPageAccount[];
   cards: BoardPageCard[];
+  /** Median claim-to-complete minutes of recent completed cards; null with too few samples. */
+  etaFallbackMinutes: number | null;
   ready: string[];
   readyByAgent: Record<string, string[]>;
   proposed: Array<{
@@ -354,6 +358,54 @@ function lastClaimActivityMs(task: TaskState): number {
   return max;
 }
 
+export const ETA_FALLBACK_SAMPLE = 80;
+export const ETA_FALLBACK_MIN_SAMPLES = 5;
+
+/**
+ * Rough fallback estimate: median claim-to-complete minutes among the last
+ * `limit` completed cards that have both claimed and accepted history events.
+ * Uses the last claim before the last accept (so a reopen starts a new clock).
+ * Returns null when fewer than ETA_FALLBACK_MIN_SAMPLES usable cards exist.
+ */
+export function recentCompletionMedianMinutes(
+  tasks: Record<string, TaskState>,
+  limit: number = ETA_FALLBACK_SAMPLE,
+): number | null {
+  const rows: Array<{ accepted: number; minutes: number }> = [];
+  for (const task of Object.values(tasks)) {
+    if (!task || task.status !== 'accepted') continue;
+    const history = Array.isArray(task.history) ? task.history : [];
+    let acceptedIdx = -1;
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].event === 'accepted') {
+        acceptedIdx = i;
+        break;
+      }
+    }
+    if (acceptedIdx < 0) continue;
+    const acceptedMs = Date.parse(history[acceptedIdx].at);
+    if (!Number.isFinite(acceptedMs)) continue;
+    let claimedMs = NaN;
+    for (let i = acceptedIdx; i >= 0; i--) {
+      if (history[i].event === 'claimed') {
+        claimedMs = Date.parse(history[i].at);
+        break;
+      }
+    }
+    if (!Number.isFinite(claimedMs)) continue;
+    const minutes = (acceptedMs - claimedMs) / 60000;
+    if (!Number.isFinite(minutes) || minutes < 0) continue;
+    rows.push({ accepted: acceptedMs, minutes });
+  }
+  rows.sort((a, b) => b.accepted - a.accepted);
+  const recent = rows.slice(0, Math.max(0, limit));
+  if (recent.length < ETA_FALLBACK_MIN_SAMPLES) return null;
+  const sorted = recent.map((row) => row.minutes).sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return Math.max(1, Math.round(median));
+}
+
 export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
   const nowMs = Date.now();
   const ctx = makeCtx(root);
@@ -478,6 +530,10 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
       claimLabel: claimAgent ? agentLabel(claimAgent) : null,
       parked,
       claimedAt: status === 'claimed' ? task?.claim?.at ?? null : null,
+      etaMinutes:
+        status === 'claimed' && task?.claim && typeof task.claim.etaMinutes === 'number' && Number.isFinite(task.claim.etaMinutes)
+          ? task.claim.etaMinutes
+          : null,
       acceptedAt: task?.acceptedAt ?? null,
       acceptedBy: task?.acceptedBy ?? null,
       acceptedByLabel: task?.acceptedBy ? agentLabel(task.acceptedBy) : null,
@@ -798,6 +854,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     .map((note) => ({ at: note.at, agent: note.agent, agentLabel: agentLabel(note.agent), note: simplifyText(note.note) }));
 
   const activeLimit = ACCOUNTS.reduce((sum, account) => sum + account.maxActiveChats, 0);
+  const etaFallbackMinutes = recentCompletionMedianMinutes(tasks);
   return {
     generatedAt: new Date(nowMs).toISOString(),
     boardUpdatedAt: typeof state.updatedAt === 'string' ? state.updatedAt : new Date(nowMs).toISOString(),
@@ -805,6 +862,7 @@ export function buildBoardPageData(root: string = BOARD_ROOT): BoardPageData {
     activeSlots: { open: allSlots.filter((slot) => slot.open).length, limit: activeLimit, perAccount: ACCOUNTS[0]?.maxActiveChats ?? 5 },
     accounts,
     cards: pageCards,
+    etaFallbackMinutes,
     ready,
     readyByAgent,
     proposed,

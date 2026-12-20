@@ -46,7 +46,9 @@ import {
   unitTypeCapacity,
   vehicleCapacity,
   vehiclePaymentVehicle,
+  type LiveRailRuntime,
 } from './liveMovement';
+import { RailBlockController, RailPathCache } from '../rail/path';
 import { MilestoneUnlockHooks, applyLiveDeliveryMilestones } from './milestoneHooks';
 import type { CargoLot, Stop, VehicleState } from './types';
 
@@ -61,7 +63,7 @@ interface VisitRecord {
   tile: TileCoord;
 }
 
-export interface LiveFleetRuntime {
+export interface LiveFleetRuntime extends LiveRailRuntime {
   machines: MachineStore;
   transferWorld: TransferWorld;
   transferVehicles: Map<number, TransferVehicle>;
@@ -74,6 +76,8 @@ export interface LiveFleetRuntime {
   arrivedThisTick: Set<number>;
   // Session milestone hooks (VEH-009) shared by the whole live game. Runtime only, never saved.
   milestones: MilestoneUnlockHooks;
+  // Rail block id space the block controller was last reset for (FLT-036).
+  railBlocksVersion: number | null;
 }
 
 function companyIdOf(state: GameState): number {
@@ -92,7 +96,61 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     tickStartTile: new Map(),
     arrivedThisTick: new Set(),
     milestones: new MilestoneUnlockHooks(),
+    railBlocks: new RailBlockController(),
+    railPaths: new RailPathCache(),
+    railHeld: new Map(),
+    railTrains: new Set(),
+    railGridVersion: null,
+    railGrid: null,
+    railBlocksVersion: null,
   };
+}
+
+function stateRailVersion(state: GameState): number {
+  const raw = state.rail;
+  if (!raw || typeof raw !== 'object') return 0;
+  const version = raw.graphVersion;
+  return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : 0;
+}
+
+// A rail edit renumbers blocks and bumps the rail graph version. Drop the old holders and
+// stale path cache entries so trains claim blocks under the new id space.
+function syncRailRuntime(runtime: LiveFleetRuntime, state: GameState): void {
+  const version = stateRailVersion(state);
+  if (runtime.railBlocksVersion === version) return;
+  runtime.railBlocksVersion = version;
+  runtime.railBlocks.clear();
+  runtime.railHeld.clear();
+  runtime.railTrains.clear();
+  runtime.railGrid = null;
+  runtime.railGridVersion = null;
+  runtime.railPaths.syncVersion(version);
+}
+
+// Release blocks held or queued by trains that are not driving a live leg (sold, paused,
+// dwelling, waiting or removed). Keeps a stale claim from blocking the line.
+function reconcileRailBlocks(runtime: LiveFleetRuntime, vehicles: readonly VehicleState[]): void {
+  const active = new Set<number>();
+  for (const vehicle of vehicles) {
+    if (vehicle.transport !== 'train') continue;
+    if (
+      vehicle.status === 'driving' &&
+      Array.isArray(vehicle.path) &&
+      vehicle.path.length >= 2 &&
+      vehicle.pathIndex < vehicle.path.length - 1
+    ) {
+      active.add(vehicle.id);
+    }
+  }
+  const known = new Set<number>();
+  for (const id of runtime.railTrains) known.add(id);
+  for (const id of runtime.railHeld.keys()) known.add(id);
+  for (const id of known) {
+    if (active.has(id)) continue;
+    runtime.railBlocks.abandon(id);
+    runtime.railHeld.delete(id);
+    runtime.railTrains.delete(id);
+  }
 }
 
 // Apply the shared milestone hooks after a live delivery booked by the legacy truck or a fleet
@@ -665,6 +723,10 @@ export function tickLiveFleet(
   const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
   const vehicles = state.vehicles.filter((vehicle) => !mirror || vehicle.id !== mirror.id);
 
+  // Rail blocks and trains are per rail version; a road edit does not change it (FLT-036).
+  syncRailRuntime(runtime, state);
+  reconcileRailBlocks(runtime, vehicles);
+
   // Paid refits finish at their ready tick, every tick.
   advanceRefits(state);
 
@@ -711,13 +773,16 @@ export function tickLiveFleet(
   }
 
   const { infos, definitions } = collectLiveStops(state);
-  const world: StateMachineWorld = {
+  const roadWorld: StateMachineWorld = {
     mapSize: state.mapSize,
     roads: state.roads,
     stops: [...infos, ...collectLiveDepotStops(state)],
     version: ctx.graphVersion,
-    data: { state },
+    data: { state, rail: runtime },
   };
+  // Trains follow the rail graph version: a road edit bumps ctx.graphVersion but must not
+  // replan trains. Rail edits bump state.rail.graphVersion.
+  const railWorld: StateMachineWorld = { ...roadWorld, version: stateRailVersion(state) };
   const options: StateMachineOptions = {
     handlers: DEFAULT_MOVEMENT_HANDLERS,
     ticksPerSecond: SETTINGS.ticksPerSecond,
@@ -732,7 +797,10 @@ export function tickLiveFleet(
   }
 
   const fleet = { routes: state.routes as readonly Route[], groups: state.groups };
-  tickFleet(vehicles, fleet, runtime.machines, world, options);
+  for (const vehicle of vehicles) {
+    const world = vehicle.transport === 'train' ? railWorld : roadWorld;
+    tickFleet([vehicle], fleet, runtime.machines, world, options);
+  }
 
   // Mileage follows real tile movement; it feeds daily wear. Real driven tiles also add up to
   // the next stop leg (FLT-029). A vehicle served at a stop this tick already counted its
