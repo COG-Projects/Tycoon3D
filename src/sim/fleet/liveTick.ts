@@ -209,6 +209,54 @@ export function collectLiveStops(state: GameState): LiveStops {
   return { infos, definitions };
 }
 
+// Depot targets the live fleet can drive to for a Go To depot order. Road depots use the road
+// tile in front of the depot, rail depots an adjacent track tile, boatyards their water berth
+// and hangars the tile in front of the hangar. Depot stops are kept out of collectLiveStops so
+// they never join a hub or a stop capacity list.
+export function collectLiveDepotStops(state: GameState): StopInfo[] {
+  const stops: StopInfo[] = [];
+  for (const depot of state.depots ?? []) {
+    const orientation = getOrientation(depot.orientation);
+    stops.push({
+      id: depot.id,
+      tile: copyTile(depot.tile),
+      entryTile: { x: depot.tile.x + orientation.dx, y: depot.tile.y + orientation.dy },
+      active: true,
+    });
+  }
+  for (const record of state.railDepots?.depots ?? []) {
+    const entry = record.trackTiles?.[0] ?? record.tile;
+    stops.push({
+      id: record.id,
+      tile: copyTile(record.tile),
+      entryTile: copyTile(entry),
+      active: true,
+    });
+  }
+  for (const dock of state.docks?.docks ?? []) {
+    const dockDef = DOCK_KIND_DEFS[dock.kind];
+    if (!dockDef || dockDef.role !== 'depot') continue;
+    const entry = dock.entry ?? dock.tile;
+    stops.push({
+      id: dock.id,
+      tile: copyTile(dock.tile),
+      entryTile: copyTile(entry),
+      active: true,
+    });
+  }
+  for (const airport of state.airports?.airports ?? []) {
+    const airportDef = AIRPORT_KIND_DEFS[airport.kind];
+    if (!airportDef || airportDef.role !== 'hangar') continue;
+    stops.push({
+      id: airport.id,
+      tile: copyTile(airport.tile),
+      entryTile: { x: airport.tile.x, y: airport.tile.y - 1 },
+      active: true,
+    });
+  }
+  return stops;
+}
+
 // Live stop data for the alert center: the live stop list plus the mode fields and cargo
 // counts the fleet alert rules read. Truck stops carry waiting cargo and the stop cap, docks
 // carry berth depth, airports carry their size class and hub lots become cargoWaiting by stop.
@@ -595,7 +643,7 @@ export function tickLiveFleet(
   const world: StateMachineWorld = {
     mapSize: state.mapSize,
     roads: state.roads,
-    stops: infos,
+    stops: [...infos, ...collectLiveDepotStops(state)],
     version: ctx.graphVersion,
     data: { state },
   };
