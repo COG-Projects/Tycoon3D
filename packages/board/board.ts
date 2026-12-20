@@ -96,9 +96,9 @@ Account roster: 2 accounts x 7 slots (2 taskmasters + 5 agents).
 Account A: taskmaster-a1, taskmaster-a2, agent-a1..agent-a5.
 Account B: taskmaster-b1, taskmaster-b2, agent-b1..agent-b5.
 Max 5 active chats per account. Open a slot before work, keep it fresh with
-heartbeat, and close it when the chat ends. One chat = one main agent; there
-are no subagents and no separate lead rows. New accounts are added in
-packages/board/roster.ts only.
+heartbeat, and close it when the chat ends. One chat = one main agent; only
+read-only auditing subagents are allowed, and there are no separate lead rows.
+New accounts are added in packages/board/roster.ts only.
 Any current slot may claim any ready card. Card lanes are topic labels only.
 Old 8-chat names (taskmaster-1..8, worker-1..24, lead-1..8, advisor,
 worker-systems, worker-audio, worker-industry, worker-graphics, worker-fleet)

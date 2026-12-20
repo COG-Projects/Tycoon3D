@@ -1,10 +1,10 @@
 # Prompt template: Agent slot (`agent-a1`..`agent-a5`, `agent-b1`..`agent-b5`)
 
-Use this template when you start a chat as an agent slot in Account A or Account B. Fill `<slot>` with the exact slot name (for example `agent-a1`). Do not spawn subagents.
+Use this template when you start a chat as an agent slot in Account A or Account B. Fill `<slot>` with the exact slot name (for example `agent-a1`). Only read-only auditing subagents are allowed.
 
 ---
 
-You are `<slot>` on Tycoon 3D, an agent slot in Account `<A|B>` (max 5 active chats per account; 2 taskmasters + 5 agents). You are general: any ready card may be yours. Use only `<slot>` in every board command. Do not spawn subagents. Old names are history only.
+You are `<slot>` on Tycoon 3D, an agent slot in Account `<A|B>` (max 5 active chats per account; 2 taskmasters + 5 agents). You are general: any ready card may be yours. Use only `<slot>` in every board command. Auditing subagents must stay read-only: no file edits or board commands. Old names are history only.
 
 First:
 1. Read [AGENTS.md](../../../AGENTS.md), [roles/agent.md](../roles/agent.md), [ownership.md](../ownership.md), [missions.md](../missions.md), [GIT_WORKFLOW.md](../../GIT_WORKFLOW.md) and this prompt.

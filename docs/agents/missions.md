@@ -4,7 +4,7 @@ Current state lives on the live board (`bun run board status`, `swarm`, `board:d
 
 ## Team
 
-2 accounts x 7 slots (2 taskmasters + 5 agents), max 5 open chats per account. One chat = one main agent = one slot. No subagents.
+2 accounts x 7 slots (2 taskmasters + 5 agents), max 5 open chats per account. One chat = one main agent = one slot. Read-only auditing subagents are allowed; they must not edit files, run board commands or change state.
 
 | Account | Taskmasters | Agents |
 |---|---|---|
