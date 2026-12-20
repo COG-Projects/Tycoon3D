@@ -155,11 +155,11 @@ describe('CRG-014 cargo and industry tests and balance', () => {
   });
 
   test('aging edge cases: fresh, decay, spoil and lot store round-trip', () => {
-    // Bread: fresh 2 days, decay 0.2 per day, spoils at 7 days.
-    expect(cargoValueFactor('bread', 2 * TICKS_PER_DAY)).toBe(1);
-    expect(cargoValueFactor('bread', 3 * TICKS_PER_DAY)).toBeCloseTo(0.8, 10);
-    expect(cargoValueFactor('bread', 6 * TICKS_PER_DAY)).toBeCloseTo(0.2, 10);
-    expect(cargoValueFactor('bread', 7 * TICKS_PER_DAY)).toBe(0);
+    // CRG-026: bread is fresh 4 days, decays 0.1 per day and spoils at 14 days.
+    expect(cargoValueFactor('bread', 4 * TICKS_PER_DAY)).toBe(1);
+    expect(cargoValueFactor('bread', 5 * TICKS_PER_DAY)).toBeCloseTo(0.9, 10);
+    expect(cargoValueFactor('bread', 13 * TICKS_PER_DAY)).toBeCloseTo(0.1, 10);
+    expect(cargoValueFactor('bread', 14 * TICKS_PER_DAY)).toBe(0);
     expect(cargoValueFactor('bread', spoilTicksFor('bread'))).toBe(0);
     expect(() => cargoValueFactor('bread', -1)).toThrow();
     expect(valueFactorAtDays({ freshDays: 0, decayPerDay: 1, spoilDays: 2 }, 1.5)).toBe(0);
@@ -175,12 +175,12 @@ describe('CRG-014 cargo and industry tests and balance', () => {
     };
     const fresh = ageLot(lot, TICKS_PER_DAY);
     expect(fresh?.ageTicks).toBe(TICKS_PER_DAY);
-    expect(ageLot(lot, 7 * TICKS_PER_DAY)).toBeNull();
+    expect(ageLot(lot, 14 * TICKS_PER_DAY)).toBeNull();
 
     const lots = [
       { ...lot, id: 2, amount: 3 },
       { ...lot, id: 1, amount: 4 },
-      { ...lot, id: 3, cargoId: 'milk', ageTicks: 5 * TICKS_PER_DAY },
+      { ...lot, id: 3, cargoId: 'milk', ageTicks: 13 * TICKS_PER_DAY },
     ];
     expect(ageLots(lots, 0).map((item) => item.id)).toEqual([1, 2]);
     const merged = mergeLots(lots);

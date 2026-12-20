@@ -652,10 +652,10 @@ describe('QA-002 sim regression suite', () => {
       trucks: 1,
       ticks: 36_500,
       days: 1_825,
-      money: 116_090,
+      money: 116_249,
       routes: 1,
       deliveries: 159,
-      income: 78_140,
+      income: 78_299,
     });
     expect(second.summary).toEqual(first.summary);
     expect(first.timing.ticks).toBe(36_500);

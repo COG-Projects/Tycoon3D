@@ -126,20 +126,22 @@ describe('CRG-008 aged cargo lots and decay', () => {
     expect(cargoValueFactor('grain', 2599)).toBeGreaterThan(0);
     expect(cargoValueFactor('grain', 2600)).toBe(0);
 
-    expect(cargoValueFactor('bread', 40)).toBe(1);
-    expect(cargoValueFactor('bread', 60)).toBeCloseTo(0.8, 10);
-    expect(cargoValueFactor('bread', 100)).toBeCloseTo(0.4, 10);
-    expect(cargoValueFactor('bread', 139)).toBeCloseTo(0.01, 10);
-    expect(cargoValueFactor('bread', 140)).toBe(0);
+    // CRG-026: bread stays fresh 4 days, decays 0.1 per day and spoils at 14 days.
+    expect(cargoValueFactor('bread', 80)).toBe(1);
+    expect(cargoValueFactor('bread', 100)).toBeCloseTo(0.9, 10);
+    expect(cargoValueFactor('bread', 260)).toBeCloseTo(0.1, 10);
+    expect(cargoValueFactor('bread', 279)).toBeCloseTo(0.005, 10);
+    expect(cargoValueFactor('bread', 280)).toBe(0);
     expect(lotUnitValue({ cargoId: 'bread', ageTicks: 0 })).toBeCloseTo(3.15, 10);
-    expect(lotUnitValue({ cargoId: 'bread', ageTicks: 60 })).toBeCloseTo(3.15 * 0.8, 10);
+    expect(lotUnitValue({ cargoId: 'bread', ageTicks: 100 })).toBeCloseTo(3.15 * 0.9, 10);
 
-    expect(cargoValueFactor('milk', 20)).toBe(1);
-    expect(cargoValueFactor('milk', 40)).toBeCloseTo(0.75, 10);
-    expect(cargoValueFactor('milk', 80)).toBeCloseTo(0.25, 10);
-    expect(cargoValueFactor('milk', 99)).toBeCloseTo(0.0125, 10);
-    expect(cargoValueFactor('milk', 100)).toBe(0);
-    expect(lotUnitValue({ cargoId: 'milk', ageTicks: 40 })).toBeCloseTo(1.8 * 0.75, 10);
+    // CRG-026: milk stays fresh 3 days, decays 0.1 per day and spoils at 13 days.
+    expect(cargoValueFactor('milk', 60)).toBe(1);
+    expect(cargoValueFactor('milk', 80)).toBeCloseTo(0.9, 10);
+    expect(cargoValueFactor('milk', 240)).toBeCloseTo(0.1, 10);
+    expect(cargoValueFactor('milk', 259)).toBeCloseTo(0.005, 10);
+    expect(cargoValueFactor('milk', 260)).toBe(0);
+    expect(lotUnitValue({ cargoId: 'milk', ageTicks: 80 })).toBeCloseTo(1.8 * 0.9, 10);
 
     expect(cargoValueFactor('medicine', 200)).toBe(1);
     expect(cargoValueFactor('medicine', 300)).toBeCloseTo(0.5, 10);
@@ -198,29 +200,29 @@ describe('CRG-008 aged cargo lots and decay', () => {
     expect(milk.ageTicks).toBe(0);
     expect(fresh?.ageTicks).toBe(20);
 
-    const oneDayLate = ageLot(milk, 40);
-    expect(oneDayLate?.ageTicks).toBe(40);
-    expect(lotValueFactor(oneDayLate!)).toBeCloseTo(0.75, 10);
-    expect(lotUnitValue(oneDayLate!)).toBeCloseTo(1.35, 10);
+    const oneDayLate = ageLot(milk, 80);
+    expect(oneDayLate?.ageTicks).toBe(80);
+    expect(lotValueFactor(oneDayLate!)).toBeCloseTo(0.9, 10);
+    expect(lotUnitValue(oneDayLate!)).toBeCloseTo(1.8 * 0.9, 10);
 
-    const lastFreshTick = ageLot(milk, 99);
+    const lastFreshTick = ageLot(milk, 259);
     expect(lastFreshTick).not.toBeNull();
-    expect(lastFreshTick?.ageTicks).toBe(99);
+    expect(lastFreshTick?.ageTicks).toBe(259);
     expect(lotValueFactor(lastFreshTick!)).toBeGreaterThan(0);
-    expect(lotValueFactor(lastFreshTick!)).toBeCloseTo(0.0125, 10);
+    expect(lotValueFactor(lastFreshTick!)).toBeCloseTo(0.005, 10);
 
-    // Spoil day removes the lot.
-    expect(ageLot(milk, 100)).toBeNull();
+    // Spoil day removes the lot at 13 days.
+    expect(ageLot(milk, 260)).toBeNull();
     expect(ageLot(milk, 500)).toBeNull();
-    expect(ageLot({ ...milk, ageTicks: 80 }, 20)).toBeNull();
-    expect(ageLot({ ...milk, ageTicks: 80 }, 19)?.ageTicks).toBe(99);
+    expect(ageLot({ ...milk, ageTicks: 240 }, 20)).toBeNull();
+    expect(ageLot({ ...milk, ageTicks: 240 }, 19)?.ageTicks).toBe(259);
 
-    // Bread has a short life: 7 days.
-    const bread = makeLot({ id: 8, cargoId: 'bread', amount: 2, ageTicks: 139 });
-    expect(ageLot(bread, 0)?.ageTicks).toBe(139);
+    // Bread has a 14-day life.
+    const bread = makeLot({ id: 8, cargoId: 'bread', amount: 2, ageTicks: 279 });
+    expect(ageLot(bread, 0)?.ageTicks).toBe(279);
     expect(ageLot(bread, 1)).toBeNull();
-    expect(isLotSpoiled({ cargoId: 'bread', ageTicks: 139 })).toBe(false);
-    expect(isLotSpoiled({ cargoId: 'bread', ageTicks: 140 })).toBe(true);
+    expect(isLotSpoiled({ cargoId: 'bread', ageTicks: 279 })).toBe(false);
+    expect(isLotSpoiled({ cargoId: 'bread', ageTicks: 280 })).toBe(true);
 
     // Lots keep source, stop, owner, amount and id through aging.
     const owned = makeLot({
@@ -237,7 +239,7 @@ describe('CRG-008 aged cargo lots and decay', () => {
     // Dry cargo keeps value for a long time.
     expect(isLotSpoiled({ cargoId: 'grain', ageTicks: 2599 })).toBe(false);
     expect(isLotSpoiled({ cargoId: 'grain', ageTicks: 2600 })).toBe(true);
-    expect(ticksUntilSpoiled(milk)).toBe(100);
+    expect(ticksUntilSpoiled(milk)).toBe(260);
 
     // Bad lots and bad ticks fail clearly.
     expectThrows(() => ageLot(milk, -1));
@@ -263,14 +265,14 @@ describe('CRG-008 aged cargo lots and decay', () => {
     ];
     const before = JSON.parse(JSON.stringify(lots));
     const aged10 = ageLots(lots, 10);
-    expect(aged10.map((lot) => lot.id)).toEqual([1, 2, 6]);
-    expect(aged10.map((lot) => lot.ageTicks)).toEqual([490, 110, 90]);
+    expect(aged10.map((lot) => lot.id)).toEqual([1, 2, 4, 6]);
+    expect(aged10.map((lot) => lot.ageTicks)).toEqual([490, 110, 149, 90]);
     expect(aged10.find((lot) => lot.id === 1)?.amount).toBe(3);
     expect(lots).toEqual(before);
 
     const aged20 = ageLots(lots, 20);
-    expect(aged20.map((lot) => lot.id)).toEqual([2]);
-    expect(aged20[0].ageTicks).toBe(120);
+    expect(aged20.map((lot) => lot.id)).toEqual([2, 4, 6]);
+    expect(aged20.map((lot) => lot.ageTicks)).toEqual([120, 159, 100]);
 
     expect(ageLots([], 10)).toEqual([]);
     expectThrows(() => ageLots(lots, -1));
@@ -419,7 +421,7 @@ describe('CRG-008 aged cargo lots and decay', () => {
         stopId: null,
         ownerCompanyId: null,
       }),
-      makeLot({ id: 6, cargoId: 'bread', amount: 2, ageTicks: 140 }), // spoiled
+      makeLot({ id: 6, cargoId: 'bread', amount: 2, ageTicks: 280 }), // spoiled
     ];
     const lotsBefore = JSON.parse(JSON.stringify(lots));
     const saved = saveLots(lots);
@@ -457,7 +459,7 @@ describe('CRG-008 aged cargo lots and decay', () => {
       version: 1,
       lots: [
         makeLot({ id: 8, cargoId: 'grain', amount: 2, ageTicks: 20, sourceId: 2, stopId: 5 }),
-        makeLot({ id: 5, cargoId: 'bread', amount: 1, ageTicks: 140 }),
+        makeLot({ id: 5, cargoId: 'bread', amount: 1, ageTicks: 280 }),
         makeLot({ id: 3, cargoId: 'grain', amount: 4, ageTicks: 20, sourceId: 2, stopId: 5 }),
         makeLot({ id: 6, cargoId: 'milk', amount: 2, ageTicks: 20, sourceId: 2, stopId: 5 }),
         makeLot({ id: 7, cargoId: 'grain', amount: 1, ageTicks: 21, sourceId: 2, stopId: 5 }),

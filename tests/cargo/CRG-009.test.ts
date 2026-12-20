@@ -148,7 +148,7 @@ describe('CRG-009 station rating and service quality', () => {
       makeLot({ id: 2, cargoId: 'milk', amount: 2, ageTicks: 20, sourceId: 4, stopId: 1 }),
     ];
     const oldCargo: CargoLot[] = [
-      makeLot({ id: 10, cargoId: 'bread', amount: 5, ageTicks: 139, sourceId: 3, stopId: 3 }),
+      makeLot({ id: 10, cargoId: 'bread', amount: 5, ageTicks: 279, sourceId: 3, stopId: 3 }),
     ];
 
     // Good service: 8 reliable visits in the window and fresh cargo waiting.
@@ -186,7 +186,7 @@ describe('CRG-009 station rating and service quality', () => {
     expect(poorRating.visitsInWindow).toBe(1);
     expect(poorRating.frequencyScore).toBe(0.125);
     expect(poorRating.reliabilityScore).toBeCloseTo(0.4, 10);
-    expect(poorRating.cargoAgeScore).toBeCloseTo(0.01, 10);
+    expect(poorRating.cargoAgeScore).toBeCloseTo(0.005, 10);
     expect(poorRating.waitingAmount).toBe(5);
     expect(poorRating.rating).toBe(18);
     expect(poorRating.label).toBe('poor');
@@ -212,7 +212,7 @@ describe('CRG-009 station rating and service quality', () => {
     // The same good visits cannot hide old cargo that keeps waiting.
     const oldCargoRating = stationRating(poor, 570, oldCargo);
     expect(oldCargoRating.visitsInWindow).toBe(8);
-    expect(oldCargoRating.cargoAgeScore).toBeCloseTo(0.01, 10);
+    expect(oldCargoRating.cargoAgeScore).toBeCloseTo(0.005, 10);
     expect(oldCargoRating.rating).toBeLessThan(recovered.rating);
     expect(oldCargoRating.rating).toBeGreaterThan(poorRating.rating);
     expect(oldCargoRating.rating).toBe(72);
@@ -224,7 +224,7 @@ describe('CRG-009 station rating and service quality', () => {
     expect(stale.visitsInWindow).toBe(0);
     expect(stale.frequencyScore).toBe(0);
     expect(stale.reliabilityScore).toBe(0);
-    expect(stale.cargoAgeScore).toBeCloseTo(0.01, 10);
+    expect(stale.cargoAgeScore).toBeCloseTo(0.005, 10);
     expect(stale.rating).toBe(0);
     expect(stale.label).toBe('poor');
     expect(stale.supplyMultiplier).toBe(0.5);
@@ -287,7 +287,7 @@ describe('CRG-009 station rating and service quality', () => {
     expect(freshOnly.supplyMultiplier).toBe(0.75);
 
     const oldOnly = stationRating(createStationRatingState(32), 20, [
-      makeLot({ id: 2, cargoId: 'bread', amount: 2, ageTicks: 139 }),
+      makeLot({ id: 2, cargoId: 'bread', amount: 2, ageTicks: 279 }),
     ]);
     expect(oldOnly.rating).toBe(0);
     expect(oldOnly.label).toBe('poor');
@@ -407,11 +407,11 @@ describe('CRG-009 station rating and service quality', () => {
     expect(rating.frequencyScore).toBe(0.75);
     expect(rating.reliabilityScore).toBeCloseTo((2 * 0.8 + 3 * 1 + 0.5) / 6, 10);
     expect(rating.reliabilityScore).toBeCloseTo(0.85, 10);
-    expect(rating.cargoAgeScore).toBeCloseTo((4 * 1 + 2 * 0.8) / 6, 10);
+    expect(rating.cargoAgeScore).toBeCloseTo(1, 10);
     expect(rating.waitingAmount).toBe(6);
-    expect(rating.rating).toBe(83);
+    expect(rating.rating).toBe(84);
     expect(rating.label).toBe('excellent');
-    expect(rating.supplyMultiplier).toBe(1.33);
+    expect(rating.supplyMultiplier).toBe(1.34);
     expect(rating).toEqual(JSON.parse(JSON.stringify(rating)));
 
     // One stop alone uses only its own visits and the lots passed for it.
@@ -429,10 +429,10 @@ describe('CRG-009 station rating and service quality', () => {
     // Public lots at hub stops are not hub store stock unless passed in.
     const withPublic = hubRating(hub, states, at, lots);
     expect(withPublic.waitingAmount).toBe(11);
-    expect(withPublic.cargoAgeScore).toBeCloseTo((4 * 1 + 2 * 0.8 + 5 * 0.0125) / 11, 10);
-    expect(withPublic.rating).toBe(72);
-    expect(withPublic.label).toBe('good');
-    expect(withPublic.supplyMultiplier).toBe(1.22);
+    expect(withPublic.cargoAgeScore).toBeCloseTo((4 * 1 + 2 * 1 + 5 * 0.805) / 11, 10);
+    expect(withPublic.rating).toBe(82);
+    expect(withPublic.label).toBe('excellent');
+    expect(withPublic.supplyMultiplier).toBe(1.32);
     expect(withPublic.rating).toBeLessThan(rating.rating);
 
     // Hub rating reads its inputs only and leaves them unchanged.
@@ -455,10 +455,11 @@ describe('CRG-009 station rating and service quality', () => {
     // Stale hub service drops the rating even while hub store cargo is still usable.
     const stale = hubRating(hub, states, 640);
     expect(stale.visitsInWindow).toBe(0);
-    expect(stale.cargoAgeScore).toBeCloseTo((4 * 1 + 2 * 0.8) / 6, 10);
-    expect(stale.rating).toBe(23);
+    expect(stale.cargoAgeScore).toBeCloseTo(1, 10);
+    expect(stale.rating).toBe(25);
     expect(stale.label).toBe('poor');
-    expect(stale.supplyMultiplier).toBe(0.73);
+    expect(stale.supplyMultiplier).toBe(0.75);
+    expect(stale.rating).toBeLessThan(rating.rating);
 
     // Bad hub data fails clearly.
     expectThrows(() => hubRating({ stopIds: [11], storeLots: [] }, states, at), /at least two/);
@@ -486,13 +487,13 @@ describe('CRG-009 station rating and service quality', () => {
   test('waiting cargo age and bad input fail clearly', () => {
     expect(waitingCargoAgeScore([])).toBe(1);
     const grain = makeLot({ id: 1, cargoId: 'grain', amount: 4, ageTicks: 1600 });
-    const milk = makeLot({ id: 2, cargoId: 'milk', amount: 2, ageTicks: 40 });
+    const milk = makeLot({ id: 2, cargoId: 'milk', amount: 2, ageTicks: 80 });
     const score = waitingCargoAgeScore([grain, milk]);
-    expect(score).toBeCloseTo((4 * 0.5 + 2 * 0.75) / 6, 10);
+    expect(score).toBeCloseTo((4 * 0.5 + 2 * 0.9) / 6, 10);
     // Lot order does not change the score.
     expect(waitingCargoAgeScore([milk, grain])).toBeCloseTo(score, 12);
     // Spoiled cargo scores zero and lowers the mean.
-    const spoiled = makeLot({ id: 3, cargoId: 'bread', amount: 1, ageTicks: 140 });
+    const spoiled = makeLot({ id: 3, cargoId: 'bread', amount: 1, ageTicks: 280 });
     expect(waitingCargoAgeScore([grain, spoiled])).toBeCloseTo((4 * 0.5 + 1 * 0) / 5, 10);
 
     expectThrows(() => createStationRatingState(0), /Stop id/);

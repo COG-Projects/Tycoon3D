@@ -342,8 +342,8 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
       vehicle,
     });
     expect(halfLate.lateness).toBeCloseTo(0.5, 6);
-    expect(halfLate.timeFactor).toBeCloseTo(1.0, 6);
-    expect(halfLate.payment).toBe(613);
+    expect(halfLate.timeFactor).toBeCloseTo(1.025, 6);
+    expect(halfLate.payment).toBe(625);
 
     const fullLate = calculatePayment({
       cargoId: 'flour',
@@ -353,8 +353,21 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
       vehicle,
     });
     expect(fullLate.lateness).toBeCloseTo(1.0, 6);
-    expect(fullLate.timeFactor).toBeCloseTo(ECONOMY.timeFactorMin, 6);
-    expect(fullLate.payment).toBe(518);
+    expect(fullLate.timeFactor).toBeCloseTo(0.85, 6);
+    expect(fullLate.timeFactor).toBeGreaterThan(ECONOMY.timeFactorMin);
+    expect(fullLate.payment).toBe(542);
+
+    // CRG-026: the late-delivery penalty falls linearly to a 0.5 floor at 2x late.
+    const floorLate = calculatePayment({
+      cargoId: 'flour',
+      amount: 10,
+      distanceTiles: 22,
+      tripTicks: 300,
+      vehicle,
+    });
+    expect(floorLate.lateness).toBeCloseTo(2.0, 6);
+    expect(floorLate.timeFactor).toBeCloseTo(ECONOMY.timeFactorMin, 6);
+    expect(floorLate.payment).toBe(377);
 
     const veryLate = calculatePayment({
       cargoId: 'flour',
@@ -365,14 +378,17 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
     });
     expect(veryLate.lateness).toBeCloseTo(3.0, 6);
     expect(veryLate.timeFactor).toBeCloseTo(ECONOMY.timeFactorMin, 10);
-    expect(veryLate.payment).toBe(fullLate.payment);
+    expect(veryLate.payment).toBe(floorLate.payment);
 
     expect(onTime.payment).toBeGreaterThan(halfLate.payment);
     expect(halfLate.payment).toBeGreaterThan(fullLate.payment);
+    expect(fullLate.payment).toBeGreaterThan(floorLate.payment);
     expect(onTime.timeFactor).toBeGreaterThan(halfLate.timeFactor);
     expect(halfLate.timeFactor).toBeGreaterThan(fullLate.timeFactor);
+    expect(fullLate.timeFactor).toBeGreaterThan(floorLate.timeFactor);
     expect(veryLate.timeFactor).toBeLessThanOrEqual(ECONOMY.timeFactorMax);
     expect(veryLate.timeFactor).toBeGreaterThanOrEqual(ECONOMY.timeFactorMin);
+    expect(veryLate.timeFactor).toBeCloseTo(floorLate.timeFactor, 10);
 
     // No bonus above the maximum for an early arrival.
     const early = calculatePayment({
@@ -386,7 +402,7 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
     expect(early.timeFactor).toBeCloseTo(ECONOMY.timeFactorMax, 10);
     expect(early.payment).toBe(onTime.payment);
 
-    for (const result of [onTime, halfLate, fullLate, veryLate]) {
+    for (const result of [onTime, halfLate, fullLate, floorLate, veryLate]) {
       expect(result.payment).toBe(
         expectedPayment({
           cargoId: 'flour',
@@ -422,8 +438,8 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
       vehicle,
     });
     expect(fastLate.lateness).toBeCloseTo(0.2, 6);
-    expect(fastLate.timeFactor).toBeCloseTo(1.12, 6);
-    expect(fastLate.payment).toBe(670);
+    expect(fastLate.timeFactor).toBeCloseTo(1.13, 6);
+    expect(fastLate.payment).toBe(674);
     expect(slowOnTime.idealTicks).toBeGreaterThan(fastLate.idealTicks);
     expect(slowOnTime.timeFactor).toBeGreaterThan(fastLate.timeFactor);
     expect(slowOnTime.payment).toBeGreaterThan(fastLate.payment);
@@ -703,8 +719,8 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
     expect(withTotals.speedTilesPerSec).toBe(2.8);
     expect(withTotals.idealTicks).toBeCloseTo((40 / 2.8) * SETTINGS.ticksPerSecond, 10);
     expect(withTotals.lateness).toBeCloseTo(0.26, 6);
-    expect(withTotals.timeFactor).toBeCloseTo(1.096, 6);
-    expect(withTotals.payment).toBe(1083);
+    expect(withTotals.timeFactor).toBeCloseTo(1.109, 6);
+    expect(withTotals.payment).toBe(1094);
     expect(withTotals.payment).toBe(
       expectedPayment({
         cargoId: 'flour',
@@ -763,8 +779,9 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
       vehicle: train,
     });
     expect(longStorage).toEqual({ distanceTiles: 40, tripTicks: 320 });
-    expect(withLongStorage.timeFactor).toBeCloseTo(ECONOMY.timeFactorMin, 10);
-    expect(withLongStorage.payment).toBe(828);
+    expect(withLongStorage.timeFactor).toBeCloseTo(0.766, 6);
+    expect(withLongStorage.timeFactor).toBeGreaterThan(ECONOMY.timeFactorMin);
+    expect(withLongStorage.payment).toBe(799);
     expect(withLongStorage.payment).toBeLessThan(withTotals.payment);
     expect(withLongStorage.payment).toBe(
       expectedPayment({
@@ -879,7 +896,7 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
       );
     }
 
-    // Bread: full pay fresh, 80% at 3 days, nothing at its 7-day spoil day.
+    // CRG-026 bread: full pay fresh, 90% at 5 days, nothing at its 14-day spoil day.
     const breadFresh = calculatePayment({
       cargoId: 'bread',
       amount: 10,
@@ -893,11 +910,11 @@ describe('CRG-010 payment formula with distance, time and cargo class', () => {
       amount: 10,
       distanceTiles: 10,
       tripTicks: 0,
-      ageTicks: 60,
+      ageTicks: 100,
       vehicle,
     });
-    expect(breadAged.freshnessFactor).toBeCloseTo(0.8, 10);
-    expect(breadAged.payment).toBe(497);
+    expect(breadAged.freshnessFactor).toBeCloseTo(0.9, 10);
+    expect(breadAged.payment).toBe(559);
     expect(breadAged.payment).toBeLessThan(breadFresh.payment);
     expect(
       calculatePayment({
