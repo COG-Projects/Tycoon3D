@@ -43,18 +43,20 @@ runs the gated steps below.
    only protected gate paths: `.github/workflows/ci.yml`,
    `packages/board/policy.ts`). It adds `merge_group`, the base-worktree scope
    step, the `CI gate` job, and `docs/ideas/**` in tooling paths. CI on PR #258
-   is green (`PR check`, `E2E smoke`, `CI gate`). Its body also has
-   `Workflow: tooling` because the live v4 scope gate needs it until cutover.
-   **PR #258 is not merged. Do not merge it without the user's explicit
-   approval; the user merges it with their own `gh` (squash).**
+   was green (`PR check`, `E2E smoke`, `CI gate`). Its body also had
+   `Workflow: tooling` because the live v4 scope gate needed it before
+   cutover. **PR #258 merged 2026-12-21 as `4c573de` after user approval.**
+   `CI gate` now runs only on `pull_request` and `merge_group` (push runs skip
+   it); a `merge_group` run is still to verify after the ruleset is applied.
 2. **Backup copy to PC2.** Done (user). Repeat before risky steps: copy the
    newest `*.t3backup` from `E:\Freebuff Project Backups\tycoon3d\` to PC2.
 3. **Freeze and drain v4** (PLAN 11.1 step 1): stop new claims, finish or
    park active cards, stop the v4 broker and disable autostart on both PCs,
    save the drained v4 state copy, capture classic protection JSON for `main`
    and `workflow/v4` to backup storage outside the repo (user's `gh`).
-4. **Merge the transition workflow PR** after user approval; wait for green
-   CI on `main`.
+4. **Transition workflow merged** (PR #258, `4c573de`). Push CI on `main` is
+   green (`Full check (main)` and `E2E smoke` pass; `PR check` and `CI gate`
+   are skipped on push by design).
 5. **Swap protection with the user's `gh`** (PLAN 8.2 / 11.1 step 3):
    `ruleset plan` / `ruleset drift` preview first, apply the `v5-main` ruleset
    (`allow_auto_merge: false`, required `CI gate` check, merge queue), verify

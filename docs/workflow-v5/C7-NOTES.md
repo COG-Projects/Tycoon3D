@@ -231,11 +231,14 @@ Tests: `c7-pool.test.ts` (6), `c7-enqueue.test.ts` (7), `c7-import.test.ts`
 typecheck pass; `cutover:check` 10/10.
 
 Merged as PR #257 (`2c7cb52`) on 2026-12-21 after CI green; audit fixes
-included (see above). Transition gate-maintenance PR #258 is open from
-`workflow/c7-transition-gate` (only `.github/workflows/ci.yml` and
-`packages/board/policy.ts`); CI on that PR passed `PR check` (new base-worktree
-scope step: scope OK, tooling, 2 changed files, base main), `E2E smoke` and
-`CI gate`. It is not merged and not enqueued: user approval is required.
+included (see above). Transition gate-maintenance PR #258 merged as `4c573de`
+on 2026-12-21 after explicit user approval (only `.github/workflows/ci.yml`
+and `packages/board/policy.ts`). Before merge, `CI gate` was limited to
+`pull_request`/`merge_group` so push/manual runs (where `PR check` is skipped)
+do not fail. CI on the PR passed `PR check` (base-worktree scope step),
+`E2E smoke` and `CI gate`. Push CI on `main` after merge: `Full check (main)`
+and `E2E smoke` pass; `PR check` and `CI gate` skipped. A `merge_group` run is
+not verified yet.
 
 ## Gaps still open before the pilot
 
@@ -245,10 +248,9 @@ scope step: scope OK, tooling, 2 changed files, base main), `E2E smoke` and
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-2. **User-gated C7 steps still open:** approve and merge gate-maintenance PR
-   #258 (`Gate-Change:`, CI green, not merged), gate-manifest approval after
-   that merge, live ruleset apply + classic protection delete with the user's
-   `gh`, fresh DB import + coordinator start, baseline and 2-PC pilot
-   execution. This slice stops before all of them. The newest backup copy to
+2. **User-gated C7 steps still open:** drain/freeze v4, live ruleset apply +
+   classic protection delete with the user's `gh`, fresh DB import,
+   gate-manifest approval for the merged transition workflow, coordinator
+   start, baseline and 2-PC pilot execution. This slice stops before all of them. The newest backup copy to
    PC2 is done, and the pilot setup is decided: 2 PCs, 1 Freebuff client per
    PC, 10 chats (2 reviewers + 8 workers). See `PILOT-NOTES.md`.
