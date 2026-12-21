@@ -2313,3 +2313,20 @@ pilot).
   pilot. Next: slot tokens + client files (`PILOT-NOTES.md` step 8),
   coordinator start (step 9), pool health (step 10), 1 h baseline, 1 h
   pilot. Live docs swap and old v4 branch/runtime cleanup stay open.
+- 2026-12-21 (cutover steps 5–10, pool health done, ready for baseline):
+  docs PR #261 merged through the new merge queue (`28728af`; first
+  `merge_group` CI run 50896008185 green), then tooling PR #263 (`e432e09`,
+  fixed C3 tests that hardcoded 408 cards) and sync PR #264 (`1bbaa95`, 20
+  replacement card files + rebuilt `cards.lock.json`) also merged through the
+  queue. Coordinator `serve` running on PC1 (`https://192.168.178.101:5185`,
+  instance `pc1-coord`, epoch 1, App handlers, 15 s enqueue, 60 s backups
+  verified). 10 slots and client files created outside the repo (5 pc1/a, 5
+  pc2/b; no tokens committed or printed); PC2 bundle delivered and PC2
+  reported setup good. Pool health: all 11 blocked `redefinition_required`
+  cards split into 20 approved drafts; sync run 1 (PR #262) failed CI on the
+  408-card test baseline and blocked (PR closed, branch deleted; one failed
+  outbox row kept as history); sync run 2 PR #264 merged: drafts synced 20,
+  369 accepted, 47 ready (all claimable), 12 blocked (11 split originals +
+  QA-051), sync idle, max independent ready set 24 (2-PC target ≥20). Ready
+  to start the 1 h baseline, then the 1 h 2-PC/10-chat pilot. Not done yet:
+  baseline, pilot, live docs swap, org rules UI check, v4 cleanup.

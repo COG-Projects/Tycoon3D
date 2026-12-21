@@ -238,8 +238,9 @@ and `packages/board/policy.ts`). Before merge, `CI gate` was limited to
 `pull_request`/`merge_group` so push/manual runs (where `PR check` is skipped)
 do not fail. CI on the PR passed `PR check` (base-worktree scope step),
 `E2E smoke` and `CI gate`. Push CI on `main` after merge: `Full check (main)`
-and `E2E smoke` pass; `PR check` and `CI gate` skipped. A `merge_group` run is
-not verified yet.
+and `E2E smoke` pass; `PR check` and `CI gate` skipped. `merge_group` CI verified
+on the first queued PR #261 (run 50896008185) and on #263/#264; merge queue
+squash merges worked.
 
 Cutover progress 2026-12-21: v4 drained/frozen with rollback JSON saved
 (`~/.tycoon3d/cutover/`); fresh DB `coordinator-v5.db` imported (408 cards:
@@ -247,9 +248,20 @@ Cutover progress 2026-12-21: v4 drained/frozen with rollback JSON saved
 approved (32 paths, digest
 `821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`); ruleset
 `v5-main` (id `30155374`) applied; classic protection deleted on `main` and
-`workflow/v4`; 0 open PRs. Live `merge_group` CI and queue enqueue/merge
-still not tested. User decision 2026-12-21: baseline and pilot are 1 h each
-(instead of 2 h).
+`workflow/v4`; 0 open PRs. Live `merge_group` CI and queue verified: docs PR
+#261 (`28728af`, first queued PR, merge_group run 50896008185), tooling PR
+#263 (`e432e09`, fixed C3 tests that hardcoded 408 cards) and sync PR #264
+(`1bbaa95`) all merged through the merge queue. Steps 8–10 done: 10 slots and
+client files under `~/.tycoon3d/cutover/` (no tokens in the repo); PC2 bundle
+delivered and PC2 reported setup good; coordinator `serve` running on PC1
+(`https://192.168.178.101:5185`, instance `pc1-coord`, epoch 1, 15 s enqueue,
+60 s backups verified). Pool health: 11 blocked `redefinition_required`
+cards split into 20 approved drafts; sync run 1 PR #262 failed CI because of
+the 408-card test baseline and blocked (closed and superseded; one failed
+outbox row kept as history); sync run 2 PR #264 merged: drafts synced 20,
+369 accepted, 47 ready (all claimable), 12 blocked (11 split originals +
+QA-051), sync idle, max independent ready set 24. User decision 2026-12-21:
+baseline and pilot are 1 h each (instead of 2 h). Ready for the 1 h baseline.
 
 ## Gaps still open before the pilot
 
@@ -259,12 +271,13 @@ still not tested. User decision 2026-12-21: baseline and pilot are 1 h each
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-2. **Remaining C7 pilot steps:** slot tokens + 10 client files (step 8),
-   coordinator start on PC1 (step 9), pool health (step 10), 1-agent
-   baseline (1 h), 2-PC 10-chat pilot (1 h), then the live docs swap and
-   old v4 branch/runtime cleanup. Done 2026-12-21: drain/freeze v4 +
-   rollback JSON, fresh DB import, gate-manifest approval, live ruleset
-   apply, classic protection delete. First live merge-queue/`merge_group`
-   test comes with the first queued PR (this docs PR). Backup copy to PC2 is
-   done; pilot setup: 2 PCs, 1 Freebuff client per PC, 10 chats (2 reviewers
-   + 8 workers). See `PILOT-NOTES.md`.
+2. **Remaining C7 pilot steps:** 1-agent baseline (1 h), 2-PC 10-chat pilot
+   (1 h), then the live docs swap and old v4 branch/runtime cleanup. Done
+   2026-12-21: drain/freeze v4 + rollback JSON, fresh DB import, gate-manifest
+   approval, live ruleset apply, classic protection delete, first live
+   merge-queue/`merge_group` merges (PRs #261, #263, #264), slots + 10 client
+   files, PC2 bundle, coordinator start on PC1, pool health (20 replacement
+   drafts synced; 47 ready, all claimable; max independent ready set 24).
+   Backup copy to PC2 is done; pilot setup: 2 PCs, 1 Freebuff client per PC,
+   10 chats (2 reviewers + 8 workers). Ready to start the baseline; see
+   `PILOT-NOTES.md`.
