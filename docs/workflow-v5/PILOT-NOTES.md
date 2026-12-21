@@ -49,7 +49,8 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    `Workflow: tooling` because the live v4 scope gate needed it before
    cutover. **PR #258 merged 2026-12-21 as `4c573de` after user approval.**
    `CI gate` now runs only on `pull_request` and `merge_group` (push runs skip
-   it); a `merge_group` run is still to verify after the ruleset is applied.
+   it); `merge_group` CI was verified after the ruleset was applied (PR #261,
+   run 50896008185, plus PRs #263 and #264).
 2. **Backup copy to PC2.** Done (user). Repeat before risky steps: copy the
    newest `*.t3backup` from `E:\Freebuff Project Backups\tycoon3d\` to PC2.
 3. **Freeze and drain v4** (PLAN 11.1 step 1). **Done 2026-12-21:** old
@@ -65,8 +66,9 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    `CI gate` required, merge queue (squash, 1–5 entries, 2 builds, 30 min),
    `bypass_actors: []`, `allow_auto_merge: false`; saved in
    `~/.tycoon3d/cutover/v5-main-saved.json`; `ruleset drift` ok; classic
-   protection deleted on `main` and `workflow/v4` (GET 404). A `merge_group`
-   CI run is still to verify on the first queued PR.
+   protection deleted on `main` and `workflow/v4` (GET 404). `merge_group` CI
+   verified on the first queued PR #261 (run 50896008185) and on #263/#264;
+   merge queue squash merges worked.
 6. **Fresh coordinator DB and import** (existing
    `%USERPROFILE%\.tycoon3d\coordinator\coordinator.db` is an old test DB; do
    not reuse it):
@@ -100,10 +102,14 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    ok, `issues: []`, wip 0, `sync_state: idle`, breaker closed,
    `checkout_matches: true`. Repeat only if the gate manifest drifts.
 8. **Slots, tokens, clients** (all outside the repo; never commit or print
-   tokens). **Next step.** Old files in `~/.tycoon3d/slots/` and
+   tokens). **Done 2026-12-21.** Old files in `~/.tycoon3d/slots/` and
    `~/.tycoon3d/pc2/client.json` belong to the old test DB; do not reuse
    them. PC1 LAN IP is `192.168.178.101`; the TLS cert SAN still covers it
-   (valid to Mar 2029). New tokens/clients go under `~/.tycoon3d/cutover/`.
+   (valid to Mar 2029). New tokens/clients are under `~/.tycoon3d/cutover/` (`slots/` token files,
+   `clients/` client files and cert); none are in the repo. All 10 validate
+   with `loadClientConfig`. The PC2 bundle (`pc2-v5-bundle.zip`) was
+   delivered; PC2 reported setup good and the coordinator log shows 200
+   `/v5/health` and `/v5/pool/report` calls.
    10 slots (`taskmaster-a1` reviewer, `agent-a1..a4` workers,
    `taskmaster-b1` reviewer, `agent-b1..b4` workers) via
    `slot-token add --db <db> --slot <id> --role worker|reviewer --token-file <path>`.
@@ -126,6 +132,12 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    Verify with the fail-closed client: `GET /v5/health` / `status` shows
    `sync_state: idle`, `gate_manifest.status: ok`, `reviews.online_reviewers: 0`;
    startup JSON shows `enqueue_interval_ms: 15000`; backup logs show `ok: true`.
+   **Done 2026-12-21:** coordinator running on PC1 (listener PID 408 on
+   `https://192.168.178.101:5185`, instance `pc1-coord`, epoch 1); health:
+   protocol 5.0, sync idle, gate manifest ok, WIP 0, claims 0, breaker closed,
+   rate limit normal, outbox pending/in_flight 0, backups `ok: true` every
+   60 s (latest backup verified with `backup verify`). One old failed outbox
+   row from superseded sync run 1 remains as history.
 10. **Pool health before the baseline.** Reviewers run `reviewer pool report`
     and split/rewrite the `forced_blocked` cards with
     `reviewer pool split --card <ID> --drafts <files...> --repo <repo>` or
@@ -133,8 +145,20 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
     cards appear `ready` in `pool report`. Keep at least a handful of
     conflict-free claimable cards for the 4 workers per PC (target ≥20
     independent ready for the 5-PC layout; report the real 2-PC number).
+    **Done 2026-12-21:** all 11 `redefinition_required` blocked cards split
+    into 20 validated replacement drafts, approved and synced. Sync run 1
+    (PR #262) failed CI because six C3 tests hardcoded 408 cards and blocked;
+    tooling PR #263 fixed the tests, PR #262 was closed and superseded by run
+    2 PR #264 (`1bbaa95`), which merged through the merge queue. Pool report:
+    369 accepted, 47 ready (all 47 claimable now), 12 blocked (the 11 split
+    originals stay blocked + QA-051 deps unmet), 20 drafts synced, sync idle;
+    max independent ready set = 24 (2-PC target ≥20). Use the replacement
+    card IDs; the 11 split originals never become claimable.
 
 ## 4. Baseline and pilot runs
+
+**Pre-test status 2026-12-21: ready for the 1 h baseline (not started).**
+47 ready cards, all claimable; sync idle; 0 active claims; no chat started.
 
 - **Baseline (1 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
   Record accepted PRs, claims, submits, reviews, change rounds, ejections,
