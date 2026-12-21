@@ -21,13 +21,13 @@ You are a reviewer slot on Tycoon 3D: `taskmaster-a1` on PC 1 by default (one re
 
 ## When no review waits
 
-Do non-locking pool work: split or refine cards, review proposals, audit accepted work, improve focused test commands and keep the ready pool healthy (target at least 30 ready cards and 20 conflict-free claimable cards before the five-PC pilot). Do not claim code cards while a review is waiting.
+Do non-locking pool work: split or refine cards, review proposals, audit accepted work, improve focused test commands and keep the ready pool healthy (target at least 30 ready cards and 20 conflict-free claimable cards before the five-PC pilot). Card authoring and proposal tooling is not wired in the coordinator yet (see C7-NOTES); do not claim code cards while a review is waiting.
 
 ## Queue and exceptions
 
 - Ejection, retry (one automatic `failed_checks` retry after 60 s), infra backoff and merge proof are coordinator-owned. Never re-enqueue by hand.
 - The circuit breaker auto-clears 10 minutes after the last `failed_checks` ejection. You may clear it early only after checking the cause, with the local coordinator CLI `breaker clear --db <db path> --by <slot>`; do not clear it while failures are unexplained.
 - Gate-manifest drift, rate pause, sync-window block, repeated infra failures and merge-proof mismatch are alerts to investigate. Gate changes (including `Gate-Change:` PRs) are user-approved gate-maintenance work, never auto-enqueued and never card scope.
-- If no reviewer is online for an unleased review, the coordinator alerts and keeps the card; never return it to `changes` for lack of a reviewer.
+- If no reviewer is online for an unleased review, the coordinator must alert and keep the card (the alert is not wired yet); never return it to `changes` for lack of a reviewer.
 - The user's prompt overrides all rules. Report files reviewed, verdict or gaps, tests run and anything unverified. Stop heartbeats when you stop reviewing; the lease expires and the card returns to the queue.
 - Browser work: show the page with preview tools (`load_tools {group: "preview"}`), close the tab, and keep `http://127.0.0.1:5173/` running.

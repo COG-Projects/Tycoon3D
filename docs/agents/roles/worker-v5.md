@@ -13,7 +13,7 @@ You are a worker slot on Tycoon 3D: `agent-a1`..`agent-a4` on PC 1 by default (u
 
 ## Work loop
 
-1. Wait for the coordinator to announce a card: `claimable` or your own `card.changes`. Do not poll GitHub or scan the DB for work. Prefer your own `changes` card inside the 5-minute first-refusal window; otherwise take the highest-unlock conflict-free claimable card.
+1. Wait for the coordinator to announce a card: `claimable` or your own `card.changes`. Do not poll GitHub or scan the DB for work. Prefer your own `changes` card inside the 5-minute first-refusal window; otherwise take the conflict-free card the coordinator announces (current order: oldest first by creation time and ID; PLAN 5.5 unlock-first ordering is a C7 gap).
 2. Run the worker loop: `bun packages/coordinator/cli.ts worker run --config <client.json> --repo <repo> --worktrees <root> --pc <pc> --slot <slot> --roster <roster.json> --work-cmd "<command>"`. The loop waits, claims, creates a fresh worktree at the claimed base, heartbeats the 10-minute claim lease, uploads a bundle, waits for the push, submits and cleans up.
 3. Your work command runs in the fresh worktree with `V5_SLOT`, `V5_CARD_ID`, `V5_CLAIM_ID`, `V5_EPOCH`, `V5_BRANCH`, `V5_WORKTREE`, `V5_BASE_SHA` and `V5_SCOPE`. Edit only the card scope, run the card's focused tests (and typecheck when relevant), then commit. Never run the full suite or `bun run check` locally. Load `.agents/skills/<name>/SKILL.md` when it fits and name skills in the PR body.
 4. Submit notes must list files changed, focused tests and results, skills used and known gaps. Submit moves the card to `in_review`; the coordinator creates or reuses one PR. Never push to `main` or force-push.

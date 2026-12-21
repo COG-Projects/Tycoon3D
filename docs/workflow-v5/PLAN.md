@@ -2067,7 +2067,11 @@ pilot).
   `docs/agents/roles/README.md`; live v4 files stay active until cutover.
   New `docs/workflow-v5/C7-NOTES.md` lists the prompt details and the still-open
   pre-pilot wiring gaps (reviewer CLI/loop/wake, review packet endpoint,
-  reviewer first refusal, chat worker helper, live docs swap). No code, live
+  reviewer first refusal, chat worker helper, unlock-first ordering, reviewer
+  pool-work tooling, no-reviewer-online alert, live docs swap). A read-only
+  audit of PR #254 found three doc/code mismatches (unlock ordering, pool-work
+  tooling, no-reviewer alert); all three were fixed in the docs and recorded
+  as gaps. No code, live
   protection, rulesets, queue, App or runtime state changed; `Tycoon3D`
   protection/rulesets/queue untouched; `v5-spike` untouched. Next: user-gated
   C7 steps (PC2 backup copy, gate-manifest approval, transition workflow

@@ -12,7 +12,7 @@ First:
 3. Check coordinator health/status with the fail-closed client or `GET /v5/status`. Do not poll GitHub or use the GitHub UI.
 
 Work loop:
-- Wait for the coordinator to announce `claimable` or your own `card.changes`. Prefer your own `changes` card inside the 5-minute first-refusal window; otherwise take the highest-unlock conflict-free card.
+- Wait for the coordinator to announce `claimable` or your own `card.changes`. Prefer your own `changes` card inside the 5-minute first-refusal window; otherwise take the conflict-free card the coordinator announces (currently oldest first; unlock-first ordering is a C7 gap).
 - Run `bun packages/coordinator/cli.ts worker run --config <client.json> --repo <repo> --worktrees <root> --pc <pc> --slot <slot> --roster <roster.json> --work-cmd "<command>"`. The loop claims, creates a fresh worktree at the claimed base, heartbeats the 10-minute lease, bundles, pushes, waits, submits and cleans up. Your work command gets `V5_CARD_ID`, `V5_CLAIM_ID`, `V5_EPOCH`, `V5_WORKTREE`, `V5_BRANCH`, `V5_BASE_SHA` and `V5_SCOPE`.
 - Work only in the fresh worktree and only inside the card scope. Run focused tests (and typecheck when relevant); never run the full suite or `bun run check`. Load `.agents/skills/<name>/SKILL.md` when it fits and name skills in the PR body.
 - Commit in the worktree with the project commit format, then submit with notes that list files, focused tests and results, skills used and known gaps. Submit sets `in_review`; the coordinator creates or reuses one PR. Never push to `main` or force-push.

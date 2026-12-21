@@ -46,13 +46,24 @@ are adjusted:
    full claim/bundle/push/submit loop. A chat-oriented worker helper for
    manual claims through `CoordinatorClient` is not built; the worker prompt
    assumes the CLI loop with a work command.
-5. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
+5. **Unlock-first ordering.** `nextClaimableForSlotLocked` orders by
+   `created_at ASC, id ASC`, not unlock count. PLAN section 5.5 wants
+   unlock-first ordering among conflict-free claimable cards. The worker docs
+   describe the current order and mark this as a gap.
+6. **Reviewer pool-work tooling.** There is no coordinator route or CLI for
+   card authoring, splitting, proposals or accepted-work audits. The reviewer
+   docs keep that work as the target role but mark the tooling as unwired.
+7. **No-reviewer-online alert.** PLAN section 5.4 requires a board alert when
+   an unleased `in_review` card waits more than 5 minutes with zero online
+   reviewer slots. The coordinator does not raise this alert yet; `status()`
+   only reports the unleased review count.
+8. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
    `docs/GIT_WORKFLOW.md`, `docs/agents/roles/README.md`,
    `docs/agents/ownership.md`, `docs/agents/missions.md` and
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-6. **User-gated C7 steps still open:** copy the newest backup to PC2,
+9. **User-gated C7 steps still open:** copy the newest backup to PC2,
    gate-manifest approval after the transition workflow, gate-maintenance PR
    (`Gate-Change:`), live ruleset apply, pilot decisions. This slice stops
    before all of them.
