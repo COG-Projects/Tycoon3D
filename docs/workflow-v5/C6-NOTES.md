@@ -1,6 +1,7 @@
 # Workflow v5 — C6 notes (in progress)
 
-Date: 2026-12-21. **C6 local part 1 done; the rest of C6 needs C7 wiring or the pilot.**
+Date: 2026-12-21. **C6 local parts 1–2 done; the rest of C6 needs C7 wiring or
+the pilot.**
 
 ## Done locally (C6 part 1)
 
@@ -50,11 +51,41 @@ Date: 2026-12-21. **C6 local part 1 done; the rest of C6 needs C7 wiring or the 
   about 2.4 s). Both tests in that file that spawn the CLI now have an explicit
   30 s timeout; no assertions changed.
 
+## C6 part 2: worker worktree manager
+
+- `packages/coordinator/worker.ts`:
+  - `parseClaimWorktreeName`: parses a claim worktree folder
+    `<card>-e<epoch>-c<claimId>`; rejects other names and non-positive epoch or
+    claim id.
+  - `WorkerWorktrees` (one per PC and slot; validates `pc` and `slotId` with
+    `assertSafeName`, and keeps `slotDir()` inside the worktree root):
+    - `prepare(claim)` creates the fresh claim worktree at the claimed base SHA
+      through `createClaimWorktree`; calling it again for the same claim returns
+      the same worktree; a new claim always gets its own fresh worktree.
+    - `finish(claimId, epoch?)` removes that claim's worktree and prunes.
+    - `reconcile(activeClaims)` lists the slot folder and registered worktrees,
+      keeps worktrees of active claims (`claimId` plus optional `epoch` match),
+      and removes every other claim worktree, including expired claims and
+      unregistered leftovers. Other slots and paths outside the slot folder
+      are never touched. `tracked()` lists the worktrees this manager made.
+- Tests: `tests/coordinator/c6-worker.test.ts` (3) with a real git repo in temp
+  directories: name parsing and unsafe pc/slot rejection; fresh worktree at the
+  claimed base, idempotent `prepare`, local edits discarded on `finish`, git
+  worktree list cleaned; reconcile keeps active claims, removes an expired
+  claim, an ended epoch, a same-claim old epoch and a stale leftover, and leaves
+  another slot's worktree alone. Coordinator suite: 149 tests in 26 files pass;
+  `cutover:check` 10/10.
+- Not verified: the manager is a library only. It is not wired to the
+  coordinator HTTP client, the event wait loop or a worker process entry point
+  yet; no real multi-PC run.
+
 ## Not done yet (rest of C6)
 
-- Worker process that uses `rosterSlots` + `createClaimWorktree` +
-  `removeClaimWorktree` around `wait → claim → work → commit → push → submit →
-  wait`, with cleanup when a claim ends or the lease expires.
+- Worker process wiring: a worker slot loop (`wait → claim → prepare worktree →
+  work → commit → push → submit → reconcile`) that drives `WorkerWorktrees`
+  from coordinator events and claim views, runs `reconcile` on claim end and on
+  lease expiry, and exposes a CLI/prompt entry point. `rosterSlots` is ready for
+  the slot identity.
 - Prompts and role docs for workers/reviewers (`docs/agents/**` is C7 work).
 - Remaining C6 exit items that depend on the live gate or multi-PC setup:
   reviewer crash → lease expiry takeover in a real 25-chat run, first-refusal

@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (146 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 parts 1–2 (per-claim worktrees, worker worktree manager, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (149 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 worker loop/poller + C6 worker process wiring, then C7 cutover.**
 
-Last updated: 2026-12-21 (project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#248 merged under v4 protection).
+Last updated: 2026-12-21 (C6 part 2 worker worktree manager added; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#248 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -11,7 +11,7 @@ state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
 **Next action:** remaining C5 logic (ejection/sync, batched poller, breaker)
-and C6 worker process; then C7: copy newest backup to PC2, gate-manifest
+and C6 worker process wiring; then C7: copy newest backup to PC2, gate-manifest
 approval, transition workflow gate-maintenance PR (`Gate-Change:`), ruleset
 apply and pilot. See `docs/workflow-v5/C5-NOTES.md` and `C6-NOTES.md`. Human-gated
 before C7: backup off-host target/key/RTO, real-key App token check,
@@ -1961,3 +1961,14 @@ pilot).
   `docs/ideas/readme-rewrite.md` stays an untracked local file until then.
   No live changes; skills are not active v5 rules; `Tycoon3D`
   protection/rulesets/queue untouched; `v5-spike` untouched.
+- **2026-12-21 — C6 part 2: worker worktree manager.** Added
+  `packages/coordinator/worker.ts`: `parseClaimWorktreeName` and
+  `WorkerWorktrees` (`prepare` fresh worktree at the claimed base,
+  idempotent for the same claim; `finish` by claim id; `reconcile(active)`
+  removes ended/expired claims and leftovers while keeping active claims and
+  other slots untouched; `tracked()`). Tests: `c6-worker.test.ts` (3, real git
+  in temp dirs; fixed reconcile to keep active worktrees tracked). Coordinator
+  suite: 149 tests in 26 files pass; `cutover:check` 10/10. Docs: C6-NOTES,
+  PLAN status/handoff. No live changes; not wired to the coordinator client
+  or the worker loop yet; `Tycoon3D` protection/rulesets/queue untouched;
+  `v5-spike` untouched.
