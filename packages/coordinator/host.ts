@@ -240,6 +240,9 @@ export function startHardenedServer(coordinator: Coordinator, config: HostConfig
     hostname: validated.host,
     port: validated.port,
     fetch: host.fetch,
+    // Long-poll /v5/wait requests can be held for 25 s; Bun's default 10 s
+    // idle timeout would cut them off and clients would report NETWORK.
+    idleTimeout: 60,
     ...(tls ? { tls } : {}),
   });
   const scheme = validated.tls ? 'https' : 'http';
