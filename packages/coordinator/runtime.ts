@@ -7,6 +7,7 @@ import { AppTokenManager, GITHUB_API_BASE, type AppTokenState, type AuthFetch } 
 import type { OutboxHandlers } from './github';
 import { createGitHubHandlers, type GitHubHttp, type GitPushFn, type GraphQLFn } from './github-api';
 import { paceBeforePush, type PacingOptions } from './pacing';
+import { createGitHubReviewReader, type ReviewPacketReader } from './review-github';
 
 export interface GitHubRuntimeOptions {
   /** owner/name */
@@ -31,6 +32,8 @@ export interface GitHubRuntime {
   tokenState: () => AppTokenState;
   /** Batched GraphQL caller for the queue poller (installation token via the token manager). */
   graphql: GraphQLFn;
+  /** Read-only GitHub reader for reviewer packets. */
+  reviewReader: ReviewPacketReader;
 }
 
 export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntime {
@@ -97,10 +100,12 @@ export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntim
       },
     },
   };
+  const reviewReader = createGitHubReviewReader({ repo: options.repo, http, baseUrl });
   return {
     handlers,
     tokenManager,
     tokenState: () => tokenManager.state(),
     graphql,
+    reviewReader,
   };
 }

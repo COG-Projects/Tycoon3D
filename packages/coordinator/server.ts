@@ -135,6 +135,7 @@ function routeName(method: string, pathname: string): string {
   if (/^\/v5\/claims\/\d+\/release$/.test(pathname)) return 'POST /v5/claims/:id/release';
   if (/^\/v5\/claims\/\d+\/scope$/.test(pathname)) return 'POST /v5/claims/:id/scope';
   if (pathname === '/v5/reviews/claim' && method === 'POST') return 'POST /v5/reviews/claim';
+  if (/^\/v5\/reviews\/\d+\/packet$/.test(pathname)) return 'GET /v5/reviews/:id/packet';
   if (/^\/v5\/reviews\/\d+\/heartbeat$/.test(pathname)) return 'POST /v5/reviews/:id/heartbeat';
   if (/^\/v5\/reviews\/\d+\/approve$/.test(pathname)) return 'POST /v5/reviews/:id/approve';
   if (/^\/v5\/reviews\/\d+\/request-changes$/.test(pathname)) return 'POST /v5/reviews/:id/request-changes';
@@ -192,6 +193,11 @@ async function route(
     const claimable = claimableRaw === null ? true : claimableRaw === '1' || claimableRaw === 'true';
     const result = await coordinator.wait(slot.id, { cursor: Number(cursorRaw), timeoutMs, claimable });
     return ok(result);
+  }
+  const packetMatch = /^\/v5\/reviews\/(\d+)\/packet$/.exec(pathname);
+  if (packetMatch && method === 'GET') {
+    const reviewId = parseBodyInt(packetMatch[1], 'review id');
+    return ok(await coordinator.reviewPacket(slot.id, reviewId));
   }
   if (method === 'POST' && pathname === '/v5/claims') {
     const body = await readJson(request);

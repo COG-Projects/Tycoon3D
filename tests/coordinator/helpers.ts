@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Coordinator, SimulatedCrash } from '../../packages/coordinator/core';
 import type { ActionHandler, HandlerContext, OutboxHandlers } from '../../packages/coordinator/github';
 import { sha256Hex } from '../../packages/coordinator/paths';
+import type { ReviewPacketReader } from '../../packages/coordinator/review-github';
 
 export const WORKER = 'agent-a1';
 export const WORKER2 = 'agent-a2';
@@ -336,6 +337,7 @@ export function makeEnv(
     instanceId?: string;
     takeover?: boolean;
     handlers?: OutboxHandlers;
+    reviewReader?: ReviewPacketReader;
     fake?: FakeGitHub;
     clock?: ReturnType<typeof makeClock>;
     now?: () => number;
@@ -355,6 +357,7 @@ export function makeEnv(
     now: opts.now ?? clock.now,
     takeover: opts.takeover,
     handlers,
+    ...(opts.reviewReader ? { reviewReader: opts.reviewReader } : {}),
     repoDir: fx.repoDir,
     bundleDir: path.join(dir, 'bundles'),
     testHooks: {

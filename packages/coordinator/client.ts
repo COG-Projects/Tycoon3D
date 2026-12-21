@@ -115,6 +115,7 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  signal?: AbortSignal;
 }
 
 export interface PushBundleInput {
@@ -168,11 +169,13 @@ export class CoordinatorClient {
       headers['idempotency-key'] = options.idempotencyKey ?? randomUUID();
     }
     const init: ClientRequestInit = { method, headers, body };
+    if (options.signal) init.signal = options.signal;
     if (this.caPem) init.tls = { ca: this.caPem };
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.config.base_url}${route}`, init);
     } catch {
+      if (options.signal?.aborted) throw new ClientConfigError('ABORTED', 'request aborted');
       throw new ClientConfigError('NETWORK', 'coordinator unreachable; no local fallback exists');
     }
     let parsed: any = null;
@@ -202,9 +205,11 @@ export class CoordinatorClient {
     return this.request('POST', '/v5/slots/heartbeat', { body: {}, ...(idempotencyKey ? { idempotencyKey } : {}) });
   }
 
-  async waitEvents(cursor = 0, timeoutMs = 25_000, opts: { claimable?: boolean } = {}): Promise<any> {
+  async waitEvents(cursor = 0, timeoutMs = 25_000, opts: { claimable?: boolean; signal?: AbortSignal } = {}): Promise<any> {
     const claimable = opts.claimable === false ? '&claimable=0' : '';
-    return this.request('GET', `/v5/wait?cursor=${encodeURIComponent(String(cursor))}&timeout_ms=${encodeURIComponent(String(timeoutMs))}${claimable}`);
+    return this.request('GET', `/v5/wait?cursor=${encodeURIComponent(String(cursor))}&timeout_ms=${encodeURIComponent(String(timeoutMs))}${claimable}`, {
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
   }
 
   async claimCard(cardId: string, idempotencyKey?: string): Promise<any> {
@@ -237,6 +242,10 @@ export class CoordinatorClient {
 
   async claimReview(input: { card_id?: string; takeover?: boolean } = {}, idempotencyKey?: string): Promise<any> {
     return this.request('POST', '/v5/reviews/claim', { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async getReviewPacket(reviewId: number): Promise<any> {
+    return this.request('GET', `/v5/reviews/${reviewId}/packet`);
   }
 
   async heartbeatReview(reviewId: number, idempotencyKey?: string): Promise<any> {
