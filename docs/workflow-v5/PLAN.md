@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **user setup verified complete (2026-12-20); assistant takeover ready — Phase 0 tooling PRs, then C1 on `v5-spike`; C2–C6, then C7 cutover.**
+Status: **Phase 0 merged under v4; C1 complete on `v5-spike` with GO (2026-12-21) and deviations recorded; next: C2–C6, then C7 cutover.**
 
-Last updated: 2026-12-21 (adopted from the 2026-12-21 assurance-audit revision; Phase 0 PR-0.1 merged as #230, PR-0.2 tracks this plan and `AUDIT.md`).
+Last updated: 2026-12-21 (C1 complete on `v5-spike`: GO recorded in section 10, findings in `docs/workflow-v5/C1-FINDINGS.md`; Phase 0 PRs #230–#232 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,9 +10,9 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** Phase 0 tooling PRs (section 10), then C1 on `v5-spike` using
-the C1 matrix (section 10). Live `Tycoon3D` protection stays unchanged until
-C7.
+**Next action:** C2 (contract pack → coordinator core), section 10, with the
+C1 fixes applied (section 10 result block and `C1-FINDINGS.md`). Live
+`Tycoon3D` protection stays unchanged until C7.
 
 ## Quick facts
 
@@ -20,15 +20,15 @@ C7.
 |---|---|
 | Organization | `COG-Projects` (Free plan) |
 | Live repo | `COG-Projects/Tycoon3D` (public, default branch `main`) |
-| Scratch repo (C1 only) | `COG-Projects/v5-spike` (public, empty) |
+| Scratch repo (C1) | `COG-Projects/v5-spike` (public, bootstrapped `70c8605`, C1 ruleset `v5-main` id `30078566`; test PRs only) |
 | GitHub App | `Tycoon3D Coordinator`, ID `6317297`, slug `tycoon3d-coordinator`, owner `COG-Projects` |
 | Installation | ID `195392300` on `COG-Projects`; both `Tycoon3D` and `v5-spike` selected |
 | App private key | `%USERPROFILE%\.tycoon3d\github-app.pem` (never in the repo or chat) |
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
 | PC1 `main` | In sync with `origin/main`; tied to the v4 protection state, not a fixed SHA |
 | Live protection | Classic protection on `main` and `workflow/v4` (unchanged); no rulesets, no merge queue |
-| Plan file | `docs/workflow-v5/PLAN.md` (tracked by Phase 0 PR-0.2); assurance audit in `docs/workflow-v5/AUDIT.md` |
-| Workflow | v4 is live. No v5 code, ruleset, or queue change exists yet. |
+| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md` |
+| Workflow | v4 is live. v5 exists only on `v5-spike` (C1 spike); no v5 code, ruleset, or queue change on `Tycoon3D`. |
 
 ## 1. Goal and non-negotiable rules
 
@@ -105,14 +105,15 @@ Steps:
    `/installation/repositories`; token renewal and revoke; no webhook; key
    outside the repo and never committed; org plan Free; live protection
    unchanged. Re-run this check if the App or org changes.
-2. **Phase 0 tooling PRs** (section 10) under the current v4 protection, CI
-   green, no GitHub protection changes. This makes the plan file tracked and
-   allows future v5 docs PRs. Phase 0 must precede C1: PR-0.1 adds
-   `docs/workflow-v5/**` to `TOOLING_PATHS` so C1 findings can land as docs PRs
-   under v4 scope checks; C1 never changes `Tycoon3D` protection.
-3. **C1 on `v5-spike` only.** Run the matrix in section 10. Save findings in
-   `docs/workflow-v5/C1-FINDINGS.md` plus a recorded GO/NO-GO in this file.
-   No C2 work before a GO.
+2. **Phase 0 tooling PRs — DONE 2026-12-21.** Merged under v4 protection as
+   squash PRs #230 (PR-0.1: key `.gitignore` rules, `docs/workflow-v5/**` in
+   `TOOLING_PATHS`, hardened `github-protect`), #231 (PR-0.2: this plan and
+   `AUDIT.md`), #232 (PR-0.3: `boot.spec` `expect.poll`, `board.spec` broker
+   ports). CI green on each; no GitHub protection changes.
+3. **C1 on `v5-spike` only — DONE 2026-12-21; GO.** All 19 rows passed or
+   passed with a recorded deviation and fix; findings in
+   `docs/workflow-v5/C1-FINDINGS.md`; result block in section 10. Live
+   `Tycoon3D` protection untouched; `github-protect` not run.
 4. **C2 through C6**, each behind its exit tests (section 10). Keep v4 live
    protection untouched until C7.
 5. **C7 cutover** (section 11): land the transition workflow, swap protection,
@@ -215,20 +216,33 @@ checks with the user's login), board stopped/ports, old local branches.
 - GitHub does not reuse PR check results for merge groups: every queued PR gets
   its own merge-group CI run on a temporary branch containing the PRs ahead.
 
-### Not yet verified (prove in C1)
+### Verified in C1 on `v5-spike` (2026-12-21; details in `C1-FINDINGS.md`)
 
-- Exact ruleset and merge queue fields accepted on this Free org; saved values
-  and defaults; `enqueuePullRequest` with `merge_queues: write`;
-  `expectedHeadOid` stale-head rejection; C1-05 confirms `allow_auto_merge`
-  stays false (platform fact).
-- `merge_group` payload fields, workflow concurrency behavior for multiple
-  simultaneous merge groups, and whether the queue gates merge commits that
-  match the squash commit on `main`.
-- Whether App actions work with zero ruleset bypass actors.
-- Coordinator bundle-push prototype, real rate-limit cost of polling/enqueue,
-  and behavior on 403/429.
-- All throughput numbers and pilot targets in this plan are estimates until C1
-  and the pilot measure them.
+- Ruleset and merge queue fields: all template fields accepted on Free in one
+  active ruleset; GitHub defaults recorded (`require_extra_approval_for_unattributed_changes:
+  true`, `do_not_enforce_on_create: false`, `required_reviewers: []`,
+  `dismissal_restriction`). `enqueuePullRequest` works with the App token
+  (`merge_queues: write`), rejects wrong/stale `expectedHeadOid` and a head
+  whose PR `CI gate` is not green, and needs no auto-merge (`allow_auto_merge`
+  stayed false, `autoMergeRequest` null).
+- `merge_group` payload: `GITHUB_SHA` = `merge_group.head_sha` = group head;
+  `GITHUB_REF` = `refs/heads/gh-readonly-queue/main/pr-N-<base>`; PR head/base
+  refs empty; `merge_group.id` absent; scope step skipped. Entries in one
+  group run concurrently without cancelling each other. The squash commit on
+  `main` equals the tested group head (11/11 merges), so the queue gate covers
+  the landed commit.
+- Zero bypass actors: App writes to `main` are rejected (push, force-push,
+  delete, direct merge); card-branch push and PR create work.
+- Bundle push: valid bundle pushed via App; bad SHA, out-of-scope,
+  non-fast-forward, and >25 MiB bundles rejected. 304 conditional GETs are
+  free; a batched GraphQL poll and an enqueue cost 1 point each; the guard
+  check is 1 REST call. No 403/429 limit was hit (behavior untested).
+- Queue group size = `max_entries_to_build` (2 → groups of 2, 1 → solo); one
+  group builds at a time; merge lag 10–25 s after the gate; ejection 8 s after
+  a failed run. Deviations: dequeue input has only `id`; pushes to a queued PR
+  branch are blocked with `GH006`; head change needs dequeue → push → PR gate
+  → re-enqueue.
+- Throughput numbers and pilot targets below remain estimates until the pilot.
 
 ## 5. Final design (v5.1 + Option A + audit revisions)
 
@@ -502,7 +516,7 @@ head and all approval bindings match.
 | First code failure in queue (`failed_checks`), whether detected in `queued` or `landing`, approvals unchanged | Auto-retry **once** after a 60s cool-down, at the tail, `jump: false`. Re-verify all approval bindings, `CI gate` green, and `expectedHeadOid`. Keep lock and PR. Record `queue_attempts = 1`. No duplicate entry: read queue state first. |
 | Second code failure for the same `(card, epoch, head SHA)` | `landing/queued → changes`. Clear approval; owner event with failing checks, tests, excerpt, run URLs, retry count. Old slot first refusal applies. Never enqueue a third time. |
 | Infrastructure failure (check never reported before timeout, cancelled/timed-out startup with no test failure, lost runner, GitHub incident; classifier fixtures in C5) | Do not charge the code retry. Keep state `queued` with `infra_hold=true` (or `landing` if the merge group is still running); if ejected, re-enqueue after backoff 60s→5m→10m (max). Pause new enqueues if 3 infra failures in 10 min. Alert after 15 min. Auto-resume when backoff expires and either GitHub status is operational or a health-probe workflow run passes; no `changes`, no human required. |
-| Head changed after approval or enqueue | Approval void. If `queued`: call `dequeuePullRequest` with `expectedHeadOid` when an entry exists (or let the queue eject it), set `changes`, keep lock/PR. If `landing`: treat as ejection/head change → `changes`. Accept only if merged head SHA equals the approved head; a different merged head raises an incident alert and never auto-accepts. |
+| Head changed after approval or enqueue | Approval void. GitHub blocks pushes to a queued PR branch (`GH006`, C1-06); the queued head cannot change. To change head while `queued`: `dequeuePullRequest` by PR node id, read back, push, wait for PR-head `CI gate` on the new head, set `changes` for a new epoch, keep lock/PR. If `landing`: treat as ejection/head change → `changes`. Accept only if the landed squash SHA equals the group head built from the approved head; a mismatch raises an incident alert and never auto-accepts. |
 | Manual dequeue or base conflict | No auto-retry. `queued/landing → changes` (keep lock, keep PR, owner + reviewer event with reason and timeline excerpt); worker gets a new epoch on the same PR. |
 | PR closed while active | Reopen the PR on the same branch if possible; if GitHub refuses, open a replacement PR and mark the old one superseded. `changes` for a new epoch; owner event. One active PR per card invariant preserved. |
 | Circuit breaker | 3 `failed_checks` ejections in 10 min across cards, or 2 consecutive failed auto-retries, trips: pause new enqueues, let in-flight entries finish, show board alert. Auto-clear once 10 min pass since the last `failed_checks` ejection with no new ejection in that window (re-trip on the next failure); an online reviewer may clear early via the local board action. No human step is required to clear. |
@@ -512,8 +526,9 @@ head and all approval bindings match.
   queue entry per PR. After an API error, read GitHub state before retrying.
 - Record on `pull_requests`: `queue_attempts`, `last_ejection_reason`,
   `last_ejection_at`, `retry_of_entry`, `next_retry_at`, `enqueue_inflight`,
-  `merged_commit_sha`, `approved_head_sha`. Detect ejections from the PR
-  timeline, because `mergeQueueEntry` becomes null after ejection.
+  `merged_commit_sha`, `approved_head_sha`, `queue_entry_id`. Detect merges
+  and ejections from the GraphQL timeline (`RemovedFromMergeQueueEvent.reason`,
+  `beforeCommit.oid`), because `mergeQueueEntry` becomes null after both.
 - **Outbox crash and retry table.** Every row stores `state`, `attempts`,
   `next_try_at`, `in_flight_at`, and `fence_epoch`. Dispatch re-validates the
   coordinator epoch and claim/approval fence in the same transaction that marks
@@ -525,8 +540,8 @@ head and all approval bindings match.
   |---|---|---|
   | Branch push (card branch) | `push:<claim>:<epoch>:<head>`; tx checks claim lease/epoch | Read branch ref SHA: equal head → adopt; missing/older → push; newer/foreign → quarantine old branch; next epoch uses a fresh branch + replacement PR (no force-push) |
   | PR create/update | `pr:<card>:<epoch>`; look up open PR by head branch | Open PR exists → adopt; closed → reopen or replace once; never create a second active PR |
-  | Enqueue | `enqueue:<pr_node_id>:<epoch>:<head_sha>:<attempt>`; `expectedHeadOid` | Read PR state + `mergeQueueEntry`; QUEUED with same head → adopt; merged → merge-proof path; otherwise retry once only |
-  | Dequeue | `dequeue:<pr_node_id>:<head_sha>` | No queue entry → success; entry present → call `dequeuePullRequest` with `expectedHeadOid` |
+  | Enqueue | `enqueue:<pr_node_id>:<epoch>:<head_sha>:<attempt>`; `expectedHeadOid` (PR `CI gate` must be green on that head; GitHub rejects otherwise) | Read PR state + `mergeQueueEntry`; QUEUED with same head → adopt; merged → merge-proof path; otherwise retry once only |
+  | Dequeue | `dequeue:<pr_node_id>:<epoch>` | No queue entry (read back `isInMergeQueue` + timeline) → success; entry present → call `dequeuePullRequest` by PR node id (input has only `id`), then read back `isInMergeQueue` and `RemovedFromMergeQueueEvent.reason` |
   | Sync PR create/update | `sync:<sync_seq>`; branch `board/cards-sync` | Open sync PR exists → adopt; branch content digest equals DB → push only if changed; never enqueue with non-empty queue |
   | Merge proof / accept | `accept:<card>:<epoch>:<approved_head>` | PR merged and merged head equals approved head → accept once; already accepted → no-op; mismatch → incident alert, no accept |
   | Event / wake | event `seq` primary key and `slot_cursors` | Client re-reads from cursor; duplicate notification is harmless and no side effect repeats |
@@ -536,8 +551,8 @@ head and all approval bindings match.
   that completes after void quarantines the card branch; the next epoch uses a
   fresh branch and replacement PR (no force-push, old PR superseded); an
   in-flight enqueue that completes after void is
-  followed at once by `dequeuePullRequest` with `expectedHeadOid`, and the card
-  stays `changes`. Every check-then-act has one atomic guard: approve→enqueue
+  followed at once by `dequeuePullRequest` by PR node id and a read-back, and
+  the card stays `changes`. Every check-then-act has one atomic guard: approve→enqueue
   re-checks bindings and CI in the enqueue-row transaction and carries
   `expectedHeadOid`; CI green→enqueue verifies the check run's head SHA and
   integration ID; lease valid→push re-checks lease/epoch in the in-flight
@@ -859,11 +874,12 @@ Solutions:
    and `--shard=2/2` with `--timings`). Tests ~70–85s; gate ~1m40s–2m. It adds
    jobs per run (4 vs 3 with the wrapper), so enable only with job headroom
    (Team or effective pacing) and only after C5 measures it.
-4. **Drop the duplicate post-merge `push` full check/E2E** only if C1-10
-   proves the queue-verified merge group covers the landed squash commit.
-   Pass threshold: the tree and parent of the squash merge commit on `main`
-   equal what the tested merge group contained (or GitHub runs the required
-   `CI gate` on the exact merged commit). NO-GO/fallback: if not, keep a light
+4. **Drop the duplicate post-merge `push` full check/E2E**: C1-10 passed —
+   the squash commit on `main` equals the tested merge-group head (11/11
+   merges), so the queue gate covers the landed commit; drop the push run at
+   cutover (keep it during transition). Pass threshold (measured): the squash
+   merge commit on `main` ran `CI gate` in the merge group. NO-GO/fallback:
+   if not, keep a light
    `CI gate` on push `main` (or keep the full check) permanently. This saves 2
    jobs per landed batch only after proof.
 5. **Do not** use a fast check on PRs with full check only in the queue as the
@@ -871,17 +887,21 @@ Solutions:
    increase ejections.
 
 Queue ceilings with a full queue and zero failures
-(`build concurrency × 60 ÷ gate minutes`):
+(`B × 60 ÷ (gate + dispatch + merge lag) minutes`; C1 measured dispatch
+~18 s and merge lag 7–25 s, one group at a time):
 
 | Gate wall time | B=1 | B=2 | B=3 | B=5 |
 |---|---|---|---|---|
-| 4.0 min (today) | 15/hr | 30/hr | 45/hr | 75/hr |
-| 2.5 min (after cheap speedups) | 24/hr | 48/hr | 72/hr | 120/hr |
+| 4.0 min (today, ~4.6 min cycle) | 13/hr | 26/hr | 39/hr | 65/hr |
+| 2.5 min (after cheap speedups, ~3.1 min cycle) | 19/hr | 39/hr | 58/hr | 97/hr |
 
-B = build concurrency. Each build group runs 2 real jobs plus the short
-wrapper, so B merge groups can hold up to 2B concurrent queue jobs. The
-20-job cap limits useful B at high rates (section 7.6). Each queued PR still
-gets its own merge-group run; batching does not reduce CI work.
+B = `max_entries_to_build` (group size; C1-07: 2 → groups of 2, 1 → solo;
+`max_entries_to_merge: 5` did not enlarge the group). Only one group builds at
+a time; each entry gets its own merge-group run on a stacked commit and all
+must pass. A B-entry group runs 2B real jobs plus B short wrappers (B=2 → 6
+jobs), so the 20-job cap allows B≤6 while one group builds (section 7.6).
+Batching does not reduce CI work; throughput is per group, not parallel
+groups.
 
 ### 7.2 Merge queue settings
 
@@ -890,16 +910,22 @@ gets its own merge-group run; batching does not reduce CI work.
 | Merge method | Squash | Matches v4 `card:land`. |
 | Grouping strategy | ALLGREEN ("Only merge non-failing pull requests" on) | Never HEADGREEN. |
 | Minimum group size | 1 | Do not hold PRs waiting for a batch. |
-| Maximum group size | 5 | Our choice; GitHub docs allow 1–100. Larger groups raise the blast radius of a failure without reducing builds. |
+| Maximum group size (`max_entries_to_merge`) | 5 | Must be ≥ build entries. C1: did not enlarge groups beyond `max_entries_to_build`. |
 | Wait time to meet minimum | 0 | Only matters if minimum > 1. |
-| Build concurrency | **2** in pilot (C1 tests 1, then 2, then 3) | Throughput dial. Max 3 during pilot; 5 only after pilot if job waits stay low. |
+| Build entries per group (`max_entries_to_build`) | **2** in pilot (C1 tested 1 and 2) | Group-size dial: C1 measured groups of 2 with 2, solo groups with 1; one group builds at a time. Max 3 during pilot; 5 only after pilot if job waits stay low. |
 | Status check timeout | 30 min | Above the 15–20 min job timeouts and runner queue delay. |
 | Jump to top | Never | Rebuilds every in-flight candidate. |
 | Required check | `CI gate`, source pinned to GitHub Actions (`integration_id: 15368`) | Only one required check on `main`. |
 
-C1 reads back the exact fields and saved values accepted on the Free org
-before any live use. Base updates (BEHIND) are handled by the queue without
-manual branch updates; stale heads are rejected at enqueue.
+C1 read back the exact fields and saved values accepted on Free (2026-12-21):
+all template fields accepted; GitHub adds pull_request defaults
+(`required_reviewers: []`, `dismissal_restriction`,
+`require_extra_approval_for_unattributed_changes: true`) and
+required_status_checks `do_not_enforce_on_create: false`; read-back
+`current_user_can_bypass: "never"`. Base updates (BEHIND) are handled by the
+queue without manual branch updates (C1-08); stale heads and heads without a
+green PR `CI gate` are rejected at enqueue (C1-05); pushes to a queued PR
+branch are blocked (`GH006`); dequeue takes only the PR node id (C1-06/18).
 
 ### 7.3 Flakes and failure recovery
 
@@ -1316,6 +1342,48 @@ recorded GO.
 **GO rule:** all C1 rows pass, or every deviation is written with a concrete
 fix. No C2 work starts before the recorded GO.
 
+**C1 RESULT (2026-12-21, `v5-spike` only): GO.** All 19 rows passed or
+passed with a recorded deviation and a concrete fix; evidence values and
+"what C1 did not prove" are in `docs/workflow-v5/C1-FINDINGS.md`. Row
+results: C1-01 PASS; 02 PASS; 03 PASS (GitHub defaults recorded); 04 PASS;
+05 PASS; 06 PASS with deviation (push to a queued PR branch is blocked by
+GitHub `GH006`: "Branches that are queued for merging cannot be updated";
+head change = dequeue → push → PR gate green → re-enqueue; stale head cannot
+merge); 07 PASS with deviation (groups of 2 with `max_entries_to_build: 2`,
+one group at a time, each entry its own stacked run; `max_entries_to_merge:
+5` did not enlarge groups); 08 PASS; 09 PASS (removed 8 s after failed run,
+`failed_checks`; PR #11/#12 rebuilt and landed); 10 PASS (squash commit =
+group head in 11/11 merges; post-merge push CI can be dropped at cutover);
+11 PASS (`merge_group.id` absent, PR head/base refs empty, scope step
+skipped, concurrent group runs not cancelled); 12 PASS (valid bundle pushed
+in 1.3 s; bad SHA, out-of-scope, non-fast-forward, 27.3 MB > 25 MiB
+rejected); 13 PASS (304 free; batched poll and enqueue 1 point each; guard
+check 1 REST call); 14 PASS (9-PR burst: 27 jobs, wait p95 36 s, max 38 s, no
+failed jobs; 94 jobs overall p95 36 s, max 39 s); 15 PASS; 16 PASS
+(echo-only `CI gate` on a PR ref reported success from app 15368 with the PR
+clean; protected paths + gate manifest mandatory before C7); 17 PASS with
+limitation (org rulesets 404 without `admin:org`; required-workflows expected
+unavailable on Free; confirm in org UI before C7); 18 PASS with deviation
+(`DequeuePullRequestInput` has only `id`; dequeue by node id worked; timeline
+reason `manual`, actor the App); 19 PASS (guard = 1 REST call per poll; 6
+pushes, 6 polls, 6 REST calls, max delay 3.1 s; job wait p95 39 s, no
+failures).
+
+Deviations applied to this plan: group size = `max_entries_to_build` (§7.1,
+§7.2); head change while queued requires dequeue first, `GH006` is a queue
+lock (§5.6); dequeue by PR node id with own enqueue record, read-back, and
+merge-proof head compare (§5.6); enqueue requires PR `CI gate` green and
+matching `expectedHeadOid` (GitHub-enforced); ejection/merge detected via
+GraphQL timeline `RemovedFromMergeQueueEvent.reason` + `beforeCommit.oid`;
+ruleset defaults recorded (§7.2); scope step gated to `pull_request` (C5);
+merge lag 7–25 s; rate cost lower than modelled; protected gate paths +
+manifest mandatory before C7; confirm org rules before C7.
+
+C1 did not prove: real-repo queue gate timing (spike jobs 5–12 s); B=3/5
+groups; B=2 ejection rebuild of an entry stacked on a failing one; org rules
+without `admin:org`; required-workflows on Free; behavior under real 403/429
+secondary limits; auto-merge (not enabled, not needed).
+
 ## 11. Cutover, rollback, and pilot
 
 ### 11.1 Cutover sequence
@@ -1534,3 +1602,15 @@ pilot).
   (default repo, `enforce_admins: true`, drift check, do-not-apply note) with
   updated tests. Focused tests, typecheck, and `cutover:check` passed; CI
   green. Live protection untouched.
+- **2026-12-21 — Phase 0 complete; C1 complete on `v5-spike`; GO recorded.**
+  PR-0.2 (#231) and PR-0.3 (#232) merged under v4 protection. Ruleset
+  `v5-main` (id `30078566`) applied to `v5-spike` with user `gh`. All 19 C1
+  rows passed or passed with recorded deviations (C1-06, 07, 17, 18; details
+  in `C1-FINDINGS.md`). 11 merges proved squash commit = merge-group head;
+  gate attack proof recorded (C1-16); bundle push, rate probe, burst, and
+  guarded burst measured. Findings landed via docs PR under v4 protection.
+  `Tycoon3D` protection and `allow_auto_merge` untouched;
+  `scripts/github-protect.ts` never run; no secrets read or written. Scratch
+  PRs closed; ruleset restored to template (`max_entries_to_build: 2`);
+  scratch branches remain in `v5-spike`. Next action: C2 (contract pack →
+  coordinator core) with the C1 fixes; C7 only after C2–C6 exit tests.
