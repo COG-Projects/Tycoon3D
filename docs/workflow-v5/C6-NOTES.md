@@ -43,7 +43,12 @@ Date: 2026-12-21. **C6 local part 1 done; the rest of C6 needs C7 wiring or the 
     (conflicts occur, no deadlock, every card completed, no lock overlap, locks
     freed, 5 rounds); wake goes to the oldest eligible waiter only (second
     waiter times out).
-  - Coordinator suite: 141 tests in 24 files pass; `cutover:check` 10/10.
+  -   Coordinator suite: 141 tests in 24 files pass; `cutover:check` 10/10.
+- **CI flake fix:** the C2 CLI test in `tests/coordinator/cli.test.ts` that runs
+  `cards verify|report|lock` spawns the CLI about 8 times and exceeded bun's
+  5 s default timeout once under full-gate load on PR #241 (it passes alone in
+  about 2.4 s). Both tests in that file that spawn the CLI now have an explicit
+  30 s timeout; no assertions changed.
 
 ## Not done yet (rest of C6)
 
