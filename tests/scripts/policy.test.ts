@@ -46,6 +46,8 @@ describe('workflow v4 policy module (FND-044)', () => {
       'docs/archive/**',
       'tests/e2e/**',
       'tests/architecture/**',
+      'tests/coordinator/**',
+      'packages/coordinator/**',
       'playwright.config.ts',
       '.github/**',
     ]) {

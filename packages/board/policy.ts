@@ -58,8 +58,10 @@ export const SLOW_TEST_FILES: readonly string[] = Object.freeze([
 export const TOOLING_PATHS: readonly string[] = Object.freeze([
   '.github/**',
   'packages/board/**',
+  'packages/coordinator/**',
   'scripts/**',
   'tests/scripts/**',
+  'tests/coordinator/**',
   'tests/e2e/**',
   'tests/architecture/**',
   'tests/release/**',
