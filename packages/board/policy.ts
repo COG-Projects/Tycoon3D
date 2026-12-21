@@ -56,6 +56,7 @@ export const SLOW_TEST_FILES: readonly string[] = Object.freeze([
 
 /** Paths a non-card tooling PR ("Workflow: tooling") may change. Never overlaps src/**. */
 export const TOOLING_PATHS: readonly string[] = Object.freeze([
+  '.agents/skills/**',
   '.github/**',
   'packages/board/**',
   'packages/coordinator/**',
@@ -84,6 +85,7 @@ export const TOOLING_PATHS: readonly string[] = Object.freeze([
   'docs/status.md',
   'package.json',
   'bun.lock',
+  'skills-lock.json',
   'tsconfig.json',
   '.gitattributes',
   '.gitignore',
