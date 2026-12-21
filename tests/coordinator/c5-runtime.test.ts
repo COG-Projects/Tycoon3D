@@ -150,9 +150,13 @@ describe('v5 runtime wiring: App handlers + pacing in serve (C5 part 3)', () => 
     const partial = spawnSync(process.execPath, ['packages/coordinator/cli.ts', 'serve', '--db', dbPath, '--app-id', '6317297'], { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
     expect(partial.status).toBe(1);
     expect(partial.stderr).toContain('--app-id, --installation-id and --app-key-file must be given together');
+    const partialBackup = spawnSync(process.execPath, ['packages/coordinator/cli.ts', 'serve', '--db', dbPath, '--backup-dir', path.join(tempDir('v5-runtime-bk-'), 'b')], { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+    expect(partialBackup.status).toBe(1);
+    expect(partialBackup.stderr).toContain('--backup-dir and --backup-key-file must be given together');
     const help = spawnSync(process.execPath, ['packages/coordinator/cli.ts', 'help'], { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
     const usageText = `${help.stdout}${help.stderr}`;
     expect(usageText).toContain('--app-key-file');
     expect(usageText).toContain('--dispatch-interval-ms');
+    expect(usageText).toContain('--backup-key-file');
   });
 });

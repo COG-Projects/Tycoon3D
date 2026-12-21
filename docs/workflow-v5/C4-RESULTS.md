@@ -25,9 +25,12 @@ with the wrong CA. A real second LAN PC is not needed until one is switched on.
 
 C4 exit tests that still need the user (block C7, not the code):
 
-- Backup off-host target, encryption key custody, and RTO (default proposal
-  below; the clean-host restore drill against the real off-host target needs a
-  second PC or awake time).
+- ~~Backup retention, key custody, and RTO~~ **decided 2026-12-21** by the
+  user: 1 backup per day kept 7 days (no hourly copies; newest copy kept);
+  RTO ≤30 min manual restore; key at `%USERPROFILE%\.tycoon3d\backup.key`
+  with a copy on PC2; off-host target `E:\Freebuff Project Backups\tycoon3d\`
+  plus a copy on PC2. Still open: the clean-host restore drill against that
+  target and an automatic copy to PC2.
 - ~~Real App installation token check with the real key~~ **done 2026-12-21**
   (App 6317297, installation 195392300): token minted, 7 permissions matched
   `APP_PERMISSIONS`, both repos returned 200, token revoked. The check script
@@ -41,7 +44,7 @@ C4 exit tests that still need the user (block C7, not the code):
 |---|---|
 | Secret redaction | `packages/coordinator/redact.ts` — `redactSecrets`, `sanitizeValue`, `redactError` (Bearer/auth, `v5_` tokens, `ghs_`/`ghp_`/PAT, JWTs, PEM blocks, key=value secrets) |
 | App auth | `packages/coordinator/auth.ts` — RS256 App JWT (iss, iat −60s, 9 min exp), exact permission table + drift check, `AppTokenManager` (cache, renew at ≤10 min, verify-new-then-revoke-old, 401 renew-once retry, single-flight, key rotation, `revokeCurrent`, safe `state()`), `generateSlotToken` |
-| Backups | `packages/coordinator/backups.ts` — `VACUUM INTO` snapshot, `PRAGMA integrity_check`, SHA-256, AES-256-GCM envelope (scrypt passphrase or raw 32-byte key), off-host copy + checksum verify, retention (24 hourly + 7 daily), `BackupMonitor` (alert after 3 misses), `verifyBackupFile`, `restoreBackup` (decrypt, hash, integrity, row counts, manifest digest) |
+| Backups | `packages/coordinator/backups.ts` — `VACUUM INTO` snapshot, `PRAGMA integrity_check`, SHA-256, AES-256-GCM envelope (scrypt passphrase or raw 32-byte key), off-host copy + checksum verify, retention (user-decided 2026-12-21: 1 per day for 7 days, no hourly copies; newest copy kept), `startBackupLoop` (scheduled 60 s backups for `serve`), `BackupMonitor` (alert after 3 misses), `verifyBackupFile`, `restoreBackup` (decrypt, hash, integrity, row counts, manifest digest) |
 | Ruleset/queue tooling | `packages/coordinator/settings.ts` — `V5_RULESET` (PLAN 8.2), `rulesetDrift`, `repoSettingsDrift`, `buildRulesetApplyPreview`, `applyRuleset`, `captureProtectionPayloads`, `deleteClassicProtection`, `restoreProtectionPayloads` (all live-repo writes refused unless explicit `allowLive`, CLI exposes plan/drift only) |
 | Gate manifest checks | `packages/coordinator/gate.ts` — `protectedFilesFromGit` (ref, default `origin/main`), `protectedFilesFromDir`, `reportGateDrift`, `checkGateAgainstRef`, `evaluateGateFiles`, `startGateWatch` (boot + 60s poll) |
 | LAN HTTPS | `packages/coordinator/lan.ts` — `generateLanCert` (openssl once: cert + key outside the repo, SANs for IPs/hostnames, SHA-256 fingerprint via `X509Certificate`, `--force` replace), `loadLanCert`, `findOpenssl`, `sanType`; `startHardenedServer` serves TLS; client `ca_file` trusts the cert through Bun `tls.ca` |
@@ -55,12 +58,12 @@ C4 exit tests that still need the user (block C7, not the code):
 
 | # | Exit test | Result | Evidence |
 |---|---|---|---|
-| 1 | Clean-host restore within chosen RTO (default ≤30 min) | PASS locally; live drill pending user target/key | `c4-backups > backup is encrypted, off-host copy is verified, and restore matches integrity, row counts, and manifest digest`: fresh DB restore, `integrity_check = ok`, tables/slots/cards match, manifest digest matches, restored coordinator starts (takeover) and serves card state; temp snapshot removed. Real clean-host timing with the user's off-host target waits on the open decision. |
+| 1 | Clean-host restore within chosen RTO (≤30 min, decided 2026-12-21) | PASS locally; live drill pending | `c4-backups > backup is encrypted, off-host copy is verified, and restore matches integrity, row counts, and manifest digest`: fresh DB restore, `integrity_check = ok`, tables/slots/cards match, manifest digest matches, restored coordinator starts (takeover) and serves card state; temp snapshot removed. Real clean-host timing with the user's off-host target waits on the open decision. |
 | 2 | Old tokens fail | PASS | Restored DB rejects a slot token rotated after the backup and accepts the pre-backup token; live C2 CLI test covers add → rotate (old token fails, new works) → revoke (fails); `c4-auth` `--token-file` test authenticates the file token and refuses paths inside the repo |
 | 3 | No local write path when config is missing or protocol is wrong | PASS | `c4-client > missing config fails closed and writes no local files`, `client writes nothing to disk even when a temp directory is used for config loading`, wrong-protocol config throws `PROTOCOL_MISMATCH`, `TLS_REQUIRED` for non-loopback HTTP, network failure throws `NETWORK` with "no local fallback" |
 | 4 | Key rotation works | PASS | `c4-auth > key rotation signs the next renewal with the new key and retires the old token` (JWT verifies with new public key, not old; old token revoked; invalid new key rejected and current key kept); slot token rotation covered by CLI test |
 | 5 | Slot token rotation/revocation works | PASS | `cli > slot-token add, rotate, revoke; hashes only in the DB; Coordinator authenticates`; `c4-auth > slot-token --token-file writes the token outside the repo and omits it from stdout` |
-| 6 | Backup integrity and off-host copy verified | PASS | `c4-backups` tests: AES-256-GCM envelope, no SQLite header/plaintext/passphrase in the file, off-host checksum verified, tamper and wrong key fail, retention keeps 24 hourly + 7 daily and prunes older copies, monitor alerts after 3 misses; CLI create/verify/restore prints no key or passphrase |
+| 6 | Backup integrity and off-host copy verified | PASS | `c4-backups` tests: AES-256-GCM envelope, no SQLite header/plaintext/passphrase in the file, off-host checksum verified, tamper and wrong key fail, retention keeps 24 hourly + 7 daily when asked and the default keeps 1 per day for 7 days, scheduled loop backs up + verifies and alerts after 3 misses; CLI create/verify/restore prints no key or passphrase |
 | 7 | Token hashes only, no secrets in logs/errors/audit rows | PASS | `c4-auth > state, events, and errors never contain the token or key`; `c4-auth > slot tokens are 256-bit random and redaction strips...`; `c4-host` log lines contain no token; `c4-trust > prompt-injection ...` audit/events/status contain no slot token or key; existing CLI test checks DB stores only `sha256(token)` |
 | 8 | TLS/fail-closed and auth backoff pass | PASS (config + backoff + live TLS handshake on loopback with a generated cert); real LAN PC client waits for a second PC | `c4-host > host config: plain HTTP only on loopback...`; `failed auth is limited per source: 10/min then 429 backoff, alert after 20, no global lockout`; live loopback hardened host test; `createHardenedHost` 429 gate test; `c4-lan > live TLS handshake on loopback: client with ca_file connects; missing or wrong CA fails` and `client config validation covers ca_file`; `CLI lan-cert ...` and `LAN bind accepts generated TLS material; non-loopback without TLS stays refused` |
 | 9 | Gate-manifest drift pauses enqueues | PASS | `c4-trust > gate manifest drift pauses enqueues until the manifest is approved again` (`MANIFEST_MISMATCH`, card stays `in_review`, no enqueue outbox row; re-approve → queued); `protected gate digest comes from the git ref; CLI check-gate reports ok then drift...` (digest drift, DB `gate_manifest_status = drift`, board event + audit row, `doctor` exits 1 with the drift issue) |
@@ -94,7 +97,8 @@ C4 exit tests that still need the user (block C7, not the code):
    envelope, AES-256-GCM). Proposed defaults for the user decision: 32-byte
    random key in `%USERPROFILE%\.tycoon3d\backup.key` (outside the repo and
    DB), off-host copy to a user-chosen folder (cloud sync or USB), retention
-   24 hourly + 7 daily, RTO ≤30 min manual restore. Passphrases work too.
+   1 per day for 7 days (decided 2026-12-21; no hourly copies), RTO ≤30 min
+   manual restore. Passphrases work too.
 5. **Unverified new App token is revoked.** If verification of a freshly
    minted installation token fails, the manager revokes that token (without
    counting it as a replacement) and keeps using the working token, so at most
@@ -147,8 +151,9 @@ C4 exit tests that still need the user (block C7, not the code):
   `tls_trusted: true`, health 200, authenticated status 200, protocol 5.0,
   instance `pc1-host`, epoch 3. The earlier failure was the `CA:FALSE` cert
   (Bun rejected it, curl accepted it).
-- Clean-host restore timing (RTO measurement) against the real off-host target
-  and the user's encryption key custody.
+- Clean-host restore timing (RTO measurement, target ≤30 min) against the
+  real off-host target and the user's encryption key custody, plus an
+  automatic copy to PC2.
 - Live ruleset apply, classic-protection removal, and the saved-protection
   rollback rehearsal (`v5-spike` or live; C7 only).
 - GitHub write handlers and worker loop: bundle promote, PR create/reuse, CI
