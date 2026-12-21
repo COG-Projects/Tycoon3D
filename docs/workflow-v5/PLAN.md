@@ -2,7 +2,7 @@
 
 Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed (142 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed 2026-12-21; open: backup off-host target/key/RTO, clean-host restore drill, second-PC LAN check, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (real App token check passed; `serve` keep-alive fix + live CLI test; PC1 LAN prep for PC2: cert, slot `agent-b1`, `%USERPROFILE%\.tycoon3d\pc2\`; PRs #234–#241 merged under v4 protection).
+Last updated: 2026-12-21 (real App token check passed; backup folder `E:\Freebuff Project Backups\tycoon3d` with first backup verified and restore-tested; PC2 reached PC1 via curl, Bun rejected the old CA:FALSE cert; `lan-cert` now emits CA:TRUE; PRs #234–#242 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -1844,3 +1844,23 @@ pilot).
   is Public; Windows Firewall rule for TCP 5185 may be needed. No live
   changes; App key not printed; `Tycoon3D` protection/rulesets/queue
   untouched; `v5-spike` untouched.
+- **2026-12-21 — backup folder, PC2 setup pack, real PC2 TLS finding.** Backup
+  key created at `%USERPROFILE%\.tycoon3d\backup.key`; first backup
+  `tycoon3d-1797843268052-1d7421ad.t3backup` verified and restore-tested to a
+  fresh DB (integrity ok, test file removed); folder moved to
+  `E:\Freebuff Project Backups\tycoon3d` (user choice; one subfolder per
+  project). Added slots `agent-b1` (worker) and `taskmaster-b1` (reviewer),
+  both pc2/account b; `%USERPROFILE%\.tycoon3d\pc2\` holds `client.json` for
+  `taskmaster-b1`, cert, and `pc2-check.ts`; pack
+  `Desktop\tycoon3d-pc2-setup.zip` delivered to the user; TM B1 set up PC2
+  (192.168.178.114, Bun 1.4.2) with backup key + backup copy, deleted the zip
+  and extracted folder. PC2 result: curl `--cacert` gets health 200 and status
+  200 (protocol 5.0, instance pc1-host, epoch 2), but Bun fetch failed with
+  "unable to verify the first certificate" because the self-signed cert had
+  CA:FALSE. Fix (this PR): `lan-cert` emits `basicConstraints=critical,
+  CA:TRUE` and `keyUsage` with `keyCertSign,cRLSign` (same SANs and
+  `serverAuth` EKU); test asserts `X509Certificate.ca === true`. Next:
+  regenerate the PC1 cert with `lan-cert --force`, restart `serve`, resend
+  the cert to PC2, and rerun `pc2-check.ts` on PC2. No live changes; App key
+  not printed; `Tycoon3D` protection/rulesets/queue untouched; `v5-spike`
+  untouched.

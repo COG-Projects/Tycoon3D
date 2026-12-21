@@ -49,6 +49,8 @@ describe('v5 LAN self-signed HTTPS (host decision, no VPN)', () => {
     expect(x509.fingerprint256).toBe(result.fingerprint_sha256);
     expect(x509.subjectAltName).toContain('192.168.1.50');
     expect(x509.subjectAltName).toContain('pc1.local');
+    // Must be a CA trust anchor: Bun 1.4.2 rejects a self-signed leaf with CA:FALSE via tls.ca.
+    expect(x509.ca).toBe(true);
     const loaded = loadLanCert(result.cert_file, result.key_file);
     expect(loaded.fingerprint_sha256).toBe(result.fingerprint_sha256);
     expect(loaded.key).toContain('PRIVATE KEY');
