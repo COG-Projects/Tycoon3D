@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0 and C1 complete; C2 complete (contract pack + coordinator core, 2026-12-21, 62 tests pass); next: C3–C6, then C7 cutover.**
+Status: **Phase 0, C1, C2 and C3 complete (2026-12-21; C3 card import, lock, authoring rules, CI scope helper v5, conflict report; 82 coordinator tests pass); next: C4–C6, then C7 cutover.**
 
-Last updated: 2026-12-21 (C2 complete: contract pack in `docs/workflow-v5/CONTRACT.md`, core in `packages/coordinator/**`, results in `docs/workflow-v5/C2-RESULTS.md`; policy PR #234 and C2 tooling PR #235 merged under v4 protection).
+Last updated: 2026-12-21 (C3 complete: `docs/workflow-v5/CARDS.md`, `cards.lock.json`, `C3-RESULTS.md`; modules `packages/coordinator/{cards,conflicts,ci-scope}.ts`, `scripts/ci-scope-v5.ts`; PRs #234, #235, #236 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,9 +10,10 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C3 (card import, `cards.lock.json`, golden byte test, freeze
-rules, authoring rules, CI scope helper v5, case-folded path helper, conflict
-reports), section 10. Live `Tycoon3D` protection stays unchanged until C7.
+**Next action:** C4 (coordinator host, slot tokens, App auth/refresh/revoke,
+ruleset/queue tooling, encrypted backups, restore drill, v5 doctor, cutover
+tools, fail-closed client, trust-boundary controls), section 10. Live
+`Tycoon3D` protection stays unchanged until C7.
 
 ## Quick facts
 
@@ -27,7 +28,7 @@ reports), section 10. Live `Tycoon3D` protection stays unchanged until C7.
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
 | PC1 `main` | In sync with `origin/main`; tied to the v4 protection state, not a fixed SHA |
 | Live protection | Classic protection on `main` and `workflow/v4` (unchanged); no rulesets, no merge queue |
-| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md` |
+| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md` |
 | Workflow | v4 is live on `Tycoon3D`. v5 coordinator core (`packages/coordinator/**`) and docs are on `main` behind v4 protection and are not wired to `Tycoon3D`; no ruleset, queue, or protection change on `Tycoon3D` until C7. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
@@ -117,7 +118,9 @@ Steps:
 4. **C2 through C6**, each behind its exit tests (section 10). Keep v4 live
    protection untouched until C7. **C2 DONE 2026-12-21**: contract pack
    (`CONTRACT.md`) and coordinator core (`packages/coordinator/**`, 62 tests
-   in `tests/coordinator/**` pass; `C2-RESULTS.md`). Next: C3.
+   in `tests/coordinator/**` pass; `C2-RESULTS.md`). **C3 DONE 2026-12-21**:
+   card import/lock/freeze/authoring rules (`CARDS.md`), CI scope helper v5,
+   conflict report; 82 coordinator tests pass (`C3-RESULTS.md`). Next: C4.
 5. **C7 cutover** (section 11): land the transition workflow, swap protection,
    onboard PCs, run the 1-agent baseline and the 5-PC pilot, then rewrite docs
    and prompts.
@@ -1419,6 +1422,35 @@ rulesets, `allow_auto_merge`, and queue untouched; `github-protect` not run;
 process/TLS, multi-process SQLite contention, card import, CI/queue tooling,
 backups, cutover (C3–C7). Next action: C3.
 
+**C3 RESULT (2026-12-21; card import, lock, freeze/authoring rules, CI scope
+helper v5, conflict report under v4 protection): PASS.** All C3 slice exit
+tests pass: 82 tests in 13 files under `tests/coordinator/**` (20 new in
+cards, conflicts, ci-scope-v5, cli), 0 failures; 45 focused v4 tests (policy,
+ci-scope, card-readiness, cutover-check) pass; `cutover:check` 10/10. Full
+matrix in `docs/workflow-v5/C3-RESULTS.md`; card contract in
+`docs/workflow-v5/CARDS.md`. Card import: all 408 cards load and render byte
+for byte; `docs/workflow-v5/cards.lock.json` is the golden file (408 file
+hashes + folded scope digests) and regenerates with zero diffs; v4 validations
+pass unchanged. `docs/workflow-v5/import-baseline.json` pins v4 statuses
+(id -> status only) so tests reproduce 39 open, 36 integration, 189
+overlapping open pairs, 120 overlapping ready-ready pairs, 14 max independent
+ready, 33 claimable now. Authoring report (report-only, no card rewritten):
+7 wide open cards (FLT-043 411, FND-055 113, UI-047 83, QA-057 40, FLT-042
+34, AUD-045 31, FLT-044 31), 11 open cards with forbidden globs, 5 open cards
+with protected gate paths (QA-054, QA-055, QA-056, QA-057, UI-048), 67 open
+issues total. Freeze rules: active cards CARD_FROZEN, accepted cards
+ACCEPTED_IMMUTABLE, ready/blocked changes only via explicit lock update;
+accepted cards never reopen. CI scope helper v5: `evaluateV5Scope` in
+`packages/coordinator/ci-scope.ts` plus `scripts/ci-scope-v5.ts` (run
+directly; `package.json` stays v4): card/tooling/gate-maintenance kinds, case-folded scope and
+collision checks, duplicate-case tracked check, protected gate paths,
+`Gate-Change: <reason>` never auto-enqueued. Admin CLI gains
+`cards lock|verify|report`. Live `Tycoon3D` protection   untouched; `github-protect` not run; `v5-spike` untouched; v4 `scripts/ci-scope.ts` and
+`.github/workflows/ci.yml` unchanged; `package.json` unchanged; `packages/board/policy.ts` unchanged
+(v5 hot additions live in `packages/coordinator/conflicts.ts`). C3 did not
+check: CI wiring from base checkout (C5), card sync PR (C5), DB import
+(C4/C7), wide-card splits (taskmasters). Next action: C4.
+
 ## 11. Cutover, rollback, and pilot
 
 ### 11.1 Cutover sequence
@@ -1660,3 +1692,18 @@ pilot).
   `v5-spike` untouched. Next action: C3 (card import, `cards.lock.json`,
   golden byte test, freeze/authoring rules, CI scope helper v5, conflict
   reports).
+- **2026-12-21 — C3 complete (card import, lock, authoring, scope helper,
+  conflict report); v4 live.** C3 landed as tooling PR #236:
+  `docs/workflow-v5/CARDS.md`, `cards.lock.json` (408 golden entries),
+  `import-baseline.json` (v4 statuses snapshot), `C3-RESULTS.md`,
+  `packages/coordinator/{cards,conflicts,ci-scope}.ts`,
+  `scripts/ci-scope-v5.ts` (direct script; `package.json` untouched), coordinator CLI `cards
+  lock|verify|report`, tests (82 coordinator pass, 0 fail; 45 focused v4 tests
+  pass; `cutover:check` 10/10). Baseline numbers reproduce: 39 open, 36 open
+  integration, 189 open pairs, 120 ready-ready pairs, 14 max independent
+  ready; 7 wide open cards, 11 glob cards, 5 protected-scope cards reported
+  only. `Tycoon3D` protection, rulesets, `allow_auto_merge`, and queue
+  untouched; `github-protect` not run; `v5-spike` untouched. Next action: C4
+  (coordinator host, slot tokens, App auth, ruleset/queue tooling, encrypted
+  backups and restore drill, v5 doctor, cutover tools, fail-closed client,
+  trust-boundary controls).

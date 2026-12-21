@@ -15,6 +15,11 @@ worker/client app (C4/C5), ruleset/queue tooling (C4), backups (C4), card
 import (C3), CI workflow changes (C5). C2 proves the rules and the crash-safe
 engine with fake GitHub handlers.
 
+C3 adds card definitions, `cards.lock.json`, freeze/authoring rules, the CI
+scope helper v5, and the conflict report: see `docs/workflow-v5/CARDS.md`.
+The card file format, lock, freeze rules, and authoring issue codes are
+documented there; sections 1–11 below stay the core contract.
+
 ## 1. Card states and transitions
 
 States: `blocked`, `ready`, `claimed`, `submitting`, `in_review`, `queued`,
@@ -472,6 +477,7 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `takeover --db <path> --instance <id>` | Takes the fence when the holder heartbeat is stale or the holder is closed; prints `{ ok, epoch }` |
 | `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
 | `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1]` | Refuses non-loopback hosts; runs the HTTP app and dispatches the outbox |
+| `cards lock\|verify\|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]` | C3 card tools: golden lock generate/verify with freeze checks, authoring report, conflict report (see `CARDS.md` section 7) |
 
 ## 11. Invariants (checked by the C2 suite)
 
