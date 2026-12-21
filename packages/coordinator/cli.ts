@@ -408,7 +408,19 @@ async function adminServe(parsed: Parsed): Promise<number> {
     { logger: (line) => console.error(redactSecrets(line)) },
   );
   console.log(JSON.stringify({ ok: true, listening: started.url, instance_id: coordinator.instanceId, epoch: coordinator.epoch, tls: Boolean(tlsCert), note: 'outbox handlers are not attached yet; dispatch runs in tests/C5' }));
-  return 0;
+  // Stay alive while the server runs: main() exits the process when it resolves.
+  const shutdown = () => {
+    try {
+      started.stop();
+      coordinator.close();
+    } catch {
+      // Already stopped.
+    }
+    process.exit(0);
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+  return new Promise<number>(() => {});
 }
 
 function trackedFilesIn(dir: string): string[] {

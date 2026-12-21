@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -183,4 +183,41 @@ describe('v5 LAN self-signed HTTPS (host decision, no VPN)', () => {
     expect(half.status).toBe(1);
     expect(half.stderr).toContain('must be given together');
   });
+
+  test('CLI serve stays alive after start and answers /v5/health (loopback plain HTTP)', async () => {
+    const dbPath = path.join(tempDir('v5-serve-live-'), 'coordinator.db');
+    const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') });
+    const port = probe.port;
+    probe.stop(true);
+    const child = spawn(
+      process.execPath,
+      ['packages/coordinator/cli.ts', 'serve', '--db', dbPath, '--instance', 'serve-test', '--host', '127.0.0.1', '--port', String(port)],
+      { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk) => {
+      out += String(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      err += String(chunk);
+    });
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!out.includes('"listening"') && child.exitCode === null && Date.now() < deadline) await Bun.sleep(50);
+      expect(out).toContain(`http://127.0.0.1:${port}`);
+      await Bun.sleep(300);
+      // The process must still be running after it prints the listening line.
+      expect(child.exitCode).toBeNull();
+      const health = await fetch(`http://127.0.0.1:${port}/v5/health`);
+      expect(health.status).toBe(200);
+      const body: any = await health.json();
+      expect(body.ok).toBe(true);
+    } catch (error) {
+      throw new Error(`${error instanceof Error ? error.message : String(error)} | stdout=${out} | stderr=${err}`);
+    } finally {
+      child.kill();
+      await Promise.race([new Promise((resolve) => child.once('exit', resolve)), Bun.sleep(2000)]);
+    }
+  }, 20_000);
 });

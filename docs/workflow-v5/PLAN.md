@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done (141 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed (142 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed 2026-12-21; open: backup off-host target/key/RTO, clean-host restore drill, second-PC LAN check, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (C6 part 1: `packages/coordinator/worktrees.ts`, `roster.ts`, `c6-worktrees.test.ts`, `c6-load.test.ts`, `docs/workflow-v5/C6-NOTES.md`; PRs #234–#240 merged under v4 protection).
+Last updated: 2026-12-21 (real App token check passed; `serve` keep-alive fix + live CLI test; PC1 LAN prep for PC2: cert, slot `agent-b1`, `%USERPROFILE%\.tycoon3d\pc2\`; PRs #234–#241 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -1829,3 +1829,18 @@ pilot).
   changes; App key not read; `Tycoon3D` protection/rulesets/queue untouched;
   `v5-spike` untouched. No real multi-PC run. Next: C5 worker loop + rest of
   C6, then C7 (user-gated).
+- **2026-12-21 — real App token check passed; `serve` keep-alive fix; PC1 LAN
+  prep.** Real-key check (App 6317297, installation 195392300): token minted,
+  7/7 permissions matched, both repos returned 200, token revoked; key and
+  token never printed. Found and fixed: CLI `serve` exited at once because
+  `main()` called `process.exit(code)`; `adminServe` now stays pending while
+  serving and stops on SIGINT/SIGTERM; regression test spawns the CLI on
+  loopback, checks the child stays alive, and gets `/v5/health` 200. PC1 LAN
+  prep for the second PC: `lan-cert --host 192.168.178.101` (cert + key in
+  `%USERPROFILE%\.tycoon3d\tls`), slot `agent-b1` (worker, pc2, account b)
+  token file, `%USERPROFILE%\.tycoon3d\pc2\` with `coordinator-cert.pem`,
+  `client.json`, `pc2-check.ts`; coordinator DB at
+  `%USERPROFILE%\.tycoon3d\coordinator\coordinator.db`. Host network profile
+  is Public; Windows Firewall rule for TCP 5185 may be needed. No live
+  changes; App key not printed; `Tycoon3D` protection/rulesets/queue
+  untouched; `v5-spike` untouched.
