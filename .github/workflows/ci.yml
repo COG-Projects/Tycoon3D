@@ -108,7 +108,9 @@ jobs:
   ci-gate:
     name: CI gate
     needs: [pr-check, e2e-smoke]
-    if: always()
+    # Required on PRs and merge groups only. A push or manual run skips
+    # pr-check, so the wrapper must not report a failure there.
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
