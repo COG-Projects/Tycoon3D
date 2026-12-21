@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed (142 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed 2026-12-21; open: backup off-host target/key/RTO, clean-host restore drill, second-PC LAN check, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve` (145 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); open: backup off-host copy/clean-host restore drill/RTO, CI workflow gate PR + live ruleset apply at C7; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (real App token check passed; backup folder `E:\Freebuff Project Backups\tycoon3d` with first backup verified and restore-tested; PC2 reached PC1 via curl, Bun rejected the old CA:FALSE cert; `lan-cert` now emits CA:TRUE; PRs #234–#242 merged under v4 protection).
+Last updated: 2026-12-21 (real PC2 LAN check passed with the CA:TRUE cert; C5 part 3: `runtime.ts` + `serve --app-id/--installation-id/--app-key-file/--dispatch-interval-ms` attach GitHub handlers and pacing; PRs #234–#243 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,10 +10,11 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** rest of C5 local parts (worker loop wiring, ejection/sync
-logic, poller) and rest of C6 (worker process using the worktree and PC
-config modules, remaining exit checks), section 10; see
-`docs/workflow-v5/C5-NOTES.md` and `C6-NOTES.md`. Human-gated
+**Next action:** remaining C5 logic (ejection/sync, batched poller, breaker)
+and C6 worker process; then C7: backup off-host copy + clean-host restore
+drill, gate-manifest approval, transition workflow gate-maintenance PR
+(`Gate-Change:`), ruleset apply and pilot. See `docs/workflow-v5/C5-NOTES.md`
+and `C6-NOTES.md`. Human-gated
 before C7: backup off-host target/key/RTO, real-key App token check,
 clean-host restore drill, gate-maintenance PR for the CI workflow transition,
 live ruleset apply. Live `Tycoon3D` protection stays unchanged until C7.
@@ -1864,3 +1865,18 @@ pilot).
   the cert to PC2, and rerun `pc2-check.ts` on PC2. No live changes; App key
   not printed; `Tycoon3D` protection/rulesets/queue untouched; `v5-spike`
   untouched.
+- **2026-12-21 — real PC2 LAN check passed; C5 part 3 runtime wiring.**
+  PC2 (192.168.178.114, Bun 1.4.2, slot `taskmaster-b1`) replaced the cert and
+  `pc2-check.ts` returned `tls_trusted: true`, health 200, authenticated
+  status 200, protocol 5.0, instance `pc1-host`, epoch 3 with cert
+  fingerprint `8D:8B:DF:4A:…:9A:E5:DF:45`. Added
+  `packages/coordinator/runtime.ts` (`createGitHubRuntime`: App key file →
+  `AppTokenManager` → seven handlers via `apiFetch`; `push_branch` wrapped by
+  `paceBeforePush` with delay/alert logging; injectable fetch/gitPush/pacing)
+  and CLI `serve` flags `--repo`, `--app-id`, `--installation-id`,
+  `--app-key-file` (all three or exit 1), `--dispatch-interval-ms` (default
+  2000, min 200) with a single-flight outbox dispatch loop. Tests:
+  `c5-runtime.test.ts` (3, fake App API). Coordinator suite: 145 tests in 25
+  files pass; `cutover:check` 10/10. Docs: C5-NOTES part 3, C4-RESULTS PC2
+  pass, CONTRACT serve row. No live changes; real App writes not run yet;
+  `Tycoon3D` protection/rulesets/queue untouched; `v5-spike` untouched.

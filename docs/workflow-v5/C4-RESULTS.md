@@ -140,11 +140,13 @@ C4 exit tests that still need the user (block C7, not the code):
 
 - Real GitHub write calls through `createGitHubHandlers` (C5); the real-key
   token check (mint, permission match, both repos, revoke) passed 2026-12-21.
-- A real second LAN PC passing the v5 client check: PC2 (192.168.178.114,
-  Bun 1.4.2) reached PC1 and passed with curl `--cacert` (health 200, status
-  200, protocol 5.0, instance `pc1-host`) on 2026-12-21, but Bun fetch failed
-  on the old `CA:FALSE` cert. After the `CA:TRUE` fix and cert regeneration,
-  the PC2 `pc2-check.ts` rerun is pending.
+- ~~A real second LAN PC passing the v5 client check~~ **done 2026-12-21**:
+  PC2 (192.168.178.114, Bun 1.4.2, slot `taskmaster-b1`) reached PC1 over
+  https://192.168.178.101:5185 with the regenerated `CA:TRUE` cert
+  (fingerprint `8D:8B:DF:4A:…:9A:E5:DF:45`): `pc2-check.ts` returned
+  `tls_trusted: true`, health 200, authenticated status 200, protocol 5.0,
+  instance `pc1-host`, epoch 3. The earlier failure was the `CA:FALSE` cert
+  (Bun rejected it, curl accepted it).
 - Clean-host restore timing (RTO measurement) against the real off-host target
   and the user's encryption key custody.
 - Live ruleset apply, classic-protection removal, and the saved-protection

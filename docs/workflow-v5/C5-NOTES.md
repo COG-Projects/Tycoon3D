@@ -1,6 +1,6 @@
 # Workflow v5 — C5 notes (in progress)
 
-Date: 2026-12-21. **C5 local parts 1–2 done; the rest of C5 waits on the user or
+Date: 2026-12-21. **C5 local parts 1–3 done; the rest of C5 waits on the user or
 live CI.**
 
 ## Done locally
@@ -66,6 +66,33 @@ Real GitHub API shapes follow the documented REST/GraphQL fields; the handlers
 were not run against GitHub, and `defaultGitPush` was not run against a real
 remote (the fake `gitPush` port is used in tests). No App key was read.
 
+## C5 part 3: runtime wiring (`serve` + App handlers + pacing)
+
+- `packages/coordinator/runtime.ts`: `createGitHubRuntime` reads the App key
+  file (contents never logged), builds an `AppTokenManager`, and creates the
+  seven outbox handlers over `tokenManager.apiFetch` with `getToken` and
+  `defaultGitPush` (both injectable for tests). `push_branch.execute` runs the
+  CI pacing guard first and logs `delayed_ms`, `checks`, `alerts` and
+  `skipped`; alerts go to the log by default. `tokenState()` exposes the
+  sanitized token manager state.
+- CLI `serve` flags: `--repo owner/name` (default `COG-Projects/Tycoon3D`),
+  `--app-id`, `--installation-id`, `--app-key-file` (all three together or the
+  command exits 1), `--dispatch-interval-ms` (default 2000, minimum 200). With
+  the App flags, `serve` attaches the handlers to the coordinator and runs a
+  single-flight `dispatchOutbox` loop on the interval plus one pass at start;
+  dispatch errors and summaries are logged redacted. SIGINT/SIGTERM clears the
+  timer and stops the server. Without the App flags, `serve` behaves as before
+  and the log says handlers are not attached.
+- Tests: `tests/coordinator/c5-runtime.test.ts` (3) with a fake App API: JWT
+  mint + token verification + cached token reuse, REST calls carry
+  `Authorization: Bearer <installation token>`, the App key PEM never appears
+  in logs, `push_branch` waits once under 5 active runs then pushes (and logs
+  the delay), and CLI `serve` rejects a partial App config while the usage
+  text lists the new flags. Coordinator suite: 145 tests in 25 files pass.
+- Not verified: runtime was tested with a fake fetch only; `serve` with the
+  real App key has not yet dispatched a live outbox row (real App push/PR
+  writes remain untested).
+
 ## Not done yet (needs user, or waits for C7/pilot)
 
 - **CI workflow transition (`.github/workflows/**`):** `CI gate` wrapper job
@@ -75,11 +102,9 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
   job names unchanged. This is a protected-gate-path change: it needs the
   user-approved `Gate-Change: <reason>` gate-maintenance PR and a drain
   window, so it was not touched while the user sleeps.
-- **Worker loop wiring the handlers:** wire `createGitHubHandlers` into the
-  coordinator process with `AppTokenManager.apiFetch` and the token for
-  `gitPush`, pacing before pushes, the wait loop, the batched GraphQL poller
-  (10 s, 60% slow to 20 s, 80% pause new mutations), and the breaker
-  auto-clear.
+- **Batched GraphQL poller and breaker:** reconcile PR/queue state on the
+  polling cadence (10 s, 60% slow to 20 s, 80% pause new mutations), breaker
+  auto-clear, and wiring the poller into `serve`.
 - **Queue logic in `core.ts`:** ejection in `queued`/`landing` (retry once
   with same epoch/approval, second failure → `changes` with owner event),
   merging from read-back when the merge happened before its record exists,
