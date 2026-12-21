@@ -33,17 +33,20 @@ runs the gated steps below.
   `--enqueue-interval-ms` (default 15000).
 - v4 card/state import CLI into an empty coordinator DB.
 - Prompts and roles updated: unlock-first order, pool CLI, 2-PC roster.
-- Tests: coordinator suite 224 tests in 35 files (233 with docs contract),
+- Tests: coordinator suite 226 tests in 35 files (235 with docs contract),
   typecheck, `cutover:check` 10/10. No live GitHub or live DB change.
 
 ## 3. Gated steps before the pilot (in order)
 
-1. **Transition workflow PR (user approval).** Gate-maintenance PR
+1. **Transition workflow PR (user approval).** Gate-maintenance PR #258
    (`Gate-Change: <reason>`, branch `workflow/c7-transition-gate`, changes
    only protected gate paths: `.github/workflows/ci.yml`,
-   `packages/board/policy.ts`). It adds `workflow/v4` + `main` PR checks,
-   `merge_group`, the `CI gate` job, and `docs/ideas/**` in tooling paths.
-   **Do not merge without the user's explicit approval.**
+   `packages/board/policy.ts`). It adds `merge_group`, the base-worktree scope
+   step, the `CI gate` job, and `docs/ideas/**` in tooling paths. CI on PR #258
+   is green (`PR check`, `E2E smoke`, `CI gate`). Its body also has
+   `Workflow: tooling` because the live v4 scope gate needs it until cutover.
+   **PR #258 is not merged. Do not merge it without the user's explicit
+   approval; the user merges it with their own `gh` (squash).**
 2. **Backup copy to PC2.** Done (user). Repeat before risky steps: copy the
    newest `*.t3backup` from `E:\Freebuff Project Backups\tycoon3d\` to PC2.
 3. **Freeze and drain v4** (PLAN 11.1 step 1): stop new claims, finish or
