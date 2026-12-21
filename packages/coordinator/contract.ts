@@ -126,6 +126,8 @@ export const ERROR_HTTP: Readonly<Record<string, number>> = Object.freeze({
   SYNC_PENDING: 423,
   COORDINATOR_FENCED: 409,
   INFRA_HOLD: 409,
+  BREAKER_OPEN: 423,
+  RATE_PAUSED: 423,
   // C2 transport additions (documented in CONTRACT.md).
   CARD_STATE: 409,
   UNAUTHORIZED: 401,

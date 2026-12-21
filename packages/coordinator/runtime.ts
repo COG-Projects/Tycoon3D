@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { AppTokenManager, GITHUB_API_BASE, type AppTokenState, type AuthFetch } from './auth';
 import type { OutboxHandlers } from './github';
-import { createGitHubHandlers, type GitHubHttp, type GitPushFn } from './github-api';
+import { createGitHubHandlers, type GitHubHttp, type GitPushFn, type GraphQLFn } from './github-api';
 import { paceBeforePush, type PacingOptions } from './pacing';
 
 export interface GitHubRuntimeOptions {
@@ -29,6 +29,8 @@ export interface GitHubRuntime {
   handlers: OutboxHandlers;
   tokenManager: AppTokenManager;
   tokenState: () => AppTokenState;
+  /** Batched GraphQL caller for the queue poller (installation token via the token manager). */
+  graphql: GraphQLFn;
 }
 
 export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntime {
@@ -48,9 +50,21 @@ export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntim
       headers: request.headers ?? {},
       ...(request.body !== undefined ? { body: request.body } : {}),
     });
+  const graphql: GraphQLFn = async ({ query, variables }) => {
+    const response = await http({
+      url: `${baseUrl}/graphql`,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
+    });
+    const data: any = await response.json().catch(() => null);
+    if (response.status < 200 || response.status >= 300) throw new Error(`graphql failed with HTTP ${response.status}`);
+    return data ?? {};
+  };
   const baseHandlers = createGitHubHandlers({
     repo: options.repo,
     http,
+    graphql,
     baseUrl,
     getToken: () => tokenManager.getToken(),
     ...(options.gitPush ? { gitPush: options.gitPush } : {}),
@@ -87,5 +101,6 @@ export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntim
     handlers,
     tokenManager,
     tokenState: () => tokenManager.state(),
+    graphql,
   };
 }

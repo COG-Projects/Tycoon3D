@@ -10,7 +10,9 @@
 //   v5 takeover --db <path> --instance <id>
 //   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]
 //            [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]
+//            [--poll-interval-ms N]
 //            [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]
+//   v5 breaker clear --db <path> [--by <actor>]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 //   v5 worker wait|reconcile|run --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
@@ -36,7 +38,8 @@ import { createClientFromFile } from './client';
 import { parseRosterConfig, roleOfSlot, validateRosterConfig } from './roster';
 import { WorkerWorktrees } from './worker';
 import { WorkerLoop, resolveClaimBase } from './worker-loop';
-import { ensureSchema, openDatabase, tx } from './db';
+import { ensureSchema, getMeta, openDatabase, setMeta, tx } from './db';
+import { QueuePoller } from './poller';
 import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
 
 interface Parsed {
@@ -415,6 +418,9 @@ async function adminServe(parsed: Parsed): Promise<number> {
   const intervalFlag = flag(parsed, 'dispatch-interval-ms');
   const dispatchIntervalMs = intervalFlag === undefined ? 2_000 : Number(intervalFlag);
   if (!Number.isInteger(dispatchIntervalMs) || dispatchIntervalMs < 200) throw new Error('--dispatch-interval-ms must be 200 or more');
+  const pollIntervalFlag = flag(parsed, 'poll-interval-ms');
+  const pollIntervalMs = pollIntervalFlag === undefined ? 10_000 : Number(pollIntervalFlag);
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1_000) throw new Error('--poll-interval-ms must be 1000 or more');
   let runtime: GitHubRuntime | null = null;
   if (appId || installationId || keyFile) {
     if (!appId || !installationId || !keyFile) {
@@ -507,6 +513,16 @@ async function adminServe(parsed: Parsed): Promise<number> {
   };
   const timer = runtime ? setInterval(() => void dispatchOnce(), dispatchIntervalMs) : null;
   if (runtime) void dispatchOnce();
+  const poller = runtime
+    ? new QueuePoller({
+        coordinator,
+        graphql: runtime.graphql,
+        baseIntervalMs: pollIntervalMs,
+        onLog: (line) => console.error(redactSecrets(line)),
+        onAlert: (alert) => console.error(redactSecrets(`queue poll alert: ${JSON.stringify(alert)}`)),
+      })
+    : null;
+  poller?.start();
   console.log(
     JSON.stringify({
       ok: true,
@@ -517,6 +533,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
       github_handlers: Boolean(runtime),
       repo: runtime ? repo : null,
       dispatch_interval_ms: runtime ? dispatchIntervalMs : null,
+      queue_poll_interval_ms: poller ? pollIntervalMs : null,
       backup_interval_ms: backupLoop ? backupIntervalMs : null,
       backup_dir: backupLoop ? path.resolve(backupDir!) : null,
       backup_offhost: backupLoop && backupOffhostDir ? path.resolve(backupOffhostDir) : null,
@@ -528,6 +545,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
   // Stay alive while the server runs: main() exits the process when it resolves.
   const shutdown = () => {
     if (timer) clearInterval(timer);
+    poller?.stop();
     backupLoop?.stop();
     try {
       started.stop();
@@ -546,6 +564,36 @@ function trackedFilesIn(dir: string): string[] {
   const ls = spawnSync('git', ['ls-files', '-z'], { cwd: dir, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   if (ls.status !== 0) throw new Error(`git ls-files failed in ${dir}: ${ls.stderr.trim()}`);
   return ls.stdout.split('\0').filter(Boolean);
+}
+
+/** Early circuit-breaker clear by an online reviewer (local admin action). */
+function adminBreaker(parsed: Parsed): number {
+  if (parsed.sub !== 'clear') throw new Error('usage: breaker clear --db <path> [--by <actor>]');
+  const dbPath = requireFlag(parsed, 'db');
+  const by = flag(parsed, 'by') ?? 'reviewer';
+  const db = openAdminDb(dbPath);
+  try {
+    const nowV = Date.now();
+    const wasOpen = getMeta(db, 'breaker_state') === 'open';
+    tx(db, () => {
+      setMeta(db, 'breaker_state', 'closed');
+      setMeta(db, 'breaker_ejections', '[]');
+      setMeta(db, 'breaker_failed_retries', '0');
+      db.query("INSERT INTO events (target, type, payload, created_at) VALUES ('board', 'breaker.closed', ?, ?)").run(
+        JSON.stringify({ reason: `cleared by ${by}`, at: nowV }),
+        nowV,
+      );
+      db.query("INSERT INTO audit_log (at, actor, action, card_id, details) VALUES (?, ?, 'breaker.closed', NULL, ?)").run(
+        nowV,
+        by,
+        JSON.stringify({ reason: `cleared by ${by}`, was_open: wasOpen }),
+      );
+    });
+    printJson({ ok: true, breaker_state: 'closed', cleared: wasOpen });
+    return 0;
+  } finally {
+    db.close();
+  }
 }
 
 function statusesFromStateFlag(parsed: Parsed): Record<string, string> {
@@ -773,6 +821,8 @@ async function main(): Promise<number> {
         return await adminServe(parsed);
       case 'worker':
         return await adminWorker(parsed);
+      case 'breaker':
+        return adminBreaker(parsed);
       default:
         console.error(
           [
@@ -790,7 +840,9 @@ async function main(): Promise<number> {
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
             '        [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]',
+            '        [--poll-interval-ms N]',
             '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',
+            '  breaker clear --db <path> [--by <actor>]',
             '  worker wait --config <client.json> [--cursor N] [--timeout-ms N]',
             '  worker reconcile --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> [--keep <claimId[:epoch]>,...]',
             '  worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command>',
