@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2 and C3 complete (2026-12-21; C3 card import, lock, authoring rules, CI scope helper v5, conflict report; 82 coordinator tests pass); next: C4–C6, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3 complete; C4 local slice complete (116 coordinator tests pass) with human-gated items open (host, backup target/key/RTO, real key check, clean-host restore drill); next: C5–C6, then C7 cutover.**
 
-Last updated: 2026-12-21 (C3 complete: `docs/workflow-v5/CARDS.md`, `cards.lock.json`, `C3-RESULTS.md`; modules `packages/coordinator/{cards,conflicts,ci-scope}.ts`, `scripts/ci-scope-v5.ts`; PRs #234, #235, #236 merged under v4 protection).
+Last updated: 2026-12-21 (C4 local slice: `docs/workflow-v5/C4-RESULTS.md`; modules `packages/coordinator/{redact,auth,backups,settings,gate,host,client}.ts`; CLI `backup`, `check-gate`, `ruleset`, `slot-token --token-file`, `doctor --dir`; PRs #234–#237 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,10 +10,11 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C4 (coordinator host, slot tokens, App auth/refresh/revoke,
-ruleset/queue tooling, encrypted backups, restore drill, v5 doctor, cutover
-tools, fail-closed client, trust-boundary controls), section 10. Live
-`Tycoon3D` protection stays unchanged until C7.
+**Next action:** C5 (App worker and gate: bundle worker, promote pinned SHA,
+create/reuse PR, CI gate workflow + transition, enqueue, poll, prove merge,
+ejection handling, sync PR, CI pacing guard, base-checkout scope step),
+section 10 — after the user decides the open C4 host/backup items and runs
+the real-key check. Live `Tycoon3D` protection stays unchanged until C7.
 
 ## Quick facts
 
@@ -28,7 +29,7 @@ tools, fail-closed client, trust-boundary controls), section 10. Live
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
 | PC1 `main` | In sync with `origin/main`; tied to the v4 protection state, not a fixed SHA |
 | Live protection | Classic protection on `main` and `workflow/v4` (unchanged); no rulesets, no merge queue |
-| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md` |
+| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md`; C4 results in `docs/workflow-v5/C4-RESULTS.md` |
 | Workflow | v4 is live on `Tycoon3D`. v5 coordinator core (`packages/coordinator/**`) and docs are on `main` behind v4 protection and are not wired to `Tycoon3D`; no ruleset, queue, or protection change on `Tycoon3D` until C7. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
@@ -120,7 +121,12 @@ Steps:
    (`CONTRACT.md`) and coordinator core (`packages/coordinator/**`, 62 tests
    in `tests/coordinator/**` pass; `C2-RESULTS.md`). **C3 DONE 2026-12-21**:
    card import/lock/freeze/authoring rules (`CARDS.md`), CI scope helper v5,
-   conflict report; 82 coordinator tests pass (`C3-RESULTS.md`). Next: C4.
+   conflict report; 82 coordinator tests pass (`C3-RESULTS.md`). **C4 local
+   slice DONE 2026-12-21**: host hardening, App auth/refresh/revoke/key
+   rotation, encrypted backups + restore drill (local), gate checks, ruleset
+   tooling, fail-closed client; 116 coordinator tests pass (`C4-RESULTS.md`);
+   human-gated items open (host PC/TLS, backup off-host target + key custody +
+   RTO, real key token check, clean-host drill). Next: C5.
 5. **C7 cutover** (section 11): land the transition workflow, swap protection,
    onboard PCs, run the 1-agent baseline and the 5-PC pilot, then rewrite docs
    and prompts.
@@ -1451,6 +1457,39 @@ collision checks, duplicate-case tracked check, protected gate paths,
 check: CI wiring from base checkout (C5), card sync PR (C5), DB import
 (C4/C7), wide-card splits (taskmasters). Next action: C4.
 
+**C4 RESULT (2026-12-21; coordinator host, App auth, encrypted backups,
+gate checks, ruleset/queue tooling, fail-closed client): LOCAL PASS; human-gated
+items open.** 116 coordinator tests in 19 files pass (34 new in c4-auth,
+c4-backups, c4-settings, c4-host, c4-client, c4-trust); `cutover:check` 10/10.
+Full matrix in `docs/workflow-v5/C4-RESULTS.md`. Built: `redact.ts` (token/
+key/JWT/PEM redaction), `auth.ts` (RS256 App JWT, exact permission drift,
+token cache with renew at <=10 min, verify-new-then-revoke-old, 401 renew-once
+retry, single-flight, key rotation, unverified token revoked), `backups.ts`
+(VACUUM INTO, integrity check, AES-256-GCM, off-host copy checksum,
+retention 24 hourly + 7 daily, alert after 3 misses, verify + restore with
+integrity/row-count/manifest-digest checks), `gate.ts` (protected digest
+from a git ref, drift sets `gate_manifest_status = drift` + board event +
+audit, pauses enqueues), `host.ts` (TLS required off loopback, per-source
+auth backoff 10/min -> 429, alert at 20, redacted logs), `client.ts`
+(fail-closed config/protocol/TLS, no local fallback, no local writes),
+`settings.ts` (v5 ruleset template + drift, repo settings drift, protection
+capture/restore/delete refused on the live repo without explicit allowLive).
+CLI: `backup create|verify|restore`, `check-gate`, `ruleset plan|drift`,
+`doctor --dir`, `slot-token --token-file` (outside repo, 0600, not printed).
+Deviations: fail-closed client lives in `packages/coordinator/client.ts`
+(v4 `packages/board/client.ts` untouched until C7); restored DB starts with
+takeover; TLS config validation + loopback server tested but no real TLS
+handshake; defaults proposed for user decision (host PC1 or dedicated,
+slot token at `%USERPROFILE%\.tycoon3d\slot-token`, 32-byte backup key at
+`%USERPROFILE%\.tycoon3d\backup.key`, off-host folder chosen by user,
+retention 24h + 7d, RTO <=30 min). Live `Tycoon3D` protection/rulesets/
+`allow_auto_merge`/queue untouched; App key not read; `github-protect` not
+run; `v5-spike` untouched. C4 did not check (needs user or C5-C7): real App
+token with the real key, real TLS handshake/host choice, clean-host restore
+RTO against the real off-host target, live ruleset apply/rollback (C7),
+GitHub write handlers + CI workflow/scope wiring (C5), worktrees/wait loops
+(C6). Next action: C5 after the user's C4 decisions.
+
 ## 11. Cutover, rollback, and pilot
 
 ### 11.1 Cutover sequence
@@ -1707,3 +1746,20 @@ pilot).
   (coordinator host, slot tokens, App auth, ruleset/queue tooling, encrypted
   backups and restore drill, v5 doctor, cutover tools, fail-closed client,
   trust-boundary controls).
+- **2026-12-21 — C4 local slice complete; human-gated items open; v4 live.**
+  C4 landed as tooling PR #237: `docs/workflow-v5/C4-RESULTS.md`, modules
+  `packages/coordinator/{redact,auth,backups,settings,gate,host,client}.ts`,
+  CLI `backup create|verify|restore`, `check-gate`, `ruleset plan|drift`,
+  `doctor --dir`, `slot-token --token-file`, tests (116 coordinator pass, 0
+  fail in 19 files; `cutover:check` 10/10). C4 exit matrix: restore drill
+  (local fresh DB, integrity/counts/manifest digest, old/new token check),
+  key rotation, slot token rotation/revocation, encrypted backup + off-host
+  checksum + tamper/wrong-key fail, retention + missed-backup alert, no
+  secrets in logs/errors/audit, TLS config rule + per-source auth backoff
+  10/min -> 429 + alert at 20, gate-manifest drift pauses enqueues,
+  prompt-injection fixture cannot change scope/approve/leak, no key files
+  tracked. Live `Tycoon3D` protection, rulesets, `allow_auto_merge`, and queue
+  untouched; App key not read; `github-protect` not run; `v5-spike`
+  untouched. Open for the user: coordinator host/TLS, backup off-host target
+  + key custody + RTO, real-key App token check, clean-host restore drill.
+  Next action: C5 after those decisions (or C6 local work).

@@ -20,6 +20,12 @@ scope helper v5, and the conflict report: see `docs/workflow-v5/CARDS.md`.
 The card file format, lock, freeze rules, and authoring issue codes are
 documented there; sections 1–11 below stay the core contract.
 
+C4 adds secret redaction, App auth (JWT, token cache/renew/revoke, key
+rotation), encrypted backups and restore, gate-manifest ref checks, host
+hardening (TLS rule, per-source auth backoff), ruleset/queue tooling, and the
+fail-closed client (`packages/coordinator/client.ts`): see
+`docs/workflow-v5/C4-RESULTS.md`.
+
 ## 1. Card states and transitions
 
 States: `blocked`, `ready`, `claimed`, `submitting`, `in_review`, `queued`,
@@ -478,6 +484,11 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
 | `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1]` | Refuses non-loopback hosts; runs the HTTP app and dispatches the outbox |
 | `cards lock\|verify\|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]` | C3 card tools: golden lock generate/verify with freeze checks, authoring report, conflict report (see `CARDS.md` section 7) |
+| `slot-token add\|rotate\|revoke --db <path> --slot <id> [--role worker\|reviewer] [--token-file <path>]` | C4: token plaintext goes to stdout once, or to a 0600 file outside the repo (never printed); DB stores only the hash; rotate/revoke take effect immediately |
+| `doctor --db <path> [--dir <checkout>]` | C2/C4: health report; with `--dir` also compares the approved manifest digest with the checkout |
+| `check-gate --db <path> --dir <checkout> [--ref origin/main]` | C4: hashes protected gate files on the git ref; a mismatch sets `gate_manifest_status = drift`, emits a board event + audit row, pauses enqueues (exit 1) |
+| `backup create --db <path> --work-dir <dir> --out-dir <dir> [--offhost <dir>] [--repo <dir>] --key-file <file>` / `backup verify --backup <file> --key-file <file>` / `backup restore --backup <file> --target <db> --key-file <file> [--overwrite]` | C4: encrypted snapshot (`VACUUM INTO`, integrity check, AES-256-GCM, off-host copy checksum, retention); verify; restore to a fresh DB with integrity/row-count/manifest-digest checks; key file holds a base64 32-byte key or a passphrase |
+| `ruleset plan` / `ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]` | C4: print the v5 ruleset template (live blocked) / compare a ruleset read-back and repo settings (`allow_auto_merge: false`, default branch `main`) with the template (exit 1 on drift). No apply command in C4 |
 
 ## 11. Invariants (checked by the C2 suite)
 
