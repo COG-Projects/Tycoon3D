@@ -5,18 +5,21 @@
 //   v5 doctor --db <path>
 //   v5 takeover --db <path> --instance <id>
 //   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--takeover]
+//   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
 import { Database } from 'bun:sqlite';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { importCards, loadCardDefinitions, statusesFromBoardState, verifyCardsLock, type AuthoringIssue } from './cards';
+import { buildConflictReport } from './conflicts';
 import { COORDINATOR_STALE_MS, PROTOCOL_VERSION, WIP_STATES, errorBody } from './contract';
 import { Coordinator } from './core';
 import { ensureSchema, openDatabase, tx } from './db';
-import { isProtectedGatePath, manifestDigest, pathsOverlap, sha256Hex } from './paths';
+import { duplicateCasePaths, isProtectedGatePath, manifestDigest, pathsOverlap, sha256Hex } from './paths';
 import { createApp } from './server';
 
 interface Parsed {
@@ -268,6 +271,106 @@ async function adminServe(parsed: Parsed): Promise<number> {
   return 0;
 }
 
+function trackedFilesIn(dir: string): string[] {
+  const ls = spawnSync('git', ['ls-files', '-z'], { cwd: dir, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (ls.status !== 0) throw new Error(`git ls-files failed in ${dir}: ${ls.stderr.trim()}`);
+  return ls.stdout.split('\0').filter(Boolean);
+}
+
+function statusesFromStateFlag(parsed: Parsed): Record<string, string> {
+  const statePath = flag(parsed, 'state');
+  if (!statePath) return {};
+  if (!existsSync(statePath)) throw new Error(`state file not found: ${statePath}`);
+  return statusesFromBoardState(JSON.parse(readFileSync(statePath, 'utf8')));
+}
+
+function adminCards(parsed: Parsed): number {
+  const dir = path.resolve(flag(parsed, 'dir') ?? 'docs/backlog');
+  const lockPath = path.resolve(flag(parsed, 'lock') ?? 'docs/workflow-v5/cards.lock.json');
+  const gitDir = path.resolve(flag(parsed, 'git-dir') ?? '.');
+  const statuses = statusesFromStateFlag(parsed);
+  const tracked = trackedFilesIn(gitDir);
+  const isOpen = (id: string): boolean => (statuses[id] ?? '') !== 'accepted';
+  if (parsed.sub === 'lock') {
+    const oldText = existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : null;
+    const result = importCards({ backlogDir: dir, trackedFiles: tracked, lockText: oldText, statuses });
+    if (result.frozen.length > 0) {
+      printJson({ ok: false, frozen: result.frozen, card_count: result.cards.length });
+      return 1;
+    }
+    if (result.definition_errors.length > 0) {
+      printJson({ ok: false, definition_errors: result.definition_errors, card_count: result.cards.length });
+      return 1;
+    }
+    const write = parsed.flags.write === true;
+    if (write) {
+      mkdirSync(path.dirname(lockPath), { recursive: true });
+      writeFileSync(lockPath, result.lock_text, 'utf8');
+    }
+    printJson({ ok: true, written: write, lock: lockPath, card_count: result.cards.length, diffs: result.diffs, locked_matches: verifyCardsLock(result.cards, result.lock).ok });
+    return 0;
+  }
+  if (parsed.sub === 'verify') {
+    if (!existsSync(lockPath)) throw new Error(`lock file not found: ${lockPath}; run cards lock --write first`);
+    const result = importCards({ backlogDir: dir, trackedFiles: tracked, lockText: readFileSync(lockPath, 'utf8'), statuses });
+    const duplicates = duplicateCasePaths(tracked);
+    const allCounts: Record<string, number> = {};
+    for (const issue of result.issues) allCounts[issue.code] = (allCounts[issue.code] ?? 0) + 1;
+    const openIssues = result.issues.filter((issue: AuthoringIssue) => isOpen(issue.card_id));
+    const group = (codes: string[]): Array<{ card_id: string; patterns: string[] }> => {
+      const map = new Map<string, string[]>();
+      for (const issue of openIssues) {
+        if (!issue.pattern || !codes.includes(issue.code)) continue;
+        const list = map.get(issue.card_id) ?? [];
+        if (!list.includes(issue.pattern)) list.push(issue.pattern);
+        map.set(issue.card_id, list);
+      }
+      return [...map.entries()].map(([card_id, patterns]) => ({ card_id, patterns })).sort((a, b) => (a.card_id < b.card_id ? -1 : 1));
+    };
+    const wideOpen = openIssues
+      .filter((issue) => issue.code === 'NEEDS_SWEEP')
+      .map((issue) => ({ card_id: issue.card_id, covered_files: issue.covered_files ?? 0 }))
+      .sort((a, b) => b.covered_files - a.covered_files || (a.card_id < b.card_id ? -1 : 1));
+    const strict = parsed.flags.strict === true;
+    const ok = result.diffs.length === 0 && result.frozen.length === 0 && result.definition_errors.length === 0 && duplicates.length === 0 && (!strict || openIssues.length === 0);
+    printJson({
+      ok,
+      card_count: result.cards.length,
+      lock_matches: result.diffs.length === 0,
+      lock_diffs: result.diffs,
+      frozen: result.frozen,
+      definition_errors: result.definition_errors,
+      duplicate_case_tracked: duplicates,
+      authoring: {
+        all_counts: allCounts,
+        open_issue_count: openIssues.length,
+        wide_open: wideOpen,
+        forbidden_globs_open: group(['TEST_GLOB', 'GLOB_ON_EXISTING_DIR', 'EXPLICIT_FILES_REQUIRED']),
+        protected_scope_open: group(['GATE_PATH_PROTECTED']),
+        open_issues: openIssues,
+      },
+    });
+    return ok ? 0 : 1;
+  }
+  if (parsed.sub === 'report') {
+    if (!flag(parsed, 'state') && statuses && Object.keys(statuses).length === 0) {
+      throw new Error('cards report needs --state <state.json> (for example .agents/board/state.json)');
+    }
+    const cards = loadCardDefinitions(dir);
+    const report = buildConflictReport(cards, statuses, tracked);
+    const out = flag(parsed, 'out');
+    if (out) {
+      mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+      writeFileSync(path.resolve(out), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+      printJson({ ok: true, out: path.resolve(out), counts: report.counts });
+    } else {
+      printJson({ ok: true, report });
+    }
+    return 0;
+  }
+  throw new Error('usage: cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]');
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgv(process.argv.slice(2));
   try {
@@ -280,6 +383,8 @@ async function main(): Promise<number> {
         return adminDoctor(parsed);
       case 'takeover':
         return adminTakeover(parsed);
+      case 'cards':
+        return adminCards(parsed);
       case 'serve':
         return await adminServe(parsed);
       default:
@@ -290,6 +395,7 @@ async function main(): Promise<number> {
             '  gate-approve --db <path> --dir <checkout> --by <name>',
             '  doctor --db <path>',
             '  takeover --db <path> --instance <id>',
+            '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--takeover]',
           ].join('\n'),
         );

@@ -108,4 +108,62 @@ describe('v5 coordinator admin CLI (C2)', () => {
     expect(taken.ok).toBe(true);
     expect(taken.epoch).toBe(env.c.epoch + 1);
   });
+
+  test('cards verify and report use the golden lock and baseline; lock --write refuses frozen changes', () => {
+    const verify = runCli([
+      'cards', 'verify', '--dir', 'docs/backlog', '--lock', 'docs/workflow-v5/cards.lock.json',
+      '--state', 'docs/workflow-v5/import-baseline.json', '--git-dir', '.',
+    ]);
+    expect(verify.status).toBe(0);
+    const verified = JSON.parse(verify.stdout);
+    expect(verified.ok).toBe(true);
+    expect(verified.card_count).toBe(408);
+    expect(verified.lock_matches).toBe(true);
+    expect(verified.lock_diffs).toEqual([]);
+    expect(verified.frozen).toEqual([]);
+    expect(verified.duplicate_case_tracked).toEqual([]);
+    expect(verified.authoring.open_issue_count).toBe(67);
+    expect(verified.authoring.wide_open.length).toBe(7);
+    expect(verified.authoring.forbidden_globs_open.length).toBe(11);
+    expect(verified.authoring.protected_scope_open.length).toBe(5);
+    // --strict fails while open cards have authoring issues (reported, not auto-fixed).
+    const strict = runCli([
+      'cards', 'verify', '--dir', 'docs/backlog', '--lock', 'docs/workflow-v5/cards.lock.json',
+      '--state', 'docs/workflow-v5/import-baseline.json', '--git-dir', '.', '--strict',
+    ]);
+    expect(strict.status).toBe(1);
+    expect(JSON.parse(strict.stdout).ok).toBe(false);
+
+    const report = runCli(['cards', 'report', '--dir', 'docs/backlog', '--state', 'docs/workflow-v5/import-baseline.json', '--git-dir', '.']);
+    expect(report.status).toBe(0);
+    const reported = JSON.parse(report.stdout).report;
+    expect(reported.counts.open).toBe(39);
+    expect(reported.counts.integration_open).toBe(36);
+    expect(reported.counts.overlapping_open_pairs).toBe(189);
+    expect(reported.counts.overlapping_ready_ready_pairs).toBe(120);
+    expect(reported.counts.max_independent_ready).toBe(14);
+
+    // Temp backlog: lock --write works for a new lock, then refuses edits to accepted/active cards.
+    const dir = tempDir('v5-cards-cli-');
+    writeFileSync(path.join(dir, 'AUD-001.md'), readFileSync(path.join(ROOT, 'docs/backlog/AUD-001.md'), 'utf8'));
+    writeFileSync(path.join(dir, 'AUD-045.md'), readFileSync(path.join(ROOT, 'docs/backlog/AUD-045.md'), 'utf8'));
+    const lockPath = path.join(dir, 'cards.lock.json');
+    const baseArgs = ['cards', 'lock', '--dir', dir, '--lock', lockPath, '--state', 'docs/workflow-v5/import-baseline.json', '--git-dir', '.'];
+    const initial = runCli(baseArgs);
+    expect(initial.status).toBe(0);
+    expect(JSON.parse(initial.stdout).written).toBe(false);
+    const written = runCli([...baseArgs, '--write']);
+    expect(written.status).toBe(0);
+    expect(JSON.parse(written.stdout).written).toBe(true);
+    const goodLock = readFileSync(lockPath, 'utf8');
+
+    // Edit the accepted card AUD-001: refused, lock file unchanged.
+    writeFileSync(path.join(dir, 'AUD-001.md'), `${readFileSync(path.join(dir, 'AUD-001.md'), 'utf8')}\n<!-- edit -->\n`, 'utf8');
+    const refused = runCli([...baseArgs, '--write']);
+    expect(refused.status).toBe(1);
+    const refusedBody = JSON.parse(refused.stdout);
+    expect(refusedBody.ok).toBe(false);
+    expect(refusedBody.frozen).toEqual([expect.objectContaining({ card_id: 'AUD-001', rule: 'ACCEPTED_IMMUTABLE' })]);
+    expect(readFileSync(lockPath, 'utf8')).toBe(goodLock);
+  });
 });

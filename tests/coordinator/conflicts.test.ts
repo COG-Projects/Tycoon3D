@@ -1,0 +1,131 @@
+import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { statusesFromBoardState, loadCardDefinitions, type CardDefinition } from '../../packages/coordinator/cards';
+import { buildConflictReport, isIntegrationV5, touchesHotPath, V5_HOT_AREAS, V5_HOT_FILES } from '../../packages/coordinator/conflicts';
+import { pathsOverlap } from '../../packages/coordinator/paths';
+
+const ROOT = path.resolve(import.meta.dir, '..', '..');
+const BACKLOG = path.join(ROOT, 'docs', 'backlog');
+const BASELINE = path.join(ROOT, 'docs', 'workflow-v5', 'import-baseline.json');
+
+function trackedFiles(): string[] {
+  const result = spawnSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`git ls-files failed: ${result.stderr}`);
+  return result.stdout.split('\0').filter(Boolean);
+}
+
+function report() {
+  const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
+  const cards = loadCardDefinitions(BACKLOG);
+  return buildConflictReport(cards, statuses, trackedFiles());
+}
+
+function overlap(a: CardDefinition, b: CardDefinition): boolean {
+  for (const pa of a.writePaths) for (const pb of b.writePaths) if (pathsOverlap(pa, pb)) return true;
+  return false;
+}
+
+describe('v5 conflict report (C3)', () => {
+  test('baseline counts reproduce: 39 open, 36 integration, 189 open pairs, 120 ready-ready pairs, 14 max independent ready', () => {
+    const r = report();
+    expect(r.counts).toEqual({
+      accepted: 369,
+      ready: 33,
+      blocked: 6,
+      claimed: 0,
+      in_review: 0,
+      open: 39,
+      integration_open: 36,
+      overlapping_open_pairs: 189,
+      overlapping_ready_ready_pairs: 120,
+      claimable_now: 33,
+      max_independent_ready: 14,
+    });
+    expect(r.cards_total).toBe(408);
+    expect(r.max_independent_ready_cards.length).toBe(14);
+
+    // The reported max set is a real independent set of ready cards, and the best possible (14).
+    const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
+    const cards = loadCardDefinitions(BACKLOG);
+    const byId = new Map(cards.map((card) => [card.id, card]));
+    const chosen = r.max_independent_ready_cards.map((id) => byId.get(id)!);
+    for (const card of chosen) expect(statuses[card.id]).toBe('ready');
+    for (let i = 0; i < chosen.length; i += 1) {
+      for (let j = i + 1; j < chosen.length; j += 1) {
+        expect(overlap(chosen[i]!, chosen[j]!)).toBe(false);
+      }
+    }
+    // Every other ready card conflicts with at least one member of the max set (no 15th card fits).
+    const ready = cards.filter((card) => statuses[card.id] === 'ready');
+    for (const card of ready) {
+      if (r.max_independent_ready_cards.includes(card.id)) continue;
+      expect(chosen.some((member) => overlap(card, member))).toBe(true);
+    }
+  });
+
+  test('evidence-based hot paths and refreshed hot files/areas', () => {
+    const r = report();
+    expect(r.top_conflicts[0]).toMatchObject({ path: 'src/main.ts', open_count: 11, ready_count: 10 });
+    expect(r.top_conflicts[1]).toMatchObject({ path: 'src/sim/fleet/liveTick.ts', open_count: 10, ready_count: 8 });
+    expect(r.top_conflicts.every((entry, index, list) => index === 0 || list[index - 1]!.open_count >= entry.open_count)).toBe(true);
+    const topPaths = r.top_conflicts.map((entry) => entry.path);
+    expect(topPaths).toContain('src/main.ts');
+    expect(topPaths).toContain('src/sim/core/tick.ts');
+    for (const hot of ['src/sim/fleet/liveTick.ts', 'src/sim/core/tick.ts', 'src/sim/fleet/stateMachine.ts', 'src/sim/fleet/autoReplace.ts', 'src/ui/panels/hudShell.ts']) {
+      expect(V5_HOT_FILES).toContain(hot);
+      expect(touchesHotPath(hot)).toBe(true);
+    }
+    for (const area of ['src/ui/panels/**', 'src/sim/core/**', 'src/sim/fleet/**']) {
+      expect(V5_HOT_AREAS).toContain(area);
+      expect(touchesHotPath(`${area.replace('/**', '')}/x.ts`)).toBe(true);
+    }
+    // Active hot locks: none in the baseline (no claimed or in-review card), shown when one is locked.
+    expect(r.hot.active_hot_locks).toEqual([]);
+    const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
+    const cards = loadCardDefinitions(BACKLOG);
+    const lockedCard = cards.find((card) => statuses[card.id] === 'ready' && isIntegrationV5(card))!;
+    const locked = buildConflictReport(cards, { ...statuses, [lockedCard.id]: 'in_review' }, trackedFiles());
+    expect(locked.hot.active_hot_locks).toContain(lockedCard.id);
+    expect(locked.counts.in_review).toBe(1);
+    expect(locked.counts.ready).toBe(32);
+  });
+
+  test('wide cards, forbidden globs, and protected scopes are reported, not rewritten', () => {
+    const r = report();
+    expect(r.wide_open).toEqual([
+      { card_id: 'FLT-043', covered_files: 411 },
+      { card_id: 'FND-055', covered_files: 113 },
+      { card_id: 'UI-047', covered_files: 83 },
+      { card_id: 'QA-057', covered_files: 40 },
+      { card_id: 'FLT-042', covered_files: 34 },
+      { card_id: 'AUD-045', covered_files: 31 },
+      { card_id: 'FLT-044', covered_files: 31 },
+    ]);
+    expect(r.forbidden_globs_open.map((entry) => entry.card_id)).toEqual([
+      'AUD-045',
+      'FLT-042',
+      'FLT-043',
+      'FLT-044',
+      'FND-055',
+      'QA-054',
+      'QA-055',
+      'QA-056',
+      'QA-057',
+      'RIV-017',
+      'UI-047',
+    ]);
+    expect(r.protected_scope_open.map((entry) => entry.card_id)).toEqual(['QA-054', 'QA-055', 'QA-056', 'QA-057', 'UI-048']);
+    expect(r.authoring_issues_open.length).toBe(67);
+    expect(r.authoring_issue_counts_all).toEqual({
+      TEST_GLOB: 35,
+      GLOB_ON_EXISTING_DIR: 52,
+      NEEDS_SWEEP: 15,
+      GATE_PATH_PROTECTED: 94,
+    });
+    // Issues stay report-only: FLT-043 still has its original 12 glob patterns.
+    const flt043 = r.forbidden_globs_open.find((entry) => entry.card_id === 'FLT-043')!;
+    expect(flt043.patterns.length).toBeGreaterThan(0);
+  });
+});
