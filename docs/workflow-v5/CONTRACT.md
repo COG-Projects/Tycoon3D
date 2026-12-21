@@ -380,7 +380,8 @@ receives `{ coordinator_epoch, now, dedupe_key }` as its idempotency key.
 | `sync_pr` | `sync:<syncRunId>` | `sync_run_id`, `head_sha`, `digest` | Open/merged sync PR at `head_sha` → adopt; result carries merge proof |
 | `accept_card` | `accept:<cardId>:<epoch>:<approved_head_sha>` | `card_id`, `claim_id`, `epoch`, `pull_request_id`, `approved_head_sha`, `expected_merge_sha` | Merged PR head SHA equals `approved_head_sha` and merge commit proof equals `expected_merge_sha` → adopt |
 
-Handler contract (`packages/coordinator/github.ts`):
+Handler contract (`packages/coordinator/github.ts`); real GitHub App handlers
+in `packages/coordinator/github-api.ts` (C5, `createGitHubHandlers`):
 
 - `readBack(payload, ctx)` runs **before every** `execute`. It returns
   `{ status: 'done', result? }` when the GitHub effect already exists
