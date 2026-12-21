@@ -1,0 +1,509 @@
+# Workflow v5 — contract pack (C2)
+
+Status: **C2 contract pack and coordinator core implemented** in
+`packages/coordinator/**`, tests in `tests/coordinator/**`. Protocol version
+`5.0`; schema version `1`. Live `Tycoon3D` stays on v4; nothing in this pack
+touches live protection, rulesets, or the merge queue.
+
+Code and this document must stay in sync. `packages/coordinator/contract.ts`
+holds the constants (states, transitions, limits, error codes, protected
+paths, outbox actions); this file is the human-readable contract that C4/C5
+implement against (GitHub App handlers, coordinator host, worker client).
+
+Not in C2 (later slices): real GitHub App handlers and token minting (C4/C5),
+worker/client app (C4/C5), ruleset/queue tooling (C4), backups (C4), card
+import (C3), CI workflow changes (C5). C2 proves the rules and the crash-safe
+engine with fake GitHub handlers.
+
+## 1. Card states and transitions
+
+States: `blocked`, `ready`, `claimed`, `submitting`, `in_review`, `queued`,
+`landing`, `accepted`, `changes`. `accepted` is final. WIP states (counted
+against the cap of 20): `claimed`, `submitting`, `in_review`, `queued`,
+`landing`, `changes`.
+
+| From | To (allowed) |
+|---|---|
+| `blocked` | `ready` |
+| `ready` | `blocked`, `claimed` |
+| `changes` | `claimed`, `blocked` |
+| `claimed` | `submitting`, `ready`, `changes`, `blocked` |
+| `submitting` | `in_review`, `ready`, `changes`, `blocked` |
+| `in_review` | `queued`, `changes`, `blocked` |
+| `queued` | `landing`, `changes` |
+| `landing` | `queued`, `accepted`, `changes` |
+
+Any other transition throws. `claim.state` mirrors the active round:
+`claimed`, `submitting`, `in_review`, `queued`, `landing`, `changes`
+(awaiting a new epoch), or ended (on `accepted`, release/expiry, redefine, or
+superseded). A card in `changes` keeps its locks; a card in `blocked` does
+not hold locks.
+
+Review rounds: round 1 and 2 of `request-changes` move the card to `changes`
+(lock kept). Round 3 or later blocks the card (`redefinition_required = 1`),
+releases its locks, and ends the claim (`claim.state = 'redefine'`).
+
+## 2. Leases and limits
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `CLAIM_LEASE_MS` | 10 min | Claim lease, only in `claimed` / `submitting`; ends atomically at submit |
+| `CLAIM_HEARTBEAT_MS` | 60 s | Claim heartbeat interval (client) |
+| `CLAIM_WARN_MS` | 2 min | Client warning before expiry |
+| `PUSH_HARD_ABORT_MS` | 60 s | In-flight push with no completion is aborted on lease sweep |
+| `REVIEW_LEASE_MS` | 15 min | Review lease, slides with heartbeat |
+| `REVIEW_MAX_HOLD_MS` | 60 min | Max hold from `lease_started_at`; heartbeat cannot extend past it |
+| `FIRST_REFUSAL_MS` | 5 min | Exclusive claim window for the old slot when it is online and waiting |
+| `SLOT_ONLINE_MS` | 60 s | Slot counts as online if its session heartbeat is younger than this |
+| `MAX_IN_FLIGHT` | 20 | WIP cap checked at claim time (includes `changes`) |
+| `MAX_SCOPE_FILES` | 20 | Scope cap per card (folded, unique paths) |
+| `BUNDLE_MAX_BYTES` | 25 MiB | Bundle size cap, checked before git runs |
+| `COORDINATOR_STALE_MS` | 30 s | Takeover requires a heartbeat older than this |
+| `MAX_CODE_RETRIES` | 1 | One automatic code retry per `(card, epoch, head SHA)` |
+| `SYNC_WINDOW_TIMEOUT_MS` | 30 min | Sync window timeout (for C5 poller) |
+| `OUTBOX_BACKOFF_MS` | 5 s, 15 s, 60 s, 300 s | Retry backoff by attempt (last value repeats) |
+
+## 3. Data model (SQLite, schema v1)
+
+SQLite in WAL mode, `foreign_keys = ON`, `busy_timeout = 5000`. Every write
+runs in one `BEGIN IMMEDIATE` transaction and asserts the coordinator epoch
+and instance before it writes (`COORDINATOR_FENCED` otherwise). DDL lives in
+`packages/coordinator/db.ts`.
+
+| Table | Key columns and constraints |
+|---|---|
+| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state`, `breaker_since`, `sweep_in_flight`, `review_requeue_counter` |
+| `cards` | `id` PK, `title`, `revision`, `hash`, `status`, `deps` (JSON), `scope` (JSON), `scope_digest`, `epoch_counter`, `sweep`, `redefinition_required`, `review_round`, `changes_since`, `needs_fresh_branch`, timestamps |
+| `card_scopes` | `(card_id, folded_key)` PK, `path` (display path) |
+| `slots` | `id` PK, `pc`, `account`, `role` (`worker` / `reviewer`), `token_hash` UNIQUE (SHA-256 hex only), `token_epoch`, `revoked`, `session_heartbeat`, `live_note`, `created_at` |
+| `claims` | `id` PK, `card_id`, `slot_id`, `epoch`, `state`, `branch`, `base_branch`, `base_sha`, `head_sha`, `pushed_head_sha`, `reviewed_head_sha`, `lease_prior_state`, `lease_expires_at`, `push_inflight`, `push_started_at`, `voided`, `quarantined`, `fence_epoch`, `submitted_at`, `review_rank`, `pr_number`, timestamps, `ended_at`; UNIQUE `(card_id, epoch)`; partial UNIQUE index `claims_one_active (card_id) WHERE ended_at IS NULL` |
+| `locks` | `folded_key` PK, `path`, `card_id`, `claim_id`, `epoch`, `created_at`; one row per locked folded path (case-folded uniqueness) |
+| `reviews` | `id` PK, `card_id`, `claim_id`, `epoch`, `reviewer_slot`, `state` (`active` / `approved` / `changes` / `expired` / `taken_over` / `voided`), `lease_started_at`, `heartbeat_at`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`, `verdict`, `note`, `archived`, timestamps |
+| `pull_requests` | `id` PK, `card_id`, `epoch`, `claim_id`, `pr_number`, `pr_node_id`, `url`, `head_branch`, `head_sha`, `base_branch`, `state` (`opening` / `open` / `queued` / `merged` / `closed` / `superseded`), `pinned_head_sha`, `reviewed_head_sha`, `approved_head_sha`, `approved_epoch`, `approved_scope_digest`, `approved_manifest_digest`, `approved_by`, `approved_at`, `group_head_sha`, `expected_merge_sha`, `merge_commit_sha`, `merged_commit_sha`, `queue_entry_id`, `queue_entry_state`, `enqueue_inflight`, `queue_attempts`, `code_retries`, `last_ejection_reason`, `last_ejection_at`, `retry_of_entry`, `next_retry_at`, `last_error`, `voided`, timestamps |
+| `queue_groups`, `queue_group_prs` | Group head SHA, base SHA, member PR ids (schema present for C5 queue reconciliation) |
+| `outbox` | `id` PK, `action`, `dedupe_key` UNIQUE, `payload` (JSON), `state` (`pending` / `in_flight` / `done`), `attempts`, `next_try_at`, `in_flight_at`, `fence_epoch`, `last_error`, `result`, timestamps |
+| `events` | `seq` PK AUTOINCREMENT, `target` (`board`, `slot:<id>`, `sync`, `queue`), `type`, `payload` (JSON), `created_at` |
+| `slot_cursors` | `slot_id` PK, `last_seq` |
+| `audit_log` | `id` PK, `at`, `actor`, `action`, `card_id`, `details` |
+| `api_usage` | `id` PK, `at`, `slot_id`, `method`, `path`, `status` |
+| `gate_manifest` | `path` PK, `sha256`, `approved_by`, `approved_at` |
+| `sync_runs` | `id` PK, `state` (`pending` / `queued` / `merged` / `blocked` / ...), `attempts`, `started_at`, `timeout_at`, `head_sha`, `digest`, `merge_commit_sha`, `updated_at` |
+| `idempotency` | `(slot_id, route, key)` PK, `status`, `response`, `created_at` (HTTP mutation replay cache) |
+
+One active PR row per `(card, epoch)`; `prRowByClaim(claimId)` / `getPr(cardId)`
+resolve the latest PR row for a card. Old PR rows are marked `superseded`
+with a `close_pr` outbox row when an epoch is replaced.
+
+## 4. HTTP API
+
+`createApp(coordinator)` returns a Fetch-style handler; `cli.ts serve` binds
+to loopback only (`127.0.0.1`, `::1`, `localhost`) and refuses anything else.
+
+Headers on every route except `GET /v5/health`:
+
+- `x-v5-protocol: 5.0` — missing or different → `426 PROTOCOL_MISMATCH`.
+- `Authorization: Bearer <slot token>` — missing or wrong → `401 UNAUTHORIZED`.
+- `Idempotency-Key` on every non-GET route — missing → `400 INVALID_REQUEST`.
+  The first response (status < 500) is stored per `(slot, route key, key)`
+  and replayed later with `x-idempotent-replay: 1`. Errors ≥ 500 are not
+  stored; business errors (4xx) are stored under the key so the same key
+  cannot produce a different result.
+
+Envelope: `{ "ok": true, "result": ... }` or
+`{ "ok": false, "error": { "code", "message", "details"? } }`. Every request
+writes one best-effort `api_usage` row.
+
+| Method and path | Auth | Body / headers | Result |
+|---|---|---|---|
+| `GET /v5/health` | open | — | protocol, epoch, instance id, status summary |
+| `GET /v5/status` | any slot | — | coordinator epoch, sync state, breaker, manifest status, counts, cards/WIP status |
+| `GET /v5/wait?cursor=<seq>&timeout_ms=<n>` | any slot | `timeout_ms` default 25000, max 60000 | `{ events, cursor, timed_out }`; cursor is the last delivered `seq`; events are persisted and replayed for an older cursor |
+| `POST /v5/claims` | worker slot | `{ card_id }` | claim view (`claim_id`, `epoch`, `branch`, `lease_expires_at`, ...) |
+| `POST /v5/claims/:id/heartbeat` | owner slot | — | claim view with slid lease |
+| `POST /v5/claims/:id/push` | owner slot | headers `x-base-sha`, `x-head-sha`; body = git bundle bytes | `{ claim_id, card_id, epoch, head_sha, branch, outbox_id, dedupe_key, dedupe }` |
+| `POST /v5/claims/:id/submit` | owner slot | `{ head_sha, title?, body?, base_branch? }` | `{ state: 'in_review', pull_request_id, outbox_id, dedupe_key, dedupe }` |
+| `POST /v5/claims/:id/release` | owner slot | — | release result (prior state, locks kept for `changes`) |
+| `POST /v5/claims/:id/scope` | owner slot | `{ scope: string[] }` | `{ scope, scope_digest, voided }` |
+| `POST /v5/reviews/claim` | reviewer slot | `{ card_id?, takeover? }` | review view (`review_id`, `card_id`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`) |
+| `POST /v5/reviews/:id/heartbeat` | reviewer slot | — | review view with slid lease (capped at max hold) |
+| `POST /v5/reviews/:id/approve` | reviewer slot | `{ head_sha, scope_digest, manifest_digest }` | `{ verdict: 'approved', ... }` |
+| `POST /v5/reviews/:id/request-changes` | reviewer slot | `{ note? }` | `{ verdict: 'changes', round, blocked? }` |
+
+Route key for idempotency is the method plus the route pattern (for example
+`POST /v5/claims/:id/push`), so the same key on a different claim id is a
+different entry.
+
+## 5. Error codes
+
+| Code | HTTP | Meaning |
+|---|---|---|
+| `STALE_EPOCH` | 409 | Claim epoch ended or superseded; a newer active claim exists |
+| `NOT_OWNER` | 403 | Slot does not own the claim/review, or first refusal blocks this slot |
+| `LEASE_EXPIRED` | 409 | Lease (claim, push 60 s, or review) expired |
+| `AT_CAPACITY` | 429 | WIP cap of 20 reached at claim time |
+| `CARD_REVISION_MISMATCH` | 409 | Card revision does not match (reserved for card import/update in C3+) |
+| `MANIFEST_MISMATCH` | 409 | Gate manifest digest mismatch or drift; approval/enqueue paused |
+| `SCOPE_CONFLICT` | 409 | Folded path overlaps another card's lock or a sweep is in flight |
+| `SCOPE_VIOLATION` | 422 | Path/scope invalid, over 20 files, duplicate case-folded path, or bundle touches out-of-scope file |
+| `HEAD_MISMATCH` | 409 | Bundle head SHA differs from the expected head, or submit head differs from pushed head |
+| `PR_STATE` | 409 | PR not open / not approved / CI gate not green on the exact head |
+| `EJECTED` | 409 | Queue ejection (C5 handlers report this reason) |
+| `INTERNAL` | 500 | Unexpected error |
+| `BUNDLE_REJECTED` | 422 | Malformed/oversize bundle, symlink/submodule, bad base, base not ancestor, or non-fast-forward |
+| `GATE_PATH_PROTECTED` | 422 | Scope, bundle, or manifest touches a protected gate path |
+| `SYNC_PENDING` | 423 | Code enqueue refused while `sync_state != idle` |
+| `COORDINATOR_FENCED` | 409 | Stale coordinator epoch/instance tried to write, take over, or dispatch |
+| `INFRA_HOLD` | 409 | Reserved for infrastructure hold (C5) |
+| `CARD_STATE` | 409 | Action not valid for the card/claim/review state (transport addition) |
+| `UNAUTHORIZED` | 401 | Missing or invalid slot token (transport addition) |
+| `PROTOCOL_MISMATCH` | 426 | Missing or wrong `x-v5-protocol` (transport addition) |
+| `INVALID_REQUEST` | 400 | Bad JSON, missing field/header, missing `Idempotency-Key`, bad cursor/timeout (transport addition) |
+| `NOT_FOUND` | 404 | Unknown route, claim, review, slot, or no reviewable card (transport addition) |
+| `IDEMPOTENCY_MISMATCH` | 409 | Reserved: same key reused with a different request fingerprint (transport addition) |
+
+## 6. Core rules
+
+### 6.1 Coordinator fence and takeover
+
+A coordinator opens the database, takes the fence if the holder heartbeat is
+older than 30 s (`COORDINATOR_STALE_MS`), increments `coordinator_epoch`,
+sets `coordinator_instance`, and heartbeats. A second live instance is
+refused (`COORDINATOR_FENCED`). `close()` releases the holder. Every write
+transaction re-checks `coordinator_epoch` and `coordinator_instance` and
+throws `COORDINATOR_FENCED` if another instance took over. Outbox rows carry
+`fence_epoch`; a fenced coordinator cannot dispatch or complete rows
+(`IT` changes nothing). A new coordinator adopts `pending` and `in_flight`
+rows: read-back first, execute only when absent.
+
+### 6.2 Slots, tokens, and WIP claims
+
+Slots are added by admin CLI (`slot-token add`) or directly in tests; tokens
+are random `v5_...` strings, stored only as SHA-256 hex (`token_hash`).
+Rotation replaces the hash and increments `token_epoch`; revocation sets
+`revoked = 1`. `authenticate(token)` returns the active slot or null.
+
+`claimCard(slot, cardId)` requires a worker slot and a card in `ready` or
+`changes` (`blocked` is not claimable). It runs one `IMMEDIATE`
+transaction: WIP check (count of
+distinct cards in WIP states, including `changes`; `AT_CAPACITY` at 20;
+`changes → claimed` adds no net WIP), sweep single-flight (`sweep_in_flight`
+set only by a `sweep` card in the same transaction; other new claims are
+refused with `SCOPE_CONFLICT` while it is set), folded-path lock check
+against `locks` (`SCOPE_CONFLICT` with holder details), first refusal, epoch
+increment, fresh claim row, locks, event, audit.
+
+First refusal: when a card returns to claimable (request changes, release,
+expiry), the old slot gets a 5-minute exclusive window only if it is online
+(session heartbeat younger than 60 s), idle, and waiting (a live `wait`
+call). Otherwise any eligible worker can claim at once. While the window is
+active, other workers get `NOT_OWNER` with holder details.
+
+Branch: `card/<cardId>-<slotId>` normally; when the card needs a fresh branch
+(after a quarantined push or a new epoch after in-flight/queued work) the
+branch is `card/<cardId>-<slotId>-q<epoch>` so a new head never lands on a
+contaminated branch.
+
+`heartbeatClaim` slides `lease_expires_at` by 10 minutes (`CLAIM_LEASE_MS`)
+while the claim is `claimed`/`submitting`. `expireLeases` sweeps expired
+claims and reviews: claims go back to their prior state (`ready` releases
+locks; `changes` keeps them), a push in flight for 60 s is hard-aborted and
+its pending outbox row cancelled; expired reviews are re-queued at the front
+of the unleased review queue. Leases for `in_review`/`queued`/`landing`/
+`changes` are not set, so those cards keep lock and state with no heartbeat.
+
+`releaseClaim`: owner only. In `claimed` releases locks and returns to the
+prior state (`changes` keeps locks); an in-flight push sets `quarantined`,
+marks the pending push row `done` (cancelled) so it never enqueues, and the
+next epoch uses a fresh branch.
+
+### 6.3 Scope locks and validation
+
+Paths are folded case-insensitively (`foldPath`: NFC, backslash → `/`, strip
+leading `./`, collapse `//`, strip trailing `/`, lowercase) and validated
+(no absolute path, no `..`, no empty segment, no control chars, no Windows
+reserved names or trailing dots/spaces). Scope patterns are repo-relative
+paths or `**` globs (`*` within a segment, `**` across segments). Scope may
+not contain protected gate paths or patterns that overlap them
+(`GATE_PATH_PROTECTED`), may not duplicate a folded path, and is capped at 20
+files. `pathsOverlap` is used for lock conflicts and scope expansion checks.
+
+`expandScope(slot, claimId, newScope)` is allowed only while the claim is
+`claimed` or `submitting` (so an approval can never survive a scope change;
+`in_review` and later return `CARD_STATE`). It checks conflicts against
+other cards' locks, validates the new scope, updates `card_scopes` and
+`scope_digest`, and voids any approval/enqueue-in-flight binding on the PR.
+
+### 6.4 Bundle validation (push endpoint)
+
+`pushBundle(slot, claimId, { bundle, baseSha, headSha })`:
+
+1. Owner, epoch, state (`claimed`/`submitting` only), push hard-abort, lease.
+2. Idempotent retry on dedupe key `push:<claimId>:<epoch>:<headSha>` returns
+   the existing row (`dedupe: true`) even while that push is in flight.
+3. Validation (`validateBundle`) runs before the write transaction, in a
+   fresh temp bare repo seeded from the configured base repository checkout:
+   size ≤ 25 MiB (checked first); `git bundle verify`; bundle head ref must
+   equal `headSha` (`HEAD_MISMATCH`); bundle base must be in the repo;
+   unbundle and list all tree entries (changed and full tree): reject
+   symlinks (`120000`), submodules (`160000`), and invalid paths; `baseSha`
+   must be an ancestor of `headSha`; when a remote head exists (prior push),
+   `headSha` must descend from it (non-fast-forward rejected); changed files
+   from `diff-tree baseSha headSha` must all fall under the card scope
+   (`SCOPE_VIOLATION`); no changed or present path may be a protected gate
+   path (`GATE_PATH_PROTECTED`).
+4. One transaction: write bundle bytes to the coordinator bundle dir, set
+   `push_inflight = 1`, `push_started_at`, head/base fields, add outbox row
+   `push_branch` with payload `{ claim_id, card_id, slot_id, epoch, head_sha,
+   base_sha, base_branch, branch, bundle_sha256 }`.
+
+`submitClaim(slot, claimId, { headSha, title?, body?, baseBranch? })`: owner
+only; card must be `claimed`/`submitting`; a push must be complete
+(`push_inflight = 0`, `pushed_head_sha == headSha`, else `CARD_STATE` /
+`HEAD_MISMATCH`); one `IMMEDIATE` transaction transitions
+`submitting → in_review`, ends the claim lease (locks stay with the card),
+creates one PR row (`state: 'opening'`, `head_branch`, `head_sha`) and one
+`create_pr` outbox row. Submit is idempotent on `(card, epoch, head SHA)`:
+repeat calls (same or different idempotency key) return `dedupe: true` with
+the same `pull_request_id` and `outbox_id` and emit no new rows or events.
+Submit validates state, never capacity.
+
+### 6.5 Review leases, FIFO, approval binding
+
+`claimReview(slot, cardId?, { takeover? })` requires a reviewer slot. With
+`cardId`: the card must be `in_review` and have no active review; another
+reviewer holding an active lease gets `NOT_OWNER` unless `takeover: true`
+(old review becomes `taken_over`). Without `cardId`: pick the oldest
+unleased `in_review` card by `(review_rank, submitted_at, id)` (requeued
+cards go to the front). Review lease = 15 minutes, heartbeat slides it but
+never past `lease_started_at + 60 min`.
+
+`approveReview(slot, reviewId, { headSha, scopeDigest, manifestDigest })`
+checks, in order: reviewer owns the active review; `headSha` equals the
+claim's head (`HEAD_MISMATCH`); `scopeDigest` equals the card's current
+scope digest (`SCOPE_VIOLATION`); `manifestDigest` equals the current
+`gate_manifest_digest` (`MANIFEST_MISMATCH`). It then records the approval
+on the PR row (`approved_head_sha`, `approved_epoch`,
+`approved_scope_digest`, `approved_manifest_digest`, `approved_by`,
+`approved_at`), marks the review `approved`, and emits `approval.granted`.
+
+`requestChangesReview(slot, reviewId, { note? })`: ends the review, PR row
+voided, card `in_review → changes` (round < 3, locks kept) or `→ blocked`
+with `redefinition_required = 1`, locks released, claim state `redefine`
+(round ≥ 3). Emits `card.changes` to board, slot, and waiting workers.
+
+**Approval is void on any change to head, epoch, scope, or manifest.**
+`voidApprovalLocked` clears all approval fields, sets `voided = 1`,
+`enqueue_inflight = 0`, and clears queue entry fields. If the card was
+queued or had an enqueue in flight, it moves to `changes`, the claim becomes
+`changes`, and a `dequeue_pr` outbox row is added (payload only
+`pr_node_id`, `pull_request_id`, `card_id`, `epoch` — no `expectedHeadOid`;
+C1-18 fix). A queued head never changes in place (GitHub `GH006`; C1-06):
+head changes require dequeue → push to a fresh epoch branch → PR gate →
+re-enqueue.
+
+### 6.6 Enqueue preconditions, gate manifest, sync window
+
+`requestEnqueue(cardId, { ciGateGreen, ciHeadSha })` requires: card
+`in_review` with an active claim and an open PR row; `sync_state == 'idle'`
+(else `SYNC_PENDING`); manifest not drifted (`gate_manifest_status !=
+'drift'` and digest set, else `MANIFEST_MISMATCH`); approval present
+(`PR_STATE`); approval binding equals the claim's current head, epoch, scope
+digest, and manifest digest (else `PR_STATE` / `MANIFEST_MISMATCH`); PR-head
+`CI gate` green on the exact head (`ciGateGreen === true` and `ciHeadSha ===
+approved_head_sha`, else `PR_STATE`); no enqueue already in flight or queued
+(`CARD_STATE`). One transaction: transition `in_review → queued`,
+`enqueue_inflight = 1`, `queue_attempts += 1`, add `enqueue_pr` outbox row
+with dedupe key `enqueue:<pr_node_id>:<epoch>:<head_sha>:<attempt>` and
+payload `{ pull_request_id, card_id, epoch, pr_node_id, expected_head_oid,
+head_sha, attempt }`. The handler must return `expected_merge_sha` (the
+group-head SHA for that attempt; C1-05/C1-10 fixes).
+
+Gate manifest: `approveGateManifest(files, approvedBy)` replaces
+`gate_manifest` rows and the digest (`manifestDigest` = SHA-256 over sorted
+folded path + file SHA-256 pairs), sets status `ok`, and voids any approval
+whose `approved_manifest_digest` differs. `seedManifest`/CLI
+`gate-approve` refuse to include non-protected files. `reportManifestDrift`
+sets status `drift` (enqueues pause) until the approved digest is confirmed
+again. `cli gate-approve` requires a drain window: no card may be in a WIP
+state (`claimed`, `submitting`, `in_review`, `queued`, `landing`, `changes`),
+checked on the live DB before the manifest write.
+
+Sync window: `startSync({ headSha, digest })` sets `sync_state = 'pending'`
+and adds a `sync_pr` outbox row, dedupe key `sync:<syncRunId>`, inside a
+`sync_runs` row. Code enqueues are refused while `sync_state != 'idle'`.
+`selectOutboxRow` never dispatches `sync_pr` while the queue has work: a
+card is `queued`/`landing`, or an `enqueue_pr`/`dequeue_pr` outbox row is
+pending or in flight. So a sync PR never shares a merge group with code PRs.
+`markSyncIdle(syncRunId, mergeSha)` records the merge proof and sets
+`sync_state = 'idle'`. (C5 adds ejection/failure transitions to `blocked`.)
+
+### 6.7 Merge proof and accept
+
+`observeMerge(cardId, { mergeCommitSha })` only applies to a card in
+`queued`/`landing` with a PR row carrying `expected_merge_sha`. If
+`mergeCommitSha !== expected_merge_sha`, nothing is accepted: emits
+`merge.proof_mismatch` to board and the claim slot and returns
+`{ accepted: false, mismatch: true }`. A match moves the card to `landing`
+(when `queued`), records `merged_commit_sha`, and adds an `accept_card`
+outbox row (`accept:<cardId>:<epoch>:<approved_head_sha>`); the `accept_card`
+handler must verify merged head SHA = approved head SHA via read-back
+before the effect counts. On `done`, the card moves to `accepted`, the claim
+ends, locks are released, and `card.accepted` is emitted to board and the
+slot. A second `observeMerge` on an accepted card is `CARD_STATE`. A merge
+found before its coordinator record exists (crash after merge, before the
+enqueue record) is accepted once through read-back in C5.
+
+## 7. Outbox
+
+Every GitHub side effect is an `outbox` row written in the same transaction
+as the state change. The table has a unique `dedupe_key`; the handler
+receives `{ coordinator_epoch, now, dedupe_key }` as its idempotency key.
+
+| Action | Dedupe key | Payload | Read-back rule (`readBack` → `done`) |
+|---|---|---|---|
+| `push_branch` | `push:<claimId>:<epoch>:<headSha>` | `claim_id`, `card_id`, `slot_id`, `epoch`, `head_sha`, `base_sha`, `base_branch`, `branch`, `bundle_sha256` | Remote branch head equals `head_sha` → adopt |
+| `create_pr` | `pr:<cardId>:<epoch>` | `pull_request_id`, `card_id`, `claim_id`, `epoch`, `head_branch`, `head_sha`, `base_branch`, `title`, `body`, `slot_id` | Open PR for `head_branch` at `head_sha` → adopt; reuse existing PR for the branch |
+| `enqueue_pr` | `enqueue:<pr_node_id>:<epoch>:<head_sha>:<attempt>` | `pull_request_id`, `card_id`, `epoch`, `pr_node_id`, `expected_head_oid`, `head_sha`, `attempt` | Queue entry or merged PR at `expected_head_oid` → adopt; result must carry `expected_merge_sha` |
+| `dequeue_pr` | `dequeue:<pr_node_id>:<epoch>` | `pr_node_id`, `pull_request_id`, `card_id`, `epoch` (no `expectedHeadOid`) | `isInMergeQueue` false and timeline `RemovedFromMergeQueueEvent` read → adopt |
+| `close_pr` | `close:<prId>:<epoch>:<reason>` | `pull_request_id`, `card_id`, `epoch`, `pr_number`, `pr_node_id`, `head_branch`, `reason` | PR state closed → adopt (superseded/changes) |
+| `sync_pr` | `sync:<syncRunId>` | `sync_run_id`, `head_sha`, `digest` | Open/merged sync PR at `head_sha` → adopt; result carries merge proof |
+| `accept_card` | `accept:<cardId>:<epoch>:<approved_head_sha>` | `card_id`, `claim_id`, `epoch`, `pull_request_id`, `approved_head_sha`, `expected_merge_sha` | Merged PR head SHA equals `approved_head_sha` and merge commit proof equals `expected_merge_sha` → adopt |
+
+Handler contract (`packages/coordinator/github.ts`):
+
+- `readBack(payload, ctx)` runs **before every** `execute`. It returns
+  `{ status: 'done', result? }` when the GitHub effect already exists
+  (adopt once, no second call), or `{ status: 'absent' }` when the effect
+  must run. It never throws for a normal "not found".
+- `execute(payload, ctx)` returns `done`, `retry` (transient; keep the row
+  `pending` with backoff and `last_error`), or `rejected` (permanent; row
+  becomes `failed` and the linked state is rolled back — push clears
+  `push_inflight` and emits `claim.push_failed`; enqueue clears
+  `enqueue_inflight` and emits `queue.enqueue_failed`).
+
+Dispatch loop (`dispatchOutbox`): selects the oldest row that is `pending`
+and due (`next_try_at <= now`) or `in_flight` (crashed mid-dispatch), skips
+`sync_pr` while the queue has work, marks fresh rows `in_flight` with
+`attempts += 1` and `fence_epoch = current`, then:
+
+1. `readBack` → `done`: row `done`; apply completion once
+   (`outcome: 'adopted'`, or `'adopted_existing'` when `readBack` was fresh
+   and nothing changed).
+2. `readBack` → `absent`: `execute`. `done` → row `done`, apply completion
+   (`outcome: 'done'`). `retry` → row `pending`, backoff
+   `OUTBOX_BACKOFF_MS[min(attempts-1, 3)]`, `last_error`. `rejected` → row
+   `failed`, apply failure side effects.
+3. A thrown error (including crash simulation) leaves the row `in_flight`
+   with the same `attempts`. The next dispatch re-runs `readBack` first.
+
+Completion effects (`applyOutboxDoneLocked`, exactly once because the row
+moves to `done` in the same transaction):
+
+- `push_branch`: `claims.pushed_head_sha = head_sha`, `push_inflight = 0`,
+  event `claim.pushed` to the slot.
+- `create_pr`: PR row `state = 'open'`, `pr_number`, `pr_node_id`, `url`,
+  `head_sha`; events `pr.opened` to board and slot.
+- `enqueue_pr`: PR `state = 'queued'`, `queue_entry_state = 'queued'`,
+  `queue_entry_id`, `expected_merge_sha`, `enqueue_inflight = 0`,
+  `queue_attempts` confirmed; event `queue.enqueued` (unless the PR was
+  voided meanwhile: then the entry is recorded for dequeue and no
+  `queue.enqueued` is emitted).
+- `dequeue_pr`: PR queue entry fields cleared, `enqueue_inflight = 0`,
+  `voided` stays set; card remains `changes`; event `queue.dequeued`.
+- `close_pr`: PR `state = 'closed'`/`superseded`; event `pr.closed`.
+- `sync_pr`: `sync_state = 'queued'`, sync run `state = 'queued'`, event
+  `sync.queued`.
+- `accept_card`: card `landing → accepted`, claim ended, locks released,
+  event `card.accepted` to board and slot.
+
+Crash matrix (tested in `tests/coordinator/outbox.test.ts`): for each of
+`push_branch`, `create_pr`, `enqueue_pr`, `dequeue_pr`, `sync_pr`,
+`accept_card`, a crash before the GitHub effect (`SimulatedCrash` before
+`execute`) and after it (before the completion transaction) both leave the
+row `in_flight`; the next dispatch reads back, executes only if absent, and
+applies completion once with no duplicate effect, entry, or event. A crash
+after the effect followed by a coordinator takeover is adopted by the new
+coordinator once; the old coordinator is fenced.
+
+## 8. C1 fixes applied in C2
+
+| C1 item | Where in C2 |
+|---|---|
+| C1-06: head change while queued = dequeue first (`GH006`); fresh epoch branch | `voidApprovalLocked` (queued/in-flight → `changes` + `dequeue_pr`), `claimCard` fresh branch `-q<epoch>`, `releaseClaim` quarantine + fresh branch |
+| C1-07: group size = `max_entries_to_build` (2) | Queue tooling in C4/C5; C2 does not group. `queue_attempts`/`expected_merge_sha` per attempt are stored |
+| C1-10: squash commit = merge-group head | `expected_merge_sha` from the `enqueue_pr` result; `observeMerge` compares exact SHA; mismatch never accepts |
+| C1-09/10: ejection/merge from timeline `RemovedFromMergeQueueEvent.reason` + `beforeCommit.oid` | `dequeue_pr`/`enqueue_pr` read-back rules in section 7 (handlers in C5) |
+| C1-05: enqueue needs PR `CI gate` green + matching `expectedHeadOid` | `requestEnqueue` preconditions; `enqueue_pr` payload carries `expected_head_oid` |
+| C1-18: `DequeuePullRequestInput` has only `id` | `dequeue_pr` payload has `pr_node_id` only; no `expectedHeadOid` field anywhere |
+| C1-11: scope step gated to `pull_request` | CI workflow change in C5 |
+| C1-04/16: protected gate paths + gate manifest before C7 | `GATE_MANIFEST_PROTECTED_PATHS`, `addCard`/`validateScope`/`validateBundle` reject protected paths; `gate_manifest` digest and drift pause |
+| C1-13/19: rate costs (304 free, batched poll/enqueue = 1 point, guard = 1 REST call) | Client/poller in C5; `api_usage` and outbox keep GitHub write count independent of client retries |
+
+## 9. Protected gate paths and manifest
+
+`GATE_MANIFEST_PROTECTED_PATHS` (deny list, also in `contract.ts`):
+`.github/workflows/**`, `.github/actions/**`, `scripts/check*.ts`,
+`scripts/ci-scope.ts`, `scripts/gen-registries.ts`, `package.json`,
+`bun.lock`, `tsconfig.json`, `playwright.config.ts`, `tests/scripts/**`,
+`tests/architecture/**`, `packages/board/policy.ts`.
+
+- Card creation rejects a scope that is a protected path or overlaps a deny
+  pattern (`GATE_PATH_PROTECTED`).
+- Bundle validation rejects any changed or present protected path
+  (`GATE_PATH_PROTECTED`) before scope checks.
+- `gate_manifest` stores SHA-256 per protected path at an approved commit.
+  `approveGateManifest` / `cli gate-approve` compute the digest over only
+  protected files (`isProtectedGatePath`); `status()` exposes digest,
+  status (`ok`/`drift`), and path count.
+- Enqueues pause on drift (`MANIFEST_MISMATCH`) until the approved digest is
+  recorded again.
+
+## 10. Admin CLI (`bun packages/coordinator/cli.ts`)
+
+Local only; never exposed over HTTP. Errors print a JSON `{ ok: false,
+error }` to stderr and exit 1. Tokens are printed once to stdout.
+
+| Command | Behaviour |
+|---|---|
+| `slot-token add --db <path> --slot <id> --role worker\|reviewer [--pc <pc>] [--account <acct>]` | Adds a slot, prints `{ ok, slot_id, role, token, token_epoch }`; duplicate slot fails |
+| `slot-token rotate --db <path> --slot <id>` | New token, `token_epoch + 1`; old token stops working immediately |
+| `slot-token revoke --db <path> --slot <id>` | Sets `revoked = 1`; token stops working |
+| `gate-approve --db <path> --dir <checkout> --by <actor>` | Hashes protected files (`git ls-files` in `--dir`, filtered by `isProtectedGatePath`), refuses while any card is in a WIP state (drain window), writes the manifest and digest |
+| `takeover --db <path> --instance <id>` | Takes the fence when the holder heartbeat is stale or the holder is closed; prints `{ ok, epoch }` |
+| `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
+| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1]` | Refuses non-loopback hosts; runs the HTTP app and dispatches the outbox |
+
+## 11. Invariants (checked by the C2 suite)
+
+- One active claim per card (partial unique index) and one active review per
+  card; epochs never repeat (`UNIQUE (card_id, epoch)`).
+- Every write transaction and every outbox dispatch checks the coordinator
+  epoch/instance; takeover requires a stale heartbeat (>30 s) and fences the
+  old coordinator; the new coordinator adopts `pending`/`in_flight` rows.
+- WIP cap includes `changes`; `changes → claimed` adds no net WIP; sweep
+  claim is single-flight and blocks other new claims.
+- Locks are case-folded, acquired atomically for multi-path claims, kept by
+  `changes`/`in_review`/`queued`/`landing`, released on accept, redefine,
+  or release/expiry in `claimed`.
+- A lease sweep returns only `claimed`/`submitting` claims; `in_review`,
+  `queued`, `landing`, and `changes` keep state and lock with no heartbeat.
+- Release or expiry during an in-flight push quarantines the branch, skips
+  enqueue, and the next epoch uses a fresh branch.
+- A void during an in-flight enqueue adds a `dequeue_pr` row by PR node id
+  (no `expectedHeadOid`) and never accepts a stale head.
+- Crash before/after the GitHub effect for every outbox action adopts once
+  with no duplicate effect, entry, or event.
+- Stale epoch: an old claim cannot heartbeat, push, submit, or release after
+  a new epoch starts (`STALE_EPOCH`).
+- Review lease is FIFO, exclusive, 15-minute sliding, force-released at 60
+  minutes; expiry re-queues at the front; takeover supersedes the old lease.
+- Approval binds head, epoch, scope digest, and manifest digest; any change
+  voids it. Request-changes round ≥3 blocks and releases locks.
+- Wait wake is FIFO: the oldest eligible waiter gets the oldest claimable
+  card; first refusal wakes the online waiting old slot exclusively for
+  5 minutes; other workers get the next card.
+- Bundle validation rejects bad SHA, wrong base, non-ancestor base,
+  non-fast-forward, out-of-scope, oversize, symlink, submodule, protected
+  paths, and invalid paths; duplicate pushes are idempotent.
+- Events are persisted with a monotonic sequence; a `wait` cursor never
+  repeats or skips an event; an unknown slot wait is `NOT_FOUND`.
