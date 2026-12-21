@@ -64,7 +64,7 @@ export interface ScopeOptions {
 const CARD_LINE_RE = /^[ \t]*Card:[ \t]*(.*)$/m;
 const WORKFLOW_LINE_RE = /^[ \t]*Workflow:[ \t]*(.*)$/m;
 const CARD_ID_RE = /^([A-Z][A-Z0-9]*-\d{3})\b/;
-const CARD_BRANCH_RE = /^card\/([A-Z][A-Z0-9]*-\d{3})-(agent|taskmaster)-([ab][1-5])$/;
+const CARD_BRANCH_RE = /^card\/([A-Z][A-Z0-9]*-\d{3})-(agent|taskmaster)-([ab][1-5])(?:-q\d+)?$/;
 const REF_SAFE_RE = /^[A-Za-z0-9._/-]+$/;
 const POLICY_PATH = 'packages/board/policy.ts';
 
@@ -203,7 +203,7 @@ function evaluateCardScope(options: {
   const branchMatch = CARD_BRANCH_RE.exec(branch);
   if (!branchMatch) {
     errors.push(
-      `Card PR branch "${branch || '(empty)'}" must match card/<ID>-(agent|taskmaster)-[ab][1-5] (for example card/${cardId}-agent-a1).`,
+      `Card PR branch "${branch || '(empty)'}" must match card/<ID>-(agent|taskmaster)-[ab][1-5] (optional -q<epoch> suffix, for example card/${cardId}-agent-a1).`,
     );
   } else if (branchMatch[1] !== cardId) {
     errors.push(`Branch card ID ${branchMatch[1]} does not match Card: ${cardId}.`);

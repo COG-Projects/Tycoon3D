@@ -125,6 +125,15 @@ describe('PR scope check (FND-047)', () => {
     expect(result.errors).toEqual([]);
   });
 
+  test('passes a card PR on a fresh -q<epoch> branch from a quarantined claim', () => {
+    const dir = makeRepo();
+    startBranch(dir, 'card/FND-047-agent-a1-q3');
+    commitFile(dir, 'scripts/ci-scope.ts', '// scope\n');
+    const result = scope(dir, 'Card: FND-047 — Fresh branch', 'card/FND-047-agent-a1-q3');
+    expect(result.ok).toBe(true);
+    expect(result.branch).toBe('card/FND-047-agent-a1-q3');
+  });
+
   test('fails a card PR with an out-of-scope file', () => {
     const dir = makeRepo();
     startBranch(dir, 'card/FND-047-agent-a1');
