@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createGitHubHandlers, defaultGitPush, type GitHubHttp, type GitPushInput, type GraphQLFn } from '../../packages/coordinator/github-api';
+import { createGitHubHandlers, defaultGitPush, pushAuthHeader, type GitHubHttp, type GitPushInput, type GraphQLFn } from '../../packages/coordinator/github-api';
 import type { HandlerContext } from '../../packages/coordinator/github';
 import { GitFixture, tempDir } from './helpers';
 
@@ -297,6 +297,10 @@ describe('v5 GitHub App outbox handlers (C5 part 2)', () => {
     expect(await gh.handlers.accept_card.execute(payload, CTX)).toEqual({ status: 'retry', error: 'PR #100 is not merged yet' });
     // Missing proof fields: rejected, never accepted.
     expect((await gh.handlers.accept_card.execute({ ...payload, expected_merge_sha: '' }, CTX)).status).toBe('rejected');
+  });
+
+  test('pushAuthHeader uses Basic auth with x-access-token, not Bearer', () => {
+    expect(pushAuthHeader('tok_test')).toBe(`Authorization: Basic ${Buffer.from('x-access-token:tok_test', 'utf8').toString('base64')}`);
   });
 
   test('defaultGitPush seeds the base checkout before unbundling a base..head bundle', async () => {
