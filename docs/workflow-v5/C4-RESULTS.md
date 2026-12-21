@@ -28,8 +28,10 @@ C4 exit tests that still need the user (block C7, not the code):
 - Backup off-host target, encryption key custody, and RTO (default proposal
   below; the clean-host restore drill against the real off-host target needs a
   second PC or awake time).
-- Real App installation token check with the real key (fake HTTP handlers and
-  generated test RSA keys are used; the key file was never opened).
+- ~~Real App installation token check with the real key~~ **done 2026-12-21**
+  (App 6317297, installation 195392300): token minted, 7 permissions matched
+  `APP_PERMISSIONS`, both repos returned 200, token revoked. The check script
+  read the key file; the key and token were never printed.
 - Live ruleset apply, classic-protection removal, and saved-protection rollback
   rehearsal happen at C7 only.
 
@@ -116,14 +118,22 @@ C4 exit tests that still need the user (block C7, not the code):
 9. **`doctor --dir`** compares the approved manifest digest with the checkout
    working tree; `v5 check-gate` compares against a git ref (`origin/main` by
    default) and records drift in the DB.
+10. **`serve` keep-alive fix (2026-12-21).** CLI `main()` always called
+    `process.exit(code)` after the command returned, so `serve` printed the
+    listening line and exited at once. `adminServe` now stays pending while
+    the server runs and stops the server and DB on SIGINT/SIGTERM. Regression
+    test in `c4-lan.test.ts`: spawns `cli.ts serve` on loopback, waits for the
+    listening line, checks the child is still alive, and gets `/v5/health`
+    200 ok.
 
 ## What C4 did not check (needs user or later slices)
 
-- Real App installation token create/verify/revoke against GitHub with the real
-  private key (key file deliberately not opened; fake HTTP handlers and test
-  keys only).
-- A real second LAN PC connecting to the LAN IP (TLS handshake and `ca_file`
-  trust are proven on loopback; the second PC is off while the user sleeps).
+- Real GitHub write calls through `createGitHubHandlers` (C5); the real-key
+  token check (mint, permission match, both repos, revoke) passed 2026-12-21.
+- A real second LAN PC connecting to the LAN IP: PC1 side prepared 2026-12-21
+  (`lan-cert --host 192.168.178.101`, slot `agent-b1` token file,
+  `%USERPROFILE%\.tycoon3d\pc2\` with cert, `client.json`, `pc2-check.ts`);
+  the PC2 check is pending.
 - Clean-host restore timing (RTO measurement) against the real off-host target
   and the user's encryption key custody.
 - Live ruleset apply, classic-protection removal, and the saved-protection
