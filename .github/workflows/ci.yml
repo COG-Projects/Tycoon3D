@@ -5,11 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main, workflow/v4]
+  merge_group:
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 permissions:
   contents: read
@@ -17,7 +18,7 @@ permissions:
 jobs:
   pr-check:
     name: PR check
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,10 +33,25 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Fetch base branch
+        if: github.event_name == 'pull_request'
         env:
           PR_BASE_REF: ${{ github.base_ref }}
         run: git fetch --no-tags origin "refs/heads/$PR_BASE_REF:refs/remotes/origin/$PR_BASE_REF"
+      # Scope runs from a clean base worktree (base script + base policy). The
+      # worktree keeps base files, but its HEAD is moved to the PR head so
+      # `git diff origin/<base>...HEAD` lists the PR's changed files. PR-head
+      # gate scripts never run in this step.
+      - name: Create base scope worktree
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/scope-base" "origin/$PR_BASE_REF"
+          git -C "$RUNNER_TEMP/scope-base" update-ref --no-deref HEAD "$PR_HEAD_SHA"
       - name: Check PR scope
+        if: github.event_name == 'pull_request'
+        working-directory: ${{ runner.temp }}/scope-base
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_HEAD_REF: ${{ github.head_ref }}
@@ -88,3 +104,23 @@ jobs:
             test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  ci-gate:
+    name: CI gate
+    needs: [pr-check, e2e-smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check required job results
+        env:
+          PR_CHECK_RESULT: ${{ needs['pr-check'].result }}
+          E2E_SMOKE_RESULT: ${{ needs['e2e-smoke'].result }}
+        run: |
+          echo "PR check: $PR_CHECK_RESULT"
+          echo "E2E smoke: $E2E_SMOKE_RESULT"
+          if [ "$PR_CHECK_RESULT" != "success" ] || [ "$E2E_SMOKE_RESULT" != "success" ]; then
+            echo "CI gate failed: PR check and E2E smoke must both succeed."
+            exit 1
+          fi
+          echo "CI gate passed."
