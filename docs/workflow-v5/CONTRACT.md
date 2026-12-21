@@ -83,7 +83,7 @@ and instance before it writes (`COORDINATOR_FENCED` otherwise). DDL lives in
 
 | Table | Key columns and constraints |
 |---|---|
-| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `graphql_points` (JSON poll timestamps), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter`, `review_no_reviewer:<claim_id>` (`1` while an unleased review has alerted; cleared on claim) |
+| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `graphql_points` (JSON poll timestamps), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter`, `review_no_reviewer:<claim_id>` (`1` while an unleased review has alerted; cleared on claim), `sync_pr_info` (JSON of the active card-sync PR: run id, draft ids, files, marker, PR node/number/url, head SHA, queue entry, expected merge SHA, retries, payload; cleared on merge) |
 | `cards` | `id` PK, `title`, `revision`, `hash`, `status`, `deps` (JSON), `scope` (JSON), `scope_digest`, `epoch_counter`, `sweep`, `redefinition_required`, `review_round`, `changes_since`, `needs_fresh_branch`, timestamps |
 | `card_scopes` | `(card_id, folded_key)` PK, `path` (display path) |
 | `slots` | `id` PK, `pc`, `account`, `role` (`worker` / `reviewer`), `token_hash` UNIQUE (SHA-256 hex only), `token_epoch`, `revoked`, `session_heartbeat`, `live_note`, `created_at` |
@@ -100,6 +100,8 @@ and instance before it writes (`COORDINATOR_FENCED` otherwise). DDL lives in
 | `gate_manifest` | `path` PK, `sha256`, `approved_by`, `approved_at` |
 | `sync_runs` | `id` PK, `state` (`pending` / `queued` / `merged` / `blocked` / ...), `attempts`, `started_at`, `timeout_at`, `head_sha`, `digest`, `merge_commit_sha`, `updated_at` |
 | `idempotency` | `(slot_id, route, key)` PK, `status`, `response`, `created_at` (HTTP mutation replay cache) |
+| `card_drafts` | `id` PK AUTOINCREMENT, `card_id`, `content` (card file bytes), `sha256`, `scope_digest`, `state` (`proposed` / `approved` / `rejected` / `synced` / `withdrawn`), `author_slot`, `reviewer_slot`, `split_of`, `note`, `review_note`, `sync_run_id`, timestamps (reviewer pool-work drafts, C7) |
+| `card_audits` | `id` PK AUTOINCREMENT, `card_id`, `reviewer_slot`, `verdict` (`ok` / `follow_up`), `note`, `follow_up_card_id`, `at` (accepted-work audits, C7) |
 
 One active PR row per `(card, epoch)`; `prRowByClaim(claimId)` / `getPr(cardId)`
 resolve the latest PR row for a card. Old PR rows are marked `superseded`
@@ -141,6 +143,16 @@ writes one best-effort `api_usage` row.
 | `POST /v5/reviews/:id/heartbeat` | reviewer slot | — | review view with slid lease (capped at max hold) |
 | `POST /v5/reviews/:id/approve` | reviewer slot | `{ head_sha, scope_digest, manifest_digest }` | `{ verdict: 'approved', ... }` |
 | `POST /v5/reviews/:id/request-changes` | reviewer slot | `{ note? }` | `{ verdict: 'changes', round, blocked? }` |
+| `GET /v5/pool/report` | reviewer slot | — | pool report: counts, ready cards ordered unlock-first (`unlock_count`, `claimable_now`, `locked_by`, `overlaps_ready`), `claimable_ready`, `redefined_blocked`, draft counts/proposed list, recent audits, sync summary |
+| `GET /v5/pool/drafts?state=<s>&card_id=<ID>` | reviewer slot | — | draft views including card file `content`, newest first |
+| `GET /v5/pool/drafts/:id` | reviewer slot | — | one draft view |
+| `POST /v5/pool/drafts/propose` | reviewer slot | structured card fields or `{ content, note?, split_of? }`; optional `tracked_files[]` | draft view (`proposed`); validates v5 card definition and authoring rules (`INVALID_REQUEST`, `SCOPE_VIOLATION`, `GATE_PATH_PROTECTED`, `CARD_STATE`) |
+| `POST /v5/pool/drafts/:id/approve` | reviewer slot | `{ note? }` | draft view (`approved`); re-validates the draft; no duplicate open draft or existing card |
+| `POST /v5/pool/drafts/:id/reject` | reviewer slot | `{ note? }` | draft view (`rejected`); only while `sync_state` is `idle` or `blocked` |
+| `POST /v5/pool/drafts/:id/withdraw` | author slot | — | draft view (`withdrawn`); only the author and only `proposed` drafts |
+| `POST /v5/pool/cards/:id/split` | reviewer slot | `{ drafts: [fields or { content }], note? }` | blocks a `ready`/`blocked` card (`redefinition_required = 1`), proposes replacement drafts with `split_of = card`; accepted/active cards are refused (`CARD_STATE`) |
+| `POST /v5/pool/audits` | reviewer slot | `{ card_id, verdict: 'ok'|'follow_up', note, follow_up?: draft }` | audit row (`audit_id`, `follow_up_draft_id`, `follow_up_card_id`); needs an accepted card and a non-empty note |
+| `POST /v5/pool/sync` | reviewer slot | — | starts one card-sync PR for all approved drafts (`SYNC_PENDING` unless `sync_state` is `idle`/`blocked`, `CARD_STATE` when no approved draft); returns `{ sync_run_id, sync_state, draft_ids, files, lock_updated, outbox_id }` |
 
 Route key for idempotency is the method plus the route pattern (for example
 `POST /v5/claims/:id/push`), so the same key on a different claim id is a
@@ -412,6 +424,71 @@ pending or in flight. So a sync PR never shares a merge group with code PRs.
 `markSyncIdle(syncRunId, mergeSha)` records the merge proof and sets
 `sync_state = 'idle'`. (C5 adds ejection/failure transitions to `blocked`.)
 
+Pool sync (C7): `requestPoolSync(slot)` (reviewer only) queues one card-sync
+PR for all `approved` drafts. It re-validates each draft, writes
+`docs/backlog/<ID>.md` for every draft plus a rebuilt
+`docs/workflow-v5/cards.lock.json` when every card row has a hash and scope
+digest (`lock_updated`), computes a digest, sets `sync_state = 'pending'`,
+adds a `sync_runs` row with `timeout_at = now + 30 min`, links the drafts to
+the run, and adds a `sync_pr` outbox row with dedupe key `sync:<syncRunId>`
+and payload `{ sync_run_id, head_branch: 'board/cards-sync', base_branch:
+'main', digest, marker: 'v5-sync-run:<id>', files, draft_ids }`. Reviewers may
+still propose drafts while a sync is in flight; approve/reject/withdraw
+rules above decide when they can change.
+
+`sync_pr` handler with `files`: creates one commit on top of the current
+base head through the Git Data API (blob, tree with `base_tree`, commit, ref
+create or force-update PATCH on `board/cards-sync`; force is safe because an
+open marker PR is adopted and any other open PR on the branch is refused),
+opens a PR whose body starts with `Workflow: tooling` and contains the run
+marker (reusing an open marker PR), waits for a completed successful PR-head
+`CI gate` check run from the Actions integration (`retry` with
+`retryAfterMs: 10000` while pending; `rejected` when the gate fails, which
+blocks the sync window), then enqueues through `enqueuePullRequest` and
+returns `{ pr_number, pr_node_id, url, head_sha, queue_entry_id,
+expected_merge_sha, merged }`. Read-back adopts only a marker PR that is
+merged (with its merge commit) or already in the merge queue. Without
+`files` the handler keeps the C5 single-commit behavior (create PR only).
+
+PR scope markers (C7): `create_pr` puts `Card: <ID> — <title>` as the first
+line when the worker body has no `Card:` line (a body that already has one is
+sent unchanged). Sync PR bodies carry `Workflow: tooling` so the PR scope
+gate accepts them (their files are in `TOOLING_PATHS`).
+
+Sync PR lifecycle (C7): `queuePrNodeIds()` includes the sync PR node id while
+`sync_state` is `queued`/`landing`; `applyQueueObservations` routes an
+observation for that node to the sync run. A merge with head equal to the
+recorded sync head and merge commit equal to the recorded expected merge SHA
+completes the sync: each still-approved draft becomes a `ready` card
+(hash/scope/deps from the draft, `revision = 1`, no locks), drafts become
+`synced`, `sync_runs.state = 'merged'`, `sync_state = 'idle'`, and waiting
+workers are woken. A wrong head or merge SHA emits `sync.proof_mismatch` and
+never completes. A `failed_checks`/infra ejection emits `sync.ejected`; the
+first retry re-queues the same files under dedupe key
+`sync:<id>:retry:1`, a second `failed_checks` ejection or any other reason
+blocks. A handler rejection, an outbox failure, or the 30-minute window
+timeout (`maintenance()`/`checkSyncTimeout`) sets `sync_state = 'blocked'`,
+marks the run `blocked`, cancels pending `sync_pr` outbox rows for that run,
+and emits `sync.blocked`. If the blocked sync PR was already in the merge
+queue, a `dequeue_pr` outbox row (`{ pull_request_id: null, sync_run_id,
+pr_node_id }`) removes it (`sync.dequeued` on done). From `blocked` a reviewer
+can reject/replace drafts and call `requestPoolSync` again for a new run.
+`selectOutboxRow` dispatches `sync_pr` rows only while `sync_state =
+'pending'`. Outbox results for a row that was cancelled while in flight are
+discarded (done, retry and rejected results never change a cancelled row).
+
+Automatic enqueue driver (C7): `approvedAwaitingEnqueue()` lists `in_review`
+cards whose PR is open, whose approval is valid for the current claim head,
+epoch, scope digest and manifest digest (manifest `ok`), and that have no
+queue entry or enqueue in flight. `EnqueueDriver.runOnce()` reads the
+`CI gate` check run on the approved head through `CheckGateReader`
+(`createGitHubCheckGateReader`: REST check-runs, check name `CI gate`, app
+id `15368`, exact commit) and calls `requestEnqueue(card, { ciGateGreen:
+true, ciHeadSha: approved head })` only when that run is completed with
+`success`. Pause/state refusals are skipped until the next pass; `serve`
+starts the driver when the App handlers are attached (`--enqueue-interval-ms`,
+default 15000, min 1000).
+
 ### 6.7 Merge proof and accept
 
 `observeMerge(cardId, { mergeCommitSha })` only applies to a card in
@@ -507,7 +584,7 @@ receives `{ coordinator_epoch, now, dedupe_key }` as its idempotency key.
 | `enqueue_pr` | `enqueue:<pr_node_id>:<epoch>:<head_sha>:<attempt>` | `pull_request_id`, `card_id`, `epoch`, `pr_node_id`, `expected_head_oid`, `head_sha`, `attempt` | Queue entry or merged PR at `expected_head_oid` → adopt; result must carry `expected_merge_sha` |
 | `dequeue_pr` | `dequeue:<pr_node_id>:<epoch>` | `pr_node_id`, `pull_request_id`, `card_id`, `epoch` (no `expectedHeadOid`) | `isInMergeQueue` false and timeline `RemovedFromMergeQueueEvent` read → adopt |
 | `close_pr` | `close:<prId>:<epoch>:<reason>` | `pull_request_id`, `card_id`, `epoch`, `pr_number`, `pr_node_id`, `head_branch`, `reason` | PR state closed → adopt (superseded/changes) |
-| `sync_pr` | `sync:<syncRunId>` | `sync_run_id`, `head_sha`, `digest` | Open/merged sync PR at `head_sha` → adopt; result carries merge proof |
+| `sync_pr` | `sync:<syncRunId>` (+ `:retry:1`) | `sync_run_id`, `draft_ids`, `head_branch`, `base_branch`, `digest`, `marker`, `files` (legacy without `files`: `sync_run_id`, `head_sha`, `digest`) | Open/merged sync PR for the run marker → adopt; result carries queue or merge proof |
 | `accept_card` | `accept:<cardId>:<epoch>:<approved_head_sha>` | `card_id`, `claim_id`, `epoch`, `pull_request_id`, `approved_head_sha`, `expected_merge_sha` | Merged PR head SHA equals `approved_head_sha` and merge commit proof equals `expected_merge_sha` → adopt |
 
 Handler contract (`packages/coordinator/github.ts`); real GitHub App handlers
@@ -617,7 +694,8 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `gate-approve --db <path> --dir <checkout> --by <actor>` | Hashes protected files (`git ls-files` in `--dir`, filtered by `isProtectedGatePath`), refuses while any card is in a WIP state (drain window), writes the manifest and digest |
 | `takeover --db <path> --instance <id>` | Takes the fence when the holder heartbeat is stale or the holder is closed; prints `{ ok, epoch }` |
 | `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
-| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. Runs a 1-second maintenance tick (lease expiry, wakes, breaker, no-reviewer alert). With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), the read-only review packet reader (`reviewReader`), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000) |
+| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N] [--enqueue-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. Runs a 1-second maintenance tick (lease expiry, wakes, breaker, no-reviewer alert, sync timeout). With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), the read-only review packet reader (`reviewReader`), the `CI gate` reader (`checkGate`) and the automatic enqueue driver (`EnqueueDriver`, interval `--enqueue-interval-ms`, default 15000, min 1000), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000) |
+| `import --db <path> --dir <backlog> --state <state.json> [--lock <cards.lock.json>] [--git-dir <dir>] [--dry-run] [--allow-lock-drift]` | C7 cutover import into an **empty** coordinator DB: `--state` is required (v4 statuses; missing card status = `ready`; only `accepted`/`ready`/`blocked` are accepted, other statuses refuse the import until v4 is drained); lock drift refuses the import unless `--allow-lock-drift` is given; `--dry-run` uses an in-memory DB and creates no file; force-blocks open cards with `GATE_PATH_PROTECTED`, `INVALID_PATH`, `DUPLICATE_FOLD`, `FORBIDDEN_WRITE_PREFIX`, `CASE_COLLISION` or `NEEDS_SWEEP` (`status = 'blocked'`, `redefinition_required = 1`), imports accepted cards as-is, and writes `cards`, `card_scopes` and audit rows in one transaction. Prints `{ ok, dry_run, total, counts, forced_blocked }` |
 | `breaker clear --db <path> [--by <actor>]` | C5: early circuit-breaker clear by an online reviewer (audit + board `breaker.closed`); prints `{ ok, breaker_state: 'closed', cleared }` |
 | `lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force]` | Self-signed LAN TLS cert + key outside the repo (openssl once); prints cert path, fingerprint, and hint, never the key. LAN clients copy the cert and set `ca_file` in `client.json` |
 | `cards lock\|verify\|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]` | C3 card tools: golden lock generate/verify with freeze checks, authoring report, conflict report (see `CARDS.md` section 7) |
@@ -628,6 +706,7 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `ruleset plan` / `ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]` | C4: print the v5 ruleset template (live blocked) / compare a ruleset read-back and repo settings (`allow_auto_merge: false`, default branch `main`) with the template (exit 1 on drift). No apply command in C4 |
 | `worker wait --config <client.json> [--cursor N] [--timeout-ms N]` / `worker reconcile ...` / `worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command> [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]` | C6: fail-closed worker client commands; `wait` sends a slot session heartbeat before it parks so the coordinator can wake it; `reconcile` removes leftover claim worktrees only and never releases a live claim; `run` validates the roster slot role/PC, waits, claims, prepares a fresh worktree, heartbeats, pushes, waits for push, submits and cleans up; work command gets `V5_*` env vars and its stdout goes to stderr |
 | `worker heartbeat --config <client.json> [--claim <id>]` / `worker claim --config <client.json> --card <ID> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> [--roster <file>] [--base-ref <branch>]` / `worker submit --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --card <ID> --claim <id> --epoch <N> [--title <text>] [--body <text> \| --body-file <file>] [--base-ref <branch>] [--base-sha <sha>] [--roster <file>] [--push-timeout-ms N] [--wait-timeout-ms N]` / `worker release --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --claim <id> [--roster <file>]` | C7 chat worker helper (`ChatWorker` in `worker-chat.ts`): fail-closed one-shot commands for a chat slot. `claim` refreshes the session heartbeat, claims the card, resolves the base commit and branch (`--base-ref`, else `main`), creates a fresh worktree and prints the claim context (`base_branch` echoed) plus the `V5_*` env map; it refuses with `WORKTREE_EXISTS` while the slot has a claim worktree on disk, and a prepare failure releases the claim. `heartbeat` refreshes the slot session and, with `--claim`, the claim lease. `submit` checks the worktree branch, clean tree and a commit on top of the base (explicit `--base-sha` or merge-base with the base branch), refreshes both heartbeats, uploads the bundle, waits for `claim.pushed` from a cursor snapshotted before the push (fails on `claim.push_failed`, lease end, head mismatch or timeout; a deduplicated push reads its event from history), submits with title/body and `base_branch` from `--base-ref` (else `main`) and removes the claim's worktree; a `CARD_STATE` claim heartbeat retries the idempotent `submitClaim` for the same head (lost submit response succeeds with `dedupe: true`), otherwise `LEASE_LOST` fail-closed. Failures keep the claim and worktree for fix-and-retry or `worker release`. `release` releases the claim and removes that claim's worktree only; an already-ended claim reports `already_ended: true` and is still cleaned; other release errors leave the worktree untouched. `claim`/`submit`/`release` validate the roster slot role/PC when `--roster` is given. Coded `WorkerLoopError`/`ClientConfigError` codes appear in the CLI stderr JSON |
+| `reviewer pool report|drafts|show|propose|approve|reject|withdraw|split|audit|sync --config <client.json> ...` | C7 reviewer pool work over `CoordinatorClient` (fail-closed): `report`; `drafts [--state <s>] [--card <ID>]`; `show --draft <id>`; `propose --file <card.md> [--note <text>] [--split-of <ID>] [--repo <dir>]` (CRLF input is normalized to LF; `--repo` adds tracked files for the sweep/coverage check); `approve|reject --draft <id> [--note <text>]`; `withdraw --draft <id>`; `split --card <ID> --drafts <file1,file2,...> [--note <text>] [--repo <dir>]`; `audit --card <ID> --verdict ok|follow_up --note <text> [--follow-up-file <card.md>] [--repo <dir>]`; `sync`. See CONTRACT section 4 for the routes and section 6.6 for the sync lifecycle |
 | `reviewer wait --config <client.json> [--cursor N] [--timeout-ms N]` / `reviewer packet --config <client.json> --review <id>` / `reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command> [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]` | C7: fail-closed reviewer client commands; `run` validates the roster slot is a reviewer on that PC, waits for `review.available` or a timeout, claims (oldest unleased, PR must be open), fetches the packet, heartbeats the review lease, runs the review command asynchronously in the `--repo` working directory (default: current directory) with `V5_PACKET_FILE`, `V5_VERDICT_FILE` and binding `V5_*` env vars, applies the verdict file (`approve` or `changes` with non-empty `note`), and cleans up. Heartbeats continue while the command runs; abort kills the command and makes no verdict apply. Review command stdout goes to stderr; the CLI prints a JSON summary |
 
 ## 11. Invariants (checked by the C2 suite)
@@ -675,13 +754,31 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   the card to `changes`, and clears the marker when a reviewer claims it.
 - Approval binds head, epoch, scope digest, and manifest digest; any change
   voids it. Request-changes round ≥3 blocks and releases locks.
+- Reviewer pool work (C7): only unrevoked reviewer slots can read the pool
+  report and drafts, propose, approve, reject, split, audit and sync
+  (`NOT_OWNER` otherwise); only the author can withdraw a `proposed` draft;
+  proposed content must pass the v5 definition and `validateAuthoring` rules
+  (`GATE_PATH_PROTECTED` for protected gate paths, `SCOPE_VIOLATION` for
+  other authoring issues, `INVALID_REQUEST` for malformed definitions or
+  unknown deps); dependencies must name an existing card or an open draft;
+  an accepted card is never split or rewritten; `splitCard` blocks a
+  `ready`/`blocked` card with `redefinition_required = 1` and creates at least
+  one replacement draft; approved drafts sync only through the sync PR flow
+  above, and new cards become `ready` only after the sync PR merge proof.
+- Automatic enqueue (C7): only `approvedAwaitingEnqueue()` cards with a
+  completed successful `CI gate` check run on the exact approved head from
+  the Actions integration are enqueued by `EnqueueDriver`; a missing, pending,
+  failed or other-app check run, a paused/blocked state, or a drifted manifest
+  never enqueues.
 - Wait wake is FIFO: the oldest eligible waiter that has a claimable card
   gets it; if that waiter has none, the next eligible waiter is tried. A
   waiter is eligible when its slot is an unrevoked worker with a fresh 60 s
   session heartbeat, no active claim in `claimed`/`submitting`/`in_review`
   and no active review lease. The next card mirrors `claim`: the slot's own
   `changes` card inside its 5-minute first-refusal window first (exclusive),
-  then the oldest conflict-free `ready`/`changes` card; lock conflicts,
+  then the conflict-free `ready`/`changes` card with the highest unlock count
+  (non-accepted cards listing it in `deps`), ties by creation time then card
+  ID (unlock-first ordering, C7); lock conflicts,
   `ready` cards at the WIP cap and cards during a sweep are skipped. A
   `changes` card in its window is reserved for the old slot only while that
   slot is online and waiting; otherwise any worker gets it (non-exclusive).

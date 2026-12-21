@@ -167,25 +167,81 @@ worktree guard; do not run `worker reconcile` while a claim is live), fresh
 worktree, no local fallback, no direct GitHub use, and protected gate paths
 stay out of card scope.
 
+## Done in the pilot-readiness slice
+
+Closed the two remaining local pre-pilot gaps and four runtime gaps found
+while preparing the 2-PC pilot:
+
+- **Unlock-first ordering.** `nextClaimableForSlotLocked` keeps the slot's own
+  `changes` card inside the 5-minute first-refusal window first, then picks
+  the conflict-free claimable card with the highest unlock count
+  (non-accepted cards listing it in `deps`), ties by creation time then card
+  ID. The pool report uses the same order for ready cards.
+- **Reviewer pool work.** New `packages/coordinator/pool.ts`
+  (`renderCardContent`, `validateDraftContent`, `unlockCounts`,
+  `buildLockText`) and `card_drafts` / `card_audits` tables. Coordinator
+  methods and HTTP routes (reviewer slots only): `poolReport`, `listDrafts`,
+  `getDraft`, `proposeCard`, `approveDraft`, `rejectDraft`, `withdrawDraft`,
+  `splitCard`, `auditAccepted`, `requestPoolSync`; client methods and CLI
+  `reviewer pool report|drafts|show|propose|approve|reject|withdraw|split|audit|sync`.
+  Proposals are validated with the v5 definition and authoring rules
+  (`GATE_PATH_PROTECTED`, `SCOPE_VIOLATION`, `INVALID_REQUEST`). Splits block
+  a ready/blocked card (`redefinition_required = 1`) and create replacement
+  drafts; accepted cards are audited with `ok`/`follow_up` plus an optional
+  follow-up draft.
+- **Card sync PR.** `requestPoolSync` queues one `board/cards-sync` PR for all
+  approved drafts with a rebuilt `cards.lock.json` (when every card row has a
+  hash). The `sync_pr` handler with `files` creates the commit through the Git
+  Data API, opens a marker PR, waits for PR-head `CI gate` (Actions app),
+  enqueues, and read-back adopts a merged or queued marker PR. The poller
+  watches the sync PR node; a merge proof completes the sync (new `ready`
+  cards, drafts `synced`, `sync_state = idle`, waiting workers woken). One
+  `failed_checks` retry is allowed; a second ejection, other reason, handler
+  rejection or 30-minute timeout blocks the sync and cancels its outbox rows.
+  From `blocked`, reviewers replace drafts and sync again.
+- **Automatic enqueue.** New `packages/coordinator/enqueue-driver.ts`
+  (`EnqueueDriver`, `createGitHubCheckGateReader`, `CheckGateReader`);
+  `Coordinator.approvedAwaitingEnqueue()` lists approved `in_review` cards
+  whose PR is open and has no queue entry. `serve` starts the driver with the
+  App handlers (`--enqueue-interval-ms`, default 15000, min 1000); it reads
+  the PR-head `CI gate` check run and calls `requestEnqueue` only when green
+  on the exact approved head.
+- **v4 card/state import.** New `packages/coordinator/import.ts`
+  (`planCardImport`, `importCardsIntoDb`) and CLI
+  `import --db <path> --dir <backlog> --state <state.json> [--lock <lock>] [--git-dir <dir>] [--dry-run] [--allow-lock-drift]`.
+  Needs an empty DB and a `--state` file; maps `accepted`/`ready`/`blocked`
+  (missing = `ready`) and refuses other statuses; refuses lock drift unless
+  `--allow-lock-drift`; `--dry-run` uses an in-memory DB (no file created);
+  force-blocks open cards with protected, invalid, duplicate,
+  forbidden-prefix, case-collision or wide-card (`NEEDS_SWEEP`) authoring
+  issues (`redefinition_required = 1`); imports accepted cards as-is.
+  Forbidden globs stay warnings and do not block import.
+- **Audit fixes.** Sync PR bodies start with `Workflow: tooling`; card PR
+  bodies get a `Card: <ID> — <title>` first line when the worker body has
+  none; sync branch updates use `force: true`; a blocked queued sync PR gets
+  a `dequeue_pr` row; `sync_pr` only dispatches while `sync_state = 'pending'`;
+  outbox results never touch a row cancelled mid-flight.
+- **Docs and pilot setup.** New `PILOT-NOTES.md` (2-PC 10-chat runbook) and
+  `pilot-roster.json` (pc1 `taskmaster-a1` + `agent-a1..a4`; pc2
+  `taskmaster-b1` + `agent-b1..b4`). Prompts and roles updated for
+  unlock-first order, the pool CLI and the 2-PC roster.
+
+Tests: `c7-pool.test.ts` (6), `c7-enqueue.test.ts` (7), `c7-import.test.ts`
+(3); coordinator suite 226 tests in 35 files pass (235 with docs contract);
+typecheck pass; `cutover:check` 10/10.
+
 ## Gaps still open before the pilot
 
-The prompts describe the target v5 workflow. Do not start live v5 chats from
-them until these remaining local gaps are closed or the prompts are adjusted:
-
-1. **Unlock-first ordering.** `nextClaimableForSlotLocked` orders by
-   `created_at ASC, id ASC`, not unlock count. PLAN section 5.5 wants
-   unlock-first ordering among conflict-free claimable cards. The worker docs
-   describe the current order and mark this as a gap.
-2. **Reviewer pool-work tooling.** There is no coordinator route or CLI for
-   card authoring, splitting, proposals or accepted-work audits. The reviewer
-   docs keep that work as the target role but mark the tooling as unwired.
-3. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
+1. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
    `docs/GIT_WORKFLOW.md`, `docs/agents/roles/README.md`,
    `docs/agents/ownership.md`, `docs/agents/missions.md` and
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-4. **User-gated C7 steps still open:** copy the newest backup to PC2,
-   gate-manifest approval after the transition workflow, gate-maintenance PR
-   (`Gate-Change:`), live ruleset apply, pilot decisions. This slice stops
-   before all of them.
+2. **User-gated C7 steps still open:** gate-manifest approval after the
+   transition workflow merge, gate-maintenance PR (`Gate-Change:`), live
+   ruleset apply + classic protection delete with the user's `gh`, fresh DB
+   import + coordinator start, baseline and 2-PC pilot execution. This slice
+   stops before all of them. The newest backup copy to PC2 is done, and the
+   pilot setup is decided: 2 PCs, 1 Freebuff client per PC, 10 chats
+   (2 reviewers + 8 workers). See `PILOT-NOTES.md`.

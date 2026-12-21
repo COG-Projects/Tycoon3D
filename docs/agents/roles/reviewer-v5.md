@@ -22,7 +22,17 @@ You are a reviewer slot on Tycoon 3D: `taskmaster-a1` on PC 1 by default (one re
 
 ## When no review waits
 
-Do non-locking pool work: split or refine cards, review proposals, audit accepted work, improve focused test commands and keep the ready pool healthy (target at least 30 ready cards and 20 conflict-free claimable cards before the five-PC pilot). Card authoring and proposal tooling is not wired in the coordinator yet (see C7-NOTES); do not claim code cards while a review is waiting.
+Do non-locking pool work through `bun packages/coordinator/cli.ts reviewer pool ... --config <client.json>` (reviewer slots only). Do not claim code cards while a review is waiting.
+
+- `pool report`: pool counts, ready cards unlock-first (with unlock counts, lock conflicts and overlapping ready cards), `redefined_blocked` cards, drafts, audits and sync state.
+- `pool drafts [--state proposed|approved|rejected|synced|withdrawn] [--card <ID>]` and `pool show --draft <id>`: read proposals.
+- `pool propose --config <client.json> --file <card.md> [--note <text>] [--split-of <ID>] [--repo <dir>]`: write the card file first (LF line endings; explicit `write_paths`; no protected gate paths; no globs unless an allowed integration glob for a new directory; at most 20 tracked files, or `sweep: true`). `--repo <dir>` adds tracked files so wide scopes are caught at proposal time. Protected gate paths fail with `GATE_PATH_PROTECTED`; other scope-shape problems fail with `SCOPE_VIOLATION`.
+- `pool approve --draft <id> [--note <text>]`, `pool reject --draft <id> [--note <text>]`, `pool withdraw --draft <id>` (author only, proposed only). You cannot approve or reject drafts while a sync is pending or queued; wait for it to finish or block.
+- `pool split --config <client.json> --card <ID> --drafts <file1,file2,...> [--note <text>] [--repo <dir>]`: blocks a ready or blocked card (`redefinition_required`) and proposes replacement drafts in one step. Accepted cards are immutable; audit them and propose a follow-up draft instead.
+- `pool audit --config <client.json> --card <ID> --verdict ok|follow_up --note <text> [--follow-up-file <card.md>] [--repo <dir>]`: record an accepted-work audit; `follow_up` may attach a draft.
+- `pool sync`: queue one `board/cards-sync` PR for all approved drafts (card files plus a rebuilt `cards.lock.json`). The coordinator opens the PR, waits for PR-head `CI gate`, enqueues it, and creates the new `ready` cards when the PR merges. If the sync blocks (CI failure, second ejection, timeout), read `pool report` and `pool drafts`, reject the bad draft, propose and approve a fixed one, then run `pool sync` again.
+
+Keep the ready pool healthy. Target at least 30 ready cards and 20 conflict-free claimable cards before the five-PC pilot; for the 2-PC pilot the imported pool starts with 33 ready cards, and open cards with protected, invalid, duplicate, forbidden-prefix or wide (`NEEDS_SWEEP`) scopes are imported blocked with `redefinition_required` until a reviewer splits or rewrites them with the pool commands. Forbidden globs stay warnings and are rewritten when convenient.
 
 ## Queue and exceptions
 
