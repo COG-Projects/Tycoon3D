@@ -137,6 +137,30 @@ export class WorkerWorktrees {
     return created;
   }
 
+  /** Claim worktrees currently on disk in this slot's directory. */
+  pending(): TrackedWorktree[] {
+    const slotDir = this.slotDir();
+    if (!existsSync(slotDir)) return [];
+    const entries: TrackedWorktree[] = [];
+    for (const entry of readdirSync(slotDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const parsed = parseClaimWorktreeName(entry.name);
+      if (!parsed) continue;
+      entries.push({ path: path.join(slotDir, entry.name), ...parsed });
+    }
+    return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** Remove only the worktrees whose directory name carries this claim id. */
+  removeClaim(claimId: number): { removed: string[] } {
+    const onDisk = this.pending();
+    if (!onDisk.some((entry) => entry.claimId === claimId)) return { removed: [] };
+    const keep: ActiveClaimRef[] = onDisk
+      .filter((entry) => entry.claimId !== claimId)
+      .map((entry) => ({ claimId: entry.claimId, epoch: entry.epoch }));
+    return this.reconcile(keep);
+  }
+
   /** Remove the worktree for one claim (claim submitted, released or expired). */
   finish(claimId: number, epoch?: number): { removed: boolean } {
     let removed = false;

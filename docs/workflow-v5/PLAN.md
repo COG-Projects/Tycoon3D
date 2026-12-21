@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; v5 worker/reviewer prompts and role docs prepared under `docs/agents/` (not active until C7); C7 pre-pilot reviewer tooling slice done (reviewer CLI/loop + wake, review packet endpoint, 5-minute re-review first refusal, no-reviewer-online alert) and remaining local gaps listed in `C7-NOTES.md`; C5 parts 1–5 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers, queue ejection/retry + merge read-back + stale-head dequeue, batched GraphQL poller + breaker wired into `serve`) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing + poller + review reader + 1 s maintenance tick wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (205 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: C7 cutover user-gated steps (backup copy, gate-manifest approval, transition workflow PR, ruleset apply, pilot); remaining local pre-pilot gaps: chat worker helper, unlock-first ordering, reviewer pool-work tooling, live docs swap.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; v5 worker/reviewer prompts and role docs prepared under `docs/agents/` (not active until C7); C7 pre-pilot reviewer tooling slice done (reviewer CLI/loop + wake, review packet endpoint, 5-minute re-review first refusal, no-reviewer-online alert) and chat worker helper done (`worker wait|heartbeat|claim|submit|release`, `ChatWorker`) and remaining local gaps listed in `C7-NOTES.md`; C5 parts 1–5 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers, queue ejection/retry + merge read-back + stale-head dequeue, batched GraphQL poller + breaker wired into `serve`) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing + poller + review reader + 1 s maintenance tick wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (210 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: C7 cutover user-gated steps (backup copy, gate-manifest approval, transition workflow PR, ruleset apply, pilot); remaining local pre-pilot gaps: unlock-first ordering, reviewer pool-work tooling, live docs swap.**
 
-Last updated: 2026-12-21 (C7 reviewer tooling slice and audit fixes: reviewer CLI/loop and wake, review packet endpoint + GitHub reader, 5-minute re-review first refusal, no-reviewer-online alert, maintenance tick in `serve` and the poller; async review command heartbeats, PR-open claim gate, head-pinned/paginated reader, recomputed scope digest; v5 prompts/role docs updated, remaining pre-pilot gaps in `C7-NOTES.md`; v5 worker/reviewer prompts and role docs prepared under `docs/agents/`; C5 parts 4–5: queue ejection/retry, merge from read-back, stale-head dequeue, batched GraphQL queue poller and circuit breaker, wired into `serve`; C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#254 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
+Last updated: 2026-12-21 (C7 chat worker helper slice: `ChatWorker` in `worker-chat.ts`, CLI `worker heartbeat|claim|submit|release`, session heartbeat in `worker wait`, worktree guard and release handling, v5 worker docs updated; C7 reviewer tooling slice and audit fixes: reviewer CLI/loop and wake, review packet endpoint + GitHub reader, 5-minute re-review first refusal, no-reviewer-online alert, maintenance tick in `serve` and the poller; async review command heartbeats, PR-open claim gate, head-pinned/paginated reader, recomputed scope digest; v5 prompts/role docs updated, remaining pre-pilot gaps in `C7-NOTES.md`; v5 worker/reviewer prompts and role docs prepared under `docs/agents/`; C5 parts 4–5: queue ejection/retry, merge from read-back, stale-head dequeue, batched GraphQL queue poller and circuit breaker, wired into `serve`; C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#254 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -13,10 +13,11 @@ slices, C1 test matrix, cutover and pilot gates, and open risks.
 **Next action:** C7 (user-gated steps): copy newest backup to PC2,
 gate-manifest approval, transition workflow gate-maintenance PR
 (`Gate-Change:`), ruleset apply and pilot. The v5 worker/reviewer prompts and
-role docs are prepared under `docs/agents/` (not active until C7), and the
+role docs are prepared under `docs/agents/` (not active until C7), the
 reviewer CLI/loop, wake, review packet endpoint/reader, re-review first
-refusal and no-reviewer-online alert are implemented locally. Remaining local
-pre-pilot gaps are in `C7-NOTES.md` (chat worker helper, unlock-first
+refusal and no-reviewer-online alert are implemented locally, and the chat
+worker helper (`worker wait|heartbeat|claim|submit|release`) is implemented
+locally. Remaining local pre-pilot gaps are in `C7-NOTES.md` (unlock-first
 ordering, reviewer pool-work tooling, live docs swap). See
 `docs/workflow-v5/C5-NOTES.md`, `C6-NOTES.md` and `C7-NOTES.md`. Human-gated
 before C7: gate-maintenance PR for the CI workflow transition and live
@@ -2139,3 +2140,56 @@ pilot).
   changes; `Tycoon3D` protection/rulesets/queue untouched; `v5-spike`
   untouched. Next: C7 user-gated steps (PC2 backup copy, gate-manifest
   approval, transition workflow gate-maintenance PR, ruleset apply, pilot).
+- **2026-12-21 — C7 chat worker helper slice.** Added
+  `packages/coordinator/worker-chat.ts` (`ChatWorker`, `heartbeatWorker`)
+  and CLI `worker heartbeat|claim|submit|release`; `worker wait` now sends a
+  slot session heartbeat before it parks. `claim` refreshes the session,
+  claims the card, resolves the base, creates a fresh worktree and prints
+  the claim context plus the `V5_*` env map; it refuses with
+  `WORKTREE_EXISTS` while the slot has a claim worktree on disk and releases
+  the claim if worktree preparation fails. `heartbeat` refreshes the slot
+  session and the optional claim lease. `submit` refreshes both heartbeats,
+  checks the worktree branch, clean tree and a commit on top of the base
+  (explicit `--base-sha` or merge-base with the base branch), uploads the
+  bundle, waits for `claim.pushed` from a cursor snapshotted before the push
+  (deduplicated pushes read their queued/pushed/failed event from history),
+  submits with title and optional body/body-file, and removes the claim's
+  worktree; failures keep the claim and worktree for fix-and-retry or
+  `worker release`. `release` releases the claim and removes that claim's
+  worktree only; an already-ended claim reports `already_ended: true` and is
+  still cleaned; other errors leave the worktree untouched. CLI coded
+  `WorkerLoopError`/`ClientConfigError` codes are kept in the stderr JSON;
+  `worker-loop.ts` adds `WORKTREE_EXISTS`/`WORKTREE_MISSING`. Docs:
+  `C7-NOTES.md` (chat worker gap moved to done; remaining gaps: unlock-first
+  ordering, reviewer pool-work tooling, live docs swap), `CONTRACT.md`
+  section 10, `PLAN.md`, `docs/agents/roles/worker-v5.md`,
+  `docs/agents/prompts/account-worker.md` and `first-message-v5.md` describe
+  the chat helper commands (`worker run` stays the automated work-command
+  path). Tests: `c7-worker-chat.test.ts` (5); coordinator suite 210 tests in
+  32 files pass (219 with docs contract); typecheck pass; `cutover:check`
+  10/10. No live changes; a real multi-PC chat worker run was not done;
+  `Tycoon3D` protection/rulesets/queue untouched; `v5-spike` untouched.
+  Next: C7 user-gated steps (PC2 backup copy, gate-manifest approval,
+  transition workflow gate-maintenance PR, ruleset apply, pilot).
+- **2026-12-21 — C7 chat worker helper audit fixes.** Read-only audit of
+  PR #256 found `--base-ref` not carried to the PR base, a retry after a lost
+  submit response failing at the claim heartbeat, and design/quality gaps.
+  Fixes: `worker claim --base-ref` resolves and echoes the base branch;
+  `worker submit --base-ref` passes `base_branch` to `submitClaim` so the PR
+  targets that base; a `CARD_STATE` claim heartbeat in submit retries the
+  idempotent `submitClaim` for the same head (a previous submit that
+  committed with a lost response returns `dedupe: true`; other states fail
+  closed with `LEASE_LOST`); worktree scanning/removal moved into
+  `WorkerWorktrees.pending()` and `removeClaim(claimId)` so release removes
+  only that claim's worktree; the CLI uses one `chatWorkerFromFlags` helper;
+  the unused `ChatWorker.heartbeat` wrapper is gone; docs state that
+  `worker reconcile` removes worktrees only and never releases a live claim,
+  that `--base-ref` must be passed to claim and submit, and the
+  `C7-NOTES.md` gap numbering is fixed. Tests: `c7-worker-chat.test.ts` (5,
+  adds non-main base PR target, lost submit response retry, missing
+  worktree); coordinator suite 210 tests in 32 files pass (219 with docs
+  contract); typecheck pass; `cutover:check` 10/10. No live changes; a real
+  multi-PC chat worker run was not done; `Tycoon3D` protection/rulesets/queue
+  untouched; `v5-spike` untouched. Next: C7 user-gated steps (PC2 backup
+  copy, gate-manifest approval, transition workflow gate-maintenance PR,
+  ruleset apply, pilot).

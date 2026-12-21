@@ -14,7 +14,7 @@
 //            [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]
 //   v5 breaker clear --db <path> [--by <actor>]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
-//   v5 worker wait|reconcile|run --config <client.json> ... (see usage)
+//   v5 worker wait|heartbeat|claim|submit|release|reconcile|run --config <client.json> ... (see usage)
 //   v5 reviewer wait|packet|run --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
@@ -40,6 +40,7 @@ import { createClientFromFile } from './client';
 import { parseRosterConfig, roleOfSlot, validateRosterConfig } from './roster';
 import { WorkerWorktrees } from './worker';
 import { WorkerLoop, resolveClaimBase } from './worker-loop';
+import { ChatWorker, heartbeatWorker } from './worker-chat';
 import { ReviewerLoop, parseReviewerVerdict } from './reviewer-loop';
 import { ensureSchema, getMeta, openDatabase, setMeta, tx } from './db';
 import { QueuePoller } from './poller';
@@ -710,6 +711,51 @@ function adminCards(parsed: Parsed): number {
   throw new Error('usage: cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]');
 }
 
+function integerFlag(parsed: Parsed, name: string, min: number): number | undefined {
+  const raw = flag(parsed, name);
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) throw new Error(`--${name} must be an integer >= ${min}`);
+  return value;
+}
+
+function requiredIntFlag(parsed: Parsed, name: string, min = 1): number {
+  const value = integerFlag(parsed, name, min);
+  if (value === undefined) throw new Error(`missing --${name}`);
+  return value;
+}
+
+function chatWorkerFromFlags(
+  parsed: Parsed,
+  slot: string,
+  worktrees: WorkerWorktrees,
+  repoDir: string,
+  options: { pushTimeoutMs?: number; waitTimeoutMs?: number } = {},
+): ChatWorker {
+  const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
+  return new ChatWorker({
+    slotId: slot,
+    client,
+    worktrees,
+    repoDir,
+    ...(options.pushTimeoutMs !== undefined ? { pushTimeoutMs: options.pushTimeoutMs } : {}),
+    ...(options.waitTimeoutMs !== undefined ? { waitTimeoutMs: options.waitTimeoutMs } : {}),
+    onLog: (line) => console.error(redactSecrets(line)),
+  });
+}
+
+function validateWorkerRoster(parsed: Parsed, slot: string, pc: string): void {
+  const rosterPath = flag(parsed, 'roster');
+  if (!rosterPath) return;
+  const roster = parseRosterConfig(readFileSync(path.resolve(rosterPath), 'utf8'));
+  const issues = validateRosterConfig(roster);
+  if (issues.length > 0) throw new Error(`invalid roster: ${issues.join('; ')}`);
+  const role = roleOfSlot(roster, slot);
+  if (!role) throw new Error(`slot ${slot} is not in the roster`);
+  if (role.role !== 'worker') throw new Error(`slot ${slot} is a ${role.role}, not a worker`);
+  if (role.pc !== pc) throw new Error(`slot ${slot} belongs to PC ${role.pc}, not ${pc}`);
+}
+
 async function adminWorker(parsed: Parsed): Promise<number> {
   if (parsed.sub === 'wait') {
     const configPath = path.resolve(requireFlag(parsed, 'config'));
@@ -718,8 +764,18 @@ async function adminWorker(parsed: Parsed): Promise<number> {
     if (!Number.isInteger(cursor) || cursor < 0) throw new Error('--cursor must be a non-negative integer');
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) throw new Error('--timeout-ms must be 0..60000');
     const client = createClientFromFile(configPath);
+    // Keep the slot online for the whole wait so the coordinator can wake it.
+    await client.slotHeartbeat();
     const result = await client.waitEvents(cursor, timeoutMs);
     printJson({ ok: true, events: result?.events ?? [], cursor: result?.cursor ?? cursor, timed_out: Boolean(result?.timed_out) });
+    return 0;
+  }
+  if (parsed.sub === 'heartbeat') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const claimId = integerFlag(parsed, 'claim', 1);
+    const client = createClientFromFile(configPath);
+    const result = await heartbeatWorker(client, claimId);
+    printJson({ ok: true, ...result });
     return 0;
   }
   const repoDir = path.resolve(requireFlag(parsed, 'repo'));
@@ -746,19 +802,58 @@ async function adminWorker(parsed: Parsed): Promise<number> {
     printJson({ ok: true, slot_id: worktrees.slotId, removed: result.removed });
     return 0;
   }
+  if (parsed.sub === 'claim') {
+    const cardId = requireFlag(parsed, 'card');
+    validateWorkerRoster(parsed, slot, pc);
+    const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir);
+    const baseRef = flag(parsed, 'base-ref');
+    const context = await helper.claim(cardId, baseRef ? { baseRef } : {});
+    printJson({ ok: true, ...context });
+    return 0;
+  }
+  if (parsed.sub === 'submit') {
+    const cardId = requireFlag(parsed, 'card');
+    const claimId = requiredIntFlag(parsed, 'claim');
+    const epoch = requiredIntFlag(parsed, 'epoch');
+    const title = flag(parsed, 'title');
+    const bodyFlag = flag(parsed, 'body');
+    const bodyFile = flag(parsed, 'body-file');
+    if (bodyFlag !== undefined && bodyFile !== undefined) throw new Error('pass --body or --body-file, not both');
+    const baseRef = flag(parsed, 'base-ref');
+    const baseSha = flag(parsed, 'base-sha');
+    const pushMs = integerFlag(parsed, 'push-timeout-ms', 100);
+    const waitMs = integerFlag(parsed, 'wait-timeout-ms', 1);
+    if (waitMs !== undefined && waitMs > 60_000) throw new Error('--wait-timeout-ms must be 1..60000');
+    validateWorkerRoster(parsed, slot, pc);
+    const body = bodyFile !== undefined ? readFileSync(path.resolve(bodyFile), 'utf8') : bodyFlag;
+    const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir, {
+      ...(pushMs !== undefined ? { pushTimeoutMs: pushMs } : {}),
+      ...(waitMs !== undefined ? { waitTimeoutMs: waitMs } : {}),
+    });
+    const result = await helper.submit({
+      claimId,
+      cardId,
+      epoch,
+      ...(title !== undefined ? { title } : {}),
+      ...(body !== undefined ? { body } : {}),
+      ...(baseRef !== undefined ? { baseRef } : {}),
+      ...(baseSha !== undefined ? { baseSha } : {}),
+    });
+    printJson({ ok: true, ...result });
+    return 0;
+  }
+  if (parsed.sub === 'release') {
+    const claimId = requiredIntFlag(parsed, 'claim');
+    validateWorkerRoster(parsed, slot, pc);
+    const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir);
+    const result = await helper.release(claimId);
+    printJson({ ok: true, ...result });
+    return 0;
+  }
   if (parsed.sub !== 'run') {
-    throw new Error('usage: worker wait|reconcile|run --config <client.json> ... (see usage below)');
+    throw new Error('usage: worker wait|heartbeat|claim|submit|release|reconcile|run --config <client.json> ... (see usage below)');
   }
-  const rosterPath = flag(parsed, 'roster');
-  if (rosterPath) {
-    const roster = parseRosterConfig(readFileSync(path.resolve(rosterPath), 'utf8'));
-    const issues = validateRosterConfig(roster);
-    if (issues.length > 0) throw new Error(`invalid roster: ${issues.join('; ')}`);
-    const role = roleOfSlot(roster, slot);
-    if (!role) throw new Error(`slot ${slot} is not in the roster`);
-    if (role.role !== 'worker') throw new Error(`slot ${slot} is a ${role.role}, not a worker`);
-    if (role.pc !== pc) throw new Error(`slot ${slot} belongs to PC ${role.pc}, not ${pc}`);
-  }
+  validateWorkerRoster(parsed, slot, pc);
   const workCmd = requireFlag(parsed, 'work-cmd');
   const baseRef = flag(parsed, 'base-ref');
   const intFlag = (name: string, min: number): number | undefined => {
@@ -1021,7 +1116,15 @@ async function main(): Promise<number> {
             '        [--poll-interval-ms N]',
             '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',
             '  breaker clear --db <path> [--by <actor>]',
-            '  worker wait --config <client.json> [--cursor N] [--timeout-ms N]',
+            '  worker wait --config <client.json> [--cursor N] [--timeout-ms N] (refreshes the slot session heartbeat first)',
+            '  worker heartbeat --config <client.json> [--claim <id>]',
+            '  worker claim --config <client.json> --card <ID> --repo <dir> --worktrees <root> --pc <pc> --slot <slot>',
+            '        [--roster <file>] [--base-ref <branch>]',
+            '  worker submit --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot>',
+            '        --card <ID> --claim <id> --epoch <N> [--title <text>] [--body <text> | --body-file <file>]',
+            '        [--base-ref <branch>] [--base-sha <sha>] [--roster <file>] [--push-timeout-ms N] [--wait-timeout-ms N]',
+            '  worker release --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --claim <id>',
+            '        [--roster <file>]',
             '  worker reconcile --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> [--keep <claimId[:epoch]>,...]',
             '  worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command>',
             '        [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]',
@@ -1035,7 +1138,11 @@ async function main(): Promise<number> {
     }
   } catch (error) {
     const body = errorBody(error);
-    console.error(JSON.stringify({ ok: false, error: body }));
+    // Coded client/loop errors (WorkerLoopError, ClientConfigError) keep their
+    // code on the CLI error line instead of being flattened to INTERNAL.
+    const code = body.code === 'INTERNAL' ? (error as { code?: unknown } | null)?.code : undefined;
+    const surfaced = typeof code === 'string' && code.length > 0 ? { code, message: body.message } : body;
+    console.error(JSON.stringify({ ok: false, error: surfaced }));
     return 1;
   }
 }
