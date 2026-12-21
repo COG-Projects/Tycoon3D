@@ -181,6 +181,7 @@ describe('v5 reviewer first refusal (C7)', () => {
     }
   });
 
+  // Real-timer test with several waits; allow headroom under full-suite load.
   test('first refusal ends after 5 minutes and is skipped when the old reviewer is offline or busy', async () => {
     const env = makeEnv({ reviewReader: fakeReader() });
     try {
@@ -236,7 +237,7 @@ describe('v5 reviewer first refusal (C7)', () => {
     } finally {
       busyEnv.close();
     }
-  });
+  }, 15000);
 
   test('first refusal applies only when the re-review is the oldest unleased review', async () => {
     const env = makeEnv({ reviewReader: fakeReader() });

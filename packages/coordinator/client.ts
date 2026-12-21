@@ -259,6 +259,51 @@ export class CoordinatorClient {
   async requestChangesReview(reviewId: number, input: { note?: string }, idempotencyKey?: string): Promise<any> {
     return this.request('POST', `/v5/reviews/${reviewId}/request-changes`, { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
   }
+
+  // Reviewer pool work (reviewer slots only).
+  async poolReport(): Promise<any> {
+    return this.request('GET', '/v5/pool/report');
+  }
+
+  async listDrafts(opts: { state?: string; card_id?: string } = {}): Promise<any> {
+    const query = new URLSearchParams();
+    if (opts.state) query.set('state', opts.state);
+    if (opts.card_id) query.set('card_id', opts.card_id);
+    const suffix = query.toString();
+    return this.request('GET', `/v5/pool/drafts${suffix ? `?${suffix}` : ''}`);
+  }
+
+  async getDraft(draftId: number): Promise<any> {
+    return this.request('GET', `/v5/pool/drafts/${draftId}`);
+  }
+
+  async proposeCard(input: Record<string, unknown>, idempotencyKey?: string): Promise<any> {
+    return this.request('POST', '/v5/pool/drafts/propose', { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async approveDraft(draftId: number, input: { note?: string } = {}, idempotencyKey?: string): Promise<any> {
+    return this.request('POST', `/v5/pool/drafts/${draftId}/approve`, { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async rejectDraft(draftId: number, input: { note?: string } = {}, idempotencyKey?: string): Promise<any> {
+    return this.request('POST', `/v5/pool/drafts/${draftId}/reject`, { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async withdrawDraft(draftId: number, idempotencyKey?: string): Promise<any> {
+    return this.request('POST', `/v5/pool/drafts/${draftId}/withdraw`, { body: {}, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async splitCard(cardId: string, input: { drafts: unknown[]; note?: string }, idempotencyKey?: string): Promise<any> {
+    return this.request('POST', `/v5/pool/cards/${encodeURIComponent(cardId)}/split`, { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async auditAccepted(input: { card_id: string; verdict: string; note: string; follow_up?: Record<string, unknown> }, idempotencyKey?: string): Promise<any> {
+    return this.request('POST', '/v5/pool/audits', { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
+  async requestPoolSync(idempotencyKey?: string): Promise<any> {
+    return this.request('POST', '/v5/pool/sync', { body: {}, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
 }
 
 /** Build a client from a config file. Fails closed when the file is missing. */

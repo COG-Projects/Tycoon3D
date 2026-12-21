@@ -25,7 +25,7 @@ The project runs **2 accounts**, each with **7 slots** (2 taskmasters + 5 agents
 
 ## Workflow v5 (prepared for C7, not active yet)
 
-v5 is not live. Until C7 cutover, the v4 roles, prompts and [AGENTS.md](../../../AGENTS.md) above stay in effect. The prepared v5 files are [worker-v5.md](worker-v5.md), [reviewer-v5.md](reviewer-v5.md), [account-worker.md](../prompts/account-worker.md), [account-reviewer.md](../prompts/account-reviewer.md) and [first-message-v5.md](../prompts/first-message-v5.md). See [C7-NOTES.md](../../workflow-v5/C7-NOTES.md) for the remaining pre-pilot wiring gaps and [PLAN.md](../../workflow-v5/PLAN.md) for the cutover sequence.
+v5 is not live. Until C7 cutover, the v4 roles, prompts and [AGENTS.md](../../../AGENTS.md) above stay in effect. The prepared v5 files are [worker-v5.md](worker-v5.md), [reviewer-v5.md](reviewer-v5.md), [account-worker.md](../prompts/account-worker.md), [account-reviewer.md](../prompts/account-reviewer.md) and [first-message-v5.md](../prompts/first-message-v5.md). They cover unlock-first card order, the reviewer pool CLI (`reviewer pool ...`) and the 2-PC 10-chat pilot roster ([pilot-roster.json](../../workflow-v5/pilot-roster.json)). The local pre-pilot gaps are closed; the only local gap left is the live docs swap at cutover step 9. See [C7-NOTES.md](../../workflow-v5/C7-NOTES.md), [PILOT-NOTES.md](../../workflow-v5/PILOT-NOTES.md) and [PLAN.md](../../workflow-v5/PLAN.md) for the cutover sequence.
 
 ## Project skills
 

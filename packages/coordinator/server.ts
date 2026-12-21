@@ -139,6 +139,11 @@ function routeName(method: string, pathname: string): string {
   if (/^\/v5\/reviews\/\d+\/heartbeat$/.test(pathname)) return 'POST /v5/reviews/:id/heartbeat';
   if (/^\/v5\/reviews\/\d+\/approve$/.test(pathname)) return 'POST /v5/reviews/:id/approve';
   if (/^\/v5\/reviews\/\d+\/request-changes$/.test(pathname)) return 'POST /v5/reviews/:id/request-changes';
+  if (pathname === '/v5/pool/drafts/propose' && method === 'POST') return 'POST /v5/pool/drafts/propose';
+  if (/^\/v5\/pool\/drafts\/\d+\/(approve|reject|withdraw)$/.test(pathname)) return `POST /v5/pool/drafts/:id/${pathname.split('/').pop()}`;
+  if (/^\/v5\/pool\/cards\/[^/]+\/split$/.test(pathname)) return 'POST /v5/pool/cards/:id/split';
+  if (pathname === '/v5/pool/audits' && method === 'POST') return 'POST /v5/pool/audits';
+  if (pathname === '/v5/pool/sync' && method === 'POST') return 'POST /v5/pool/sync';
   return `${method} ${pathname}`;
 }
 
@@ -259,6 +264,66 @@ async function route(
       const note = typeof body.note === 'string' ? body.note : '';
       return ok(coordinator.requestChangesReview(slot.id, reviewId, { note }));
     }
+  }
+  // Reviewer pool work (reviewer slots only; the coordinator enforces the role).
+  if (method === 'GET' && pathname === '/v5/pool/report') {
+    return ok(coordinator.poolReport(slot.id));
+  }
+  if (method === 'GET' && pathname === '/v5/pool/drafts') {
+    const state = url.searchParams.get('state') ?? undefined;
+    const cardId = url.searchParams.get('card_id') ?? undefined;
+    return ok(
+      coordinator.listDrafts(slot.id, {
+        ...(state !== undefined ? { state } : {}),
+        ...(cardId !== undefined ? { card_id: cardId } : {}),
+      }),
+    );
+  }
+  let poolMatch = /^\/v5\/pool\/drafts\/(\d+)$/.exec(pathname);
+  if (poolMatch && method === 'GET') {
+    return ok(coordinator.getDraft(slot.id, parseBodyInt(poolMatch[1], 'draft id')));
+  }
+  if (method === 'POST' && pathname === '/v5/pool/drafts/propose') {
+    const body = await readJson(request);
+    return ok(coordinator.proposeCard(slot.id, body));
+  }
+  poolMatch = /^\/v5\/pool\/drafts\/(\d+)\/(approve|reject|withdraw)$/.exec(pathname);
+  if (poolMatch && method === 'POST') {
+    const draftId = parseBodyInt(poolMatch[1], 'draft id');
+    const action = poolMatch[2];
+    if (action === 'withdraw') return ok(coordinator.withdrawDraft(slot.id, draftId));
+    const body = await readJson(request);
+    const note = typeof body.note === 'string' ? body.note : undefined;
+    if (action === 'approve') return ok(coordinator.approveDraft(slot.id, draftId, note !== undefined ? { note } : {}));
+    return ok(coordinator.rejectDraft(slot.id, draftId, note !== undefined ? { note } : {}));
+  }
+  poolMatch = /^\/v5\/pool\/cards\/([^/]+)\/split$/.exec(pathname);
+  if (poolMatch && method === 'POST') {
+    const body = await readJson(request);
+    const cardId = decodeURIComponent(poolMatch[1]!);
+    const note = typeof body.note === 'string' ? body.note : undefined;
+    return ok(
+      coordinator.splitCard(slot.id, cardId, {
+        drafts: Array.isArray(body.drafts) ? body.drafts : [],
+        ...(note !== undefined ? { note } : {}),
+      }),
+    );
+  }
+  if (method === 'POST' && pathname === '/v5/pool/audits') {
+    const body = await readJson(request);
+    return ok(
+      coordinator.auditAccepted(slot.id, {
+        ...(typeof body.card_id === 'string' ? { card_id: body.card_id } : {}),
+        ...(typeof body.verdict === 'string' ? { verdict: body.verdict } : {}),
+        ...(typeof body.note === 'string' ? { note: body.note } : {}),
+        ...(body.follow_up && typeof body.follow_up === 'object' && !Array.isArray(body.follow_up)
+          ? { follow_up: body.follow_up as Record<string, unknown> }
+          : {}),
+      }),
+    );
+  }
+  if (method === 'POST' && pathname === '/v5/pool/sync') {
+    return ok(coordinator.requestPoolSync(slot.id));
   }
   void request;
   void idempotency;

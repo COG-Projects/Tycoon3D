@@ -179,11 +179,44 @@ duplicate-case tracked files on the base ref.
 | `cards lock --dir <backlog> --lock <file> [--state <state.json>] [--git-dir <dir>] [--write]` | Builds the lock; compares with the old lock; applies freeze rules (exit 1 on frozen or definition errors, lock untouched); `--write` writes the new golden lock |
 | `cards verify --dir <backlog> --lock <file> [--state <state.json>] [--git-dir <dir>] [--strict]` | Checks lock diffs, freeze, definition errors, duplicate-case tracked files, authoring report (wide/forbidden/protected/open issues). Exit 1 on lock drift, frozen violations, definition errors or duplicate-case; `--strict` also fails on any open authoring issue |
 | `cards report --dir <backlog> --state <state.json> [--git-dir <dir>] [--out <file>]` | Prints (or writes) the conflict report JSON |
+| `import --db <path> --dir <backlog> --state <state.json> [--lock <lock>] [--git-dir <dir>] [--dry-run] [--allow-lock-drift]` | C7: imports the cards and v4 statuses into an empty coordinator DB (see section 8); `--state` is required |
 
 `--state` accepts a v4 board state (`{tasks:{id:{status}}}`) or the baseline
 snapshot (`{tasks:{id:"status"}}`).
 
-## 8. Notes and deviations
+## 8. Import into the coordinator DB and pool lock rebuild (C7)
+
+- `packages/coordinator/import.ts` (`planCardImport`, `importCardsIntoDb`) and
+  CLI `import --db <path> --dir docs/backlog --state <state.json>` read the
+  card files with C3 `importCards` and the drained v4 statuses. `--state` is
+  required so a missing flag can never import every card as `ready`. Lock
+  drift (the card files do not match `cards.lock.json`) refuses the import
+  unless `--allow-lock-drift` is given.
+- Status mapping: `accepted` → accepted, `ready` → ready, `blocked` → blocked,
+  missing status → ready. Any other status (`in_progress`, `in_review`, ...)
+  refuses the whole import with a message to drain v4 first.
+- Open cards (`ready`/`blocked`) are checked with `validateAuthoring` against
+  the tracked files; open cards with any of `GATE_PATH_PROTECTED`,
+  `INVALID_PATH`, `DUPLICATE_FOLD`, `FORBIDDEN_WRITE_PREFIX`, `CASE_COLLISION`
+  or `NEEDS_SWEEP` are imported as `blocked` with `redefinition_required = 1`
+  and listed in `forced_blocked`. Accepted cards are imported as-is
+  (`accepted` is final and holds no locks).
+- The import needs an empty coordinator DB (`cards` table empty), writes
+  `cards`, `card_scopes` (folded keys) and audit rows in one transaction, and
+  accepts `--dry-run` to print the same summary from an in-memory DB without
+  creating or writing a database file.
+- Baseline `import-baseline.json` (369 accepted, 33 ready, 6 blocked) is only
+  a test snapshot; the live C7 import reads the drained v4 state.
+- Reviewer pool sync (C7) rebuilds `cards.lock.json` with `buildLockText`:
+  every existing non-active card row plus each approved draft, sorted keys,
+  same serializer as `cards lock`; the card files and the lock file ship in
+  one sync PR (`board/cards-sync`). After the sync PR merges, each draft
+  becomes a `ready` card whose `hash` and `scope_digest` equal the draft file
+  bytes and scope, so the next lock rebuild stays consistent. If any card row
+  has no valid hash or scope digest, the sync PR carries card files only
+  (`lock_updated: false`).
+
+## 9. Notes and deviations
 
 - v4 `packages/board/policy.ts` is unchanged (live v4 behavior). The v5 hot
   additions live in `packages/coordinator/conflicts.ts`; `REQUIRED_CHECKS` →

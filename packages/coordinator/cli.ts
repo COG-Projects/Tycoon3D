@@ -10,12 +10,13 @@
 //   v5 takeover --db <path> --instance <id>
 //   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]
 //            [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]
-//            [--poll-interval-ms N]
+//            [--poll-interval-ms N] [--enqueue-interval-ms N]
 //            [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]
+//   v5 import --db <path> --dir <backlog> [--state <state.json>] [--lock <lock>] [--git-dir <dir>] [--dry-run]
 //   v5 breaker clear --db <path> [--by <actor>]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 //   v5 worker wait|heartbeat|claim|submit|release|reconcile|run --config <client.json> ... (see usage)
-//   v5 reviewer wait|packet|run --config <client.json> ... (see usage)
+//   v5 reviewer wait|packet|run|pool --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
 import { Database } from 'bun:sqlite';
@@ -44,11 +45,15 @@ import { ChatWorker, heartbeatWorker } from './worker-chat';
 import { ReviewerLoop, parseReviewerVerdict } from './reviewer-loop';
 import { ensureSchema, getMeta, openDatabase, setMeta, tx } from './db';
 import { QueuePoller } from './poller';
+import { EnqueueDriver } from './enqueue-driver';
+import { importCardsIntoDb } from './import';
 import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
 
 interface Parsed {
   command: string;
   sub: string;
+  /** Positional words after command and sub (for example `reviewer pool report`). */
+  rest: string[];
   flags: Record<string, string | boolean>;
 }
 
@@ -70,7 +75,7 @@ function parseArgv(argv: string[]): Parsed {
       positional.push(arg);
     }
   }
-  return { command: positional[0] ?? '', sub: positional[1] ?? '', flags };
+  return { command: positional[0] ?? '', sub: positional[1] ?? '', rest: positional.slice(2), flags };
 }
 
 function flag(parsed: Parsed, name: string): string | undefined {
@@ -91,6 +96,12 @@ function printJson(value: unknown): void {
 function openAdminDb(dbPath: string): Database {
   mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   const db = openDatabase(dbPath);
+  tx(db, () => ensureSchema(db, Date.now()));
+  return db;
+}
+
+function openMemoryDb(): Database {
+  const db = openDatabase(':memory:');
   tx(db, () => ensureSchema(db, Date.now()));
   return db;
 }
@@ -425,6 +436,9 @@ async function adminServe(parsed: Parsed): Promise<number> {
   const pollIntervalFlag = flag(parsed, 'poll-interval-ms');
   const pollIntervalMs = pollIntervalFlag === undefined ? 10_000 : Number(pollIntervalFlag);
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1_000) throw new Error('--poll-interval-ms must be 1000 or more');
+  const enqueueIntervalFlag = flag(parsed, 'enqueue-interval-ms');
+  const enqueueIntervalMs = enqueueIntervalFlag === undefined ? 15_000 : Number(enqueueIntervalFlag);
+  if (!Number.isInteger(enqueueIntervalMs) || enqueueIntervalMs < 1_000) throw new Error('--enqueue-interval-ms must be 1000 or more');
   let runtime: GitHubRuntime | null = null;
   if (appId || installationId || keyFile) {
     if (!appId || !installationId || !keyFile) {
@@ -541,6 +555,15 @@ async function adminServe(parsed: Parsed): Promise<number> {
       })
     : null;
   poller?.start();
+  const enqueueDriver = runtime
+    ? new EnqueueDriver({
+        coordinator,
+        checkGate: runtime.checkGate,
+        intervalMs: enqueueIntervalMs,
+        onLog: (line) => console.error(redactSecrets(line)),
+      })
+    : null;
+  enqueueDriver?.start();
   console.log(
     JSON.stringify({
       ok: true,
@@ -552,6 +575,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
       repo: runtime ? repo : null,
       dispatch_interval_ms: runtime ? dispatchIntervalMs : null,
       queue_poll_interval_ms: poller ? pollIntervalMs : null,
+      enqueue_interval_ms: enqueueDriver ? enqueueIntervalMs : null,
       maintenance_interval_ms: 1_000,
       backup_interval_ms: backupLoop ? backupIntervalMs : null,
       backup_dir: backupLoop ? path.resolve(backupDir!) : null,
@@ -567,6 +591,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
     clearInterval(maintenanceTimer);
     if (timer) clearInterval(timer);
     poller?.stop();
+    enqueueDriver?.stop();
     backupLoop?.stop();
     try {
       started.stop();
@@ -982,8 +1007,9 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
     printJson({ ok: true, packet });
     return 0;
   }
+  if (parsed.sub === 'pool') return await adminReviewerPool(parsed);
   if (parsed.sub !== 'run') {
-    throw new Error('usage: reviewer wait|packet|run --config <client.json> ... (see usage below)');
+    throw new Error('usage: reviewer wait|packet|run|pool --config <client.json> ... (see usage below)');
   }
   const pc = requireFlag(parsed, 'pc');
   const slot = requireFlag(parsed, 'slot');
@@ -1066,6 +1092,152 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
   }
 }
 
+const REVIEWER_POOL_USAGE = [
+  'usage: reviewer pool <report|drafts|show|propose|approve|reject|withdraw|split|audit|sync> --config <client.json> ...',
+  '  reviewer pool report --config <client.json>',
+  '  reviewer pool drafts --config <client.json> [--state proposed|approved|rejected|synced|withdrawn] [--card <ID>]',
+  '  reviewer pool show --config <client.json> --draft <id>',
+  '  reviewer pool propose --config <client.json> --file <card.md> [--note <text>] [--split-of <ID>] [--repo <dir>]',
+  '  reviewer pool approve --config <client.json> --draft <id> [--note <text>]',
+  '  reviewer pool reject --config <client.json> --draft <id> [--note <text>]',
+  '  reviewer pool withdraw --config <client.json> --draft <id>',
+  '  reviewer pool split --config <client.json> --card <ID> --drafts <file1,file2,...> [--note <text>] [--repo <dir>]',
+  '  reviewer pool audit --config <client.json> --card <ID> --verdict ok|follow_up --note <text> [--follow-up-file <card.md>] [--repo <dir>]',
+  '  reviewer pool sync --config <client.json>',
+].join('\n');
+
+/** Read a card draft file with LF line endings (card files must be LF-only). */
+function readCardDraftFile(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  if (!existsSync(resolved)) throw new Error(`draft file not found: ${resolved}`);
+  return readFileSync(resolved, 'utf8').replace(/\r\n/g, '\n');
+}
+
+function positiveIntFlag(parsed: Parsed, name: string): number {
+  const raw = requireFlag(parsed, name);
+  if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new Error(`--${name} must be a positive integer`);
+  return Number(raw);
+}
+
+async function adminReviewerPool(parsed: Parsed): Promise<number> {
+  const action = parsed.rest[0] ?? '';
+  if (!action) throw new Error(REVIEWER_POOL_USAGE);
+  const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
+  const repoDir = flag(parsed, 'repo');
+  const tracked = repoDir ? trackedFilesIn(path.resolve(repoDir)) : undefined;
+  const trackedField = tracked ? { tracked_files: tracked } : {};
+  if (action === 'report') {
+    printJson({ ok: true, report: await client.poolReport() });
+    return 0;
+  }
+  if (action === 'drafts') {
+    const state = flag(parsed, 'state');
+    const card = flag(parsed, 'card');
+    printJson({ ok: true, drafts: await client.listDrafts({ ...(state ? { state } : {}), ...(card ? { card_id: card } : {}) }) });
+    return 0;
+  }
+  if (action === 'show') {
+    printJson({ ok: true, draft: await client.getDraft(positiveIntFlag(parsed, 'draft')) });
+    return 0;
+  }
+  if (action === 'propose') {
+    const content = readCardDraftFile(requireFlag(parsed, 'file'));
+    const note = flag(parsed, 'note');
+    const splitOf = flag(parsed, 'split-of');
+    const draft = await client.proposeCard({
+      content,
+      ...(note ? { note } : {}),
+      ...(splitOf ? { split_of: splitOf } : {}),
+      ...trackedField,
+    });
+    printJson({ ok: true, draft });
+    return 0;
+  }
+  if (action === 'approve' || action === 'reject') {
+    const draftId = positiveIntFlag(parsed, 'draft');
+    const note = flag(parsed, 'note');
+    const input = note !== undefined ? { note } : {};
+    const draft = action === 'approve' ? await client.approveDraft(draftId, input) : await client.rejectDraft(draftId, input);
+    printJson({ ok: true, draft });
+    return 0;
+  }
+  if (action === 'withdraw') {
+    printJson({ ok: true, draft: await client.withdrawDraft(positiveIntFlag(parsed, 'draft')) });
+    return 0;
+  }
+  if (action === 'split') {
+    const cardId = requireFlag(parsed, 'card');
+    const files = requireFlag(parsed, 'drafts')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    if (files.length === 0) throw new Error('--drafts needs at least one card file');
+    const drafts = files.map((file) => ({ content: readCardDraftFile(file), ...trackedField }));
+    const note = flag(parsed, 'note');
+    const result = await client.splitCard(cardId, { drafts, ...(note ? { note } : {}) });
+    printJson({ ok: true, ...result });
+    return 0;
+  }
+  if (action === 'audit') {
+    const cardId = requireFlag(parsed, 'card');
+    const verdict = requireFlag(parsed, 'verdict');
+    if (verdict !== 'ok' && verdict !== 'follow_up') throw new Error('--verdict must be ok or follow_up');
+    const note = requireFlag(parsed, 'note');
+    const followUpFile = flag(parsed, 'follow-up-file');
+    const followUp = followUpFile ? { content: readCardDraftFile(followUpFile), ...trackedField } : undefined;
+    const audit = await client.auditAccepted({ card_id: cardId, verdict, note, ...(followUp ? { follow_up: followUp } : {}) });
+    printJson({ ok: true, audit });
+    return 0;
+  }
+  if (action === 'sync') {
+    printJson({ ok: true, sync: await client.requestPoolSync() });
+    return 0;
+  }
+  throw new Error(REVIEWER_POOL_USAGE);
+}
+
+/** Import v4 cards and statuses into an empty coordinator DB (C7 cutover step 5). */
+function adminImport(parsed: Parsed): number {
+  const dbPath = requireFlag(parsed, 'db');
+  if (!flag(parsed, 'state')) {
+    throw new Error('--state <drained v4 state.json> is required for import (without it every card would import as ready)');
+  }
+  const dir = path.resolve(flag(parsed, 'dir') ?? 'docs/backlog');
+  const lockPath = path.resolve(flag(parsed, 'lock') ?? 'docs/workflow-v5/cards.lock.json');
+  const gitDir = path.resolve(flag(parsed, 'git-dir') ?? '.');
+  const statuses = statusesFromStateFlag(parsed);
+  const tracked = trackedFilesIn(gitDir);
+  const imported = importCards({
+    backlogDir: dir,
+    trackedFiles: tracked,
+    lockText: existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : null,
+    statuses,
+  });
+  if (imported.definition_errors.length > 0 || imported.frozen.length > 0) {
+    printJson({ ok: false, definition_errors: imported.definition_errors, frozen: imported.frozen, card_count: imported.cards.length });
+    return 1;
+  }
+  if (imported.diffs.length > 0 && parsed.flags['allow-lock-drift'] !== true) {
+    printJson({
+      ok: false,
+      lock_diffs: imported.diffs,
+      card_count: imported.cards.length,
+      hint: 'cards.lock.json does not match the card files; regenerate the lock or pass --allow-lock-drift',
+    });
+    return 1;
+  }
+  const dryRun = parsed.flags['dry-run'] === true;
+  // Dry-run must not create a database file; use an in-memory schema only.
+  const db = dryRun ? openMemoryDb() : openAdminDb(dbPath);
+  try {
+    const summary = importCardsIntoDb(db, { cards: imported.cards, statuses, trackedFiles: tracked, dryRun });
+    printJson({ ...summary, db: path.resolve(dbPath), cards_dir: dir });
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgv(process.argv.slice(2));
   try {
@@ -1080,6 +1252,8 @@ async function main(): Promise<number> {
         return adminTakeover(parsed);
       case 'cards':
         return adminCards(parsed);
+      case 'import':
+        return adminImport(parsed);
       case 'check-gate':
         return adminCheckGate(parsed);
       case 'backup':
@@ -1111,9 +1285,10 @@ async function main(): Promise<number> {
             '  lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force] [--openssl <path>]',
             '  takeover --db <path> --instance <id>',
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
+            '  import --db <path> --dir <backlog> --state <state.json> [--lock <lock>] [--git-dir <dir>] [--dry-run] [--allow-lock-drift]',
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
             '        [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]',
-            '        [--poll-interval-ms N]',
+            '        [--poll-interval-ms N] [--enqueue-interval-ms N]',
             '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',
             '  breaker clear --db <path> [--by <actor>]',
             '  worker wait --config <client.json> [--cursor N] [--timeout-ms N] (refreshes the slot session heartbeat first)',
@@ -1132,6 +1307,8 @@ async function main(): Promise<number> {
             '  reviewer packet --config <client.json> --review <id>',
             '  reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command>',
             '        [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]',
+            REVIEWER_POOL_USAGE,
+            '  reviewer pool report|drafts|show|propose|approve|reject|withdraw|split|audit|sync --config <client.json> ... (see above)',
           ].join('\n'),
         );
         return 2;

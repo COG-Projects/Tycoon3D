@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ActionHandler, ExecuteOutcome, OutboxHandlers } from './github';
+import { evaluateCheckGateRuns } from './enqueue-driver';
 
 export interface GitHubHttpRequest {
   url: string;
@@ -259,6 +260,96 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
     return { ok: true, transient: false, mergeSha };
   }
 
+  interface SyncFile {
+    path: string;
+    content: string;
+  }
+
+  function syncFiles(payload: Record<string, any>): SyncFile[] {
+    if (!Array.isArray(payload.files)) return [];
+    return payload.files.filter(
+      (file: any): file is SyncFile =>
+        Boolean(file) && typeof file.path === 'string' && file.path.length > 0 && typeof file.content === 'string',
+    );
+  }
+
+  /** `CI gate` state on one commit (same shared rule as the enqueue driver). */
+  async function syncCheckGate(headSha: string): Promise<{ state: 'green' | 'pending' | 'failed'; error?: string }> {
+    const result = await rest('GET', `/repos/${repo}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`);
+    if (result.status !== 200) return { state: 'pending', error: `check runs read returned HTTP ${result.status}` };
+    const outcome = evaluateCheckGateRuns(result.data?.check_runs, headSha);
+    if (outcome.state === 'failed') return { state: 'failed', error: `CI gate completed with ${outcome.conclusion}` };
+    return { state: outcome.state };
+  }
+
+  /** PR body for a card PR: always carry the scope marker line (`Card: <ID> — <title>`). */
+  function cardPrBody(payload: Record<string, any>): string {
+    const body = String(payload.body ?? '');
+    const cardId = String(payload.card_id ?? '');
+    if (!cardId || /^[ \t]*Card:[ \t]*(.*)$/m.test(body)) return body;
+    const title = String(payload.title ?? cardId).replace(/[\r\n]+/g, ' ').trim() || cardId;
+    const marker = `Card: ${cardId} — ${title}`;
+    return body.length > 0 ? `${marker}\n\n${body}` : `${marker}\n`;
+  }
+
+  /**
+   * Build one commit on top of the current base branch from a files list and
+   * move the sync branch to it (fast-forward only). Blobs, tree, commit, ref
+   * use the Git Data API so the sync PR needs no local worktree or push.
+   */
+  async function ensureSyncCommit(
+    payload: Record<string, any>,
+    branch: string,
+    base: string,
+    files: SyncFile[],
+  ): Promise<{ ok: true; headSha: string } | { ok: false; outcome: ExecuteOutcome }> {
+    const baseRef = await rest('GET', `/repos/${repo}/git/ref/heads/${encodeBranch(base)}`);
+    if (baseRef.status !== 200) return { ok: false, outcome: restFailure('read base branch', baseRef.status, baseRef.data) };
+    const baseSha = lower(baseRef.data?.object?.sha);
+    const baseCommit = await rest('GET', `/repos/${repo}/git/commits/${baseSha}`);
+    if (baseCommit.status !== 200) return { ok: false, outcome: restFailure('read base commit', baseCommit.status, baseCommit.data) };
+    const baseTree = baseCommit.data?.tree?.sha;
+    const blobs: Array<{ path: string; sha: string }> = [];
+    for (const file of files) {
+      const blob = await rest('POST', `/repos/${repo}/git/blobs`, { content: file.content, encoding: 'utf-8' });
+      if (blob.status !== 201 && blob.status !== 200) return { ok: false, outcome: restFailure(`create blob ${file.path}`, blob.status, blob.data) };
+      blobs.push({ path: file.path, sha: String(blob.data?.sha ?? '') });
+    }
+    const tree = await rest('POST', `/repos/${repo}/git/trees`, {
+      base_tree: baseTree,
+      tree: blobs.map((blob) => ({ path: blob.path, mode: '100644', type: 'blob', sha: blob.sha })),
+    });
+    if (tree.status !== 201 && tree.status !== 200) return { ok: false, outcome: restFailure('create sync tree', tree.status, tree.data) };
+    const commit = await rest('POST', `/repos/${repo}/git/commits`, {
+      message: `Board cards sync (run ${payload.sync_run_id ?? ''})`,
+      tree: tree.data?.sha,
+      parents: [baseSha],
+    });
+    if (commit.status !== 201 && commit.status !== 200) return { ok: false, outcome: restFailure('create sync commit', commit.status, commit.data) };
+    const headSha = lower(commit.data?.sha);
+    if (!headSha) return { ok: false, outcome: { status: 'retry', error: 'create sync commit returned no sha' } };
+    const ref = await rest('GET', `/repos/${repo}/git/ref/heads/${encodeBranch(branch)}`);
+    if (ref.status === 404) {
+      const createdRef = await rest('POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: headSha });
+      if (createdRef.status !== 201 && createdRef.status !== 200) {
+        return { ok: false, outcome: restFailure('create sync branch', createdRef.status, createdRef.data) };
+      }
+    } else if (ref.status === 200) {
+      if (lower(ref.data?.object?.sha) !== headSha) {
+        // Force is safe here: execute only reaches this point when no open PR
+        // uses the sync branch (open marker PRs are adopted before this call,
+        // any other open PR on the branch is rejected). After a squash merge
+        // the old branch head is not an ancestor of the new base commit, so a
+        // fast-forward-only update would fail on every later sync.
+        const patched = await rest('PATCH', `/repos/${repo}/git/refs/heads/${encodeBranch(branch)}`, { sha: headSha, force: true });
+        if (patched.status !== 200) return { ok: false, outcome: restFailure('update sync branch', patched.status, patched.data) };
+      }
+    } else {
+      return { ok: false, outcome: restFailure('read sync branch', ref.status, ref.data) };
+    }
+    return { ok: true, headSha };
+  }
+
   const handlers: Record<keyof OutboxHandlers, ActionHandler> = {
     push_branch: {
       readBack: async (payload) => {
@@ -318,7 +409,7 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
           if (existing) return { status: 'done', result: prResult(existing, payload.head_sha) };
           const created = await rest('POST', `/repos/${repo}/pulls`, {
             title: payload.title ?? payload.card_id ?? branch,
-            body: payload.body ?? '',
+            body: cardPrBody(payload),
             head: branch,
             base,
           });
@@ -466,6 +557,56 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
       readBack: async (payload) => {
         const branch = String(payload.head_branch ?? 'board/cards-sync');
         const head = lower(payload.head_sha);
+        const files = syncFiles(payload);
+        if (files.length > 0) {
+          const marker = String(payload.marker ?? '');
+          if (!marker) return { status: 'absent' };
+          try {
+            const pulls = (await findPulls(branch, 'all')).filter(
+              (row) => row?.head?.ref === branch && String(row?.body ?? '').includes(marker),
+            );
+            const pr = pulls.find((row) => row?.state === 'open') ?? pulls.find((row) => row?.merged_at);
+            if (!pr) return { status: 'absent' };
+            if (pr.merged_at) {
+              const full = await rest('GET', `/repos/${repo}/pulls/${pr.number}`);
+              const mergeSha = lower(full.data?.merge_commit_sha);
+              if (full.status === 200 && mergeSha) {
+                return {
+                  status: 'done',
+                  result: { ...prResult(pr), head_sha: lower(pr.head?.sha), merged: true, merge_commit_sha: mergeSha, expected_merge_sha: mergeSha },
+                };
+              }
+              return { status: 'absent' };
+            }
+            // Open PR: adopt only when it already sits in the merge queue.
+            const state = await graphql({ query: PR_MERGE_STATE_QUERY, variables: { id: pr.node_id } });
+            const node = state.data?.node;
+            if (!state.errors?.length && node) {
+              if (node.merged === true) {
+                const mergeSha = lower(node.mergeCommit?.oid);
+                if (mergeSha) {
+                  return { status: 'done', result: { ...prResult(pr), merged: true, merge_commit_sha: mergeSha, expected_merge_sha: mergeSha } };
+                }
+              }
+              const entry = node.mergeQueueEntry;
+              if (entry && typeof entry === 'object') {
+                return {
+                  status: 'done',
+                  result: {
+                    ...prResult(pr),
+                    head_sha: lower(pr.head?.sha),
+                    queue_entry_id: entry.id ?? null,
+                    expected_merge_sha: lower(entry.headCommit?.oid) || null,
+                    merged: false,
+                  },
+                };
+              }
+            }
+          } catch {
+            // Execute retries; duplicate sync PRs are answered by marker read-back.
+          }
+          return { status: 'absent' };
+        }
         if (!head) return { status: 'absent' };
         try {
           const pulls = await findPulls(branch, 'all');
@@ -488,9 +629,83 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
       },
       execute: async (payload) => {
         const branch = String(payload.head_branch ?? 'board/cards-sync');
-        const head = lower(payload.head_sha);
         const base = String(payload.base_branch ?? 'main');
         const digest = String(payload.digest ?? '');
+        const files = syncFiles(payload);
+        if (files.length > 0) {
+          const marker = String(payload.marker ?? '');
+          if (!marker) return { status: 'rejected', error: 'sync_pr files payload missing marker' };
+          try {
+            const branchPulls = (await findPulls(branch, 'all')).filter((row) => row?.head?.ref === branch);
+            const openPulls = branchPulls.filter((row) => row?.state === 'open');
+            const adopted = openPulls.find((row) => String(row?.body ?? '').includes(marker)) ?? null;
+            if (openPulls.length > 0 && !adopted) {
+              return { status: 'rejected', error: `an open pull request already uses branch ${branch} without this sync marker` };
+            }
+            let pr: any = adopted;
+            let headSha = lower(pr?.head?.sha);
+            if (!pr) {
+              const ensured = await ensureSyncCommit(payload, branch, base, files);
+              if (!ensured.ok) return ensured.outcome;
+              headSha = ensured.headSha;
+              const created = await rest('POST', `/repos/${repo}/pulls`, {
+                title: `Board cards sync (run ${payload.sync_run_id ?? ''})`,
+                // `Workflow: tooling` is required by the PR scope gate; the
+                // sync files (docs/backlog/<ID>.md, docs/workflow-v5/cards.lock.json)
+                // are in TOOLING_PATHS and the marker below binds this run.
+                body: `Workflow: tooling\n\nAutomated card pool sync (run ${payload.sync_run_id ?? ''}).\n\nMarker: \`${marker}\`\n\nDigest: \`${digest}\`\n\nFiles:\n${files.map((file) => `- \`${file.path}\``).join('\n')}`,
+                head: branch,
+                base,
+              });
+              if (created.status === 201 || created.status === 200) {
+                pr = created.data;
+              } else if (created.status === 422) {
+                const reused = (await findPulls(branch, 'open')).find(
+                  (row) => row?.head?.ref === branch && String(row?.body ?? '').includes(marker),
+                );
+                if (!reused) return { status: 'retry', error: 'sync PR create returned 422; marker read-back adopts an existing PR' };
+                pr = reused;
+              } else {
+                return restFailure('create sync pull request', created.status, created.data);
+              }
+              if (!headSha) headSha = lower(pr?.head?.sha);
+            }
+            if (!pr || !pr.node_id) return { status: 'retry', error: 'sync pull request is missing a node id' };
+            if (!headSha) return { status: 'retry', error: 'sync pull request head SHA is missing' };
+            const full = await rest('GET', `/repos/${repo}/pulls/${pr.number}`);
+            if (full.status === 200 && full.data?.merged === true) {
+              const mergeSha = lower(full.data?.merge_commit_sha);
+              if (mergeSha) {
+                return { status: 'done', result: { ...prResult(pr), head_sha: headSha, merged: true, merge_commit_sha: mergeSha, expected_merge_sha: mergeSha } };
+              }
+              return { status: 'retry', error: 'merged sync PR has no merge commit yet' };
+            }
+            const gate = await syncCheckGate(headSha);
+            if (gate.state === 'failed') return { status: 'rejected', error: `sync PR CI gate failed: ${gate.error ?? 'unknown'}` };
+            if (gate.state !== 'green') {
+              return { status: 'retry', error: gate.error ?? 'CI gate is not green on the sync PR head yet', retryAfterMs: 10_000 };
+            }
+            const enqueued = await graphql({ query: ENQUEUE_MUTATION, variables: { input: { pullRequestId: pr.node_id } } });
+            if (enqueued.errors?.length) return gqlFailure('enqueuePullRequest', enqueued.errors);
+            const entry = enqueued.data?.enqueuePullRequest?.mergeQueueEntry;
+            if (!entry || typeof entry !== 'object') return { status: 'retry', error: 'enqueuePullRequest returned no merge queue entry' };
+            return {
+              status: 'done',
+              result: {
+                ...prResult(pr),
+                head_sha: headSha,
+                queue_entry_id: entry.id ?? null,
+                expected_merge_sha: lower(entry.headCommit?.oid) || null,
+                merged: false,
+              },
+            };
+          } catch (error) {
+            return { status: 'retry', error: errorText(error) };
+          }
+        }
+        // Legacy single-commit sync (no files list): create the PR only; the
+        // branch head is pushed by the caller (C5 tests and old callers).
+        const head = lower(payload.head_sha);
         if (!head) return { status: 'rejected', error: 'sync_pr payload missing head_sha' };
         try {
           const created = await rest('POST', `/repos/${repo}/pulls`, {

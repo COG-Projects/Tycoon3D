@@ -8,6 +8,7 @@ import type { OutboxHandlers } from './github';
 import { createGitHubHandlers, type GitHubHttp, type GitPushFn, type GraphQLFn } from './github-api';
 import { paceBeforePush, type PacingOptions } from './pacing';
 import { createGitHubReviewReader, type ReviewPacketReader } from './review-github';
+import { createGitHubCheckGateReader, type CheckGateReader } from './enqueue-driver';
 
 export interface GitHubRuntimeOptions {
   /** owner/name */
@@ -34,6 +35,8 @@ export interface GitHubRuntime {
   graphql: GraphQLFn;
   /** Read-only GitHub reader for reviewer packets. */
   reviewReader: ReviewPacketReader;
+  /** Read-only `CI gate` check reader for the automatic enqueue driver. */
+  checkGate: CheckGateReader;
 }
 
 export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntime {
@@ -101,11 +104,13 @@ export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntim
     },
   };
   const reviewReader = createGitHubReviewReader({ repo: options.repo, http, baseUrl });
+  const checkGate = createGitHubCheckGateReader({ repo: options.repo, http, baseUrl });
   return {
     handlers,
     tokenManager,
     tokenState: () => tokenManager.state(),
     graphql,
     reviewReader,
+    checkGate,
   };
 }

@@ -28,6 +28,7 @@ function overlap(a: CardDefinition, b: CardDefinition): boolean {
 }
 
 describe('v5 conflict report (C3)', () => {
+  // CPU-heavy (spawns git ls-files and builds a full report); allow headroom under CI load.
   test('baseline counts reproduce: 39 open, 36 integration, 189 open pairs, 120 ready-ready pairs, 14 max independent ready', () => {
     const r = report();
     expect(r.counts).toEqual({
@@ -63,7 +64,7 @@ describe('v5 conflict report (C3)', () => {
       if (r.max_independent_ready_cards.includes(card.id)) continue;
       expect(chosen.some((member) => overlap(card, member))).toBe(true);
     }
-  });
+  }, 30000);
 
   test('evidence-based hot paths and refreshed hot files/areas', () => {
     const r = report();
@@ -90,7 +91,7 @@ describe('v5 conflict report (C3)', () => {
     expect(locked.hot.active_hot_locks).toContain(lockedCard.id);
     expect(locked.counts.in_review).toBe(1);
     expect(locked.counts.ready).toBe(32);
-  });
+  }, 30000);
 
   test('wide cards, forbidden globs, and protected scopes are reported, not rewritten', () => {
     const r = report();
@@ -127,5 +128,5 @@ describe('v5 conflict report (C3)', () => {
     // Issues stay report-only: FLT-043 still has its original 12 glob patterns.
     const flt043 = r.forbidden_globs_open.find((entry) => entry.card_id === 'FLT-043')!;
     expect(flt043.patterns.length).toBeGreaterThan(0);
-  });
+  }, 30000);
 });

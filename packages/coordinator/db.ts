@@ -237,6 +237,32 @@ CREATE TABLE IF NOT EXISTS idempotency (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (slot_id, route, key)
 );
+CREATE TABLE IF NOT EXISTS card_drafts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  scope_digest TEXT NOT NULL,
+  state TEXT NOT NULL,
+  author_slot TEXT NOT NULL,
+  reviewer_slot TEXT,
+  split_of TEXT,
+  note TEXT,
+  review_note TEXT,
+  sync_run_id INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS card_drafts_card ON card_drafts (card_id, state);
+CREATE TABLE IF NOT EXISTS card_audits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_id TEXT NOT NULL,
+  reviewer_slot TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT NOT NULL,
+  follow_up_card_id TEXT,
+  at INTEGER NOT NULL
+);
 `;
 
 export const DEFAULT_META: Readonly<Record<string, string>> = Object.freeze({

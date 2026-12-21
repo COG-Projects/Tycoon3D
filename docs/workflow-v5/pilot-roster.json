@@ -1,0 +1,21 @@
+{
+  "pcs": [
+    {
+      "id": "pc1",
+      "account": "a",
+      "host": "192.168.178.101",
+      "coordinator": true,
+      "workers": ["agent-a1", "agent-a2", "agent-a3", "agent-a4"],
+      "reviewers": ["taskmaster-a1"],
+      "max_open": 5
+    },
+    {
+      "id": "pc2",
+      "account": "b",
+      "host": "192.168.178.114",
+      "workers": ["agent-b1", "agent-b2", "agent-b3", "agent-b4"],
+      "reviewers": ["taskmaster-b1"],
+      "max_open": 5
+    }
+  ]
+}

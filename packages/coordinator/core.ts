@@ -55,6 +55,14 @@ import {
   validateScopePattern,
 } from './paths';
 import { redactSecrets } from './redact';
+import { parseCardDefinition } from './cards';
+import {
+  DRAFT_STATES,
+  buildLockText,
+  renderCardContent,
+  unlockCounts,
+  validateDraftContent,
+} from './pool';
 import type {
   ReviewCardDefinitionResult,
   ReviewChecksResult,
@@ -802,6 +810,7 @@ export class Coordinator {
     const expired = this.expireLeases(nowV);
     const breaker = this.checkBreaker(nowV);
     const alerts = this.checkReviewAlerts(nowV);
+    this.checkSyncTimeout(nowV);
     return {
       ...expired,
       breaker,
@@ -2042,6 +2051,12 @@ export class Coordinator {
     nowV: number,
     notify: Array<{ cardId: string; oldSlot: string }>,
   ): 'skipped' | 'merged' | 'retried' | 'changes' | 'none' {
+    // A sync PR is not a card: handle it before the card PR lookup.
+    const syncInfo = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+    const syncState = getMeta(this.db, 'sync_state');
+    if (syncInfo && syncInfo.node_id && obs.pr_node_id === syncInfo.node_id && (syncState === 'queued' || syncState === 'landing')) {
+      return this.applySyncObservationLocked(obs, syncInfo, nowV);
+    }
     const pr = this.db.query('SELECT * FROM pull_requests WHERE pr_node_id = ? ORDER BY id DESC LIMIT 1').get(obs.pr_node_id) as any;
     if (!pr) return 'skipped';
     const card = this.cardRow(pr.card_id);
@@ -2228,10 +2243,11 @@ export class Coordinator {
       return report;
     });
     for (const entry of notify) this.notifyClaimable(entry.cardId, entry.oldSlot);
+    if (result.merged > 0 && getMeta(this.db, 'sync_state') === 'idle') this.notifyNextClaimable();
     return result;
   }
 
-  /** Poller input: PR node ids for every queued/landing card not yet merged/closed. */
+  /** Poller input: PR node ids for every queued/landing card plus an active sync PR. */
   queuePrNodeIds(): string[] {
     const rows = this.db
       .query(
@@ -2240,7 +2256,13 @@ export class Coordinator {
            AND p.state NOT IN ('merged', 'closed', 'superseded')`,
       )
       .all() as Array<{ pr_node_id: string }>;
-    return rows.map((row) => row.pr_node_id);
+    const ids = new Set(rows.map((row) => row.pr_node_id));
+    const syncState = getMeta(this.db, 'sync_state');
+    if (syncState === 'queued' || syncState === 'landing') {
+      const info = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+      if (typeof info.node_id === 'string' && info.node_id.length > 0) ids.add(info.node_id);
+    }
+    return [...ids];
   }
 
   /** Poller cadence input: queue work needs 10 s polls; active reviews 30 s; else idle. */
@@ -2322,10 +2344,14 @@ export class Coordinator {
     return this.writeTx(() => {
       const queueBusy = this.hasQueueWorkLocked();
       const paused = getMeta(this.db, 'mutations_paused') === '1';
+      // A sync PR row is only active while the sync window is pending; blocked
+      // or already-queued runs never dispatch a leftover or resurrected row.
+      const syncState = getMeta(this.db, 'sync_state');
       const row = this.db
         .query(
           `SELECT * FROM outbox WHERE state IN ('pending', 'in_flight') AND (state = 'in_flight' OR next_try_at <= ?)
            ${queueBusy ? "AND action != 'sync_pr'" : ''}
+           ${syncState !== 'pending' ? "AND action != 'sync_pr'" : ''}
            ${paused ? "AND action != 'enqueue_pr'" : ''} ORDER BY id LIMIT 1`,
         )
         .get(nowV) as any;
@@ -2369,8 +2395,12 @@ export class Coordinator {
         readBack = { status: 'absent' };
       }
       if (readBack.status === 'done') {
-        this.writeTx(() => this.finishRowDoneLocked(row, readBack.result ?? {}, nowV));
+        const applied = this.writeTx(() => this.finishRowDoneLocked(row, readBack.result ?? {}, nowV));
         report.processed += 1;
+        if (!applied) {
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'cancelled' });
+          continue;
+        }
         report.done += 1;
         report.adopted += 1;
         report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: fresh ? 'adopted_existing' : 'adopted' });
@@ -2386,31 +2416,49 @@ export class Coordinator {
       }
       if (this.testHooks?.afterExecute) this.testHooks.afterExecute(row, outcome);
       if (outcome.status === 'done') {
-        this.writeTx(() => this.finishRowDoneLocked(row, outcome.result ?? {}, nowV));
+        const applied = this.writeTx(() => this.finishRowDoneLocked(row, outcome.result ?? {}, nowV));
         report.processed += 1;
-        report.done += 1;
-        report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'done' });
+        if (applied) {
+          report.done += 1;
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'done' });
+        } else {
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'cancelled' });
+        }
       } else if (outcome.status === 'retry') {
-        this.writeTx(() => {
+        const applied = this.writeTx(() => {
+          const current = this.db.query('SELECT state FROM outbox WHERE id = ?').get(row.id) as { state: string } | null;
+          if (!current || current.state !== 'in_flight') return false;
           const attempts = Number(row.attempts) || 1;
           const backoff = outcome.retryAfterMs ?? OUTBOX_BACKOFF_MS[Math.min(attempts - 1, OUTBOX_BACKOFF_MS.length - 1)]!;
           this.db
             .query("UPDATE outbox SET state = 'pending', next_try_at = ?, last_error = ?, updated_at = ? WHERE id = ?")
             .run(nowV + backoff, outcome.error, nowV, row.id);
+          return true;
         });
         report.processed += 1;
-        report.retried += 1;
-        report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'retry' });
+        if (applied) {
+          report.retried += 1;
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'retry' });
+        } else {
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'cancelled' });
+        }
       } else {
-        this.writeTx(() => {
+        const applied = this.writeTx(() => {
+          const current = this.db.query('SELECT state FROM outbox WHERE id = ?').get(row.id) as { state: string } | null;
+          if (!current || current.state !== 'in_flight') return false;
           this.db
             .query("UPDATE outbox SET state = 'failed', last_error = ?, result = ?, updated_at = ? WHERE id = ?")
             .run(outcome.error, JSON.stringify(outcome.result ?? {}), nowV, row.id);
           this.applyOutboxFailedLocked(row, outcome.error, nowV);
+          return true;
         });
         report.processed += 1;
-        report.failed += 1;
-        report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'rejected' });
+        if (applied) {
+          report.failed += 1;
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'rejected' });
+        } else {
+          report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'cancelled' });
+        }
       }
     }
     if (this.waiters.length > 0) {
@@ -2421,14 +2469,15 @@ export class Coordinator {
     return report;
   }
 
-  private finishRowDoneLocked(row: OutboxRow, result: Record<string, any>, nowV: number): void {
-    const current = this.db.query('SELECT * FROM outbox WHERE id = ?').get(row.id) as any;
-    if (!current) return;
-    if (current.state === 'done') return;
+  /** Apply a done result once; a row cancelled or changed mid-flight is left untouched. */
+  private finishRowDoneLocked(row: OutboxRow, result: Record<string, any>, nowV: number): boolean {
+    const current = this.db.query('SELECT state FROM outbox WHERE id = ?').get(row.id) as { state: string } | null;
+    if (!current || current.state !== 'in_flight') return false;
     this.db
       .query("UPDATE outbox SET state = 'done', result = ?, last_error = NULL, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(result ?? {}), nowV, row.id);
     this.applyOutboxDoneLocked(row, result ?? {}, nowV);
+    return true;
   }
 
   private applyOutboxDoneLocked(row: OutboxRow, result: Record<string, any>, nowV: number): void {
@@ -2528,6 +2577,12 @@ export class Coordinator {
         return;
       }
       case 'dequeue_pr': {
+        if (payload.sync_run_id != null) {
+          const syncPayload = { sync_run_id: payload.sync_run_id, pr_node_id: payload.pr_node_id ?? null };
+          this.emitEventLocked('board', 'sync.dequeued', syncPayload);
+          this.auditLocked('coordinator', 'sync.dequeued', null, syncPayload);
+          return;
+        }
         const pr = this.prRow(Number(payload.pull_request_id));
         if (!pr) return;
         this.db
@@ -2551,8 +2606,34 @@ export class Coordinator {
       case 'sync_pr': {
         const syncRunId = Number(payload.sync_run_id);
         const nowState = getMeta(this.db, 'sync_state');
-        this.db.query("UPDATE sync_runs SET state = 'queued', attempts = attempts + 1, updated_at = ? WHERE id = ?").run(nowV, syncRunId);
+        const resultHead = String(result.head_sha ?? '').toLowerCase();
+        this.db
+          .query("UPDATE sync_runs SET state = 'queued', attempts = attempts + 1, head_sha = CASE WHEN ? != '' THEN ? ELSE head_sha END, updated_at = ? WHERE id = ?")
+          .run(resultHead, resultHead, nowV, syncRunId);
         if (nowState === 'pending') setMeta(this.db, 'sync_state', 'queued');
+        if (payload.marker || Array.isArray(payload.draft_ids)) {
+          const info = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+          const merged = result.merged === true;
+          const nextInfo = {
+            ...info,
+            sync_run_id: syncRunId,
+            marker: payload.marker ?? info.marker ?? null,
+            node_id: result.pr_node_id ?? info.node_id ?? null,
+            number: result.pr_number ?? info.number ?? null,
+            url: result.url ?? info.url ?? null,
+            head_sha: resultHead || String(info.head_sha ?? '').toLowerCase() || null,
+            queue_entry_id: result.queue_entry_id ?? null,
+            expected_merge_sha: String(result.expected_merge_sha ?? result.merge_commit_sha ?? '').toLowerCase() || null,
+          };
+          setMeta(this.db, 'sync_pr_info', JSON.stringify(nextInfo));
+          if (merged) {
+            const mergeSha = String(result.merge_commit_sha ?? result.expected_merge_sha ?? '').toLowerCase();
+            if (mergeSha) {
+              this.completePoolSyncLocked(nextInfo, mergeSha, nowV);
+              return;
+            }
+          }
+        }
         this.emitEventLocked('board', 'sync.queued', { sync_run_id: syncRunId, pr_number: result.pr_number ?? null });
         this.auditLocked('coordinator', 'sync.queued', null, { sync_run_id: syncRunId, pr_number: result.pr_number ?? null });
         return;
@@ -2593,6 +2674,11 @@ export class Coordinator {
 
   private applyOutboxFailedLocked(row: OutboxRow, error: string, nowV: number): void {
     const payload = row.payload;
+    if (row.action === 'sync_pr' && (payload.marker || Array.isArray(payload.draft_ids))) {
+      const info = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+      this.blockPoolSyncLocked({ ...info, sync_run_id: payload.sync_run_id ?? info.sync_run_id }, `sync PR failed: ${error}`, nowV);
+      return;
+    }
     if (row.action === 'enqueue_pr') {
       const pr = this.prRow(Number(payload.pull_request_id));
       if (pr) {
@@ -2677,9 +2763,11 @@ export class Coordinator {
   /**
    * Find a card this worker slot could claim right now (PLAN 5.4): prefer the
    * slot's own `changes` card inside the 5-minute first-refusal window, then
-   * the oldest conflict-free claimable card. The first-refusal rule mirrors
-   * `claimCard`: a `changes` card inside the window is reserved for its old
-   * slot and skipped by others only while the old slot is online and waiting.
+   * the highest-unlock conflict-free claimable card (unlock-first ordering,
+   * PLAN 5.5; ties break by creation time then card ID). The first-refusal
+   * rule mirrors `claimCard`: a `changes` card inside the window is reserved
+   * for its old slot and skipped by others only while the old slot is online
+   * and waiting.
    */
   private nextClaimableForSlotLocked(
     slotId: string,
@@ -2690,8 +2778,15 @@ export class Coordinator {
     const rows = this.db
       .query("SELECT * FROM cards WHERE status IN ('ready', 'changes') ORDER BY created_at ASC, id ASC")
       .all() as any[];
+    // Unlock count = how many non-accepted cards list this card in `deps`.
+    const unlockRows = this.db.query('SELECT id, deps, status FROM cards WHERE status != ?').all('accepted') as Array<{
+      id: string;
+      deps: string;
+      status: string;
+    }>;
+    const unlocks = unlockCounts(unlockRows);
     let ownChanges: { card: any; until: number } | null = null;
-    let other: { card: any; exclusive: boolean; first_refusal_until: number | null } | null = null;
+    const candidates: Array<{ card: any; exclusive: boolean; first_refusal_until: number | null }> = [];
     for (const card of rows) {
       let exclusive = false;
       let until: number | null = null;
@@ -2717,15 +2812,22 @@ export class Coordinator {
           }
         }
       }
-      if (other) continue;
       const scopeRows = this.scopeRows(card.id) as Array<{ path: string }>;
       if (scopeRows.length === 0) continue;
       if (scopeRows.some((row) => this.findLockConflict(card.id, row.path))) continue;
-      other = { card, exclusive, first_refusal_until: until };
+      candidates.push({ card, exclusive, first_refusal_until: until });
     }
     if (ownChanges) return { card_id: ownChanges.card.id, exclusive: true, first_refusal_until: ownChanges.until };
-    if (other) return { card_id: other.card.id, exclusive: other.exclusive, first_refusal_until: other.first_refusal_until };
-    return null;
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => {
+      const byUnlock = (unlocks.get(b.card.id) ?? 0) - (unlocks.get(a.card.id) ?? 0);
+      if (byUnlock !== 0) return byUnlock;
+      const byCreated = Number(a.card.created_at) - Number(b.card.created_at);
+      if (byCreated !== 0) return byCreated;
+      return String(a.card.id) < String(b.card.id) ? -1 : String(a.card.id) > String(b.card.id) ? 1 : 0;
+    });
+    const best = candidates[0]!;
+    return { card_id: best.card.id, exclusive: best.exclusive, first_refusal_until: best.first_refusal_until };
   }
 
   /**
@@ -3113,6 +3215,699 @@ export class Coordinator {
     return this.db.query('SELECT * FROM locks ORDER BY folded_key').all() as any[];
   }
 
+  // ------------------------------------------------------------ pool work
+  // Reviewer-only pool work (PLAN 5.5, 5.6): propose / approve / reject /
+  // withdraw card drafts, split blocked or wide cards into replacement drafts,
+  // audit accepted work, and request one synced card PR (board/cards-sync).
+
+  private requireReviewerSlot(slotId: string): any {
+    const slot = this.slotRow(slotId);
+    if (!slot) throw new CoordinatorError('NOT_FOUND', `slot ${slotId} not found`);
+    if (slot.revoked) throw new CoordinatorError('NOT_OWNER', 'slot is revoked');
+    if (slot.role !== 'reviewer') throw new CoordinatorError('NOT_OWNER', `slot ${slotId} is a ${slot.role}, not a reviewer`);
+    return slot;
+  }
+
+  private draftRow(draftId: number): any | null {
+    return (this.db.query('SELECT * FROM card_drafts WHERE id = ?').get(draftId) as any) ?? null;
+  }
+
+  private draftView(row: any): any {
+    return {
+      draft_id: row.id,
+      card_id: row.card_id,
+      state: row.state,
+      author_slot: row.author_slot,
+      reviewer_slot: row.reviewer_slot,
+      split_of: row.split_of,
+      note: row.note,
+      review_note: row.review_note,
+      sync_run_id: row.sync_run_id,
+      sha256: row.sha256,
+      scope_digest: row.scope_digest,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      content: row.content,
+    };
+  }
+
+  private openDraftForCardLocked(cardId: string, exceptDraftId?: number): any | null {
+    return (
+      (this.db
+        .query("SELECT * FROM card_drafts WHERE card_id = ? AND state IN ('proposed', 'approved') AND id != ? LIMIT 1")
+        .get(cardId, exceptDraftId ?? 0) as any) ?? null
+    );
+  }
+
+  /** Internal: validate one draft input and insert it as `proposed` (no commit). */
+  private proposeDraftLocked(slotId: string, input: Record<string, unknown>, nowV: number): any {
+    const rawContent = typeof input.content === 'string' ? input.content : renderCardContent(input as any);
+    const trackedFiles = Array.isArray(input.tracked_files)
+      ? (input.tracked_files as unknown[]).filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    const validated = validateDraftContent(rawContent, trackedFiles);
+    const { definition } = validated;
+    const cardId = definition.id;
+    if (this.cardRow(cardId)) throw new CoordinatorError('CARD_STATE', `card ${cardId} already exists`);
+    const open = this.openDraftForCardLocked(cardId);
+    if (open) throw new CoordinatorError('CARD_STATE', `card ${cardId} already has open draft ${open.id}`);
+    const splitOf = typeof input.split_of === 'string' && input.split_of.length > 0 ? input.split_of : null;
+    if (splitOf) {
+      if (splitOf === cardId) throw new CoordinatorError('INVALID_REQUEST', 'a card cannot be a split of itself');
+      const source = this.cardRow(splitOf);
+      if (!source) throw new CoordinatorError('NOT_FOUND', `source card ${splitOf} not found`);
+      if (source.status === 'accepted') {
+        throw new CoordinatorError('CARD_STATE', `accepted card ${splitOf} is immutable; propose a follow-up card instead`);
+      }
+    }
+    for (const dep of definition.deps) {
+      const exists =
+        Boolean(this.cardRow(dep)) ||
+        Boolean(this.db.query("SELECT 1 AS x FROM card_drafts WHERE card_id = ? AND state IN ('proposed', 'approved') LIMIT 1").get(dep));
+      if (!exists) throw new CoordinatorError('INVALID_REQUEST', `unknown dependency ${dep}; deps must name existing cards or open drafts`);
+    }
+    const note = typeof input.note === 'string' ? input.note.slice(0, 2000) : null;
+    const info = this.db
+      .query(
+        `INSERT INTO card_drafts (card_id, content, sha256, scope_digest, state, author_slot, split_of, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?)`,
+      )
+      .run(cardId, validated.content, validated.sha256, validated.scope_digest, slotId, splitOf, note, nowV, nowV);
+    const draftId = Number(info.lastInsertRowid);
+    this.auditLocked(slotId, 'pool.draft.proposed', cardId, { draft_id: draftId, split_of: splitOf, sha256: validated.sha256 });
+    return this.draftRow(draftId);
+  }
+
+  proposeCard(slotId: string, input: Record<string, unknown>): any {
+    return this.writeTx(() => {
+      this.requireReviewerSlot(slotId);
+      const row = this.proposeDraftLocked(slotId, input ?? {}, this.now());
+      this.emitEventLocked('board', 'pool.draft.proposed', { draft_id: row.id, card_id: row.card_id, author_slot: slotId, split_of: row.split_of });
+      return this.draftView(row);
+    });
+  }
+
+  listDrafts(slotId: string, opts: { state?: string; card_id?: string } = {}): any[] {
+    this.requireReviewerSlot(slotId);
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (opts.state !== undefined && opts.state !== '') {
+      if (!(DRAFT_STATES as readonly string[]).includes(opts.state)) {
+        throw new CoordinatorError('INVALID_REQUEST', `state must be one of ${DRAFT_STATES.join(', ')}`);
+      }
+      clauses.push('state = ?');
+      params.push(opts.state);
+    }
+    if (opts.card_id) {
+      clauses.push('card_id = ?');
+      params.push(opts.card_id);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db.query(`SELECT * FROM card_drafts ${where} ORDER BY id DESC`).all(...params) as any[];
+    return rows.map((row) => this.draftView(row));
+  }
+
+  getDraft(slotId: string, draftId: number): any {
+    this.requireReviewerSlot(slotId);
+    const row = this.draftRow(draftId);
+    if (!row) throw new CoordinatorError('NOT_FOUND', `draft ${draftId} not found`);
+    return this.draftView(row);
+  }
+
+  approveDraft(slotId: string, draftId: number, input: { note?: string } = {}): any {
+    return this.writeTx(() => {
+      this.requireReviewerSlot(slotId);
+      const row = this.draftRow(draftId);
+      if (!row) throw new CoordinatorError('NOT_FOUND', `draft ${draftId} not found`);
+      if (row.state !== 'proposed') throw new CoordinatorError('CARD_STATE', `draft ${draftId} is ${row.state}, not proposed`);
+      if (this.cardRow(row.card_id)) throw new CoordinatorError('CARD_STATE', `card ${row.card_id} already exists`);
+      const other = this.openDraftForCardLocked(row.card_id, draftId);
+      if (other) throw new CoordinatorError('CARD_STATE', `card ${row.card_id} already has open draft ${other.id}`);
+      validateDraftContent(row.content, []);
+      const nowV = this.now();
+      const note = typeof input.note === 'string' ? input.note.slice(0, 2000) : null;
+      this.db
+        .query("UPDATE card_drafts SET state = 'approved', reviewer_slot = ?, review_note = ?, updated_at = ? WHERE id = ?")
+        .run(slotId, note, nowV, draftId);
+      const payload = { draft_id: draftId, card_id: row.card_id, reviewer_slot: slotId, author_slot: row.author_slot };
+      this.emitEventLocked('board', 'pool.draft.approved', payload);
+      this.auditLocked(slotId, 'pool.draft.approved', row.card_id, { draft_id: draftId, sha256: row.sha256, self_approved: row.author_slot === slotId });
+      return this.draftView(this.draftRow(draftId));
+    });
+  }
+
+  rejectDraft(slotId: string, draftId: number, input: { note?: string } = {}): any {
+    return this.writeTx(() => {
+      this.requireReviewerSlot(slotId);
+      const row = this.draftRow(draftId);
+      if (!row) throw new CoordinatorError('NOT_FOUND', `draft ${draftId} not found`);
+      if (row.state !== 'proposed' && row.state !== 'approved') {
+        throw new CoordinatorError('CARD_STATE', `draft ${draftId} is ${row.state}, not open`);
+      }
+      const syncState = getMeta(this.db, 'sync_state');
+      if (syncState !== 'idle' && syncState !== 'blocked') {
+        throw new CoordinatorError('SYNC_PENDING', `sync is ${syncState}; wait for it to finish before changing drafts`);
+      }
+      const nowV = this.now();
+      const note = typeof input.note === 'string' ? input.note.slice(0, 2000) : null;
+      this.db
+        .query("UPDATE card_drafts SET state = 'rejected', reviewer_slot = ?, review_note = ?, updated_at = ? WHERE id = ?")
+        .run(slotId, note, nowV, draftId);
+      const payload = { draft_id: draftId, card_id: row.card_id, reviewer_slot: slotId };
+      this.emitEventLocked('board', 'pool.draft.rejected', payload);
+      this.auditLocked(slotId, 'pool.draft.rejected', row.card_id, { draft_id: draftId, note: note ?? '' });
+      return this.draftView(this.draftRow(draftId));
+    });
+  }
+
+  withdrawDraft(slotId: string, draftId: number): any {
+    return this.writeTx(() => {
+      const slot = this.slotRow(slotId);
+      if (!slot) throw new CoordinatorError('NOT_FOUND', `slot ${slotId} not found`);
+      const row = this.draftRow(draftId);
+      if (!row) throw new CoordinatorError('NOT_FOUND', `draft ${draftId} not found`);
+      if (row.author_slot !== slotId) throw new CoordinatorError('NOT_OWNER', 'only the author slot can withdraw a draft');
+      if (row.state !== 'proposed') throw new CoordinatorError('CARD_STATE', `draft ${draftId} is ${row.state}; only proposed drafts can be withdrawn`);
+      const nowV = this.now();
+      this.db.query("UPDATE card_drafts SET state = 'withdrawn', updated_at = ? WHERE id = ?").run(nowV, draftId);
+      this.emitEventLocked('board', 'pool.draft.withdrawn', { draft_id: draftId, card_id: row.card_id, author_slot: slotId });
+      this.auditLocked(slotId, 'pool.draft.withdrawn', row.card_id, { draft_id: draftId });
+      return this.draftView(this.draftRow(draftId));
+    });
+  }
+
+  /** Block a ready/blocked card and propose replacement card drafts in one step. */
+  splitCard(slotId: string, cardId: string, input: { drafts?: unknown[]; note?: string } = {}): any {
+    return this.writeTx(() => {
+      this.requireReviewerSlot(slotId);
+      const card = this.requireCardRow(cardId);
+      if (card.status === 'accepted') {
+        throw new CoordinatorError('CARD_STATE', `accepted card ${cardId} is immutable; use a follow-up card instead`);
+      }
+      if (card.status !== 'ready' && card.status !== 'blocked') {
+        throw new CoordinatorError('CARD_STATE', `card ${cardId} is ${card.status}; only ready or blocked cards can be split`);
+      }
+      const drafts = Array.isArray(input.drafts) ? input.drafts : [];
+      if (drafts.length === 0) throw new CoordinatorError('INVALID_REQUEST', 'split needs at least one replacement card draft');
+      const nowV = this.now();
+      const note = typeof input.note === 'string' ? input.note.slice(0, 2000) : null;
+      if (card.status === 'ready') this.transitionCardLocked(card, 'blocked');
+      this.db.query('UPDATE cards SET redefinition_required = 1, updated_at = ? WHERE id = ?').run(nowV, cardId);
+      const created: any[] = [];
+      for (const draft of drafts) {
+        const entry = draft && typeof draft === 'object' && !Array.isArray(draft) ? (draft as Record<string, unknown>) : {};
+        const row = this.proposeDraftLocked(
+          slotId,
+          { ...entry, split_of: cardId, ...(entry.note === undefined && note !== null ? { note } : {}) },
+          nowV,
+        );
+        created.push(this.draftView(row));
+      }
+      const payload = { card_id: cardId, reason: 'split', note: note ?? '', drafts: created.map((draft) => draft.card_id) };
+      this.emitEventLocked('board', 'card.blocked', payload);
+      this.auditLocked(slotId, 'pool.card.split', cardId, {
+        drafts: created.map((draft) => ({ draft_id: draft.draft_id, card_id: draft.card_id })),
+        note: note ?? '',
+      });
+      return { card_id: cardId, status: 'blocked', redefinition_required: true, drafts: created };
+    });
+  }
+
+  /** Record an accepted-work audit (verdict ok/follow_up) with an optional follow-up draft. */
+  auditAccepted(slotId: string, input: { card_id?: string; verdict?: string; note?: string; follow_up?: Record<string, unknown> }): any {
+    return this.writeTx(() => {
+      this.requireReviewerSlot(slotId);
+      const cardId = typeof input.card_id === 'string' && input.card_id.length > 0 ? input.card_id : '';
+      if (!cardId) throw new CoordinatorError('INVALID_REQUEST', 'card_id is required');
+      const card = this.requireCardRow(cardId);
+      if (card.status !== 'accepted') {
+        throw new CoordinatorError('CARD_STATE', `card ${cardId} is ${card.status}; accepted-work audits need an accepted card`);
+      }
+      if (input.verdict !== 'ok' && input.verdict !== 'follow_up') {
+        throw new CoordinatorError('INVALID_REQUEST', 'verdict must be ok or follow_up');
+      }
+      const note = typeof input.note === 'string' ? input.note.trim() : '';
+      if (note.length === 0) throw new CoordinatorError('INVALID_REQUEST', 'audit note is required');
+      const nowV = this.now();
+      let followUp: any = null;
+      if (input.follow_up !== undefined) {
+        if (!input.follow_up || typeof input.follow_up !== 'object' || Array.isArray(input.follow_up)) {
+          throw new CoordinatorError('INVALID_REQUEST', 'follow_up must be a draft object');
+        }
+        followUp = this.proposeDraftLocked(
+          slotId,
+          { ...input.follow_up, note: `Follow-up from accepted audit of ${cardId}` },
+          nowV,
+        );
+      }
+      const info = this.db
+        .query('INSERT INTO card_audits (card_id, reviewer_slot, verdict, note, follow_up_card_id, at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(cardId, slotId, input.verdict, note.slice(0, 4000), followUp?.card_id ?? null, nowV);
+      const auditId = Number(info.lastInsertRowid);
+      this.auditLocked(slotId, 'pool.accepted.audited', cardId, { audit_id: auditId, verdict: input.verdict, follow_up_card_id: followUp?.card_id ?? null });
+      return {
+        audit_id: auditId,
+        card_id: cardId,
+        reviewer_slot: slotId,
+        verdict: input.verdict,
+        note,
+        follow_up_draft_id: followUp?.id ?? null,
+        follow_up_card_id: followUp?.card_id ?? null,
+        at: nowV,
+      };
+    });
+  }
+
+  /** Reviewer view of the pool: ready cards ordered unlock-first, drafts, audits, sync. */
+  poolReport(slotId: string): any {
+    this.requireReviewerSlot(slotId);
+    const counts: Record<string, number> = { accepted: 0, ready: 0, blocked: 0 };
+    for (const row of this.db.query('SELECT status, COUNT(*) AS n FROM cards GROUP BY status').all() as any[]) {
+      counts[row.status] = Number(row.n);
+    }
+    const allRows = this.db.query('SELECT id, deps, status FROM cards').all() as Array<{ id: string; deps: string; status: string }>;
+    const unlocks = unlockCounts(allRows);
+    const readyRows = this.db
+      .query("SELECT id, title, scope, created_at FROM cards WHERE status = 'ready' ORDER BY created_at ASC, id ASC")
+      .all() as Array<{ id: string; title: string; scope: string; created_at: number }>;
+    const readyScopes = readyRows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      scope: parseJson<string[]>(row.scope, []),
+      created_at: Number(row.created_at),
+    }));
+    const lockRows = this.db.query('SELECT card_id, path FROM locks').all() as Array<{ card_id: string; path: string }>;
+    const ready = readyScopes
+      .map((card) => {
+        const lockedBy = new Set<string>();
+        for (const lock of lockRows) {
+          if (lock.card_id === card.id) continue;
+          if (card.scope.some((pattern) => pathsOverlap(pattern, lock.path))) lockedBy.add(lock.card_id);
+        }
+        const overlapsReady = readyScopes
+          .filter((other) => other.id !== card.id && other.scope.some((a) => card.scope.some((b) => pathsOverlap(a, b))))
+          .map((other) => other.id);
+        return {
+          card_id: card.id,
+          title: card.title,
+          unlock_count: unlocks.get(card.id) ?? 0,
+          claimable_now: lockedBy.size === 0,
+          locked_by: [...lockedBy].sort(),
+          overlaps_ready: overlapsReady,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.unlock_count - a.unlock_count ||
+          a.created_at - b.created_at ||
+          (a.card_id < b.card_id ? -1 : a.card_id > b.card_id ? 1 : 0),
+      );
+    const redefined = (this.db.query("SELECT id, title FROM cards WHERE status = 'blocked' AND redefinition_required = 1 ORDER BY id").all() as any[]).map(
+      (row) => ({ card_id: row.id, title: row.title }),
+    );
+    const draftCounts = this.poolDraftCountsLocked();
+    const proposed = (this.db.query("SELECT * FROM card_drafts WHERE state = 'proposed' ORDER BY id ASC LIMIT 50").all() as any[]).map((row) => {
+      let title = '';
+      try {
+        title = parseCardDefinition(row.content, `${row.card_id}.md`).title;
+      } catch {
+        title = '';
+      }
+      return { draft_id: row.id, card_id: row.card_id, title, author_slot: row.author_slot, split_of: row.split_of, created_at: row.created_at };
+    });
+    const audits = (this.db.query('SELECT * FROM card_audits ORDER BY id DESC LIMIT 20').all() as any[]).map((row) => ({
+      audit_id: row.id,
+      card_id: row.card_id,
+      reviewer_slot: row.reviewer_slot,
+      verdict: row.verdict,
+      note: row.note,
+      follow_up_card_id: row.follow_up_card_id,
+      at: row.at,
+    }));
+    return {
+      counts,
+      ready,
+      claimable_ready: ready.filter((row) => row.claimable_now).length,
+      redefined_blocked: redefined,
+      drafts: { counts: draftCounts, proposed },
+      audits,
+      sync: { state: getMeta(this.db, 'sync_state'), ...(this.syncPrSummaryLocked() ?? {}) },
+    };
+  }
+
+  /**
+   * Queue one sync PR for all approved drafts: card files plus a rebuilt
+   * cards.lock.json. The sync PR goes through the same outbox, queue,
+   * merge-proof and ejection rules as card PRs (PLAN 5.6).
+   */
+  requestPoolSync(slotId: string): any {
+    return this.writeTx(() => {
+      this.requireReviewerSlot(slotId);
+      const state = getMeta(this.db, 'sync_state');
+      if (state !== 'idle' && state !== 'blocked') {
+        throw new CoordinatorError('SYNC_PENDING', `sync is ${state}; wait for it to finish`);
+      }
+      const drafts = this.db.query("SELECT * FROM card_drafts WHERE state = 'approved' ORDER BY id ASC").all() as any[];
+      if (drafts.length === 0) throw new CoordinatorError('CARD_STATE', 'no approved drafts to sync');
+      for (const draft of drafts) {
+        if (this.cardRow(draft.card_id)) {
+          throw new CoordinatorError('CARD_STATE', `card ${draft.card_id} already exists; reject draft ${draft.id}`);
+        }
+        validateDraftContent(draft.content, []);
+      }
+      const files: Array<{ path: string; content: string }> = drafts.map((draft) => ({
+        path: `docs/backlog/${draft.card_id}.md`,
+        content: draft.content,
+      }));
+      const cardRows = this.db.query('SELECT id, hash, scope_digest FROM cards ORDER BY id').all() as Array<{
+        id: string;
+        hash: string | null;
+        scope_digest: string;
+      }>;
+      const hashOk =
+        cardRows.length > 0 &&
+        cardRows.every(
+          (row) => typeof row.hash === 'string' && /^[0-9a-f]{64}$/.test(row.hash) && /^[0-9a-f]{64}$/.test(String(row.scope_digest)),
+        );
+      let lockUpdated = false;
+      if (hashOk) {
+        const entries = cardRows.map((row) => ({ card_id: row.id, sha256: row.hash as string, scope_digest: String(row.scope_digest) }));
+        for (const draft of drafts) entries.push({ card_id: draft.card_id, sha256: draft.sha256, scope_digest: draft.scope_digest });
+        try {
+          files.push({ path: 'docs/workflow-v5/cards.lock.json', content: buildLockText(entries) });
+          lockUpdated = true;
+        } catch (error) {
+          throw new CoordinatorError('CARD_STATE', `cannot rebuild cards.lock.json: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      const digest = sha256Hex(files.map((file) => `${file.path}:${sha256Hex(file.content)}`).join('\n'));
+      const nowV = this.now();
+      setMeta(this.db, 'sync_state', 'pending');
+      const info = this.db
+        .query("INSERT INTO sync_runs (state, attempts, started_at, timeout_at, head_sha, digest, updated_at) VALUES ('pending', 0, ?, ?, '', ?, ?)")
+        .run(nowV, nowV + SYNC_WINDOW_TIMEOUT_MS, digest, nowV);
+      const syncRunId = Number(info.lastInsertRowid);
+      const draftIds = drafts.map((draft) => draft.id);
+      this.db
+        .query(`UPDATE card_drafts SET sync_run_id = ?, updated_at = ? WHERE id IN (${draftIds.map(() => '?').join(',')})`)
+        .run(syncRunId, nowV, ...draftIds);
+      const payload = {
+        sync_run_id: syncRunId,
+        head_branch: 'board/cards-sync',
+        base_branch: 'main',
+        digest,
+        marker: `v5-sync-run:${syncRunId}`,
+        files,
+        draft_ids: draftIds,
+      };
+      const outbox = this.outboxAddLocked('sync_pr', `sync:${syncRunId}`, payload);
+      setMeta(
+        this.db,
+        'sync_pr_info',
+        JSON.stringify({
+          sync_run_id: syncRunId,
+          draft_ids: draftIds,
+          files: files.map((file) => file.path),
+          marker: payload.marker,
+          payload,
+          node_id: null,
+          number: null,
+          url: null,
+          head_sha: null,
+          queue_entry_id: null,
+          expected_merge_sha: null,
+          retries: 0,
+          started_at: nowV,
+        }),
+      );
+      this.emitEventLocked('board', 'sync.pending', { sync_run_id: syncRunId, drafts: draftIds.length, files: files.length });
+      this.auditLocked(slotId, 'pool.sync.requested', null, {
+        sync_run_id: syncRunId,
+        draft_ids: draftIds,
+        files: files.map((file) => file.path),
+        lock_updated: lockUpdated,
+      });
+      return {
+        sync_run_id: syncRunId,
+        sync_state: 'pending',
+        draft_ids: draftIds,
+        files: files.map((file) => file.path),
+        lock_updated: lockUpdated,
+        outbox_id: outbox.row.id,
+      };
+    });
+  }
+
+  private poolDraftCountsLocked(): Record<string, number> {
+    const counts: Record<string, number> = { proposed: 0, approved: 0, rejected: 0, synced: 0, withdrawn: 0 };
+    for (const row of this.db.query('SELECT state, COUNT(*) AS n FROM card_drafts GROUP BY state').all() as any[]) {
+      counts[row.state] = Number(row.n);
+    }
+    return counts;
+  }
+
+  private syncPrSummaryLocked(): any {
+    const info = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+    if (!info || !info.sync_run_id) return null;
+    return {
+      sync_run_id: info.sync_run_id,
+      pr_number: info.number ?? null,
+      url: info.url ?? null,
+      head_sha: info.head_sha ?? null,
+      draft_ids: info.draft_ids ?? [],
+      files: info.files ?? [],
+      retries: Number(info.retries ?? 0),
+      blocked_reason: info.blocked_reason ?? null,
+    };
+  }
+
+  private blockPoolSyncLocked(info: Record<string, any>, reason: string, nowV: number): void {
+    const syncRunId = Number(info.sync_run_id);
+    setMeta(this.db, 'sync_state', 'blocked');
+    if (Number.isInteger(syncRunId) && syncRunId > 0) {
+      this.db.query("UPDATE sync_runs SET state = 'blocked', updated_at = ? WHERE id = ?").run(nowV, syncRunId);
+      this.db
+        .query("UPDATE outbox SET state = 'cancelled', updated_at = ? WHERE action = 'sync_pr' AND state IN ('pending', 'in_flight') AND dedupe_key LIKE ?")
+        .run(nowV, `sync:${syncRunId}%`);
+      // A sync PR that is already in the merge queue must leave it on block.
+      const nodeId = typeof info.node_id === 'string' && info.node_id.length > 0 ? info.node_id : null;
+      if (nodeId && (info.queue_entry_id || info.expected_merge_sha)) {
+        this.outboxAddLocked('dequeue_pr', `dequeue:sync:${syncRunId}:${nodeId}`, {
+          pull_request_id: null,
+          sync_run_id: syncRunId,
+          pr_node_id: nodeId,
+        });
+      }
+    }
+    if (info.draft_ids || info.sync_run_id) {
+      setMeta(
+        this.db,
+        'sync_pr_info',
+        JSON.stringify({ ...info, queue_entry_id: null, expected_merge_sha: null, blocked_reason: reason }),
+      );
+    }
+    const payload = { sync_run_id: syncRunId || null, reason, draft_ids: info.draft_ids ?? [] };
+    this.emitEventLocked('board', 'sync.blocked', payload);
+    this.auditLocked('coordinator', 'sync.blocked', null, payload);
+  }
+
+  private checkSyncTimeout(nowV: number): void {
+    const state = getMeta(this.db, 'sync_state');
+    if (state !== 'pending' && state !== 'queued' && state !== 'landing') return;
+    const info = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+    const syncRunId = Number(info.sync_run_id ?? 0);
+    if (!syncRunId) return;
+    const run = this.db.query('SELECT timeout_at FROM sync_runs WHERE id = ?').get(syncRunId) as { timeout_at?: number } | undefined;
+    const timeoutAt = Number(run?.timeout_at ?? 0) || Number(info.started_at ?? 0) + SYNC_WINDOW_TIMEOUT_MS;
+    if (nowV <= timeoutAt) return;
+    this.writeTx(() => {
+      const fresh = getMeta(this.db, 'sync_state');
+      if (fresh !== 'pending' && fresh !== 'queued' && fresh !== 'landing') return;
+      const latest = parseJson<Record<string, any>>(getMeta(this.db, 'sync_pr_info'), {});
+      this.blockPoolSyncLocked(
+        { ...latest, sync_run_id: latest.sync_run_id ?? syncRunId },
+        `sync window timed out after ${Math.round(SYNC_WINDOW_TIMEOUT_MS / 60000)} min`,
+        nowV,
+      );
+    });
+  }
+
+  /** Internal: apply one queue observation for the active sync PR (inside writeTx). */
+  private applySyncObservationLocked(
+    obs: QueueObservation,
+    info: Record<string, any>,
+    nowV: number,
+  ): 'skipped' | 'merged' | 'retried' | 'changes' | 'none' {
+    const state = getMeta(this.db, 'sync_state');
+    if (state !== 'queued' && state !== 'landing') return 'skipped';
+    const head = String(obs.head_sha ?? '').toLowerCase();
+    const expectedHead = String(info.head_sha ?? '').toLowerCase();
+    if (obs.merged) {
+      const mergeSha = String(obs.merge_commit_sha ?? '').toLowerCase();
+      const expectedMerge = String(info.expected_merge_sha ?? '').toLowerCase();
+      const headOk = Boolean(expectedHead) && (head === expectedHead || !head);
+      const mergeOk = !expectedMerge || expectedMerge === mergeSha;
+      if (!headOk || !mergeSha || !mergeOk) {
+        const payload = {
+          sync_run_id: info.sync_run_id ?? null,
+          observed_head_sha: head || null,
+          expected_head_sha: expectedHead || null,
+          merge_commit_sha: mergeSha || null,
+          expected_merge_sha: expectedMerge || null,
+          reason: 'sync merge proof does not match the sync PR head',
+        };
+        this.emitEventLocked('board', 'sync.proof_mismatch', payload);
+        this.auditLocked('coordinator', 'sync.proof_mismatch', null, payload);
+        return 'skipped';
+      }
+      this.completePoolSyncLocked(info, mergeSha, nowV);
+      return 'merged';
+    }
+    if (obs.in_queue) return 'none';
+    if (!info.queue_entry_id && !info.expected_merge_sha) return 'skipped';
+    const reason = String(obs.removal_reason ?? 'unknown').toLowerCase();
+    const kind = classifyEjection(reason);
+    const retries = Number(info.retries ?? 0);
+    const payload = { sync_run_id: info.sync_run_id ?? null, reason, before_commit: obs.removed_before_commit ?? null, retries };
+    this.emitEventLocked('board', 'sync.ejected', payload);
+    this.auditLocked('coordinator', 'sync.ejected', null, payload);
+    if (kind !== 'code' && kind !== 'infra') {
+      this.blockPoolSyncLocked(info, `sync PR ejected: ${reason}`, nowV);
+      return 'skipped';
+    }
+    if (kind === 'code' && retries >= 1) {
+      this.blockPoolSyncLocked(info, `sync PR ejected twice (${reason})`, nowV);
+      return 'skipped';
+    }
+    const syncRunId = Number(info.sync_run_id);
+    const attempt = retries + 1;
+    const basePayload = info.payload && typeof info.payload === 'object' ? (info.payload as Record<string, unknown>) : null;
+    if (!basePayload || !Array.isArray(basePayload.files)) {
+      this.blockPoolSyncLocked(info, `sync PR ejected (${reason}) and the sync payload is missing`, nowV);
+      return 'skipped';
+    }
+    const next = {
+      ...info,
+      retries: attempt,
+      node_id: null,
+      number: null,
+      url: null,
+      queue_entry_id: null,
+      expected_merge_sha: null,
+      blocked_reason: null,
+    };
+    delete next.outbox_id;
+    const outbox = this.outboxAddLocked('sync_pr', `sync:${syncRunId}:retry:${attempt}`, {
+      ...basePayload,
+      sync_run_id: syncRunId,
+      marker: info.marker ?? `v5-sync-run:${syncRunId}`,
+    });
+    setMeta(this.db, 'sync_pr_info', JSON.stringify({ ...next, outbox_id: outbox.row.id }));
+    setMeta(this.db, 'sync_state', 'pending');
+    this.db.query("UPDATE sync_runs SET state = 'pending', updated_at = ? WHERE id = ?").run(nowV, syncRunId);
+    const retryPayload = { sync_run_id: syncRunId, attempt, reason };
+    this.emitEventLocked('board', 'sync.retry_scheduled', retryPayload);
+    this.auditLocked('coordinator', 'sync.retry_scheduled', null, retryPayload);
+    return 'retried';
+  }
+
+  /** Internal: sync PR merged; create the new ready cards and return to idle. */
+  private completePoolSyncLocked(info: Record<string, any>, mergeSha: string, nowV: number): void {
+    const draftIds: number[] = Array.isArray(info.draft_ids)
+      ? (info.draft_ids as unknown[]).map(Number).filter((value) => Number.isInteger(value) && value > 0)
+      : [];
+    const added: string[] = [];
+    const insertCard = this.db.query(
+      `INSERT INTO cards (id, title, revision, hash, status, deps, scope, scope_digest, epoch_counter, sweep, redefinition_required, review_round, changes_since, needs_fresh_branch, created_at, updated_at)
+       VALUES (?, ?, 1, ?, 'ready', ?, ?, ?, 0, ?, 0, 0, NULL, 0, ?, ?)`,
+    );
+    const insertScope = this.db.query('INSERT INTO card_scopes (card_id, path, folded_key) VALUES (?, ?, ?)');
+    for (const draftId of draftIds) {
+      const draft = this.draftRow(draftId);
+      if (!draft || draft.state !== 'approved') continue;
+      if (this.cardRow(draft.card_id)) continue;
+      const definition = parseCardDefinition(draft.content, `${draft.card_id}.md`);
+      if (definition.sha256 !== draft.sha256) {
+        throw new CoordinatorError('INTERNAL', `draft ${draftId} content hash changed before sync completed`);
+      }
+      insertCard.run(
+        draft.card_id,
+        definition.title,
+        draft.sha256,
+        JSON.stringify(definition.deps),
+        JSON.stringify(definition.writePaths),
+        draft.scope_digest,
+        definition.sweep ? 1 : 0,
+        nowV,
+        nowV,
+      );
+      const seen = new Set<string>();
+      for (const pattern of definition.writePaths) {
+        const key = foldPath(pattern);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        insertScope.run(draft.card_id, pattern, key);
+      }
+      this.db
+        .query("UPDATE card_drafts SET state = 'synced', sync_run_id = ?, updated_at = ? WHERE id = ?")
+        .run(info.sync_run_id ?? draft.sync_run_id ?? null, nowV, draftId);
+      this.auditLocked('coordinator', 'pool.draft.synced', draft.card_id, {
+        draft_id: draftId,
+        sync_run_id: info.sync_run_id ?? null,
+        sha256: draft.sha256,
+      });
+      added.push(draft.card_id);
+    }
+    const syncRunId = Number(info.sync_run_id);
+    this.db.query("UPDATE sync_runs SET state = 'merged', merge_commit_sha = ?, updated_at = ? WHERE id = ?").run(mergeSha, nowV, syncRunId);
+    setMeta(this.db, 'sync_state', 'idle');
+    setMeta(this.db, 'sync_pr_info', '');
+    const payload = { sync_run_id: syncRunId, merge_commit_sha: mergeSha, cards: added };
+    this.emitEventLocked('board', 'sync.idle', payload);
+    this.auditLocked('coordinator', 'sync.idle', null, payload);
+  }
+
+  /**
+   * Enqueue driver input: `in_review` cards whose PR is open, approved on the
+   * current claim binding and manifest, and has no queue entry yet.
+   */
+  approvedAwaitingEnqueue(): Array<{
+    card_id: string;
+    claim_id: number;
+    epoch: number;
+    head_sha: string;
+    pr_number: number;
+    pr_node_id: string;
+  }> {
+    const manifest = getMeta(this.db, 'gate_manifest_digest');
+    if (!manifest || getMeta(this.db, 'gate_manifest_status') === 'drift') return [];
+    const cards = this.db.query("SELECT * FROM cards WHERE status = 'in_review' ORDER BY id").all() as any[];
+    const result: Array<{ card_id: string; claim_id: number; epoch: number; head_sha: string; pr_number: number; pr_node_id: string }> = [];
+    for (const card of cards) {
+      const claim = this.activeClaim(card.id);
+      if (!claim) continue;
+      const pr = this.prRowByClaim(claim.id);
+      if (!pr || pr.state !== 'open' || pr.pr_number == null || !pr.pr_node_id) continue;
+      if (pr.voided || pr.enqueue_inflight || pr.queue_entry_state) continue;
+      const head = String(claim.head_sha ?? '').toLowerCase();
+      if (!head) continue;
+      if (String(pr.approved_head_sha ?? '').toLowerCase() !== head) continue;
+      if (Number(pr.approved_epoch) !== Number(claim.epoch)) continue;
+      if (pr.approved_scope_digest !== card.scope_digest) continue;
+      if (pr.approved_manifest_digest !== manifest) continue;
+      result.push({
+        card_id: card.id,
+        claim_id: claim.id,
+        epoch: claim.epoch,
+        head_sha: head,
+        pr_number: Number(pr.pr_number),
+        pr_node_id: pr.pr_node_id,
+      });
+    }
+    return result;
+  }
+
   status(): any {
     const counts: Record<string, number> = {};
     for (const row of this.db.query('SELECT status, COUNT(*) AS n FROM cards GROUP BY status').all() as any[]) {
@@ -3144,6 +3939,9 @@ export class Coordinator {
       coordinator_epoch: this.epoch,
       instance_id: this.instanceId,
       sync_state: getMeta(this.db, 'sync_state'),
+      sync_pr: this.syncPrSummaryLocked(),
+      pool: { drafts: this.poolDraftCountsLocked(), accepted_audits: Number((this.db.query('SELECT COUNT(*) AS n FROM card_audits').get() as { n: number }).n) },
+      enqueue: { awaiting_ci: this.approvedAwaitingEnqueue().length },
       breaker_state: getMeta(this.db, 'breaker_state'),
       rate_limit_state: getMeta(this.db, 'rate_limit_state') || 'normal',
       sweep_in_flight: getMeta(this.db, 'sweep_in_flight') || null,
