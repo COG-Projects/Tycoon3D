@@ -110,9 +110,10 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
     (`queue.merge_readback`) and `accept_card` is queued once. A head or
     merge-SHA mismatch emits `merge.proof_mismatch` (board + owner slot) once
     per distinct mismatch and never accepts.
-  - **Stale head while queued**: `voidApprovalLocked` clears approval, moves
-    the card to `changes`, sets `changes_since`, and adds `dequeue_pr` by PR
-    node id only (poller-driven dequeue; no `expectedHeadOid`).
+  - **Stale head while queued**: `moveToChangesLocked` clears approval, moves
+    the card to `changes`, sets `changes_since`, emits `card.changes` to the
+owner slot and board, and adds `dequeue_pr` by PR node id only
+    (poller-driven dequeue; no `expectedHeadOid`).
   - **Ejection in `queued`/`landing`** (`RemovedFromMergeQueueEvent.reason`):
     records `last_ejection_reason`/`last_ejection_at`, emits `queue.ejected`.
     - `failed_checks`: first ejection schedules one automatic retry at the
@@ -138,6 +139,13 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
   - **Gate-maintenance PRs** (`Gate-Change: <reason>` in the PR body held in
     the `create_pr` outbox payload, or `gateMaintenance: true`) are refused by
     `requestEnqueue` with `PR_STATE`; the coordinator never auto-enqueues them.
+  - **Rejected `enqueue_pr`** (initial or retry): clears `enqueue_inflight`,
+    emits board `queue.enqueue_failed`, and moves a still-queued card to
+    `changes` with an owner + board `card.changes` event
+    (`ejection_reason: 'enqueue_rejected'`, approval cleared, lock kept), so a
+    rejected enqueue can never wedge a card in `queued`. (This also fixes the
+    old failure update that wrote a non-existent `pull_requests.last_error`
+    column.)
 - **Circuit breaker** (`core.ts`): 3 `failed_checks` ejections in 10 min
   across cards, or 2 consecutive failed auto-retries, set `breaker_state =
   open` (`breaker_since`, board `breaker.tripped`, audit). An open breaker
@@ -146,13 +154,14 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
   also run by every poll tick and every enqueue attempt; board
   `breaker.closed`). Early clear by an online reviewer is CLI
   `breaker clear --db <path> [--by <actor>]` / `clearBreaker(actor)`.
-- Tests: `tests/coordinator/c5-queue.test.ts` (10): first ejection retry and
+- Tests: `tests/coordinator/c5-queue.test.ts` (11): first ejection retry and
   second ejection to `changes` with owner event; infra backoff 60 s/5 min/
   10 min with no code retry and infra hold; manual ejection wakes the waiting
   old slot; merged read-back via `enqueue_pr`; poller merge before the record
   exists; proof mismatch never accepts and alerts once; stale-head dequeue by
-  node id; gate-maintenance PR refused; breaker trip/auto-clear/early clear;
-  failed auto-retry behavior.
+  node id with owner `card.changes`; gate-maintenance PR refused; rejected
+  initial and retry `enqueue_pr` end in `changes`; breaker trip/auto-clear/
+  early clear; failed auto-retry behavior.
 
 ## C5 part 5: batched GraphQL poller, self-cap pacing and `serve` wiring
 
@@ -165,14 +174,19 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
     active reviews (`in_review` card) → no query, next poll 30 s; idle → no
     query, 60 s. GraphQL errors are logged and retried on the next base
     interval without stopping the loop.
-  - Self-cap: 3,000 GraphQL points/hour tracked in memory (1 point per
-    batched query). At 60% (`POLL_PACE_SLOW_AT`) polls slow to 20 s and
+  - Self-cap: 3,000 GraphQL points/hour (1 point per batched query). Point
+    timestamps persist in `meta.graphql_points`, so a restart keeps the same
+    count. At 60% (`POLL_PACE_SLOW_AT`) polls slow to 20 s and
     `rate_limit_state = slow`; at 80% (`POLL_PACE_PAUSE_AT`)
     `rate_limit_state = paused`, `mutations_paused = 1`, board
     `rate_limit.paused`, and one `onAlert` callback; new enqueues fail with
-    `RATE_PAUSED` (423). At the cap polling stops (no GitHub call) so the
-    self-cap is never exceeded; when the hourly window drops, state returns to
-    normal (`rate_limit.resumed`).
+    `RATE_PAUSED` (423) and `selectOutboxRow` skips `enqueue_pr` rows while
+    paused (`dequeue_pr` and `accept_card` still dispatch). At the cap
+    polling stops (no GitHub call) so the self-cap is never exceeded; when
+    the hourly window drops, state returns to normal
+    (`rate_limit.resumed`). Poll-only traffic is ~360 points/hour at 10 s, so
+    the 60%/80% thresholds are protective headroom for burst calls and future
+    GraphQL use; outbox GraphQL mutations are not counted yet.
   - `start`/`stop` run the timer loop; `state()` exposes polls, last poll,
     points and last report. Each tick also calls `coordinator.checkBreaker`.
 - `runtime.ts` now exposes `graphql` (`createGitHubRuntime` returns it) over
@@ -181,13 +195,14 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
   `--poll-interval-ms` (default 10000, min 1000; output field
   `queue_poll_interval_ms`), logs poll summaries/alerts redacted, and stops
   the poller on SIGINT/SIGTERM.
-- Tests: `tests/coordinator/c5-poller.test.ts` (8): classifier; query parse
+- Tests: `tests/coordinator/c5-poller.test.ts` (9): classifier; query parse
   and latest removal event; one batched query for two PRs applied once;
-  cadence (idle/active/queue); self-cap slow/pause/stop/resume and one alert;
-  poll tick auto-clears breaker + GraphQL error handling; timer start/stop;
-  CLI `breaker clear` and help text. `c5-runtime.test.ts` (+1 = 4): runtime
-  `graphql` posts over the installation token and help lists
-  `--poll-interval-ms`. Coordinator suite: 184 tests in 30 files pass;
+  cadence (idle/active/queue); self-cap slow/pause/stop/resume, one alert,
+  restarted poller keeps the persisted count; paused outbox skips
+  `enqueue_pr`; poll tick auto-clears breaker + GraphQL error handling; timer
+  start/stop; CLI `breaker clear` and help text. `c5-runtime.test.ts` (+1 =
+  4): runtime `graphql` posts over the installation token and help lists
+  `--poll-interval-ms`. Coordinator suite: 186 tests in 30 files pass;
   typecheck pass; `cutover:check` 10/10.
 
 ## Not done yet (needs user, or waits for C7/pilot)
@@ -208,9 +223,11 @@ remote (the fake `gitPush` port is used in tests). No App key was read.
   `defaultGitPush` (both unverified; fake ports only).
 - **Poller follow-ups deferred:** run URLs and failing-check excerpts in the
   `changes` owner event (the batched poll does not fetch check runs); REST
-  self-cap tracking (1,500/hour) is not wired yet; sync-PR failure/regenerate
-  transitions from PLAN 5.1 are still open; queued → landing detection needs
-  the queue entry state (not applied yet).
+  self-cap tracking (1,500/hour) is not wired yet; outbox GraphQL mutations
+  are not counted in the poller self-cap; the timeline read-back uses the
+  latest `RemovedFromMergeQueueEvent` (not filtered by `beforeCommit.oid`);
+  sync-PR failure/regenerate transitions from PLAN 5.1 are still open;
+  queued → landing detection needs the queue entry state (not applied yet).
 
 ## Not verified
 

@@ -257,6 +257,7 @@ export const DEFAULT_META: Readonly<Record<string, string>> = Object.freeze({
   infra_pause_until: '0',
   rate_limit_state: 'normal',
   mutations_paused: '0',
+  graphql_points: '[]',
   sweep_in_flight: '',
   review_requeue_counter: '0',
 });

@@ -1699,14 +1699,21 @@ export class Coordinator {
     }
 
     if (head && approved && head !== approved) {
-      // Stale head while queued: void approval and dequeue by PR node id (poller-driven dequeue).
-      this.voidApprovalLocked(
+      // Stale head while queued: clear approval, move to changes, and dequeue by PR node id.
+      this.moveToChangesLocked(
         pr,
         card,
         claim,
         `head changed while queued (${head.slice(0, 12)} != ${approved.slice(0, 12)})`,
-        'coordinator',
+        nowV,
+        { ejection_reason: 'head_changed' },
       );
+      this.outboxAddLocked('dequeue_pr', `dequeue:${pr.pr_node_id}:${claim.epoch}`, {
+        pull_request_id: pr.id,
+        card_id: card.id,
+        epoch: claim.epoch,
+        pr_node_id: pr.pr_node_id,
+      });
       notify.push({ cardId: card.id, oldSlot: claim.slot_id });
       return 'changes';
     }
@@ -1913,10 +1920,12 @@ export class Coordinator {
   private selectOutboxRow(nowV: number): { row: OutboxRow; fresh: boolean } | null {
     return this.writeTx(() => {
       const queueBusy = this.hasQueueWorkLocked();
+      const paused = getMeta(this.db, 'mutations_paused') === '1';
       const row = this.db
         .query(
           `SELECT * FROM outbox WHERE state IN ('pending', 'in_flight') AND (state = 'in_flight' OR next_try_at <= ?)
-           ${queueBusy ? "AND action != 'sync_pr'" : ''} ORDER BY id LIMIT 1`,
+           ${queueBusy ? "AND action != 'sync_pr'" : ''}
+           ${paused ? "AND action != 'enqueue_pr'" : ''} ORDER BY id LIMIT 1`,
         )
         .get(nowV) as any;
       if (!row) return null;
@@ -2185,8 +2194,17 @@ export class Coordinator {
     if (row.action === 'enqueue_pr') {
       const pr = this.prRow(Number(payload.pull_request_id));
       if (pr) {
-        this.db.query('UPDATE pull_requests SET enqueue_inflight = 0, last_error = ?, updated_at = ? WHERE id = ?').run(error, nowV, pr.id);
+        this.db.query('UPDATE pull_requests SET enqueue_inflight = 0, updated_at = ? WHERE id = ?').run(nowV, pr.id);
         this.emitEventLocked('board', 'queue.enqueue_failed', { card_id: pr.card_id, pull_request_id: pr.id, error });
+        const card = this.cardRow(pr.card_id);
+        const claim = this.activeClaim(pr.card_id);
+        if (card && card.status === 'queued' && claim && !pr.voided) {
+          // A rejected enqueue (initial or retry) must never wedge the card in queued.
+          this.moveToChangesLocked(pr, card, claim, `enqueue rejected: ${error}`, nowV, {
+            ejection_reason: 'enqueue_rejected',
+            retry_count: Number(pr.code_retries),
+          });
+        }
       }
     }
     if (row.action === 'push_branch') {

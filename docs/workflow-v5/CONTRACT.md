@@ -83,7 +83,7 @@ and instance before it writes (`COORDINATOR_FENCED` otherwise). DDL lives in
 
 | Table | Key columns and constraints |
 |---|---|
-| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter` |
+| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `graphql_points` (JSON poll timestamps), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter` |
 | `cards` | `id` PK, `title`, `revision`, `hash`, `status`, `deps` (JSON), `scope` (JSON), `scope_digest`, `epoch_counter`, `sweep`, `redefinition_required`, `review_round`, `changes_since`, `needs_fresh_branch`, timestamps |
 | `card_scopes` | `(card_id, folded_key)` PK, `path` (display path) |
 | `slots` | `id` PK, `pc`, `account`, `role` (`worker` / `reviewer`), `token_hash` UNIQUE (SHA-256 hex only), `token_epoch`, `revoked`, `session_heartbeat`, `live_note`, `created_at` |
@@ -388,9 +388,9 @@ non-active cards, or PRs already `merged`/`closed`/`superseded` are skipped.
 
 - Merged: proof rules in 6.7; `accept_card` is queued once.
 - Stale head while queued (`headRefOid != approved_head_sha`):
-  `voidApprovalLocked` clears the approval, moves the card to `changes`,
-  sets `changes_since`, and adds `dequeue_pr` with only `pr_node_id` (no
-  `expectedHeadOid`).
+  `moveToChangesLocked` clears the approval, moves the card to `changes`,
+  sets `changes_since`, emits `card.changes` to the owner slot and board, and
+  adds `dequeue_pr` with only `pr_node_id` (no `expectedHeadOid`).
 - Ejection (`isInMergeQueue: false`, not merged, card was queued with a
   `queue_entry_state`): records `last_ejection_reason`, `last_ejection_at`,
   emits `queue.ejected`. Reason is classified by `classifyEjection`:
@@ -428,9 +428,11 @@ exists; 20 s at 60% of the 3,000 points/hour GraphQL self-cap (1 point per
 batched query); 30 s while a card is `in_review` (no query); 60 s and no
 query when idle. At 80% of the self-cap `rate_limit_state = paused`,
 `mutations_paused = 1`, board `rate_limit.paused` is emitted and `onAlert`
-fires once; new enqueues fail with `RATE_PAUSED`; `dequeue_pr` and
-`accept_card` reads/writes still run. At the cap the poller skips GitHub
-calls entirely until the hourly window drops, then returns to normal
+fires once; new enqueues fail with `RATE_PAUSED` and `selectOutboxRow` skips
+`enqueue_pr` rows while paused (`dequeue_pr` and `accept_card` still
+dispatch). Point timestamps persist in `meta.graphql_points`, so a restarted
+poller keeps its hourly count. At the cap the poller skips GitHub calls
+entirely until the hourly window drops, then returns to normal
 (`rate_limit.resumed`). GraphQL errors are logged and retried on the base
 interval. Each poll tick also runs `checkBreaker`. `serve` starts the poller
 with the App flags (`--poll-interval-ms`, default 10000).
@@ -462,7 +464,9 @@ in `packages/coordinator/github-api.ts` (C5, `createGitHubHandlers`):
   `pending` with backoff and `last_error`), or `rejected` (permanent; row
   becomes `failed` and the linked state is rolled back — push clears
   `push_inflight` and emits `claim.push_failed`; enqueue clears
-  `enqueue_inflight` and emits `queue.enqueue_failed`).
+  `enqueue_inflight`, emits board `queue.enqueue_failed`, and moves a
+  still-queued card to `changes` with an owner `card.changes` event
+  (`ejection_reason: 'enqueue_rejected'`, approval cleared, lock kept)).
 
 Dispatch loop (`dispatchOutbox`): selects the oldest row that is `pending`
 and due (`next_try_at <= now`) or `in_flight` (crashed mid-dispatch), skips

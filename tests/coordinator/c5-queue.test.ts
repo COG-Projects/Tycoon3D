@@ -266,6 +266,9 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     expect(card.active_claim.state).toBe('changes');
     expect(card.locks.length).toBeGreaterThan(0);
     expect(env.c.getPr('Q-STALE').approved_head_sha).toBeNull();
+    const ownerEvent = env.c.eventsFor(WORKER).filter((event: any) => event.target === `slot:${WORKER}` && event.type === 'card.changes');
+    expect(ownerEvent.length).toBe(1);
+    expect(ownerEvent[0]!.payload).toMatchObject({ card_id: 'Q-STALE', ejection_reason: 'head_changed' });
     const dequeue = env.c.listOutbox().find((row) => row.action === 'dequeue_pr')!;
     expect(dequeue.state).toBe('pending');
     expect(dequeue.payload).toMatchObject({ pr_node_id: pr.pr_node_id, pull_request_id: pr.id, card_id: 'Q-STALE', epoch: 1 });
@@ -306,6 +309,44 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
       'PR_STATE',
     );
     expect(err2.message).toContain('gate-maintenance');
+    env.close();
+  });
+
+  test('a rejected enqueue_pr (initial or retry) moves the card to changes with an owner event and never wedges it in queued', async () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    const cb = cardBundle('Q-REJ');
+    await driveToInReview(env, 'Q-REJ');
+    approveCard(env, 'Q-REJ');
+    env.c.requestEnqueue('Q-REJ', { ciGateGreen: true, ciHeadSha: cb.headSha });
+    env.fake.failOnce.enqueue_pr = { status: 'rejected', error: 'expectedHeadOid does not match the pull request head' };
+    const report = await env.c.dispatchOutbox();
+    expect(report.failed).toBe(1);
+    expect(env.c.cardView('Q-REJ').status).toBe('changes');
+    expect(env.c.cardView('Q-REJ').locks.length).toBeGreaterThan(0);
+    expect(env.c.getPr('Q-REJ').approved_head_sha).toBeNull();
+    expect(env.c.getPr('Q-REJ').enqueue_inflight).toBe(0);
+    expect(env.c.listOutbox().find((row) => row.action === 'enqueue_pr')!.state).toBe('failed');
+    expect(env.c.countEvents('queue.enqueue_failed')).toBe(1);
+    const ownerEvent = env.c.eventsFor(WORKER).filter((event: any) => event.target === `slot:${WORKER}` && event.type === 'card.changes');
+    expect(ownerEvent.length).toBe(1);
+    expect(ownerEvent[0]!.payload).toMatchObject({ card_id: 'Q-REJ', ejection_reason: 'enqueue_rejected' });
+    // No pending enqueue row is left behind.
+    expect(env.c.listOutbox().filter((row) => row.action === 'enqueue_pr' && row.state === 'pending').length).toBe(0);
+
+    // A rejected automatic retry also ends in changes (no third try).
+    await driveToQueued(env, 'Q-REJ2');
+    expect(env.c.applyQueueObservations([ejection(env, 'Q-REJ2')]).retried).toBe(1);
+    env.clock.advance(QUEUE_RETRY_COOLDOWN_MS);
+    const pr2 = env.c.getPr('Q-REJ2');
+    env.fake.queue.delete(pr2.pr_node_id);
+    env.fake.failOnce.enqueue_pr = { status: 'rejected', error: 'stale head on retry' };
+    const second = await env.c.dispatchOutbox();
+    expect(second.failed).toBe(1);
+    expect(env.c.cardView('Q-REJ2').status).toBe('changes');
+    expect(env.c.getPr('Q-REJ2').code_retries).toBe(1);
+    expect(env.c.listOutbox().filter((row) => row.action === 'enqueue_pr' && row.state === 'pending').length).toBe(0);
     env.close();
   });
 

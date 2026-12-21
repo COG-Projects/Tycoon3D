@@ -6,6 +6,7 @@
 // polling stops so the self-cap is never exceeded.
 
 import type { Coordinator } from './core';
+import { getMeta, parseJson, setMeta } from './db';
 import type { GraphQLFn } from './github-api';
 import {
   GRAPHQL_SELF_CAP,
@@ -72,6 +73,7 @@ export class QueuePoller {
   private readonly log: (line: string) => void;
   private readonly onAlert?: (alert: QueuePollerAlert) => void;
   private points: number[] = [];
+  private hydrated = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private polls = 0;
@@ -96,9 +98,32 @@ export class QueuePoller {
     return this.nowFn();
   }
 
+  private hydrate(): void {
+    if (this.hydrated) return;
+    this.hydrated = true;
+    const stored = parseJson<number[]>(getMeta(this.coordinator.db, 'graphql_points'), []);
+    if (Array.isArray(stored)) {
+      this.points = stored.filter((at) => typeof at === 'number').sort((a, b) => a - b);
+    }
+  }
+
+  private persist(): void {
+    try {
+      setMeta(this.coordinator.db, 'graphql_points', JSON.stringify(this.points));
+    } catch {
+      // A closed DB must not stop the poller from accounting in memory.
+    }
+  }
+
   private prunePoints(nowV: number): void {
+    this.hydrate();
     const cutoff = nowV - 3_600_000;
-    while (this.points.length > 0 && this.points[0]! < cutoff) this.points.shift();
+    let removed = false;
+    while (this.points.length > 0 && this.points[0]! < cutoff) {
+      this.points.shift();
+      removed = true;
+    }
+    if (removed) this.persist();
   }
 
   pointsLastHour(): number {
@@ -174,6 +199,7 @@ export class QueuePoller {
     try {
       const result = await this.graphql({ query: QUEUE_POLL_QUERY, variables: { ids } });
       this.points.push(nowV);
+      this.persist();
       report.polled = true;
       report.nodes = ids.length;
       this.polls += 1;

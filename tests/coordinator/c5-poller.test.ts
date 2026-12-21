@@ -194,6 +194,12 @@ describe('v5 batched GraphQL queue poller and breaker wiring (C5 part 5)', () =>
     expect(capped.polled).toBe(false);
     expect(calls).toBe(10);
     expect(capped.pace).toBe('paused');
+    // Point timestamps persist in meta, so a restarted poller keeps the same count.
+    const restarted = new QueuePoller({ coordinator: env.c, graphql, now: env.clock.now, selfCapPoints: 10 });
+    expect(restarted.state().points_last_hour).toBe(10);
+    const restartedPoll = await restarted.pollOnce();
+    expect(restartedPoll.polled).toBe(false);
+    expect(calls).toBe(10);
 
     // After an hour the window clears: normal state, notifications resume.
     env.clock.advance(3_600_000);
@@ -241,6 +247,28 @@ describe('v5 batched GraphQL queue poller and breaker wiring (C5 part 5)', () =>
     expect(errors.some((line) => line.includes('queue poll error'))).toBe(true);
     expect(env.c.getMetaValue('breaker_state')).toBe('closed');
     expect(env.c.countEvents('breaker.closed')).toBe(1);
+    env.close();
+  });
+
+  test('while mutations are paused the outbox does not dispatch enqueue_pr rows (dequeue and accept still run)', async () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    await driveToInReview(env, 'P-SKIP');
+    approveCard(env, 'P-SKIP');
+    const cb = cardBundle('P-SKIP');
+    env.c.requestEnqueue('P-SKIP', { ciGateGreen: true, ciHeadSha: cb.headSha });
+    env.c.setRateLimitState('paused');
+    const blocked = await env.c.dispatchOutbox();
+    expect(blocked.processed).toBe(0);
+    expect(env.c.listOutbox().filter((row) => row.action === 'enqueue_pr' && row.state === 'pending').length).toBe(1);
+    expect(env.c.cardView('P-SKIP').status).toBe('queued');
+    expect(env.fake.totalCalls('enqueue_pr')).toBe(0);
+    env.c.setRateLimitState('normal');
+    const resumed = await env.c.dispatchOutbox();
+    expect(resumed.done).toBe(1);
+    expect(env.c.getPr('P-SKIP').queue_entry_state).toBe('queued');
+    expect(env.fake.totalCalls('enqueue_pr')).toBe(1);
     env.close();
   });
 
