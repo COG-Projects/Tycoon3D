@@ -1,7 +1,8 @@
 # Workflow v5 — C7 notes (prompts, role docs, and reviewer tooling)
 
-Date: 2026-12-21. **Local pre-pilot slices only; v5 is not live and the v4 docs
-remain active until C7 cutover.**
+Date: 2026-12-21. **Cutover in progress: transition workflow and `v5-main`
+ruleset are live; the v4 docs remain active until the live docs swap at step
+9; the v5 coordinator is not started yet.**
 
 ## Done in the docs slice
 
@@ -240,6 +241,16 @@ do not fail. CI on the PR passed `PR check` (base-worktree scope step),
 and `E2E smoke` pass; `PR check` and `CI gate` skipped. A `merge_group` run is
 not verified yet.
 
+Cutover progress 2026-12-21: v4 drained/frozen with rollback JSON saved
+(`~/.tycoon3d/cutover/`); fresh DB `coordinator-v5.db` imported (408 cards:
+369 accepted, 27 ready, 12 blocked, 11 forced blocked); gate manifest
+approved (32 paths, digest
+`821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`); ruleset
+`v5-main` (id `30155374`) applied; classic protection deleted on `main` and
+`workflow/v4`; 0 open PRs. Live `merge_group` CI and queue enqueue/merge
+still not tested. User decision 2026-12-21: baseline and pilot are 1 h each
+(instead of 2 h).
+
 ## Gaps still open before the pilot
 
 1. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
@@ -248,9 +259,12 @@ not verified yet.
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-2. **User-gated C7 steps still open:** drain/freeze v4, live ruleset apply +
-   classic protection delete with the user's `gh`, fresh DB import,
-   gate-manifest approval for the merged transition workflow, coordinator
-   start, baseline and 2-PC pilot execution. This slice stops before all of them. The newest backup copy to
-   PC2 is done, and the pilot setup is decided: 2 PCs, 1 Freebuff client per
-   PC, 10 chats (2 reviewers + 8 workers). See `PILOT-NOTES.md`.
+2. **Remaining C7 pilot steps:** slot tokens + 10 client files (step 8),
+   coordinator start on PC1 (step 9), pool health (step 10), 1-agent
+   baseline (1 h), 2-PC 10-chat pilot (1 h), then the live docs swap and
+   old v4 branch/runtime cleanup. Done 2026-12-21: drain/freeze v4 +
+   rollback JSON, fresh DB import, gate-manifest approval, live ruleset
+   apply, classic protection delete. First live merge-queue/`merge_group`
+   test comes with the first queued PR (this docs PR). Backup copy to PC2 is
+   done; pilot setup: 2 PCs, 1 Freebuff client per PC, 10 chats (2 reviewers
+   + 8 workers). See `PILOT-NOTES.md`.
