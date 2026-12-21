@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve` (145 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); open: backup off-host copy/clean-host restore drill/RTO, CI workflow gate PR + live ruleset apply at C7; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (146 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); open: clean-host restore drill, automatic off-host copy target, CI workflow gate PR + live ruleset apply at C7; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (real PC2 LAN check passed with the CA:TRUE cert; C5 part 3: `runtime.ts` + `serve --app-id/--installation-id/--app-key-file/--dispatch-interval-ms` attach GitHub handlers and pacing; PRs #234–#243 merged under v4 protection).
+Last updated: 2026-12-21 (backup settings decided by the user: 1 copy per day, 7 days, RTO ≤30 min; scheduled 60 s backups added to `serve`; real PC2 LAN check passed; PRs #234–#244 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -11,10 +11,10 @@ state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
 **Next action:** remaining C5 logic (ejection/sync, batched poller, breaker)
-and C6 worker process; then C7: backup off-host copy + clean-host restore
-drill, gate-manifest approval, transition workflow gate-maintenance PR
-(`Gate-Change:`), ruleset apply and pilot. See `docs/workflow-v5/C5-NOTES.md`
-and `C6-NOTES.md`. Human-gated
+and C6 worker process; then C7: clean-host restore drill (target ≤30 min),
+automatic off-host copy decision, gate-manifest approval, transition workflow
+gate-maintenance PR (`Gate-Change:`), ruleset apply and pilot. See
+`docs/workflow-v5/C5-NOTES.md` and `C6-NOTES.md`. Human-gated
 before C7: backup off-host target/key/RTO, real-key App token check,
 clean-host restore drill, gate-maintenance PR for the CI workflow transition,
 live ruleset apply. Live `Tycoon3D` protection stays unchanged until C7.
@@ -654,9 +654,13 @@ head and all approval bindings match.
   `PRAGMA integrity_check = ok`, compute SHA-256, encrypt with AES-256-GCM
   (or age) using a key kept outside the repo and database (user password
   manager/offline media), copy to the user-chosen off-host target, and verify
-  the copied checksum. Retain 24 hourly + 7 daily copies by default; alert on 3
-  consecutive missed backups. Backups are never stored in the repo. Owner:
-  user + assistant. Deadline: target, key custody, retention, and RTO decided
+  the copied checksum. Retention decided 2026-12-21: keep 1 copy per day for
+  7 days, no hourly copies (the newest copy is always kept); alert on 3
+  consecutive missed backups. Backups are never stored in the repo. Key
+  custody: 32-byte key file outside the repo on PC1 with a copy on PC2.
+  Off-host target: `E:\Freebuff Project Backups\tycoon3d\` on PC1 plus a copy
+  on PC2 (automatic copy still open). RTO: ≤30 min manual restore (decided
+  2026-12-21). Deadline: target, key custody, retention, and RTO decided
   **before C4 starts**; default manual restore ≤30 minutes with no standby.
   If the target/key are not decided by C4 start, C4 is blocked (no C7).
 - **Restore drill (C4 exit):** on a clean host, restore the newest encrypted
@@ -1880,3 +1884,19 @@ pilot).
   files pass; `cutover:check` 10/10. Docs: C5-NOTES part 3, C4-RESULTS PC2
   pass, CONTRACT serve row. No live changes; real App writes not run yet;
   `Tycoon3D` protection/rulesets/queue untouched; `v5-spike` untouched.
+- **2026-12-21 — user decided backup settings; scheduled backups added.**
+  User chose 1 backup per day kept 7 days (no hourly copies) and RTO ≤30 min
+  manual restore; key custody stays `%USERPROFILE%\.tycoon3d\backup.key` with
+  a copy on PC2; off-host target is `E:\Freebuff Project Backups\tycoon3d\`
+  plus a copy on PC2 (automatic copy to PC2 still open). `DEFAULT_RETENTION`
+  is now `{hourly: 0, daily: 7}` (newest copy always kept). Added
+  `startBackupLoop` in `backups.ts` (default 60 s, single-flight, opens the
+  DB per tick, verifies backups, records misses, alerts at 3 in a row) and
+  `serve` flags `--backup-dir`, `--backup-key-file` (both or exit 1),
+  `--backup-offhost-dir`, `--backup-interval-ms` (default 60000, min 1000);
+  results/errors are logged redacted and the key contents never appear in
+  logs. Tests: c4-backups default retention + loop (6 pass), c5-runtime CLI
+  guards (3 pass). Coordinator suite: 146 tests in 25 files pass;
+  `cutover:check` 10/10. Docs: PLAN 5.8/status/handoff, C4-RESULTS, CONTRACT.
+  No live changes; clean-host restore drill and automatic PC2 copy not done
+  yet; `Tycoon3D` protection/rulesets/queue untouched; `v5-spike` untouched.

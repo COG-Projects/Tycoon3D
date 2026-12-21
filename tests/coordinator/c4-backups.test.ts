@@ -5,11 +5,14 @@ import path from 'node:path';
 import { Coordinator } from '../../packages/coordinator/core';
 import {
   BackupMonitor,
+  DEFAULT_RETENTION,
   createBackup,
   parseBackupKey,
   pruneBackups,
   restoreBackup,
+  startBackupLoop,
   verifyBackupFile,
+  type BackupLoopEvent,
 } from '../../packages/coordinator/backups';
 import { makeEnv, seedManifest, seedSlots, tempDir } from './helpers';
 
@@ -200,5 +203,65 @@ describe('v5 encrypted backups and restore drill (C4)', () => {
     expect(restoredInfo.integrity).toBe('ok');
     expect(restoredInfo.tables.cards).toBe(0);
     expect(restoredInfo.tables.slots).toBe(1);
+  });
+
+  test('default retention keeps 1 copy per day for 7 days and the backup loop backs up, verifies and alerts after 3 misses', () => {
+    expect(DEFAULT_RETENTION).toEqual({ hourly: 0, daily: 7 });
+    const day = 86_400_000;
+    const now = 1_700_000_000_000;
+    const dayStart = Math.floor(now / day) * day;
+    const dir = tempDir('v5-retain-default-');
+    const name = (i: number) => `tycoon3d-${dayStart - i * day + 60_000}-d${i}.t3backup`;
+    for (let i = 0; i < 10; i++) writeFileSync(path.join(dir, name(i)), 'x');
+    pruneBackups([dir], DEFAULT_RETENTION, now);
+    expect(readdirSync(dir).length).toBe(7);
+    expect(readdirSync(dir)).toContain(name(0));
+    expect(readdirSync(dir)).not.toContain(name(7));
+
+    const dbPath = path.join(tempDir('v5-loop-db-'), 'coordinator.db');
+    const env = makeEnv({ dbPath });
+    seedManifest(env.c);
+    env.c.addCard({ id: 'BK-2', scope: ['src/backup/two.ts'], title: 'loop card' });
+    const keyDir = tempDir('v5-loop-key-');
+    const keyFile = path.join(keyDir, 'backup.key');
+    writeFileSync(keyFile, 'correct horse battery staple');
+    const outDir = path.join(tempDir('v5-loop-out-'), 'backups');
+    const offhostDir = path.join(tempDir('v5-loop-offhost-'), 'backups');
+    const events: BackupLoopEvent[] = [];
+    const loop = startBackupLoop({
+      dbPath,
+      keyFile,
+      outDir,
+      offhostDir,
+      workDir: path.join(keyDir, 'work'),
+      onResult: (event) => events.push(event),
+    });
+    loop.runOnce();
+    loop.stop();
+    expect(events.length).toBe(1);
+    expect(events[0]!.ok).toBe(true);
+    expect(events[0]!.backup?.offhost_sha256_verified).toBe(true);
+    expect(events[0]!.backup?.tables.cards).toBe(1);
+    expect(events[0]!.state.consecutive_misses).toBe(0);
+    expect(readdirSync(outDir).length).toBe(1);
+    expect(readdirSync(offhostDir).length).toBe(1);
+
+    const missEvents: BackupLoopEvent[] = [];
+    const bad = startBackupLoop({
+      dbPath,
+      keyFile: path.join(keyDir, 'missing.key'),
+      outDir,
+      workDir: path.join(keyDir, 'work2'),
+      onResult: (event) => missEvents.push(event),
+    });
+    bad.runOnce();
+    bad.runOnce();
+    bad.runOnce();
+    bad.stop();
+    expect(missEvents.length).toBe(3);
+    expect(missEvents.every((e) => !e.ok && e.error !== null)).toBe(true);
+    expect(missEvents[2]!.state.consecutive_misses).toBe(3);
+    expect(missEvents[2]!.state.alert).toBe(true);
+    env.c.close();
   });
 });

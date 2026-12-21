@@ -10,6 +10,7 @@
 //   v5 takeover --db <path> --instance <id>
 //   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]
 //            [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]
+//            [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
@@ -19,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createBackup, parseBackupKey, restoreBackup, verifyBackupFile } from './backups';
+import { BACKUP_INTERVAL_MS, createBackup, parseBackupKey, restoreBackup, startBackupLoop, verifyBackupFile, type BackupLoop } from './backups';
 import { importCards, loadCardDefinitions, statusesFromBoardState, verifyCardsLock, type AuthoringIssue } from './cards';
 import { buildConflictReport } from './conflicts';
 import { checkGateAgainstRef, protectedFilesFromDir } from './gate';
@@ -429,6 +430,52 @@ async function adminServe(parsed: Parsed): Promise<number> {
     takeover: Boolean(parsed.flags.takeover),
     ...(runtime ? { handlers: runtime.handlers } : {}),
   });
+  const backupDir = flag(parsed, 'backup-dir');
+  const backupKeyFile = flag(parsed, 'backup-key-file');
+  const backupOffhostDir = flag(parsed, 'backup-offhost-dir');
+  const backupIntervalFlag = flag(parsed, 'backup-interval-ms');
+  const backupIntervalMs = backupIntervalFlag === undefined ? BACKUP_INTERVAL_MS : Number(backupIntervalFlag);
+  if (!Number.isInteger(backupIntervalMs) || backupIntervalMs < 1_000) throw new Error('--backup-interval-ms must be 1000 or more');
+  let backupLoop: BackupLoop | null = null;
+  if (backupDir || backupKeyFile) {
+    if (!backupDir || !backupKeyFile) throw new Error('--backup-dir and --backup-key-file must be given together to run scheduled backups');
+    const keyPath = path.resolve(backupKeyFile);
+    if (!existsSync(keyPath)) throw new Error(`backup key file not found: ${keyPath}`);
+    backupLoop = startBackupLoop({
+      dbPath: path.resolve(dbPath),
+      keyFile: keyPath,
+      outDir: path.resolve(backupDir),
+      workDir: path.join(path.dirname(path.resolve(dbPath)), 'backup-work'),
+      ...(backupOffhostDir ? { offhostDir: path.resolve(backupOffhostDir) } : {}),
+      intervalMs: backupIntervalMs,
+      onResult: (event) => {
+        if (event.ok && event.backup) {
+          console.error(
+            redactSecrets(
+              JSON.stringify({
+                backup: {
+                  ok: true,
+                  file: event.backup.file,
+                  bytes: event.backup.bytes,
+                  duration_ms: event.backup.duration_ms,
+                  offhost_verified: event.backup.offhost_sha256_verified,
+                  consecutive_misses: event.state.consecutive_misses,
+                },
+              }),
+            ),
+          );
+        } else {
+          console.error(
+            redactSecrets(
+              JSON.stringify({
+                backup: { ok: false, error: event.error, consecutive_misses: event.state.consecutive_misses, alert: event.state.alert },
+              }),
+            ),
+          );
+        }
+      },
+    });
+  }
   const started = startHardenedServer(
     coordinator,
     { host, port, ...(tlsCert && tlsKey ? { tls: { certFile: path.resolve(tlsCert), keyFile: path.resolve(tlsKey) } } : {}) },
@@ -465,6 +512,9 @@ async function adminServe(parsed: Parsed): Promise<number> {
       github_handlers: Boolean(runtime),
       repo: runtime ? repo : null,
       dispatch_interval_ms: runtime ? dispatchIntervalMs : null,
+      backup_interval_ms: backupLoop ? backupIntervalMs : null,
+      backup_dir: backupLoop ? path.resolve(backupDir!) : null,
+      backup_offhost: backupLoop && backupOffhostDir ? path.resolve(backupOffhostDir) : null,
       note: runtime
         ? 'GitHub outbox handlers attached; dispatch runs on the interval'
         : 'outbox handlers are not attached (pass --app-id, --installation-id and --app-key-file)',
@@ -473,6 +523,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
   // Stay alive while the server runs: main() exits the process when it resolves.
   const shutdown = () => {
     if (timer) clearInterval(timer);
+    backupLoop?.stop();
     try {
       started.stop();
       coordinator.close();
@@ -627,6 +678,7 @@ async function main(): Promise<number> {
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
             '        [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]',
+            '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',
           ].join('\n'),
         );
         return 2;

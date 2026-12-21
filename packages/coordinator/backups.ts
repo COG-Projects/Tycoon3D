@@ -8,11 +8,15 @@ import { Database } from 'bun:sqlite';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { openDatabase } from './db';
 
 export const BACKUP_VERSION = 1;
 export const BACKUP_ALG = 'aes-256-gcm';
 export const BACKUP_INTERVAL_MS = 60_000;
-export const DEFAULT_RETENTION = Object.freeze({ hourly: 24, daily: 7 });
+// User decision 2026-12-21: 1 copy per day for 7 days, no hourly copies.
+// The newest backup is always the newest copy of the current day, so a
+// restore after a fresh failure loses at most the time since the last backup.
+export const DEFAULT_RETENTION = Object.freeze({ hourly: 0, daily: 7 });
 export const MISSED_BACKUP_ALERT = 3;
 export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 const SCRYPT_N = 16384;
@@ -410,4 +414,72 @@ export class BackupMonitor {
       alert: this.misses >= MISSED_BACKUP_ALERT,
     };
   }
+}
+
+export interface BackupLoopEvent {
+  ok: boolean;
+  state: BackupMonitorState;
+  backup: BackupResult | null;
+  error: string | null;
+}
+
+export interface BackupLoopOptions {
+  dbPath: string;
+  /** Path to the key file (base64 32-byte key or passphrase). Contents never logged. */
+  keyFile: string;
+  outDir: string;
+  workDir: string;
+  offhostDir?: string;
+  repoDir?: string;
+  intervalMs?: number;
+  retention?: { hourly: number; daily: number };
+  onResult?: (event: BackupLoopEvent) => void;
+}
+
+export interface BackupLoop {
+  stop(): void;
+  /** Run one backup now (single-flight; a tick during a running backup is skipped). */
+  runOnce(): void;
+  monitor: BackupMonitor;
+}
+
+/** Periodic encrypted backup loop for the coordinator process (PLAN 5.8). */
+export function startBackupLoop(options: BackupLoopOptions): BackupLoop {
+  const monitor = new BackupMonitor();
+  let running = false;
+  const runOnce = () => {
+    if (running) return;
+    running = true;
+    const now = Date.now();
+    try {
+      const db = openDatabase(options.dbPath);
+      let backup: BackupResult;
+      try {
+        backup = createBackup({
+          db,
+          workDir: options.workDir,
+          outDir: options.outDir,
+          ...(options.offhostDir ? { offhostDir: options.offhostDir } : {}),
+          ...(options.repoDir ? { repoDir: options.repoDir } : {}),
+          key: parseBackupKey(readFileSync(options.keyFile, 'utf8')),
+          retention: options.retention ?? DEFAULT_RETENTION,
+          now,
+        });
+      } finally {
+        db.close();
+      }
+      options.onResult?.({ ok: true, state: monitor.recordSuccess(now), backup, error: null });
+    } catch (error) {
+      options.onResult?.({
+        ok: false,
+        state: monitor.recordMiss(now),
+        backup: null,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(runOnce, Math.max(1_000, options.intervalMs ?? BACKUP_INTERVAL_MS));
+  return { stop: () => clearInterval(timer), runOnce, monitor };
 }
