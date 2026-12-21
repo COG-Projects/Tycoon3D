@@ -134,7 +134,9 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    `sync_state: idle`, `gate_manifest.status: ok`, `reviews.online_reviewers: 0`;
    startup JSON shows `enqueue_interval_ms: 15000`; backup logs show `ok: true`.
    `--repo-dir` is required with the App flags: bundle validation uses that base
-   checkout. Without it every `worker submit` fails with `BUNDLE_REJECTED`.
+   checkout and the push sandbox seeds its base commits from it. Without it
+   every `worker submit` fails with `BUNDLE_REJECTED` or the push unbundle fails
+   on a missing prerequisite commit.
    **Done 2026-12-21:** coordinator running on PC1 (listener PID 408 on
    `https://192.168.178.101:5185`, instance `pc1-coord`, epoch 1); health:
    protocol 5.0, sync idle, gate manifest ok, WIP 0, claims 0, breaker closed,

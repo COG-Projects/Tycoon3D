@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { createGitHubHandlers, type GitHubHttp, type GitPushInput, type GraphQLFn } from '../../packages/coordinator/github-api';
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createGitHubHandlers, defaultGitPush, type GitHubHttp, type GitPushInput, type GraphQLFn } from '../../packages/coordinator/github-api';
 import type { HandlerContext } from '../../packages/coordinator/github';
+import { GitFixture, tempDir } from './helpers';
 
 const REPO = 'COG-Projects/Tycoon3D';
 const CTX: HandlerContext = { coordinator_epoch: 1, now: 1_000, dedupe_key: 'k' };
@@ -292,6 +297,29 @@ describe('v5 GitHub App outbox handlers (C5 part 2)', () => {
     expect(await gh.handlers.accept_card.execute(payload, CTX)).toEqual({ status: 'retry', error: 'PR #100 is not merged yet' });
     // Missing proof fields: rejected, never accepted.
     expect((await gh.handlers.accept_card.execute({ ...payload, expected_merge_sha: '' }, CTX)).status).toBe('rejected');
+  });
+
+  test('defaultGitPush seeds the base checkout before unbundling a base..head bundle', async () => {
+    const fx = new GitFixture();
+    const baseSha = fx.head();
+    const headSha = fx.commitFile('src/a.ts', 'export const a = 9;\n', 'feature push');
+    const bundlePath = path.join(tempDir('v5-push-bundle-'), 'claim.bundle');
+    writeFileSync(bundlePath, fx.bundle(baseSha, headSha));
+    const remoteDir = tempDir('v5-push-remote-');
+    const init = spawnSync('git', ['init', '--bare', '-q', '-b', 'main', remoteDir], { encoding: 'utf8', shell: false, windowsHide: true });
+    expect(init.status).toBe(0);
+    const branch = 'card/TST-001-agent-a1';
+    const input = { repo: REPO, bundlePath, branch, headSha, token: 'tok_test', remoteUrl: pathToFileURL(remoteDir).href };
+    // Regression: without the base checkout the prerequisite base commit is missing.
+    const missingBase = await defaultGitPush(input);
+    expect(missingBase.ok).toBe(false);
+    expect(missingBase.error ?? '').toMatch(/prerequisite|unbundle failed/i);
+    // With the base checkout the sandbox has the base commit, unbundle succeeds and the branch lands at head.
+    const pushed = await defaultGitPush({ ...input, baseRepoDir: fx.dir });
+    expect(pushed).toEqual({ ok: true });
+    const ref = spawnSync('git', ['--git-dir', remoteDir, 'rev-parse', '--verify', `refs/heads/${branch}`], { encoding: 'utf8', shell: false, windowsHide: true });
+    expect(ref.status).toBe(0);
+    expect(ref.stdout.trim()).toBe(headSha);
   });
 
   test('transient HTTP errors retry; unknown 404 during enqueue read-back is not adopted', async () => {
