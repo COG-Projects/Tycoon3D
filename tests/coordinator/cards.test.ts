@@ -60,11 +60,13 @@ function syntheticCard(writePaths: string[], opts: { integration?: boolean; swee
 }
 
 describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
-  test('all 408 cards load and render byte for byte from the parser (golden round-trip)', () => {
+  test('all cards load and render byte for byte from the parser (golden round-trip)', () => {
     const files = cardFilesIn(BACKLOG);
-    expect(files.length).toBe(408);
+    expect(files.length).toBeGreaterThanOrEqual(408);
     const cards = loadCardDefinitions(BACKLOG);
-    expect(cards.length).toBe(408);
+    const lock = parseCardsLock(readFileSync(LOCK, 'utf8'));
+    expect(cards.length).toBe(files.length);
+    expect(cards.length).toBe(lock.card_count);
     for (const card of cards) {
       const raw = readFileSync(path.join(BACKLOG, card.file), 'utf8');
       expect(renderCardDefinition(card)).toBe(raw);
@@ -78,18 +80,20 @@ describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
     expect(() => parseCardDefinition(sample.replace(/^title:.*\n/m, ''), 'AUD-001.md')).toThrow(/missing frontmatter field title/);
   });
 
-  test('cards.lock.json is the golden file: 408 cards regenerate it with zero diffs', () => {
+  test('cards.lock.json is the golden file: all current cards regenerate it with zero diffs', () => {
     const cards = loadCardDefinitions(BACKLOG);
     const generated = serializeCardsLock(buildCardsLock(cards));
     expect(generated).toBe(readFileSync(LOCK, 'utf8'));
     const lock = parseCardsLock(readFileSync(LOCK, 'utf8'));
-    expect(lock.card_count).toBe(408);
-    expect(Object.keys(lock.cards).length).toBe(408);
+    const expectedCount = cards.length;
+    expect(expectedCount).toBeGreaterThanOrEqual(408);
+    expect(lock.card_count).toBe(expectedCount);
+    expect(Object.keys(lock.cards).length).toBe(expectedCount);
     const check = verifyCardsLock(cards, lock);
     expect(check.ok).toBe(true);
     expect(check.diffs).toEqual([]);
-    expect(check.current_count).toBe(408);
-    expect(check.lock_count).toBe(408);
+    expect(check.current_count).toBe(expectedCount);
+    expect(check.lock_count).toBe(expectedCount);
     // Lock entries carry the folded scope digest and file hash.
     const aud001 = cards.find((card) => card.id === 'AUD-001')!;
     expect(lock.cards['AUD-001']!.scope_digest).toBe(scopeDigest(aud001.writePaths));
@@ -107,16 +111,17 @@ describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
     const lockText = readFileSync(LOCK, 'utf8');
     const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
     expect(Object.keys(statuses).length).toBe(408);
+    const lock = parseCardsLock(lockText);
     const result = importCards({ backlogDir: BACKLOG, trackedFiles: tracked, lockText, statuses });
-    expect(result.cards.length).toBe(408);
+    expect(result.cards.length).toBe(lock.card_count);
     expect(result.diffs).toEqual([]);
     expect(result.frozen).toEqual([]);
     expect(result.definition_errors).toEqual([]);
     expect(result.lock_text).toBe(lockText);
 
-    // v4 still loads and validates all 408 cards (the import did not rewrite anything).
+    // v4 still loads and validates all current cards (the import did not rewrite anything).
     const v4cards = loadCards({ backlogDir: BACKLOG } as never);
-    expect(v4cards.length).toBe(408);
+    expect(v4cards.length).toBe(lock.card_count);
     const v4 = validateCardsOnly(v4cards);
     expect(v4.errors).toEqual([]);
     for (const card of result.cards) {
