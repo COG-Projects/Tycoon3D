@@ -127,6 +127,7 @@ export function createApp(coordinator: Coordinator): { fetch: (request: Request)
 }
 
 function routeName(method: string, pathname: string): string {
+  if (pathname === '/v5/slots/heartbeat' && method === 'POST') return 'POST /v5/slots/heartbeat';
   if (pathname === '/v5/claims' && method === 'POST') return 'POST /v5/claims';
   if (/^\/v5\/claims\/\d+\/heartbeat$/.test(pathname)) return 'POST /v5/claims/:id/heartbeat';
   if (/^\/v5\/claims\/\d+\/push$/.test(pathname)) return 'POST /v5/claims/:id/push';
@@ -172,6 +173,9 @@ async function route(
 ): Promise<Response> {
   if (method === 'GET' && pathname === '/v5/status') {
     return ok(coordinator.status());
+  }
+  if (method === 'POST' && pathname === '/v5/slots/heartbeat') {
+    return ok(coordinator.slotHeartbeat(slot.id));
   }
   if (method === 'GET' && pathname === '/v5/wait') {
     const cursorRaw = url.searchParams.get('cursor') ?? '0';

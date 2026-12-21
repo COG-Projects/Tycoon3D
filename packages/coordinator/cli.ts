@@ -12,6 +12,7 @@
 //            [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]
 //            [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
+//   v5 worker wait|reconcile|run --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
 import { Database } from 'bun:sqlite';
@@ -31,6 +32,10 @@ import { LIVE_REPO, V5_RULESET, buildRulesetApplyPreview, repoSettingsDrift, rul
 import { COORDINATOR_STALE_MS, PROTOCOL_VERSION, WIP_STATES, errorBody } from './contract';
 import { Coordinator } from './core';
 import { createGitHubRuntime, type GitHubRuntime } from './runtime';
+import { createClientFromFile } from './client';
+import { parseRosterConfig, roleOfSlot, validateRosterConfig } from './roster';
+import { WorkerWorktrees } from './worker';
+import { WorkerLoop, resolveClaimBase } from './worker-loop';
 import { ensureSchema, openDatabase, tx } from './db';
 import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
 
@@ -637,6 +642,110 @@ function adminCards(parsed: Parsed): number {
   throw new Error('usage: cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]');
 }
 
+async function adminWorker(parsed: Parsed): Promise<number> {
+  if (parsed.sub === 'wait') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const cursor = Number(flag(parsed, 'cursor') ?? '0');
+    const timeoutMs = Number(flag(parsed, 'timeout-ms') ?? '25000');
+    if (!Number.isInteger(cursor) || cursor < 0) throw new Error('--cursor must be a non-negative integer');
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) throw new Error('--timeout-ms must be 0..60000');
+    const client = createClientFromFile(configPath);
+    const result = await client.waitEvents(cursor, timeoutMs);
+    printJson({ ok: true, events: result?.events ?? [], cursor: result?.cursor ?? cursor, timed_out: Boolean(result?.timed_out) });
+    return 0;
+  }
+  const repoDir = path.resolve(requireFlag(parsed, 'repo'));
+  const root = path.resolve(requireFlag(parsed, 'worktrees'));
+  const pc = requireFlag(parsed, 'pc');
+  const slot = requireFlag(parsed, 'slot');
+  const worktrees = new WorkerWorktrees({ repoDir, root, pc, slotId: slot });
+  if (parsed.sub === 'reconcile') {
+    const keepRaw = flag(parsed, 'keep') ?? '';
+    const active = keepRaw
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const [idRaw, epochRaw] = entry.split(':');
+        const claimId = Number(idRaw);
+        if (!Number.isInteger(claimId) || claimId < 1) throw new Error(`--keep needs <claimId>[:<epoch>], got ${entry}`);
+        if (epochRaw === undefined) return { claimId };
+        const epoch = Number(epochRaw);
+        if (!Number.isInteger(epoch) || epoch < 1) throw new Error(`--keep epoch must be 1 or more, got ${entry}`);
+        return { claimId, epoch };
+      });
+    const result = worktrees.reconcile(active);
+    printJson({ ok: true, slot_id: worktrees.slotId, removed: result.removed });
+    return 0;
+  }
+  if (parsed.sub !== 'run') {
+    throw new Error('usage: worker wait|reconcile|run --config <client.json> ... (see usage below)');
+  }
+  const rosterPath = flag(parsed, 'roster');
+  if (rosterPath) {
+    const roster = parseRosterConfig(readFileSync(path.resolve(rosterPath), 'utf8'));
+    const issues = validateRosterConfig(roster);
+    if (issues.length > 0) throw new Error(`invalid roster: ${issues.join('; ')}`);
+    const role = roleOfSlot(roster, slot);
+    if (!role) throw new Error(`slot ${slot} is not in the roster`);
+    if (role.role !== 'worker') throw new Error(`slot ${slot} is a ${role.role}, not a worker`);
+    if (role.pc !== pc) throw new Error(`slot ${slot} belongs to PC ${role.pc}, not ${pc}`);
+  }
+  const workCmd = requireFlag(parsed, 'work-cmd');
+  const baseRef = flag(parsed, 'base-ref');
+  const intFlag = (name: string, min: number): number | undefined => {
+    const raw = flag(parsed, name);
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < min) throw new Error(`--${name} must be an integer >= ${min}`);
+    return value;
+  };
+  const heartbeatMs = intFlag('heartbeat-ms', 10);
+  const sessionMs = intFlag('session-heartbeat-ms', 10);
+  const pushMs = intFlag('push-timeout-ms', 100);
+  const maxClaims = intFlag('max-claims', 1);
+  const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  const loop = new WorkerLoop({
+    slotId: slot,
+    client,
+    worktrees,
+    repoDir,
+    work: async ({ cardId, claim, worktree }) => {
+      const env = {
+        ...process.env,
+        V5_SLOT: slot,
+        V5_CARD_ID: cardId,
+        V5_CLAIM_ID: String(claim.claim_id),
+        V5_EPOCH: String(claim.epoch),
+        V5_BRANCH: worktree.branch,
+        V5_WORKTREE: worktree.path,
+        V5_BASE_SHA: worktree.base_sha,
+        V5_SCOPE: JSON.stringify(claim.scope ?? []),
+      };
+      const result = spawnSync(String(workCmd), { cwd: worktree.path, env, shell: true, stdio: 'inherit' });
+      if (result.error) throw new Error(`work command failed: ${result.error.message}`);
+      if (result.status !== 0) throw new Error(`work command exited with code ${result.status ?? 'null'}`);
+    },
+    resolveBaseSha: (claim) => resolveClaimBase(repoDir, baseRef ? { ...claim, base_branch: baseRef } : claim, { fetch: true }),
+    ...(heartbeatMs !== undefined ? { heartbeatIntervalMs: heartbeatMs } : {}),
+    ...(sessionMs !== undefined ? { sessionHeartbeatIntervalMs: sessionMs } : {}),
+    ...(pushMs !== undefined ? { pushTimeoutMs: pushMs } : {}),
+    onLog: (line) => console.error(redactSecrets(line)),
+  });
+  try {
+    const summary = await loop.run({ signal: controller.signal, ...(maxClaims !== undefined ? { maxClaims } : {}) });
+    printJson({ ok: true, slot_id: slot, claims: summary.claims, submitted: summary.submitted });
+    return 0;
+  } finally {
+    process.removeListener('SIGINT', stop);
+    process.removeListener('SIGTERM', stop);
+  }
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgv(process.argv.slice(2));
   try {
@@ -661,6 +770,8 @@ async function main(): Promise<number> {
         return adminLanCert(parsed);
       case 'serve':
         return await adminServe(parsed);
+      case 'worker':
+        return await adminWorker(parsed);
       default:
         console.error(
           [
@@ -679,6 +790,10 @@ async function main(): Promise<number> {
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
             '        [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]',
             '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',
+            '  worker wait --config <client.json> [--cursor N] [--timeout-ms N]',
+            '  worker reconcile --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> [--keep <claimId[:epoch]>,...]',
+            '  worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command>',
+            '        [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]',
           ].join('\n'),
         );
         return 2;

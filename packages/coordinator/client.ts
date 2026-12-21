@@ -198,6 +198,10 @@ export class CoordinatorClient {
     return this.request('GET', '/v5/status');
   }
 
+  async slotHeartbeat(idempotencyKey?: string): Promise<any> {
+    return this.request('POST', '/v5/slots/heartbeat', { body: {}, ...(idempotencyKey ? { idempotencyKey } : {}) });
+  }
+
   async waitEvents(cursor = 0, timeoutMs = 25_000): Promise<any> {
     return this.request('GET', `/v5/wait?cursor=${encodeURIComponent(String(cursor))}&timeout_ms=${encodeURIComponent(String(timeoutMs))}`);
   }

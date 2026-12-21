@@ -128,6 +128,7 @@ writes one best-effort `api_usage` row.
 |---|---|---|---|
 | `GET /v5/health` | open | — | protocol, epoch, instance id, status summary |
 | `GET /v5/status` | any slot | — | coordinator epoch, sync state, breaker, manifest status, counts, cards/WIP status |
+| `POST /v5/slots/heartbeat` | any slot | — | `{ slot_id, session_heartbeat }`; refreshes the 60 s slot session heartbeat used for wake eligibility (C6 part 3) |
 | `GET /v5/wait?cursor=<seq>&timeout_ms=<n>` | any slot | `timeout_ms` default 25000, max 60000 | `{ events, cursor, timed_out }`; cursor is the last delivered `seq`; events are persisted and replayed for an older cursor |
 | `POST /v5/claims` | worker slot | `{ card_id }` | claim view (`claim_id`, `epoch`, `branch`, `lease_expires_at`, ...) |
 | `POST /v5/claims/:id/heartbeat` | owner slot | — | claim view with slid lease |
@@ -519,8 +520,13 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 - Approval binds head, epoch, scope digest, and manifest digest; any change
   voids it. Request-changes round ≥3 blocks and releases locks.
 - Wait wake is FIFO: the oldest eligible waiter gets the oldest claimable
-  card; first refusal wakes the online waiting old slot exclusively for
-  5 minutes; other workers get the next card.
+  card. A claimable `ready` card wakes the oldest eligible waiter when it is
+  added, when a worker registers a `wait`, and after a claim, release or
+  outbox completion; cards that conflict with a held lock, `ready` cards at
+  the WIP cap and `ready` cards during a sweep are skipped. First refusal
+  wakes the online waiting old slot exclusively for 5 minutes; other workers
+  get the next card. `POST /v5/slots/heartbeat` keeps a slot online for wake
+  eligibility.
 - Bundle validation rejects bad SHA, wrong base, non-ancestor base,
   non-fast-forward, out-of-scope, oversize, symlink, submodule, protected
   paths, and invalid paths; duplicate pushes are idempotent.

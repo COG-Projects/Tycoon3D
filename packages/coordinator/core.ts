@@ -300,7 +300,7 @@ export class Coordinator {
     trackedFiles?: string[];
     hash?: string;
   }): any {
-    return this.writeTx(() => {
+    const created = this.writeTx(() => {
       if (!input.id || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(input.id)) {
         throw new CoordinatorError('INVALID_REQUEST', `invalid card id: ${input.id}`);
       }
@@ -331,6 +331,8 @@ export class Coordinator {
       this.auditLocked('admin', 'card.added', input.id, { scope: validated.paths, sweep: Boolean(input.sweep) });
       return this.cardView(input.id);
     });
+    if (created.status === 'ready') this.notifyNextClaimable();
+    return created;
   }
 
   private validateScope(scope: string[], sweep: boolean, trackedFiles?: string[]): {
@@ -475,7 +477,7 @@ export class Coordinator {
   // --------------------------------------------------------------- claims
 
   claimCard(slotId: string, cardId: string): any {
-    return this.writeTx(() => {
+    const result = this.writeTx(() => {
       const slot = this.slotRow(slotId);
       if (!slot) throw new CoordinatorError('NOT_FOUND', `slot ${slotId} not found`);
       if (slot.role !== 'worker') throw new CoordinatorError('NOT_OWNER', 'only worker slots can claim cards');
@@ -567,6 +569,8 @@ export class Coordinator {
       this.auditLocked(slotId, 'claim.granted', cardId, { claim_id: claimId, epoch, branch, prior_state: priorState });
       return this.claimView(claimId);
     });
+    this.notifyNextClaimable();
+    return result;
   }
 
   private wipCountLocked(): number {
@@ -599,7 +603,7 @@ export class Coordinator {
   }
 
   releaseClaim(slotId: string, claimId: number): any {
-    return this.writeTx(() => {
+    const result = this.writeTx(() => {
       const claim = this.claimRow(claimId);
       if (!claim) throw new CoordinatorError('NOT_FOUND', `claim ${claimId} not found`);
       if (claim.slot_id !== slotId) throw new CoordinatorError('NOT_OWNER', 'claim belongs to another slot');
@@ -621,6 +625,8 @@ export class Coordinator {
       this.finishReleaseLocked(claim, card, 'released');
       return { released: true, ...this.claimView(claimId) };
     });
+    if (result.released) this.notifyNextClaimable();
+    return result;
   }
 
   private staleOrState(claim: any, message: string): CoordinatorError {
@@ -689,7 +695,7 @@ export class Coordinator {
 
   expireLeases(atNow?: number): { claims: number; reviews: number; quarantined: number } {
     const nowV = atNow ?? this.now();
-    return this.writeTx(() => {
+    const result = this.writeTx(() => {
       let claims = 0;
       let reviews = 0;
       let quarantined = 0;
@@ -732,6 +738,8 @@ export class Coordinator {
       }
       return { claims, reviews, quarantined };
     });
+    if (result.claims > 0) this.notifyNextClaimable();
+    return result;
   }
 
   // ------------------------------------------------------------------ push
@@ -1561,6 +1569,7 @@ export class Coordinator {
         report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'rejected' });
       }
     }
+    if (this.waiters.length > 0) this.notifyNextClaimable();
     return report;
   }
 
@@ -1774,6 +1783,77 @@ export class Coordinator {
     return !busyReview;
   }
 
+  /**
+   * Find a card this worker slot could claim right now (PLAN 5.4): prefer the
+   * slot's own `changes` card inside the 5-minute first-refusal window, then
+   * the oldest conflict-free claimable card. `waitOnly` skips `changes` cards
+   * inside their first-refusal window; the request-changes wake owns those.
+   */
+  private nextClaimableForSlotLocked(
+    slotId: string,
+    nowV: number,
+    opts: { waitOnly?: boolean } = {},
+  ): { card_id: string; exclusive: boolean; first_refusal_until: number | null } | null {
+    const wip = this.wipCountLocked();
+    const sweepInFlight = getMeta(this.db, 'sweep_in_flight');
+    const rows = this.db
+      .query("SELECT * FROM cards WHERE status IN ('ready', 'changes') ORDER BY created_at ASC, id ASC")
+      .all() as any[];
+    let ownChanges: { card: any; until: number } | null = null;
+    let other: { card: any; exclusive: boolean; first_refusal_until: number | null } | null = null;
+    for (const card of rows) {
+      let exclusive = false;
+      let until: number | null = null;
+      if (card.status === 'ready') {
+        if (wip >= MAX_IN_FLIGHT || sweepInFlight) continue;
+      } else {
+        const since = card.changes_since != null ? Number(card.changes_since) : 0;
+        const windowEnd = since + FIRST_REFUSAL_MS;
+        const inWindow = nowV < windowEnd;
+        const oldSlot = this.lastClaim(card.id)?.slot_id ?? null;
+        if (inWindow && oldSlot && oldSlot !== slotId && this.isOnlineAndWaiting(oldSlot)) continue;
+        if (inWindow && opts.waitOnly) continue;
+        if (inWindow && oldSlot === slotId) {
+          if (!ownChanges) {
+            const scopeRows = this.scopeRows(card.id) as Array<{ path: string }>;
+            if (scopeRows.length > 0 && !scopeRows.some((row) => this.findLockConflict(card.id, row.path))) {
+              ownChanges = { card, until: windowEnd };
+            }
+          }
+          continue;
+        }
+      }
+      if (other) continue;
+      const scopeRows = this.scopeRows(card.id) as Array<{ path: string }>;
+      if (scopeRows.length === 0) continue;
+      if (scopeRows.some((row) => this.findLockConflict(card.id, row.path))) continue;
+      other = { card, exclusive, first_refusal_until: until };
+    }
+    if (ownChanges) return { card_id: ownChanges.card.id, exclusive: true, first_refusal_until: ownChanges.until };
+    if (other) return { card_id: other.card.id, exclusive: other.exclusive, first_refusal_until: other.first_refusal_until };
+    return null;
+  }
+
+  /** Wake the oldest eligible waiting worker with the next claimable card, if any. */
+  private notifyNextClaimable(): void {
+    if (this.closed) return;
+    const nowV = this.now();
+    const waiter = this.waiters.find((entry) => this.slotEligibleForWake(entry.slotId));
+    if (!waiter) return;
+    const next = this.nextClaimableForSlotLocked(waiter.slotId, nowV);
+    if (!next) return;
+    const target = waiter.slotId;
+    const payload = { card_id: next.card_id, exclusive: next.exclusive, first_refusal_until: next.first_refusal_until };
+    const event = this.writeTx(() => this.emitEventLocked(`slot:${target}`, 'card.claimable', payload));
+    const index = this.waiters.indexOf(waiter);
+    if (index >= 0) this.waiters.splice(index, 1);
+    clearTimeout(waiter.timer);
+    const delivered = this.eventsFor(target, waiter.cursor);
+    waiter.resolve(
+      delivered.length > 0 ? delivered : [{ seq: event, target: `slot:${target}`, type: 'card.claimable', payload, created_at: nowV }],
+    );
+  }
+
   /** Wake the old slot (exclusive first refusal) or the oldest eligible waiter. */
   private notifyClaimable(cardId: string, oldSlot: string | null): void {
     const nowV = this.now();
@@ -1826,6 +1906,25 @@ export class Coordinator {
           .run(slotId, next);
       });
       return Promise.resolve({ events: existing, cursor: next });
+    }
+    // A waiting worker with a claimable card gets it at once. Cards inside
+    // the first-refusal window wait for the request-changes wake instead.
+    if (slot.role === 'worker') {
+      const nowV = this.now();
+      const next = this.nextClaimableForSlotLocked(slotId, nowV, { waitOnly: true });
+      if (next) {
+        const payload = { card_id: next.card_id, exclusive: next.exclusive, first_refusal_until: next.first_refusal_until };
+        const seq = this.writeTx(() => this.emitEventLocked(`slot:${slotId}`, 'card.claimable', payload));
+        const delivered = this.eventsFor(slotId, cursor);
+        const events = delivered.length > 0 ? delivered : [{ seq, target: `slot:${slotId}`, type: 'card.claimable', payload, created_at: nowV }];
+        const nextCursor = Math.max(cursor, Number(events[events.length - 1]!.seq));
+        this.writeTx(() => {
+          this.db
+            .query('INSERT INTO slot_cursors (slot_id, last_seq) VALUES (?, ?) ON CONFLICT(slot_id) DO UPDATE SET last_seq = excluded.last_seq')
+            .run(slotId, nextCursor);
+        });
+        return Promise.resolve({ events, cursor: nextCursor });
+      }
     }
     // Register synchronously so FIFO waiter order is the call order.
     return new Promise((resolve) => {

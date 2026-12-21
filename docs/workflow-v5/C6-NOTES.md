@@ -1,6 +1,6 @@
 # Workflow v5 — C6 notes (in progress)
 
-Date: 2026-12-21. **C6 local parts 1–2 done; the rest of C6 needs C7 wiring or
+Date: 2026-12-21. **C6 local parts 1–3 done; the rest of C6 needs C7 wiring or
 the pilot.**
 
 ## Done locally (C6 part 1)
@@ -79,13 +79,76 @@ the pilot.**
   coordinator HTTP client, the event wait loop or a worker process entry point
   yet; no real multi-PC run.
 
+## C6 part 3: claimable wakes, worker loop and worker CLI
+
+- **Claimable card wakes** (`core.ts`): workers now learn of free cards instead
+  of only `changes` cards.
+  - `nextClaimableForSlotLocked`: picks the slot's own `changes` card inside
+    the 5-minute first-refusal window first, then the oldest conflict-free
+    `ready`/`changes` card. Skips cards whose scope overlaps another card's
+    lock, `ready` cards at the WIP cap, and `ready` cards while a sweep claim
+    is in flight.
+  - `notifyNextClaimable`: wakes the oldest eligible waiting worker with a
+    persisted `card.claimable` event. It runs after `addCard` (ready cards),
+    `claimCard` (next waiter gets the next card), `releaseClaim`,
+    `expireLeases` and `dispatchOutbox` (accept frees capacity).
+  - `wait`: a worker that registers with a claimable card gets a
+    `card.claimable` event at once. `changes` cards inside their first-refusal
+    window stay with the request-changes wake, so the old slot keeps its
+    exclusive window while parked (C2 first-refusal test unchanged).
+  - `POST /v5/slots/heartbeat` (any slot) + `CoordinatorClient.slotHeartbeat`
+    refresh the 60 s slot session heartbeat that wake eligibility uses.
+- **Worker slot loop** (`packages/coordinator/worker-loop.ts`):
+  - `WorkerLoop` runs `wait → claim → prepare worktree → work → commit →
+    bundle → push → wait claim.pushed → submit → cleanup` over the fail-closed
+    client port (`WorkerClientPort`, satisfied by `CoordinatorClient`).
+  - `nextClaim` consumes the event cursor, skips claim retry codes
+    (`NOT_OWNER`, `SCOPE_CONFLICT`, `AT_CAPACITY`, `CARD_STATE`, `NOT_FOUND`),
+    and throws fail-closed errors (auth, protocol, network). Own
+    `card.changes` events are tried before `card.claimable` events.
+  - `completeClaim` resolves the base (claim base, else `origin/<branch>`, else
+    local branch), creates the fresh worktree, keeps it via
+    `reconcile([{claimId, epoch}])`, heartbeats the claim lease while `work`
+    runs (default 60 s; a heartbeat failure aborts `work` and ends with
+    `LEASE_LOST`), requires a clean worktree with a new commit
+    (`WORKTREE_DIRTY`, `NO_COMMIT`), builds the bundle (`base..HEAD`),
+    uploads it, waits for `claim.pushed` (or `claim.push_failed`,
+    `PUSH_FAILED`; timeout `PUSH_TIMEOUT`), submits, removes the worktree and
+    reconciles. Any failure releases the claim (best effort), removes the
+    worktree and rethrows.
+  - `run` reconciles leftovers at start, sends the slot session heartbeat (a
+    failure stops the loop with `SESSION_LOST`), and stops on abort or
+    `maxClaims`.
+  - Helpers: `resolveClaimBase`, `createClaimBundle`, `worktreeHead`,
+    `isWorktreeClean`, `WorkerLoopError`.
+- **Worker CLI** (`cli.ts` `worker`):
+  - `worker run --config --repo --worktrees --pc --slot --work-cmd <cmd>
+    [--roster] [--base-ref] [--heartbeat-ms] [--session-heartbeat-ms]
+    [--push-timeout-ms] [--max-claims]` runs the loop; the work command runs in
+    the fresh worktree with `V5_SLOT`, `V5_CARD_ID`, `V5_CLAIM_ID`, `V5_EPOCH`,
+    `V5_BRANCH`, `V5_WORKTREE`, `V5_BASE_SHA`, `V5_SCOPE`. With `--roster` the
+    slot must be a worker on that PC.
+  - `worker reconcile --repo --worktrees --pc --slot [--keep <claimId[:epoch]>,…]`
+    removes ended, expired and leftover claim worktrees for one slot.
+  - `worker wait --config [--cursor N] [--timeout-ms N]` prints the next event
+    batch (prompt helper).
+- **Tests:** `tests/coordinator/c6-wake.test.ts` (5): ready-card wake to the
+  oldest waiter only; existing ready card at once, oldest first; lock-conflict
+  skip and non-conflicting wake; first-refusal window keeps `changes` out of
+  wait registration until it ends; slot heartbeat route + Idempotency-Key.
+  `tests/coordinator/c6-worker-loop.test.ts` (6): full loop over a real HTTP
+  `createApp` + `CoordinatorClient` + real git worktree (wait → claim →
+  commit → bundle → fake push outbox → submit → cleanup, heartbeats counted);
+  work throw → release + cleanup; `WORKTREE_DIRTY` and `NO_COMMIT`; lease loss
+  during work → `LEASE_LOST` + cleanup; rejected push → `PUSH_FAILED` +
+  cleanup; CLI `worker reconcile` and `worker run` end-to-end against a live
+  loopback hardened host with `--roster` validation.
+  Coordinator suite: 160 tests in 28 files pass; `cutover:check` 10/10.
+- Not verified: the loop ran against the fake GitHub outbox handlers only;
+  no real GitHub push/PR from the loop and no real multi-PC run.
+
 ## Not done yet (rest of C6)
 
-- Worker process wiring: a worker slot loop (`wait → claim → prepare worktree →
-  work → commit → push → submit → reconcile`) that drives `WorkerWorktrees`
-  from coordinator events and claim views, runs `reconcile` on claim end and on
-  lease expiry, and exposes a CLI/prompt entry point. `rosterSlots` is ready for
-  the slot identity.
 - Prompts and role docs for workers/reviewers (`docs/agents/**` is C7 work).
 - Remaining C6 exit items that depend on the live gate or multi-PC setup:
   reviewer crash → lease expiry takeover in a real 25-chat run, first-refusal
@@ -102,3 +165,6 @@ the pilot.**
 - Worktree tests used real git on this PC in temp directories; Linux/macOS
   behavior was not run.
 - No live or GitHub changes in this slice.
+- Worker loop and CLI used a real loopback HTTP host and real git worktrees
+  with the fake GitHub outbox; no real GitHub write call was made. Windows
+  `--work-cmd` shell quoting was exercised on PC1 only.
