@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
 // Local admin CLI for the workflow v5 coordinator (no public endpoint):
-//   v5 slot-token add|rotate|revoke
+//   v5 slot-token add|rotate|revoke [--token-file <path>]
 //   v5 gate-approve --db <path> --dir <checkout> --by <name>
-//   v5 doctor --db <path>
+//   v5 doctor --db <path> [--dir <checkout>]
+//   v5 check-gate --db <path> --dir <checkout> [--ref origin/main]
+//   v5 backup create|restore|verify ... (see usage)
+//   v5 ruleset plan|drift ...
 //   v5 takeover --db <path> --instance <id>
 //   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--takeover]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
@@ -14,12 +17,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createBackup, parseBackupKey, restoreBackup, verifyBackupFile } from './backups';
 import { importCards, loadCardDefinitions, statusesFromBoardState, verifyCardsLock, type AuthoringIssue } from './cards';
 import { buildConflictReport } from './conflicts';
+import { checkGateAgainstRef, protectedFilesFromDir } from './gate';
+import { LIVE_REPO, V5_RULESET, buildRulesetApplyPreview, repoSettingsDrift, rulesetDrift } from './settings';
 import { COORDINATOR_STALE_MS, PROTOCOL_VERSION, WIP_STATES, errorBody } from './contract';
 import { Coordinator } from './core';
 import { ensureSchema, openDatabase, tx } from './db';
-import { duplicateCasePaths, isProtectedGatePath, manifestDigest, pathsOverlap, sha256Hex } from './paths';
+import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
 import { createApp } from './server';
 
 interface Parsed {
@@ -71,6 +77,28 @@ function openAdminDb(dbPath: string): Database {
   return db;
 }
 
+function insideGitRepo(filePath: string): boolean {
+  let dir = path.dirname(path.resolve(filePath));
+  for (let i = 0; i < 40; i += 1) {
+    if (existsSync(path.join(dir, '.git'))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+  return false;
+}
+
+/** Write a plaintext token to a file outside any repo; never printed to stdout. */
+function storeTokenFile(parsed: Parsed, token: string): string | null {
+  const tokenFile = flag(parsed, 'token-file');
+  if (!tokenFile) return null;
+  const target = path.resolve(tokenFile);
+  if (insideGitRepo(target)) throw new Error('--token-file must be outside the repository (for example %USERPROFILE%\\.tycoon3d\\slot-token)');
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, `${token}\n`, { mode: 0o600 });
+  return target;
+}
+
 function adminSlotToken(parsed: Parsed): number {
   const dbPath = requireFlag(parsed, 'db');
   const db = openAdminDb(dbPath);
@@ -83,6 +111,7 @@ function adminSlotToken(parsed: Parsed): number {
       const existing = db.query('SELECT id FROM slots WHERE id = ?').get(slotId);
       if (existing) throw new Error(`slot ${slotId} already exists; use rotate`);
       const token = `v5_${randomBytes(32).toString('base64url')}`;
+      const tokenFile = storeTokenFile(parsed, token);
       const nowV = Date.now();
       db.query(
         'INSERT INTO slots (id, pc, account, role, token_hash, token_epoch, revoked, session_heartbeat, live_note, created_at) VALUES (?, ?, ?, ?, ?, 1, 0, ?, NULL, ?)',
@@ -93,7 +122,7 @@ function adminSlotToken(parsed: Parsed): number {
         'slot.added',
         JSON.stringify({ slot_id: slotId, role }),
       );
-      printJson({ ok: true, slot_id: slotId, role, token, token_epoch: 1 });
+      printJson({ ok: true, slot_id: slotId, role, token_epoch: 1, ...(tokenFile ? { token_file: tokenFile } : { token }) });
       return 0;
     }
     if (parsed.sub === 'rotate') {
@@ -101,6 +130,7 @@ function adminSlotToken(parsed: Parsed): number {
       const slot = db.query('SELECT * FROM slots WHERE id = ?').get(slotId) as { token_epoch: number } | null;
       if (!slot) throw new Error(`slot ${slotId} not found`);
       const token = `v5_${randomBytes(32).toString('base64url')}`;
+      const tokenFile = storeTokenFile(parsed, token);
       const next = Number(slot.token_epoch) + 1;
       db.query('UPDATE slots SET token_hash = ?, token_epoch = ?, revoked = 0 WHERE id = ?').run(sha256Hex(token), next, slotId);
       db.query('INSERT INTO audit_log (at, actor, action, card_id, details) VALUES (?, ?, ?, NULL, ?)').run(
@@ -109,7 +139,7 @@ function adminSlotToken(parsed: Parsed): number {
         'slot.token_rotated',
         JSON.stringify({ slot_id: slotId, token_epoch: next }),
       );
-      printJson({ ok: true, slot_id: slotId, token, token_epoch: next });
+      printJson({ ok: true, slot_id: slotId, token_epoch: next, ...(tokenFile ? { token_file: tokenFile } : { token }) });
       return 0;
     }
     if (parsed.sub === 'revoke') {
@@ -132,24 +162,11 @@ function adminSlotToken(parsed: Parsed): number {
   }
 }
 
-function protectedFilesIn(dir: string): Record<string, string> {
-  const ls = spawnSync('git', ['ls-files', '-z'], { cwd: dir, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
-  if (ls.status !== 0) throw new Error(`git ls-files failed in ${dir}: ${ls.stderr.trim()}`);
-  const files: Record<string, string> = {};
-  for (const rel of ls.stdout.split('\0').filter(Boolean)) {
-    if (!isProtectedGatePath(rel)) continue;
-    const full = path.join(dir, rel);
-    if (!existsSync(full)) continue;
-    files[rel] = sha256Hex(readFileSync(full));
-  }
-  return files;
-}
-
 function adminGateApprove(parsed: Parsed): number {
   const dbPath = requireFlag(parsed, 'db');
   const dir = path.resolve(requireFlag(parsed, 'dir'));
   const by = flag(parsed, 'by') ?? 'owner';
-  const files = protectedFilesIn(dir);
+  const files = protectedFilesFromDir(dir);
   if (Object.keys(files).length === 0) throw new Error(`no protected gate files found in ${dir}`);
   const db = openAdminDb(dbPath);
   try {
@@ -211,6 +228,12 @@ function adminDoctor(parsed: Parsed): number {
     if (conflicts.length > 0) issues.push(`${conflicts.length} overlapping lock pair(s)`);
     if ((meta.gate_manifest_status ?? 'ok') !== 'ok') issues.push('gate manifest drift: enqueues are paused');
     if (holder && Date.now() - heartbeat > COORDINATOR_STALE_MS * 2) issues.push('coordinator heartbeat is stale');
+    const dirFlag = flag(parsed, 'dir');
+    let checkoutDigest: string | null = null;
+    if (dirFlag) {
+      checkoutDigest = manifestDigest(protectedFilesFromDir(path.resolve(dirFlag)));
+      if (checkoutDigest !== (meta.gate_manifest_digest ?? '')) issues.push('gate manifest digest does not match the checkout');
+    }
     const report = {
       protocol: PROTOCOL_VERSION,
       schema_version: meta.schema_version ?? null,
@@ -228,6 +251,7 @@ function adminDoctor(parsed: Parsed): number {
         digest: meta.gate_manifest_digest ?? '',
         status: meta.gate_manifest_status ?? 'ok',
         paths: manifestRows.length,
+        ...(checkoutDigest !== null ? { checkout_digest: checkoutDigest, checkout_matches: checkoutDigest === (meta.gate_manifest_digest ?? '') } : {}),
       },
       sync_state: meta.sync_state ?? 'idle',
       breaker_state: meta.breaker_state ?? 'closed',
@@ -240,6 +264,86 @@ function adminDoctor(parsed: Parsed): number {
   } finally {
     db.close();
   }
+}
+
+function adminCheckGate(parsed: Parsed): number {
+  const dbPath = requireFlag(parsed, 'db');
+  if (!existsSync(dbPath)) throw new Error(`database not found: ${dbPath}`);
+  const dir = path.resolve(requireFlag(parsed, 'dir'));
+  const ref = flag(parsed, 'ref') ?? 'origin/main';
+  const db = openAdminDb(dbPath);
+  try {
+    const report = checkGateAgainstRef(db, dir, ref, Date.now());
+    printJson({ ok: report.status === 'ok', report });
+    return report.status === 'ok' ? 0 : 1;
+  } finally {
+    db.close();
+  }
+}
+
+function adminBackup(parsed: Parsed): number {
+  const keyFile = requireFlag(parsed, 'key-file');
+  if (!existsSync(keyFile)) throw new Error(`key file not found: ${keyFile}`);
+  const key = parseBackupKey(readFileSync(keyFile, 'utf8'));
+  if (parsed.sub === 'create') {
+    const dbPath = requireFlag(parsed, 'db');
+    if (!existsSync(dbPath)) throw new Error(`database not found: ${dbPath}`);
+    const db = openDatabase(dbPath);
+    try {
+      const result = createBackup({
+        db,
+        workDir: path.resolve(requireFlag(parsed, 'work-dir')),
+        outDir: path.resolve(requireFlag(parsed, 'out-dir')),
+        ...(flag(parsed, 'offhost') ? { offhostDir: path.resolve(flag(parsed, 'offhost')!) } : {}),
+        ...(flag(parsed, 'repo') ? { repoDir: path.resolve(flag(parsed, 'repo')!) } : {}),
+        key,
+      });
+      printJson(result);
+      return 0;
+    } finally {
+      db.close();
+    }
+  }
+  if (parsed.sub === 'verify') {
+    const result = verifyBackupFile(requireFlag(parsed, 'backup'), key);
+    printJson(result);
+    return 0;
+  }
+  if (parsed.sub === 'restore') {
+    const result = restoreBackup({
+      backupFile: requireFlag(parsed, 'backup'),
+      key,
+      targetPath: path.resolve(requireFlag(parsed, 'target')),
+      overwrite: parsed.flags.overwrite === true,
+    });
+    printJson(result);
+    return 0;
+  }
+  throw new Error('usage: backup create --db <path> --work-dir <dir> --out-dir <dir> [--offhost <dir>] [--repo <dir>] --key-file <file> | backup verify --backup <file> --key-file <file> | backup restore --backup <file> --target <db> --key-file <file> [--overwrite]');
+}
+
+function adminRuleset(parsed: Parsed): number {
+  if (parsed.sub === 'plan') {
+    printJson({
+      live_repo: LIVE_REPO,
+      live_preview: buildRulesetApplyPreview(LIVE_REPO),
+      ruleset: V5_RULESET,
+      note: 'apply only at C7 cutover after the transition workflow merges; never before',
+    });
+    return 0;
+  }
+  if (parsed.sub === 'drift') {
+    const currentPath = requireFlag(parsed, 'current');
+    const current = JSON.parse(readFileSync(currentPath, 'utf8'));
+    const drift = rulesetDrift(current);
+    let settingsDrift: string[] = [];
+    const settingsPath = flag(parsed, 'repo-settings');
+    if (settingsPath) settingsDrift = repoSettingsDrift(JSON.parse(readFileSync(settingsPath, 'utf8')));
+    const ok = drift.length === 0 && settingsDrift.length === 0;
+    printJson({ ok, ruleset_drift: drift, repo_settings_drift: settingsDrift });
+    return ok ? 0 : 1;
+  }
+  throw new Error('usage: ruleset plan | ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]');
 }
 
 function adminTakeover(parsed: Parsed): number {
@@ -385,15 +489,26 @@ async function main(): Promise<number> {
         return adminTakeover(parsed);
       case 'cards':
         return adminCards(parsed);
+      case 'check-gate':
+        return adminCheckGate(parsed);
+      case 'backup':
+        return adminBackup(parsed);
+      case 'ruleset':
+        return adminRuleset(parsed);
       case 'serve':
         return await adminServe(parsed);
       default:
         console.error(
           [
             'usage: bun packages/coordinator/cli.ts <command> [flags]',
-            '  slot-token add|rotate|revoke --db <path> --slot <id> [--role worker|reviewer]',
+            '  slot-token add|rotate|revoke --db <path> --slot <id> [--role worker|reviewer] [--token-file <path>]',
             '  gate-approve --db <path> --dir <checkout> --by <name>',
-            '  doctor --db <path>',
+            '  doctor --db <path> [--dir <checkout>]',
+            '  check-gate --db <path> --dir <checkout> [--ref origin/main]',
+            '  backup create --db <path> --work-dir <dir> --out-dir <dir> [--offhost <dir>] [--repo <dir>] --key-file <file>',
+            '  backup verify --backup <file> --key-file <file>',
+            '  backup restore --backup <file> --target <db> --key-file <file> [--overwrite]',
+            '  ruleset plan | ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]',
             '  takeover --db <path> --instance <id>',
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--takeover]',
