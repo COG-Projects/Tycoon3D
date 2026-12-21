@@ -39,11 +39,16 @@ test('boots the app shell, shows a visible canvas and starts a new game', async 
   await expect(menu).toBeHidden();
   await expect(page.locator('#top-bar')).toBeVisible();
   await expect(page.locator('#money')).toContainText('$');
+  const initialDate = (await page.locator('#date').textContent()) ?? '';
   await expect(page.locator('#date')).toContainText('2000');
   await expect(canvas).toBeVisible();
 
-  // Let a few animation frames and simulation ticks run before checking for errors.
-  await page.waitForTimeout(500);
+  // Poll on real simulation ticks instead of a fixed sleep: one game day is
+  // 20 ticks (2 s at 1x speed) and the HUD date updates from the frame loop,
+  // so an advanced date proves frames and sim ticks both ran.
+  await expect
+    .poll(async () => (await page.locator('#date').textContent()) ?? '', { timeout: 15_000 })
+    .not.toBe(initialDate);
   expect(errors).toEqual([]);
 });
 }

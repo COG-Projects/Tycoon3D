@@ -1,25 +1,37 @@
 import { expect, test, type Page } from '@playwright/test';
 import { IS_PLAYWRIGHT_RUN } from './playwright-run';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.unref();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
+interface BrokerUrls {
+  commandUrl: string;
+  pageUrl: string;
+}
+
+// The broker binds ports 0 itself and writes the real ports to client.json,
+// so no other process can take the port between discovery and spawn.
+async function waitForBroker(fixtureRoot: string, timeoutMs: number, logs: () => string): Promise<BrokerUrls> {
+  const clientFile = path.join(fixtureRoot, '.agents', 'board', 'client.json');
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (existsSync(clientFile)) {
+      try {
+        const info = JSON.parse(readFileSync(clientFile, 'utf8')) as { url?: unknown; pageUrl?: unknown };
+        if (typeof info.url === 'string' && typeof info.pageUrl === 'string') {
+          return { commandUrl: info.url, pageUrl: info.pageUrl };
+        }
+      } catch {
+        // The broker is still writing the client file.
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Fixture broker did not write ${clientFile}.\n${logs()}`);
 }
 
 async function waitForHttp(url: string, timeoutMs: number, stderr: () => string): Promise<void> {
@@ -68,12 +80,8 @@ if (IS_PLAYWRIGHT_RUN) {
 test('live board renders the v4 lifecycle, FIFO review queue, handoff and live updates', async ({ page }) => {
   test.setTimeout(90_000);
   const fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'tycoon3d-e2e-board-'));
-  let commandPort = await freePort();
-  let pagePort = await freePort();
-  while (pagePort === commandPort) pagePort = await freePort();
-  const commandUrl = `http://127.0.0.1:${commandPort}`;
-  const pageUrl = `http://127.0.0.1:${pagePort}/`;
   let stderrText = '';
+  let stdoutText = '';
   let child: ChildProcess | null = null;
 
   try {
@@ -84,9 +92,9 @@ test('live board renders the v4 lifecycle, FIFO review queue, handoff and live u
         '--no-open',
         '--no-github',
         '--port',
-        String(commandPort),
+        '0',
         '--page-port',
-        String(pagePort),
+        '0',
       ],
       {
         cwd: ROOT,
@@ -97,8 +105,13 @@ test('live board renders the v4 lifecycle, FIFO review queue, handoff and live u
     child.stderr?.on('data', (chunk) => {
       stderrText += String(chunk);
     });
+    child.stdout?.on('data', (chunk) => {
+      stdoutText += String(chunk);
+    });
 
-    await waitForHttp(pageUrl, 20_000, () => stderrText);
+    const logs = (): string => `${stderrText}\n${stdoutText}`;
+    const { commandUrl, pageUrl } = await waitForBroker(fixtureRoot, 20_000, logs);
+    await waitForHttp(pageUrl, 20_000, logs);
 
     const errors = watchPageErrors(page);
     await page.goto(pageUrl);
