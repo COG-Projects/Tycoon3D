@@ -17,6 +17,8 @@ export interface GitHubRuntimeOptions {
   installationId: string | number;
   /** Path to the App private key PEM (outside the repo; contents never logged). */
   keyFile: string;
+  /** Local base checkout; seeds the push sandbox with prerequisite commits. */
+  repoDir?: string;
   baseUrl?: string;
   /** Test seam: replaces the network fetch used for all GitHub calls. */
   fetch?: AuthFetch;
@@ -74,6 +76,7 @@ export function createGitHubRuntime(options: GitHubRuntimeOptions): GitHubRuntim
     baseUrl,
     getToken: () => tokenManager.getToken(),
     ...(options.gitPush ? { gitPush: options.gitPush } : {}),
+    ...(options.repoDir ? { baseRepoDir: options.repoDir } : {}),
   });
   const pushInner = baseHandlers.push_branch;
   const log = options.onLog ?? (() => {});

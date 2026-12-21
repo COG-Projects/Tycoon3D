@@ -57,6 +57,8 @@ export interface GitHubHandlersOptions {
   gitPush?: GitPushFn;
   getToken?: () => Promise<string>;
   baseUrl?: string;
+  /** Local base checkout: its heads seed the push sandbox with prerequisite commits. */
+  baseRepoDir?: string;
 }
 
 const PR_MERGE_STATE_QUERY = `query($id: ID!) {
@@ -141,7 +143,9 @@ function runGit(args: string[], cwd: string, env: Record<string, string | undefi
  * goes into git's environment config as an Authorization header, never into
  * argv or the remote URL, and is redacted from error text.
  */
-export async function defaultGitPush(input: GitPushInput): Promise<{ ok: boolean; error?: string }> {
+export async function defaultGitPush(
+  input: GitPushInput & { baseRepoDir?: string; remoteUrl?: string },
+): Promise<{ ok: boolean; error?: string }> {
   const sandbox = mkdtempSync(path.join(tmpdir(), 'tycoon3d-push-'));
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -153,17 +157,26 @@ export async function defaultGitPush(input: GitPushInput): Promise<{ ok: boolean
   try {
     const init = runGit(['init', '--bare', '-q'], sandbox, env);
     if (init.status !== 0) return { ok: false, error: redactToken(input.token, `git init failed: ${init.stderr ?? ''}`) };
+    // A claim bundle carries base..head only. Seed the sandbox with the base
+    // checkout's heads so the prerequisite base commit exists before unbundle.
+    if (input.baseRepoDir) {
+      const seed = runGit(
+        ['fetch', '-q', '--no-tags', path.resolve(input.baseRepoDir), '+refs/heads/*:refs/remotes/base/*'],
+        sandbox,
+        env,
+      );
+      if (seed.status !== 0) {
+        return { ok: false, error: redactToken(input.token, `base fetch failed: ${(seed.stderr || seed.stdout || '').trim() || `exit ${seed.status}`}`) };
+      }
+    }
     const unbundle = runGit(['bundle', 'unbundle', input.bundlePath], sandbox, env);
     if (unbundle.status !== 0) {
       return { ok: false, error: redactToken(input.token, `bundle unbundle failed: ${unbundle.stderr ?? ''}`) };
     }
     const hasHead = runGit(['cat-file', '-e', `${input.headSha}^{commit}`], sandbox, env);
     if (hasHead.status !== 0) return { ok: false, error: `bundle does not contain commit ${input.headSha}` };
-    const push = runGit(
-      ['push', '-q', `https://github.com/${input.repo}.git`, `${input.headSha}:refs/heads/${input.branch}`],
-      sandbox,
-      env,
-    );
+    const remote = input.remoteUrl ?? `https://github.com/${input.repo}.git`;
+    const push = runGit(['push', '-q', remote, `${input.headSha}:refs/heads/${input.branch}`], sandbox, env);
     if (push.status !== 0) {
       const detail = (push.stderr || push.stdout || '').trim();
       return { ok: false, error: redactToken(input.token, `git push failed: ${detail || `exit ${push.status}`}`) };
@@ -179,7 +192,9 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
   const owner = repo.split('/')[0]!;
   const baseUrl = (options.baseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
   const http = options.http;
-  const gitPush = options.gitPush ?? defaultGitPush;
+  const gitPush: GitPushFn =
+    options.gitPush ??
+    ((input) => defaultGitPush({ ...input, ...(options.baseRepoDir ? { baseRepoDir: options.baseRepoDir } : {}) }));
 
   const graphql: GraphQLFn =
     options.graphql ??

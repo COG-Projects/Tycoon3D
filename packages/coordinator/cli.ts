@@ -455,6 +455,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
       appId,
       installationId,
       keyFile: path.resolve(keyFile),
+      ...(repoDir ? { repoDir } : {}),
       onLog: (line) => console.error(redactSecrets(line)),
     });
   }
