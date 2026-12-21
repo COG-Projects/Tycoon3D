@@ -15,6 +15,7 @@ Stack: Three.js, TypeScript, Vite and Bun. Run commands from the project root.
 - **Never commit secrets, tokens, `.env` files, `.agents/board/client.json`, `lan-token`, `join.json`, state files or `node_modules/`.** The repo is public.
 - **Keep GitHub API use low.** Do not poll GitHub.
 - **No per-slot report files.** Use `bun run board handoff` and the PR/submit note for handoff state.
+- **Project skills:** Freebuff offers the skills in `.agents/skills/<name>/SKILL.md`. Load one when it fits the task and name it in the submit note.
 
 ## Roster
 
