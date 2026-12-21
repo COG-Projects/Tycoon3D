@@ -22,3 +22,7 @@ The project runs **2 accounts**, each with **7 slots** (2 taskmasters + 5 agents
 5. One card = one branch = one PR. Never push to `main`, force-push or commit secrets. Do not edit `docs/backlog/**`, `.agents/board/state.json`, `src/generated/**` or main docs unless you are a taskmaster or the user says so.
 6. Browser tests: show the page in the side panel with preview tools (`load_tools {group: "preview"}`), then close the tab. Clean up processes you started; never stop the shared dev server `http://127.0.0.1:5173/`.
 7. Stop only when the ready queue is empty, no blocked card can be unlocked and the review queue is clear.
+
+## Project skills
+
+Shared skills live in `.agents/skills/<name>/SKILL.md`; Freebuff offers them in every chat in the project. Load one when it fits the task and name the skills you used in the submit note. To add a skill, add its folder and commit it: no registry update is needed. Source commits are pinned in `skills-lock.json`.
