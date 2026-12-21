@@ -83,13 +83,13 @@ and instance before it writes (`COORDINATOR_FENCED` otherwise). DDL lives in
 
 | Table | Key columns and constraints |
 |---|---|
-| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `graphql_points` (JSON poll timestamps), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter` |
+| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `graphql_points` (JSON poll timestamps), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter`, `review_no_reviewer:<claim_id>` (`1` while an unleased review has alerted; cleared on claim) |
 | `cards` | `id` PK, `title`, `revision`, `hash`, `status`, `deps` (JSON), `scope` (JSON), `scope_digest`, `epoch_counter`, `sweep`, `redefinition_required`, `review_round`, `changes_since`, `needs_fresh_branch`, timestamps |
 | `card_scopes` | `(card_id, folded_key)` PK, `path` (display path) |
 | `slots` | `id` PK, `pc`, `account`, `role` (`worker` / `reviewer`), `token_hash` UNIQUE (SHA-256 hex only), `token_epoch`, `revoked`, `session_heartbeat`, `live_note`, `created_at` |
 | `claims` | `id` PK, `card_id`, `slot_id`, `epoch`, `state`, `branch`, `base_branch`, `base_sha`, `head_sha`, `pushed_head_sha`, `reviewed_head_sha`, `lease_prior_state`, `lease_expires_at`, `push_inflight`, `push_started_at`, `voided`, `quarantined`, `fence_epoch`, `submitted_at`, `review_rank`, `pr_number`, timestamps, `ended_at`; UNIQUE `(card_id, epoch)`; partial UNIQUE index `claims_one_active (card_id) WHERE ended_at IS NULL` |
 | `locks` | `folded_key` PK, `path`, `card_id`, `claim_id`, `epoch`, `created_at`; one row per locked folded path (case-folded uniqueness) |
-| `reviews` | `id` PK, `card_id`, `claim_id`, `epoch`, `reviewer_slot`, `state` (`active` / `approved` / `changes` / `expired` / `taken_over` / `voided`), `lease_started_at`, `heartbeat_at`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`, `verdict`, `note`, `archived`, timestamps |
+| `reviews` | `id` PK, `card_id`, `claim_id`, `epoch`, `reviewer_slot`, `state` (`active` / `done` / `expired` / `taken_over`), `lease_started_at`, `heartbeat_at`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`, `verdict` (`approved` / `changes_requested`), `note`, `archived`, timestamps |
 | `pull_requests` | `id` PK, `card_id`, `epoch`, `claim_id`, `pr_number`, `pr_node_id`, `url`, `head_branch`, `head_sha`, `base_branch`, `state` (`opening` / `open` / `queued` / `merged` / `closed` / `superseded`), `pinned_head_sha`, `reviewed_head_sha`, `approved_head_sha`, `approved_epoch`, `approved_scope_digest`, `approved_manifest_digest`, `approved_by`, `approved_at`, `group_head_sha`, `expected_merge_sha`, `merge_commit_sha`, `merged_commit_sha`, `queue_entry_id`, `queue_entry_state`, `enqueue_inflight`, `queue_attempts`, `code_retries`, `last_ejection_reason`, `last_ejection_at`, `retry_of_entry`, `next_retry_at`, `last_error`, `voided`, timestamps |
 | `queue_groups`, `queue_group_prs` | Group head SHA, base SHA, member PR ids (schema present for C5 queue reconciliation) |
 | `outbox` | `id` PK, `action`, `dedupe_key` UNIQUE, `payload` (JSON), `state` (`pending` / `in_flight` / `done`), `attempts`, `next_try_at`, `in_flight_at`, `fence_epoch`, `last_error`, `result`, timestamps |
@@ -127,16 +127,17 @@ writes one best-effort `api_usage` row.
 | Method and path | Auth | Body / headers | Result |
 |---|---|---|---|
 | `GET /v5/health` | open | — | protocol, epoch, instance id, status summary |
-| `GET /v5/status` | any slot | — | coordinator epoch, sync state, breaker, manifest status, counts, cards/WIP status |
+| `GET /v5/status` | any slot | — | coordinator epoch, sync state, breaker, manifest status, counts, cards/WIP status, `reviews.online_reviewers` and `reviews.no_reviewer_alerts` |
 | `POST /v5/slots/heartbeat` | any slot | — | `{ slot_id, session_heartbeat }`; refreshes the 60 s slot session heartbeat used for wake eligibility (C6 part 3) |
-| `GET /v5/wait?cursor=<seq>&timeout_ms=<n>[&claimable=0|1]` | any slot | `timeout_ms` default 25000, max 60000; `claimable` default 1 | `{ events, cursor, timed_out }`; cursor is the last delivered `seq`; events are persisted and replayed for an older cursor; `claimable=0` parks without announcing cards |
+| `GET /v5/wait?cursor=<seq>&timeout_ms=<n>[&claimable=0|1]` | any slot | `timeout_ms` default 25000, max 60000; `claimable` default 1 | `{ events, cursor, timed_out }`; cursor is the last delivered `seq`; events are persisted and replayed for an older cursor. A worker gets `card.claimable` at once for a non-exclusive card; a reviewer gets `review.available` at once for a non-exclusive review and parks for its own exclusive re-review. `claimable=0` parks without announcing cards or reviews |
 | `POST /v5/claims` | worker slot | `{ card_id }` | claim view (`claim_id`, `epoch`, `branch`, `lease_expires_at`, ...) |
 | `POST /v5/claims/:id/heartbeat` | owner slot | — | claim view with slid lease |
 | `POST /v5/claims/:id/push` | owner slot | headers `x-base-sha`, `x-head-sha`; body = git bundle bytes | `{ claim_id, card_id, epoch, head_sha, branch, outbox_id, dedupe_key, dedupe }` |
 | `POST /v5/claims/:id/submit` | owner slot | `{ head_sha, title?, body?, base_branch? }` | `{ state: 'in_review', pull_request_id, outbox_id, dedupe_key, dedupe }` |
 | `POST /v5/claims/:id/release` | owner slot | — | release result (prior state, locks kept for `changes`) |
 | `POST /v5/claims/:id/scope` | owner slot | `{ scope: string[] }` | `{ scope, scope_digest, voided }` |
-| `POST /v5/reviews/claim` | reviewer slot | `{ card_id?, takeover? }` | review view (`review_id`, `card_id`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`) |
+| `POST /v5/reviews/claim` | reviewer slot | `{ card_id?, takeover? }` | review view (`review_id`, `card_id`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`); without `card_id`, picks the oldest unleased review while skipping another reviewer's first-refusal reservation, or returns `NOT_OWNER` with `old_slot`/`exclusive_until`; `card_id` claim returns `NOT_OWNER` when that card is the reserved oldest re-review |
+| `GET /v5/reviews/:id/packet` | active review owner | — | review packet: binding, card, PR, worker evidence, PR diff, scope check, CI status; see section 6.5 |
 | `POST /v5/reviews/:id/heartbeat` | reviewer slot | — | review view with slid lease (capped at max hold) |
 | `POST /v5/reviews/:id/approve` | reviewer slot | `{ head_sha, scope_digest, manifest_digest }` | `{ verdict: 'approved', ... }` |
 | `POST /v5/reviews/:id/request-changes` | reviewer slot | `{ note? }` | `{ verdict: 'changes', round, blocked? }` |
@@ -222,8 +223,10 @@ while the claim is `claimed`/`submitting`. `expireLeases` sweeps expired
 claims and reviews: claims go back to their prior state (`ready` releases
 locks; `changes` keeps them), a push in flight for 60 s is hard-aborted and
 its pending outbox row cancelled; expired reviews are re-queued at the front
-of the unleased review queue. Leases for `in_review`/`queued`/`landing`/
-`changes` are not set, so those cards keep lock and state with no heartbeat.
+of the unleased review queue, emit `review.expired` to the old reviewer, and
+wake the next waiting reviewer with `review.available`. Leases for
+`in_review`/`queued`/`landing`/`changes` are not set, so those cards keep
+lock and state with no heartbeat.
 
 `releaseClaim`: owner only. In `claimed` releases locks and returns to the
 prior state (`changes` keeps locks); an in-flight push sets `quarantined`,
@@ -284,12 +287,59 @@ Submit validates state, never capacity.
 ### 6.5 Review leases, FIFO, approval binding
 
 `claimReview(slot, cardId?, { takeover? })` requires a reviewer slot. With
-`cardId`: the card must be `in_review` and have no active review; another
-reviewer holding an active lease gets `NOT_OWNER` unless `takeover: true`
-(old review becomes `taken_over`). Without `cardId`: pick the oldest
-unleased `in_review` card by `(review_rank, submitted_at, id)` (requeued
-cards go to the front). Review lease = 15 minutes, heartbeat slides it but
+`cardId`: the card must be `in_review`; an existing active review returns
+itself for the owner, or `NOT_OWNER` for another reviewer unless
+`takeover: true` (old review becomes `taken_over`). Without `cardId`: pick
+the oldest unleased `in_review` card by `(review_rank, submitted_at, id)`
+(requeued cards go to the front), skipping the oldest review while it is
+reserved for another reviewer's first refusal; if no unreserved review
+remains, return `NOT_OWNER` with `old_slot` and `exclusive_until`.
+
+**Re-review first refusal:** the reviewer that requested changes on an
+earlier epoch of the card has a 5-minute exclusive window from the new
+claim's `submitted_at` (`FIRST_REFUSAL_MS`), only when the claim has no
+review row yet, the card is the oldest unleased review, and the old reviewer
+is online and waiting (fresh 60 s session heartbeat and a live `wait` call,
+no active claim or review). Another reviewer gets `NOT_OWNER` with
+`old_slot` and `exclusive_until`; an explicit `card_id` claim gets the same
+error only for that reserved oldest re-review. If the old reviewer is
+offline, busy, not waiting, or the window has ended, no reservation applies.
+A reviewer's own `wait` parks for its exclusive re-review so it remains
+online and waiting; a non-exclusive review is announced immediately.
+
+**Reviewer wake:** the coordinator emits `review.available` and wakes the
+oldest eligible waiting reviewer when a new unleased review's PR is open
+(`create_pr` complete), when a review lease expires, and on
+`slotHeartbeat` when a parked reviewer can take a review. `review.available`
+payload carries `card_id`, `claim_id`, `epoch`, `exclusive` and
+`first_refusal_until`. Review lease = 15 minutes, heartbeat slides it but
 never past `lease_started_at + 60 min`.
+
+**Review packet:** `reviewPacket(slot, reviewId)` (`GET /v5/reviews/:id/packet`)
+requires the active review owned by the slot and returns a partial packet
+with `available: false` if the GitHub reader is absent or a remote read
+fails. The packet binds `(card, claim, epoch, head SHA, scope digest,
+manifest digest)`, includes card write paths and acceptance criteria plus
+the definition from `docs/backlog/<ID>.md`, worker evidence from the
+`create_pr` outbox payload, a scope check (changed files vs write paths,
+protected gate paths, scope-digest match), PR diff files, and CI check runs
+(`CI gate`). `createGitHubReviewReader` performs the read-only GitHub
+requests with the coordinator's installation token; `serve` attaches it when
+the App flags are set. Packet free text is marked untrusted, redacted with
+`redactSecrets`, and clipped; a review lease that expires during remote reads
+fails with `LEASE_EXPIRED`.
+
+**No-reviewer-online alert:** `checkReviewAlerts` (run by `maintenance`,
+`serve` every 1 s, and each queue poll tick) counts reviewer slots with a
+fresh 60 s session heartbeat. When that count is zero and an unleased
+`in_review` card has waited more than 5 minutes from `submitted_at` (or from
+the last review expiry when requeued), it emits one board event
+`review.no_reviewer` and one audit row per unleased episode, and sets
+`meta.review_no_reviewer:<claim_id> = 1`. The card stays `in_review` with its
+lock; claiming clears the marker so a later requeue can alert again after
+another 5 minutes. `maintenance()` also expires claim/review leases and
+re-checks the breaker; it returns `{ claims, reviews, quarantined, breaker,
+review_alerts, online_reviewers }`.
 
 `approveReview(slot, reviewId, { headSha, scopeDigest, manifestDigest })`
 checks, in order: reviewer owns the active review; `headSha` equals the
@@ -434,8 +484,10 @@ dispatch). Point timestamps persist in `meta.graphql_points`, so a restarted
 poller keeps its hourly count. At the cap the poller skips GitHub calls
 entirely until the hourly window drops, then returns to normal
 (`rate_limit.resumed`). GraphQL errors are logged and retried on the base
-interval. Each poll tick also runs `checkBreaker`. `serve` starts the poller
-with the App flags (`--poll-interval-ms`, default 10000).
+interval. Each poll tick also runs `maintenance` (lease expiry, breaker re-check,
+review alert); `serve` additionally runs a 1-second maintenance tick even
+without App flags. `serve` starts the poller with the App flags
+(`--poll-interval-ms`, default 10000).
 
 ## 7. Outbox
 
@@ -560,7 +612,7 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `gate-approve --db <path> --dir <checkout> --by <actor>` | Hashes protected files (`git ls-files` in `--dir`, filtered by `isProtectedGatePath`), refuses while any card is in a WIP state (drain window), writes the manifest and digest |
 | `takeover --db <path> --instance <id>` | Takes the fence when the holder heartbeat is stale or the holder is closed; prints `{ ok, epoch }` |
 | `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
-| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000) |
+| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. Runs a 1-second maintenance tick (lease expiry, wakes, breaker, no-reviewer alert). With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), the read-only review packet reader (`reviewReader`), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000) |
 | `breaker clear --db <path> [--by <actor>]` | C5: early circuit-breaker clear by an online reviewer (audit + board `breaker.closed`); prints `{ ok, breaker_state: 'closed', cleared }` |
 | `lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force]` | Self-signed LAN TLS cert + key outside the repo (openssl once); prints cert path, fingerprint, and hint, never the key. LAN clients copy the cert and set `ca_file` in `client.json` |
 | `cards lock\|verify\|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]` | C3 card tools: golden lock generate/verify with freeze checks, authoring report, conflict report (see `CARDS.md` section 7) |
@@ -569,6 +621,8 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `check-gate --db <path> --dir <checkout> [--ref origin/main]` | C4: hashes protected gate files on the git ref; a mismatch sets `gate_manifest_status = drift`, emits a board event + audit row, pauses enqueues (exit 1) |
 | `backup create --db <path> --work-dir <dir> --out-dir <dir> [--offhost <dir>] [--repo <dir>] --key-file <file>` / `backup verify --backup <file> --key-file <file>` / `backup restore --backup <file> --target <db> --key-file <file> [--overwrite]` | C4: encrypted snapshot (`VACUUM INTO`, integrity check, AES-256-GCM, off-host copy checksum, retention: default 1 per day for 7 days, no hourly copies, newest kept; user decision 2026-12-21); verify; restore to a fresh DB with integrity/row-count/manifest-digest checks; key file holds a base64 32-byte key or a passphrase. `serve --backup-dir <dir> --backup-key-file <file> [--backup-offhost-dir <dir>] [--backup-interval-ms N]` runs `startBackupLoop` (default 60 s, min 1000 ms, single-flight) |
 | `ruleset plan` / `ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]` | C4: print the v5 ruleset template (live blocked) / compare a ruleset read-back and repo settings (`allow_auto_merge: false`, default branch `main`) with the template (exit 1 on drift). No apply command in C4 |
+| `worker wait --config <client.json> [--cursor N] [--timeout-ms N]` / `worker reconcile ...` / `worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command> [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]` | C6: fail-closed worker client commands; `run` validates the roster slot role/PC, waits, claims, prepares a fresh worktree, heartbeats, pushes, waits for push, submits and cleans up; work command gets `V5_*` env vars and its stdout goes to stderr |
+| `reviewer wait --config <client.json> [--cursor N] [--timeout-ms N]` / `reviewer packet --config <client.json> --review <id>` / `reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command> [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]` | C7: fail-closed reviewer client commands; `run` validates the roster slot is a reviewer on that PC, waits, claims, fetches the packet, heartbeats the review lease, runs the review command in a temp directory outside the repo with `V5_PACKET_FILE`, `V5_VERDICT_FILE` and binding `V5_*` env vars, applies the verdict file (`approve` or `changes` with non-empty `note`), and cleans up. Review command stdout goes to stderr; the CLI prints a JSON summary |
 
 ## 11. Invariants (checked by the C2 suite)
 
@@ -593,7 +647,26 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 - Stale epoch: an old claim cannot heartbeat, push, submit, or release after
   a new epoch starts (`STALE_EPOCH`).
 - Review lease is FIFO, exclusive, 15-minute sliding, force-released at 60
-  minutes; expiry re-queues at the front; takeover supersedes the old lease.
+  minutes; expiry re-queues at the front, emits `review.expired`, and wakes
+  the next waiting reviewer with `review.available`; takeover supersedes the
+  old lease. Reviewer wake is FIFO over eligible waiting reviewers; a new
+  review is announced only after its PR is open, and a reviewer's own
+  exclusive re-review parks it as online and waiting.
+- Re-review first refusal: the prior-epoch `changes_requested` reviewer gets
+  5 minutes from the new claim's submit time only while online and waiting,
+  only on the oldest unleased review, and only when the current claim has no
+  review row. Other reviewers get `NOT_OWNER` with `old_slot` and
+  `exclusive_until`; `claimReview()` without `card_id` skips the reserved
+  oldest review and takes the next unreserved one (or `NOT_OWNER`).
+- Review packet: only the active review owner can read it; it binds the
+  current head/scope/manifest, redacts and clips untrusted text, reports
+  scope-check results, returns partial `available: false` fields when the
+  GitHub reader is absent or fails, and fails with `LEASE_EXPIRED` if the
+  lease is lost during remote reads.
+- No-reviewer alert: zero online reviewer slots plus an unleased `in_review`
+  card waiting more than 5 minutes emits one board event and audit row (and
+  `meta.review_no_reviewer:<claim_id> = 1`) per unleased episode, never moves
+  the card to `changes`, and clears the marker when a reviewer claims it.
 - Approval binds head, epoch, scope digest, and manifest digest; any change
   voids it. Request-changes round ≥3 blocks and releases locks.
 - Wait wake is FIFO: the oldest eligible waiter that has a claimable card

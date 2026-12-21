@@ -15,11 +15,13 @@
 //   v5 breaker clear --db <path> [--by <actor>]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 //   v5 worker wait|reconcile|run --config <client.json> ... (see usage)
+//   v5 reviewer wait|packet|run --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
 import { Database } from 'bun:sqlite';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +40,7 @@ import { createClientFromFile } from './client';
 import { parseRosterConfig, roleOfSlot, validateRosterConfig } from './roster';
 import { WorkerWorktrees } from './worker';
 import { WorkerLoop, resolveClaimBase } from './worker-loop';
+import { ReviewerLoop, parseReviewerVerdict } from './reviewer-loop';
 import { ensureSchema, getMeta, openDatabase, setMeta, tx } from './db';
 import { QueuePoller } from './poller';
 import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
@@ -439,7 +442,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
     dbPath,
     instanceId: instance,
     takeover: Boolean(parsed.flags.takeover),
-    ...(runtime ? { handlers: runtime.handlers } : {}),
+    ...(runtime ? { handlers: runtime.handlers, reviewReader: runtime.reviewReader } : {}),
   });
   const backupDir = flag(parsed, 'backup-dir');
   const backupKeyFile = flag(parsed, 'backup-key-file');
@@ -513,6 +516,20 @@ async function adminServe(parsed: Parsed): Promise<number> {
   };
   const timer = runtime ? setInterval(() => void dispatchOnce(), dispatchIntervalMs) : null;
   if (runtime) void dispatchOnce();
+  let stopped = false;
+  // Local maintenance: expire leases, wake reviewers/workers, and check the
+  // no-reviewer-online alert even when GitHub handlers are not attached.
+  const maintenanceTimer = setInterval(() => {
+    if (stopped) return;
+    try {
+      const tick = coordinator.maintenance();
+      if (tick.review_alerts > 0) {
+        console.error(redactSecrets(JSON.stringify({ review_alert: { alerts: tick.review_alerts, online_reviewers: tick.online_reviewers } })));
+      }
+    } catch (error) {
+      if (!stopped) console.error(redactSecrets(`maintenance tick error: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  }, 1_000);
   const poller = runtime
     ? new QueuePoller({
         coordinator,
@@ -534,6 +551,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
       repo: runtime ? repo : null,
       dispatch_interval_ms: runtime ? dispatchIntervalMs : null,
       queue_poll_interval_ms: poller ? pollIntervalMs : null,
+      maintenance_interval_ms: 1_000,
       backup_interval_ms: backupLoop ? backupIntervalMs : null,
       backup_dir: backupLoop ? path.resolve(backupDir!) : null,
       backup_offhost: backupLoop && backupOffhostDir ? path.resolve(backupOffhostDir) : null,
@@ -544,6 +562,8 @@ async function adminServe(parsed: Parsed): Promise<number> {
   );
   // Stay alive while the server runs: main() exits the process when it resolves.
   const shutdown = () => {
+    stopped = true;
+    clearInterval(maintenanceTimer);
     if (timer) clearInterval(timer);
     poller?.stop();
     backupLoop?.stop();
@@ -795,6 +815,112 @@ async function adminWorker(parsed: Parsed): Promise<number> {
   }
 }
 
+async function adminReviewer(parsed: Parsed): Promise<number> {
+  if (parsed.sub === 'wait') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const cursor = Number(flag(parsed, 'cursor') ?? '0');
+    const timeoutMs = Number(flag(parsed, 'timeout-ms') ?? '25000');
+    if (!Number.isInteger(cursor) || cursor < 0) throw new Error('--cursor must be a non-negative integer');
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) throw new Error('--timeout-ms must be 0..60000');
+    const client = createClientFromFile(configPath);
+    const result = await client.waitEvents(cursor, timeoutMs);
+    printJson({ ok: true, events: result?.events ?? [], cursor: result?.cursor ?? cursor, timed_out: Boolean(result?.timed_out) });
+    return 0;
+  }
+  if (parsed.sub === 'packet') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const reviewId = Number(requireFlag(parsed, 'review'));
+    if (!Number.isInteger(reviewId) || reviewId < 1) throw new Error('--review must be a positive integer');
+    const client = createClientFromFile(configPath);
+    const packet = await client.getReviewPacket(reviewId);
+    printJson({ ok: true, packet });
+    return 0;
+  }
+  if (parsed.sub !== 'run') {
+    throw new Error('usage: reviewer wait|packet|run --config <client.json> ... (see usage below)');
+  }
+  const pc = requireFlag(parsed, 'pc');
+  const slot = requireFlag(parsed, 'slot');
+  const rosterPath = flag(parsed, 'roster');
+  if (rosterPath) {
+    const roster = parseRosterConfig(readFileSync(path.resolve(rosterPath), 'utf8'));
+    const issues = validateRosterConfig(roster);
+    if (issues.length > 0) throw new Error(`invalid roster: ${issues.join('; ')}`);
+    const role = roleOfSlot(roster, slot);
+    if (!role) throw new Error(`slot ${slot} is not in the roster`);
+    if (role.role !== 'reviewer') throw new Error(`slot ${slot} is a ${role.role}, not a reviewer`);
+    if (role.pc !== pc) throw new Error(`slot ${slot} belongs to PC ${role.pc}, not ${pc}`);
+  }
+  const reviewCmd = requireFlag(parsed, 'review-cmd');
+  const repoDir = path.resolve(flag(parsed, 'repo') ?? process.cwd());
+  if (!existsSync(repoDir)) throw new Error(`--repo directory not found: ${repoDir}`);
+  const intFlag = (name: string, min: number): number | undefined => {
+    const raw = flag(parsed, name);
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < min) throw new Error(`--${name} must be an integer >= ${min}`);
+    return value;
+  };
+  const heartbeatMs = intFlag('heartbeat-ms', 10);
+  const sessionMs = intFlag('session-heartbeat-ms', 10);
+  const maxReviews = intFlag('max-reviews', 1);
+  const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  const loop = new ReviewerLoop({
+    slotId: slot,
+    client,
+    review: async ({ review, packet }) => {
+      const tempDir = mkdtempSync(path.join(os.tmpdir(), 'v5-review-'));
+      try {
+        const packetFile = path.join(tempDir, 'packet.json');
+        const verdictFile = path.join(tempDir, 'verdict.json');
+        writeFileSync(packetFile, JSON.stringify(packet, null, 2), 'utf8');
+        const env = {
+          ...process.env,
+          V5_SLOT: slot,
+          V5_REVIEW_ID: String(review.review_id),
+          V5_CARD_ID: review.card_id,
+          V5_CLAIM_ID: String(review.claim_id),
+          V5_EPOCH: String(review.epoch),
+          V5_HEAD_SHA: String(review.head_sha ?? ''),
+          V5_SCOPE_DIGEST: String(review.scope_digest ?? ''),
+          V5_MANIFEST_DIGEST: String(review.manifest_digest ?? ''),
+          V5_PACKET_FILE: packetFile,
+          V5_VERDICT_FILE: verdictFile,
+        };
+        // Keep stdout for the final JSON summary; review command output goes to stderr.
+        const result = spawnSync(String(reviewCmd), { cwd: repoDir, env, shell: true, stdio: ['inherit', process.stderr, 'inherit'] });
+        if (result.error) throw new Error(`review command failed: ${result.error.message}`);
+        if (result.status !== 0) throw new Error(`review command exited with code ${result.status ?? 'null'}`);
+        if (!existsSync(verdictFile)) throw new Error('review command did not write a verdict file');
+        let raw: unknown;
+        try {
+          raw = JSON.parse(readFileSync(verdictFile, 'utf8'));
+        } catch {
+          throw new Error('review verdict file is not valid JSON');
+        }
+        return parseReviewerVerdict(raw);
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+    ...(heartbeatMs !== undefined ? { heartbeatIntervalMs: heartbeatMs } : {}),
+    ...(sessionMs !== undefined ? { sessionHeartbeatIntervalMs: sessionMs } : {}),
+    onLog: (line) => console.error(redactSecrets(line)),
+  });
+  try {
+    const summary = await loop.run({ signal: controller.signal, ...(maxReviews !== undefined ? { maxReviews } : {}) });
+    printJson({ ok: true, slot_id: slot, reviews: summary.reviews, approved: summary.approved, changes: summary.changes });
+    return 0;
+  } finally {
+    process.removeListener('SIGINT', stop);
+    process.removeListener('SIGTERM', stop);
+  }
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgv(process.argv.slice(2));
   try {
@@ -821,6 +947,8 @@ async function main(): Promise<number> {
         return await adminServe(parsed);
       case 'worker':
         return await adminWorker(parsed);
+      case 'reviewer':
+        return await adminReviewer(parsed);
       case 'breaker':
         return adminBreaker(parsed);
       default:
@@ -847,6 +975,10 @@ async function main(): Promise<number> {
             '  worker reconcile --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> [--keep <claimId[:epoch]>,...]',
             '  worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command>',
             '        [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]',
+            '  reviewer wait --config <client.json> [--cursor N] [--timeout-ms N]',
+            '  reviewer packet --config <client.json> --review <id>',
+            '  reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command>',
+            '        [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]',
           ].join('\n'),
         );
         return 2;

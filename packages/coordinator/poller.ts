@@ -175,7 +175,8 @@ export class QueuePoller {
     report.points_last_hour = points;
     const pace = this.paceFor(points);
     report.pace = pace === 'stop' ? 'paused' : pace;
-    this.coordinator.checkBreaker(nowV);
+    // Expire claim/review leases and re-check the breaker/alert state before polling.
+    this.coordinator.maintenance(nowV);
     if (pace === 'stop') {
       // Never exceed the self-cap: skip GitHub calls entirely until the window drops.
       this.syncRateState('paused', nowV);

@@ -1,9 +1,9 @@
-# Workflow v5 — C7 notes (prompts and role docs start)
+# Workflow v5 — C7 notes (prompts, role docs, and reviewer tooling)
 
-Date: 2026-12-21. **Local docs slice started; v5 is not live and the v4 docs
+Date: 2026-12-21. **Local pre-pilot slices only; v5 is not live and the v4 docs
 remain active until C7 cutover.**
 
-## Done in this slice
+## Done in the docs slice
 
 Prepared v5 worker/reviewer docs under `docs/agents/` without replacing the
 live v4 prompt/role files:
@@ -26,44 +26,88 @@ These docs follow PLAN sections 5.3–5.6, 9, 11.1 step 9 and 13 (docs and
 prompts rewrite at C7), plus the project-skills carry-over from section 13.1.
 No live protection, rulesets, queue, GitHub App or runtime state changed.
 
-## Gaps to close before the pilot
+## Done in the reviewer tooling slice
 
-The prompts describe the target v5 workflow. These pieces are not wired yet,
-so do not start live v5 chats from them until they are closed or the prompts
-are adjusted:
+Closed the four reviewer gaps from the first C7 notes list:
 
-1. **Reviewer CLI/loop and wake.** `CoordinatorClient` has claim/heartbeat/
-   approve/request-changes methods, but there is no reviewer CLI/loop and no
-   reviewer wake on a new unleased review or lease expiry. The reviewer prompt
-   uses the client/API directly for now.
-2. **Review packet endpoint.** PLAN section 5.4 requires the coordinator review
-   packet (PR diff, card definition and acceptance, write paths, worker
-   evidence, scope-check result, CI status). No route exposes this packet yet.
-3. **Reviewer first refusal.** The 5-minute online-only first refusal for the
-   reviewer who requested changes is in PLAN section 5.4 but not in
-   `claimReview`; the prompt states the target rule.
-4. **Chat worker path.** `worker run` drives a `--work-cmd` command and the
+- **Reviewer CLI, loop, and wake.** Added
+  `packages/coordinator/reviewer-loop.ts` (`ReviewerLoop`,
+  `ReviewerClientPort`, `parseReviewerVerdict`, `ReviewerLoopError`) and CLI
+  `reviewer wait|packet|run`. The loop sends slot session heartbeats, waits
+  for review events, claims FIFO, reads the packet, heartbeats the 15-minute
+  review lease (capped at 60 minutes) while the review command runs, and
+  applies `approve` or `changes` with a consolidated note. `reviewer run`
+  passes the packet as a temp `V5_PACKET_FILE` outside the repo and a
+  `V5_VERDICT_FILE`; the review command writes `{ "verdict": "approve" }` or
+  `{ "verdict": "changes", "note": "..." }`. The coordinator now emits
+  `review.available` and wakes the oldest eligible waiting reviewer when a new
+  unleased review's PR is open (`create_pr` complete), on review lease expiry,
+  and when a reviewer heartbeats while parked; a reviewer that calls `wait`
+  while a non-exclusive review is ready gets `review.available` immediately,
+  while its own exclusive re-review parks it as online and waiting. Failure
+  to heartbeat the review lease fails with `LEASE_LOST`; failure of the slot
+  session heartbeat fails with `SESSION_LOST`; no verdict is applied after
+  either failure.
+- **Review packet endpoint.** Added `GET /v5/reviews/:id/packet` and
+  `CoordinatorClient.getReviewPacket(reviewId)`; only the reviewer holding
+  the active review can read it (`NOT_OWNER` otherwise). The packet binds
+  `(card, claim, epoch, head SHA, scope digest, manifest digest)`, lists card
+  write paths and acceptance criteria (plus the definition from
+  `docs/backlog/<ID>.md`), worker evidence from the `create_pr` outbox
+  payload, a scope-check result (changed files vs write paths, protected gate
+  paths, scope-digest match), PR diff files, and CI check runs. Remote reads
+  use the coordinator's GitHub App installation through
+  `createGitHubReviewReader` (wired in `runtime.ts` and `serve`). All free
+  text is labelled untrusted, redacted with `redactSecrets`, and clipped. A
+  missing or failing reader returns a partial packet with `available: false`
+  and redacted errors; losing the review lease during remote reads fails
+  closed with `LEASE_EXPIRED`.
+- **Re-review first refusal.** `claimReview` now gives the reviewer who
+  requested changes a 5-minute exclusive re-review window from the new
+  claim's `submitted_at`, only when that claim has no review row yet, the
+  card is the oldest unleased review (FIFO), and the old reviewer is online
+  and waiting. Other reviewers get `NOT_OWNER` with `old_slot` and
+  `exclusive_until`; a claim without `card_id` skips the reserved oldest
+  review and takes the next unreserved review, or gets `NOT_OWNER` if none
+  exists. When the old reviewer is offline, busy, or not waiting, or the
+  window ends, any reviewer can claim.
+- **No-reviewer-online alert.** Added `checkReviewAlerts` and `maintenance`
+  in the coordinator core. When zero reviewer slots have a fresh 60-second
+  session heartbeat and an unleased `in_review` card has waited more than 5
+  minutes (from `submitted_at`, or from the last review expiry for a requeued
+  review), the coordinator emits board event `review.no_reviewer`, writes an
+  audit row, and records `meta.review_no_reviewer:<claim_id> = 1` once. The
+  alert never changes card state or locks; claiming the review clears the
+  marker, so a later requeue can alert again after another 5 minutes.
+  `status().reviews` adds `online_reviewers` and `no_reviewer_alerts`.
+  `serve` runs a 1-second maintenance tick, and each queue poll tick runs
+  maintenance before polling.
+
+Tests: `tests/coordinator/c7-reviewer.test.ts` (17 tests).
+
+## Gaps still open before the pilot
+
+The prompts describe the target v5 workflow. Do not start live v5 chats from
+them until these remaining local gaps are closed or the prompts are adjusted:
+
+1. **Chat worker path.** `worker run` drives a `--work-cmd` command and the
    full claim/bundle/push/submit loop. A chat-oriented worker helper for
    manual claims through `CoordinatorClient` is not built; the worker prompt
    assumes the CLI loop with a work command.
-5. **Unlock-first ordering.** `nextClaimableForSlotLocked` orders by
+2. **Unlock-first ordering.** `nextClaimableForSlotLocked` orders by
    `created_at ASC, id ASC`, not unlock count. PLAN section 5.5 wants
    unlock-first ordering among conflict-free claimable cards. The worker docs
    describe the current order and mark this as a gap.
-6. **Reviewer pool-work tooling.** There is no coordinator route or CLI for
+3. **Reviewer pool-work tooling.** There is no coordinator route or CLI for
    card authoring, splitting, proposals or accepted-work audits. The reviewer
    docs keep that work as the target role but mark the tooling as unwired.
-7. **No-reviewer-online alert.** PLAN section 5.4 requires a board alert when
-   an unleased `in_review` card waits more than 5 minutes with zero online
-   reviewer slots. The coordinator does not raise this alert yet; `status()`
-   only reports the unleased review count.
-8. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
+4. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
    `docs/GIT_WORKFLOW.md`, `docs/agents/roles/README.md`,
    `docs/agents/ownership.md`, `docs/agents/missions.md` and
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-9. **User-gated C7 steps still open:** copy the newest backup to PC2,
+5. **User-gated C7 steps still open:** copy the newest backup to PC2,
    gate-manifest approval after the transition workflow, gate-maintenance PR
    (`Gate-Change:`), live ruleset apply, pilot decisions. This slice stops
    before all of them.

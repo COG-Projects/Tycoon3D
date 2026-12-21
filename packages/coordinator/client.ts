@@ -239,6 +239,10 @@ export class CoordinatorClient {
     return this.request('POST', '/v5/reviews/claim', { body: input, ...(idempotencyKey ? { idempotencyKey } : {}) });
   }
 
+  async getReviewPacket(reviewId: number): Promise<any> {
+    return this.request('GET', `/v5/reviews/${reviewId}/packet`);
+  }
+
   async heartbeatReview(reviewId: number, idempotencyKey?: string): Promise<any> {
     return this.request('POST', `/v5/reviews/${reviewId}/heartbeat`, { body: {}, ...(idempotencyKey ? { idempotencyKey } : {}) });
   }

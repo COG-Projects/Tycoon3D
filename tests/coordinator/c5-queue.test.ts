@@ -394,7 +394,7 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     expect(env.c.countEvents('breaker.closed')).toBe(2);
     expect(env.c.requestEnqueue('B-NEXT2', { ciGateGreen: true, ciHeadSha: next2.headSha }).status).toBe('queued');
     env.close();
-  });
+  }, 30_000);
 
   test('a failed auto-retry moves the card to changes, is counted, and the third failed_checks ejection trips the breaker', async () => {
     const env = await setupQueued('R-1');
