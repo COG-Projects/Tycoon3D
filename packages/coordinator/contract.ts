@@ -85,6 +85,7 @@ export const GATE_MANIFEST_PROTECTED_PATHS: readonly string[] = Object.freeze([
   '.github/actions/**',
   'scripts/check*.ts',
   'scripts/ci-scope.ts',
+  'scripts/ci-scope-v5.ts',
   'scripts/gen-registries.ts',
   'package.json',
   'bun.lock',

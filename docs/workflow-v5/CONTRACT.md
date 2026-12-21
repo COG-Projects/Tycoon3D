@@ -454,7 +454,7 @@ coordinator once; the old coordinator is fenced.
 
 `GATE_MANIFEST_PROTECTED_PATHS` (deny list, also in `contract.ts`):
 `.github/workflows/**`, `.github/actions/**`, `scripts/check*.ts`,
-`scripts/ci-scope.ts`, `scripts/gen-registries.ts`, `package.json`,
+`scripts/ci-scope.ts`, `scripts/ci-scope-v5.ts`, `scripts/gen-registries.ts`, `package.json`,
 `bun.lock`, `tsconfig.json`, `playwright.config.ts`, `tests/scripts/**`,
 `tests/architecture/**`, `packages/board/policy.ts`.
 

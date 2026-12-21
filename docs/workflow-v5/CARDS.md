@@ -145,8 +145,9 @@ package script, because `package.json` is a protected gate path). Reads
 tracked files (`git ls-tree`), `TOOLING_PATHS` and the card definition from
 `origin/<base>` only (never the PR head). The v4 `ci:scope` step and workflow
 are unchanged; C5 wires this helper from a base checkout, PR-only, through a
-user-approved gate-maintenance PR, and adds `scripts/ci-scope-v5.ts` to the
-protected gate path list at that time.
+user-approved gate-maintenance PR. `scripts/ci-scope-v5.ts` is already on the
+v5 protected gate path deny list (C5 part 1), so tooling PRs cannot change it
+and gate-maintenance PRs can.
 
 PR kinds (markers in the body, one kind only):
 
@@ -187,8 +188,9 @@ snapshot (`{tasks:{id:"status"}}`).
 - v4 `packages/board/policy.ts` is unchanged (live v4 behavior). The v5 hot
   additions live in `packages/coordinator/conflicts.ts`; `REQUIRED_CHECKS` →
   `CI gate` and policy unification stay C5/C7.
-- `scripts/ci-scope-v5.ts` is not on the protected gate path list yet because
-  no CI job runs it; C5 adds it before wiring the scope step.
+- `scripts/ci-scope-v5.ts` is on the protected gate path list (C5 part 1);
+  CI wiring of the scope step still waits for the user-approved
+gate-maintenance PR.
 - C3 does not import cards into SQLite and does not open sync PRs (C4/C5/C7).
 - `integration_open` counts explicit `integration: true` or a scope touching
   `V5_HOT_FILES`/`V5_HOT_AREAS`; the v4 shared/queue lists are included in the

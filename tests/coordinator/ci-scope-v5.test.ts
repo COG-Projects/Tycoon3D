@@ -85,6 +85,8 @@ describe('v5 CI scope helper (C3)', () => {
     const tooling = evaluateV5Scope(input({ body: 'Workflow: tooling', headRef: 'workflow/x', changedFiles: ['scripts/ci-scope-v5.ts'] }));
     expect(tooling.kind).toBe('tooling');
     expect(tooling.auto_enqueue).toBe(false);
+    expect(tooling.ok).toBe(false);
+    expect(tooling.errors.map((error: any) => error.code)).toContain('GATE_PATH_PROTECTED');
 
     // Case-folded scope coverage: card scope written in another case still covers the tracked file (warning only).
     const folded = evaluateV5Scope(input({ card: card(['SRC/A.TS']) }));
@@ -136,7 +138,7 @@ describe('v5 CI scope helper (C3)', () => {
 
   test('tooling PR: base TOOLING_PATHS only, never src/**, never protected gate paths', () => {
     const run = (changedFiles: string[]) => evaluateV5Scope(input({ body: 'Workflow: tooling', headRef: 'workflow/tool', changedFiles }));
-    const ok = run(['scripts/ci-scope-v5.ts', 'packages/coordinator/cards.ts', 'tests/coordinator/cards.test.ts', 'docs/workflow-v5/PLAN.md']);
+    const ok = run(['scripts/helper.ts', 'packages/coordinator/cards.ts', 'tests/coordinator/cards.test.ts', 'docs/workflow-v5/PLAN.md']);
     expect(ok.ok).toBe(true);
     expect(ok.kind).toBe('tooling');
     expect(codes(run(['src/a.ts']))).toEqual(['TOOLING_SRC']);
@@ -160,8 +162,11 @@ describe('v5 CI scope helper (C3)', () => {
     expect(codes(run('Gate-Change:   ', ['scripts/check.ts']))).toEqual(['GATE_REASON_REQUIRED']);
     expect(codes(run('Gate-Change: x\nCard: FND-001 — x', ['scripts/check.ts']))).toEqual(['AMBIGUOUS_MARKER']);
     expect(codes(run('Gate-Change: x\nWorkflow: tooling', ['scripts/check.ts']))).toEqual(['AMBIGUOUS_MARKER']);
-    // New helper scripts not on the protected list yet are rejected until the deny list includes them (C5).
-    expect(codes(run('Gate-Change: x', ['scripts/ci-scope-v5.ts']))).toEqual(['GATE_PR_SCOPE']);
+    // The v5 scope helper is on the protected gate path deny list (C5 part 1): gate-maintenance PRs may change it, tooling PRs may not.
+    const helper = run('Gate-Change: x', ['scripts/ci-scope-v5.ts']);
+    expect(helper.ok).toBe(true);
+    expect(helper.kind).toBe('gate-maintenance');
+    expect(helper.auto_enqueue).toBe(false);
   });
 
   test('case collisions, case-only renames, duplicate folds, and duplicate-case tracked files are rejected', () => {

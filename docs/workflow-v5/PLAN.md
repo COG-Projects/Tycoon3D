@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3 complete; C4 complete except user-gated items (121 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill; next: C5–C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 part 1 (CI pacing guard + protected v5 scope helper) done (126 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (host decision + LAN HTTPS follow-up: `lan.ts`, CLI `lan-cert`, `serve --tls-cert/--tls-key`, client `ca_file`, `c4-lan.test.ts`; C4 results in `docs/workflow-v5/C4-RESULTS.md`; PRs #234–#237 merged, LAN follow-up PR next under v4 protection).
+Last updated: 2026-12-21 (C5 part 1: `packages/coordinator/pacing.ts`, `c5-pacing.test.ts`, `scripts/ci-scope-v5.ts` on the deny list, `docs/workflow-v5/C5-NOTES.md`; PRs #234–#238 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,12 +10,12 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C5 local parts (GitHub write handlers, bundle worker, pacing
-guard, ejection/sync logic) and C6 local work (worktrees, PC config,
-load/deadlock simulation), section 10. Human-gated before C7: backup off-host
-target/key/RTO, real-key App token check, clean-host restore drill,
-gate-maintenance PR for the CI workflow transition, live ruleset apply. Live
-`Tycoon3D` protection stays unchanged until C7.
+**Next action:** rest of C5 local parts (GitHub write handlers, worker loop,
+ejection/sync logic) and C6 local work (worktrees, PC config, load/deadlock
+simulation), section 10; see `docs/workflow-v5/C5-NOTES.md`. Human-gated
+before C7: backup off-host target/key/RTO, real-key App token check,
+clean-host restore drill, gate-maintenance PR for the CI workflow transition,
+live ruleset apply. Live `Tycoon3D` protection stays unchanged until C7.
 
 ## Quick facts
 
@@ -690,7 +690,7 @@ gate-integrity breach.
 
 **Protected gate paths (v5 deny list; cards and normal PRs):**
 `.github/workflows/**`, `.github/actions/**`, `scripts/check*.ts`,
-`scripts/ci-scope.ts`, `scripts/gen-registries.ts`, `package.json`,
+`scripts/ci-scope.ts`, `scripts/ci-scope-v5.ts`, `scripts/gen-registries.ts`, `package.json`,
 `bun.lock`, `tsconfig.json`, `playwright.config.ts`, `tests/scripts/**`,
 `tests/architecture/**`, `packages/board/policy.ts`, and any other file CI
 runs before tests (list frozen in `gate_manifest`).
@@ -1660,7 +1660,7 @@ job-start wait; API usage.
 | `packages/board/snapshot.ts` | Retire public `board-state` snapshots | C4, C7 |
 | `packages/board/roster.ts` | Remove hardcoded accounts and slot limits; config-driven PC/role slots | C6 |
 | `scripts/ci-scope.ts` | v5 scope and file rules, case-folded checks, PR-only scope step run from base checkout via `bun run ci:scope:base`; protected-gate-path deny list | C2, C3, C5 |
-| Protected gate paths: `.github/workflows/**`, `.github/actions/**`, `scripts/check*.ts`, `scripts/ci-scope.ts`, `scripts/gen-registries.ts`, `package.json`, `bun.lock`, `tsconfig.json`, `playwright.config.ts`, `tests/scripts/**`, `tests/architecture/**`, `packages/board/policy.ts` | Frozen in `gate_manifest`; never card scope; changed only by user-approved gate-maintenance PR; coordinator pauses enqueues on digest drift | C2, C4, C5, C7 |
+| Protected gate paths: `.github/workflows/**`, `.github/actions/**`, `scripts/check*.ts`, `scripts/ci-scope.ts`, `scripts/ci-scope-v5.ts`, `scripts/gen-registries.ts`, `package.json`, `bun.lock`, `tsconfig.json`, `playwright.config.ts`, `tests/scripts/**`, `tests/architecture/**`, `packages/board/policy.ts` | Frozen in `gate_manifest`; never card scope; changed only by user-approved gate-maintenance PR; coordinator pauses enqueues on digest drift | C2, C4, C5, C7 |
 | Coordinator `gate_manifest`, `sync_runs`, `meta` fence fields, `outbox` fence fields | DB contract addition (section 6); local CLI `v5 gate-approve`, `v5 takeover`; status exposes sync/breaker/epoch | C2, C4, C5 |
 | `scripts/check.ts` | `--timings` balancing (later), keep full/fast modes | C5 |
 | `scripts/github-protect.ts` | Harden defaults and drift checks in Phase 0; replace classic protection with rulesets at C7 | Phase 0, C4, C7 |
@@ -1789,3 +1789,14 @@ pilot).
   `v5-spike` untouched. Still open for the user: backup off-host target + key
   custody + RTO, real-key token check, clean-host restore drill (needs a
   second PC). Next action: C5/C6 local work.
+- **2026-12-21 — C5 part 1 (CI pacing guard + protected v5 scope helper); v4
+  live.** Added `packages/coordinator/pacing.ts` (`paceBeforePush`: delay when
+  ≥5 active PR/merge-group runs, poll 5s, cap 120s with one alert, retry-once
+  then push on API error, never blocks) with `c5-pacing.test.ts` (5 tests,
+  including the 20-push burst on a simulated 20-job cap: guarded p95 0s,
+  unguarded 480s); added `scripts/ci-scope-v5.ts` to
+  `GATE_MANIFEST_PROTECTED_PATHS` (`contract.ts`, CONTRACT, CARDS). 126
+  coordinator tests pass in 21 files; `cutover:check` 10/10. No
+  `.github/workflows/**` change (needs user gate-maintenance approval); no
+  live changes; `Tycoon3D` protection/rulesets/queue untouched; App key not
+  read; `v5-spike` untouched. Next: rest of C5 local parts + C6.
