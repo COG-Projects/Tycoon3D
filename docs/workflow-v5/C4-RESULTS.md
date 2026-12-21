@@ -29,8 +29,10 @@ C4 exit tests that still need the user (block C7, not the code):
   user: 1 backup per day kept 7 days (no hourly copies; newest copy kept);
   RTO ≤30 min manual restore; key at `%USERPROFILE%\.tycoon3d\backup.key`
   with a copy on PC2; off-host target `E:\Freebuff Project Backups\tycoon3d\`
-  plus a copy on PC2. Still open: the clean-host restore drill against that
-  target and an automatic copy to PC2.
+  plus a copy on PC2. The clean-host restore drill **passed 2026-12-21** on
+  PC2 in 14 s (see below). PC2 copy is **manual** (user decision 2026-12-21:
+  both PCs are at home next to the user; no shared folder and no automatic
+  sync; copy the newest backup now and then, and before risky steps).
 - ~~Real App installation token check with the real key~~ **done 2026-12-21**
   (App 6317297, installation 195392300): token minted, 7 permissions matched
   `APP_PERMISSIONS`, both repos returned 200, token revoked. The check script
@@ -58,7 +60,7 @@ C4 exit tests that still need the user (block C7, not the code):
 
 | # | Exit test | Result | Evidence |
 |---|---|---|---|
-| 1 | Clean-host restore within chosen RTO (≤30 min, decided 2026-12-21) | PASS locally; live drill pending | `c4-backups > backup is encrypted, off-host copy is verified, and restore matches integrity, row counts, and manifest digest`: fresh DB restore, `integrity_check = ok`, tables/slots/cards match, manifest digest matches, restored coordinator starts (takeover) and serves card state; temp snapshot removed. Real clean-host timing with the user's off-host target waits on the open decision. |
+| 1 | Clean-host restore within chosen RTO (≤30 min, decided 2026-12-21) | **PASS 2026-12-21 live clean-host drill on PC2** (TM B1, account b), 14 seconds (target ≤30 min) | Unit test: `c4-backups > backup is encrypted, off-host copy is verified, and restore matches integrity, row counts, and manifest digest`. Live drill: newest backup `tycoon3d-1797847960814-c0ecc59b.t3backup` (229,941 bytes) copied to PC2 and verified (`ok: true`, sha256 `c0d51ad9…`), restored to a fresh DB (`integrity: ok`, tables match, slots 2, cards 0, manifest digest empty), coordinator started on the restored DB (loopback, `--takeover`, instance `pc2-drill`), health 200 with protocol 5.0 and cards `{}`. Start 11:16:55, end 11:17:09 (+01:00) = 14 s. Epoch after takeover was 5 (the restored DB keeps its prior epoch; the prompt's expected 1 was wrong, not the code). Drill server stopped, drill DB and folder deleted, secrets not printed. |
 | 2 | Old tokens fail | PASS | Restored DB rejects a slot token rotated after the backup and accepts the pre-backup token; live C2 CLI test covers add → rotate (old token fails, new works) → revoke (fails); `c4-auth` `--token-file` test authenticates the file token and refuses paths inside the repo |
 | 3 | No local write path when config is missing or protocol is wrong | PASS | `c4-client > missing config fails closed and writes no local files`, `client writes nothing to disk even when a temp directory is used for config loading`, wrong-protocol config throws `PROTOCOL_MISMATCH`, `TLS_REQUIRED` for non-loopback HTTP, network failure throws `NETWORK` with "no local fallback" |
 | 4 | Key rotation works | PASS | `c4-auth > key rotation signs the next renewal with the new key and retires the old token` (JWT verifies with new public key, not old; old token revoked; invalid new key rejected and current key kept); slot token rotation covered by CLI test |
@@ -151,9 +153,10 @@ C4 exit tests that still need the user (block C7, not the code):
   `tls_trusted: true`, health 200, authenticated status 200, protocol 5.0,
   instance `pc1-host`, epoch 3. The earlier failure was the `CA:FALSE` cert
   (Bun rejected it, curl accepted it).
-- Clean-host restore timing (RTO measurement, target ≤30 min) against the
-  real off-host target and the user's encryption key custody, plus an
-  automatic copy to PC2.
+- ~~Clean-host restore timing (RTO measurement, target ≤30 min)~~ **done
+  2026-12-21**: 14 s on PC2 against the newest backup and the key copy on
+  PC2. Automatic copy to PC2: decided not needed (manual copy, user
+  2026-12-21).
 - Live ruleset apply, classic-protection removal, and the saved-protection
   rollback rehearsal (`v5-spike` or live; C7 only).
 - GitHub write handlers and worker loop: bundle promote, PR create/reuse, CI
