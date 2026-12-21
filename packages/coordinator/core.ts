@@ -32,6 +32,7 @@ import {
 import { ensureSchema, getMeta, openDatabase, parseJson, setMeta, tx, type Db } from './db';
 import { validateBundle } from './bundle';
 import type { HandlerContext, OutboxHandlers, OutboxRow } from './github';
+import { cardBranchName } from './worktrees';
 import {
   foldPath,
   manifestDigest,
@@ -536,7 +537,7 @@ export class Coordinator {
         this.db.query('UPDATE claims SET ended_at = ?, updated_at = ? WHERE id = ?').run(nowV, nowV, previousActive.id);
       }
       const freshBranch = Boolean(card.needs_fresh_branch);
-      const branch = freshBranch ? `card/${cardId}-${slotId}-q${epoch}` : `card/${cardId}-${slotId}`;
+      const branch = cardBranchName({ cardId, slotId, epoch, freshBranch });
       const info = this.db
         .query(
           `INSERT INTO claims (card_id, slot_id, epoch, state, branch, base_branch, lease_prior_state, lease_expires_at, fence_epoch, created_at, updated_at)
