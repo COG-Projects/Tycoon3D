@@ -114,6 +114,49 @@ describe('v5 chat worker helper (C7)', () => {
       expect(env.fake.calls.filter((call) => call.action === 'push_branch').length).toBe(1);
       expect(env.c.cardView('WC-RETRY').status).toBe('in_review');
       expect(existsSync(ctx.worktree)).toBe(false);
+
+      // (a2) Submit committed on the server but its response was lost: the retry
+      // hits CARD_STATE on the claim heartbeat and re-submits the same head idempotently.
+      env.c.addCard({ id: 'WC-RETRY-B', scope: ['src/cards/WC-RETRY-B/file.ts'] });
+      let lostCalls = 0;
+      const lostClient = {
+        ...flaky,
+        submitClaim: (claimId: number, input: { head_sha: string; title?: string; body?: string; base_branch?: string }) => {
+          lostCalls += 1;
+          if (lostCalls === 1) {
+            return real.submitClaim(claimId, input).then(() => Promise.reject(Object.assign(new Error('response lost'), { code: 'NETWORK' })));
+          }
+          return real.submitClaim(claimId, input);
+        },
+      };
+      const helperLost = new ChatWorker({
+        slotId: 'agent-a1',
+        client: lostClient,
+        worktrees,
+        fetchBase: false,
+        waitTimeoutMs: 300,
+        pushTimeoutMs: 5_000,
+      });
+      const ctxB = await helperLost.claim('WC-RETRY-B');
+      mkdirSync(path.join(ctxB.worktree, 'src/cards/WC-RETRY-B'), { recursive: true });
+      writeFileSync(path.join(ctxB.worktree, 'src/cards/WC-RETRY-B/file.ts'), 'export const retryB = 1;\n');
+      git(['add', '--', 'src/cards/WC-RETRY-B/file.ts'], ctxB.worktree);
+      git(['commit', '-q', '-m', 'feat(WC-RETRY-B): commit'], ctxB.worktree);
+      let lostError: any = null;
+      try {
+        await helperLost.submit({ claimId: ctxB.claim_id, cardId: 'WC-RETRY-B', epoch: ctxB.epoch });
+      } catch (error) {
+        lostError = error;
+      }
+      expect(lostError?.code).toBe('NETWORK');
+      expect(env.c.cardView('WC-RETRY-B').status).toBe('in_review');
+      expect(existsSync(ctxB.worktree)).toBe(true);
+      const pushesBefore = env.fake.calls.filter((call) => call.action === 'push_branch').length;
+      const retriedLoss = await helperLost.submit({ claimId: ctxB.claim_id, cardId: 'WC-RETRY-B', epoch: ctxB.epoch });
+      expect(retriedLoss).toMatchObject({ card_id: 'WC-RETRY-B', state: 'in_review', worktree_removed: true });
+      expect(env.fake.calls.filter((call) => call.action === 'push_branch').length).toBe(pushesBefore);
+      expect(env.c.listOutbox().filter((row) => row.action === 'create_pr' && row.payload.card_id === 'WC-RETRY-B').length).toBe(1);
+      expect(existsSync(ctxB.worktree)).toBe(false);
     } finally {
       stop();
       env.close();
@@ -180,14 +223,16 @@ describe('v5 chat worker helper (C7)', () => {
       pushTimeoutMs: 10_000,
     });
     try {
-      const ctx = await helper.claim('WC-1');
+      // A non-main base branch flows from claim (worktree base) through submit (PR base).
+      git(['branch', 'release'], env.repoDir);
+      const ctx = await helper.claim('WC-1', { baseRef: 'release' });
       expect(ctx).toMatchObject({
         slot_id: 'agent-a1',
         card_id: 'WC-1',
         claim_id: 1,
         epoch: 1,
         branch: 'card/WC-1-agent-a1',
-        base_branch: 'main',
+        base_branch: 'release',
         worktree: path.resolve(root, 'pc1', 'agent-a1', 'WC-1-e1-c1'),
         scope: ['src/cards/WC-1/file.ts'],
       });
@@ -215,7 +260,7 @@ describe('v5 chat worker helper (C7)', () => {
       expect(beat.slot_id).toBe('agent-a1');
       expect(beat.claim_id).toBe(ctx.claim_id);
       expect(beat.lease_expires_at).toBeGreaterThanOrEqual(ctx.lease_expires_at!);
-      const sessionOnly = await helper.heartbeat();
+      const sessionOnly = await heartbeatWorker(client);
       expect(sessionOnly).toMatchObject({ slot_id: 'agent-a1', claim_id: null, lease_expires_at: null });
 
       // Dirty worktree: refused, claim and worktree stay for the chat to fix.
@@ -247,6 +292,7 @@ describe('v5 chat worker helper (C7)', () => {
         epoch: ctx.epoch,
         title: 'WC-1 chat helper',
         body: 'Chat helper body',
+        baseRef: 'release',
         baseSha: ctx.base_sha,
       });
       expect(result).toMatchObject({
@@ -273,6 +319,8 @@ describe('v5 chat worker helper (C7)', () => {
       const createRow = env.c.listOutbox().find((row) => row.action === 'create_pr');
       expect(createRow?.payload.title).toBe('WC-1 chat helper');
       expect(createRow?.payload.body).toBe('Chat helper body');
+      expect(createRow?.payload.base_branch).toBe('release');
+      expect(pr.base_branch).toBe('release');
     } finally {
       stop();
       env.close();
@@ -291,6 +339,11 @@ describe('v5 chat worker helper (C7)', () => {
     const helper = new ChatWorker({ slotId: 'agent-a1', client, worktrees, fetchBase: false, waitTimeoutMs: 300, pushTimeoutMs: 5_000 });
     try {
       const ctx = await helper.claim('WC-SCOPE');
+      await expectLoopError(
+        () => helper.submit({ claimId: 999, cardId: 'WC-SCOPE', epoch: ctx.epoch }),
+        'WORKTREE_MISSING',
+      );
+      expect(env.c.cardView('WC-SCOPE').status).toBe('claimed');
       mkdirSync(path.join(ctx.worktree, 'src/cards/WC-SCOPE'), { recursive: true });
       writeFileSync(path.join(ctx.worktree, 'src/cards/WC-SCOPE/file.ts'), 'export const ok = 1;\n');
       writeFileSync(path.join(ctx.worktree, 'README.md'), '# out of scope\n');

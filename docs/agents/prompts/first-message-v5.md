@@ -27,5 +27,5 @@ Default for 5 PCs: one reviewer + four workers per PC = 5 reviewer slots + 20 wo
 - [ ] I know the current work: workers wait for `claimable`/`card.changes`; reviewers wait for `review.available` and take the oldest unleased review first.
 - [ ] Project skills are available in `.agents/skills/<name>/SKILL.md`; I load one when it fits and name it in the PR or review note.
 - [ ] Workers: one claim at a time; run `worker heartbeat --claim <id>` before long steps and every few minutes.
-- [ ] Before stopping: submit or release claims, let worktrees clean up or run `worker reconcile`, stop heartbeats, leave `http://127.0.0.1:5173/` running.
+- [ ] Before stopping: submit or release claims first (`worker reconcile` removes worktrees only and never releases a live claim), stop heartbeats, leave `http://127.0.0.1:5173/` running.
 - [ ] Any config, protocol, TLS, auth, lease or session failure stops work; there is no local fallback.

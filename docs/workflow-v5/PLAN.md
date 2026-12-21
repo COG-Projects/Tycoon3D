@@ -2171,3 +2171,25 @@ pilot).
   `Tycoon3D` protection/rulesets/queue untouched; `v5-spike` untouched.
   Next: C7 user-gated steps (PC2 backup copy, gate-manifest approval,
   transition workflow gate-maintenance PR, ruleset apply, pilot).
+- **2026-12-21 — C7 chat worker helper audit fixes.** Read-only audit of
+  PR #256 found `--base-ref` not carried to the PR base, a retry after a lost
+  submit response failing at the claim heartbeat, and design/quality gaps.
+  Fixes: `worker claim --base-ref` resolves and echoes the base branch;
+  `worker submit --base-ref` passes `base_branch` to `submitClaim` so the PR
+  targets that base; a `CARD_STATE` claim heartbeat in submit retries the
+  idempotent `submitClaim` for the same head (a previous submit that
+  committed with a lost response returns `dedupe: true`; other states fail
+  closed with `LEASE_LOST`); worktree scanning/removal moved into
+  `WorkerWorktrees.pending()` and `removeClaim(claimId)` so release removes
+  only that claim's worktree; the CLI uses one `chatWorkerFromFlags` helper;
+  the unused `ChatWorker.heartbeat` wrapper is gone; docs state that
+  `worker reconcile` removes worktrees only and never releases a live claim,
+  that `--base-ref` must be passed to claim and submit, and the
+  `C7-NOTES.md` gap numbering is fixed. Tests: `c7-worker-chat.test.ts` (5,
+  adds non-main base PR target, lost submit response retry, missing
+  worktree); coordinator suite 210 tests in 32 files pass (219 with docs
+  contract); typecheck pass; `cutover:check` 10/10. No live changes; a real
+  multi-PC chat worker run was not done; `Tycoon3D` protection/rulesets/queue
+  untouched; `v5-spike` untouched. Next: C7 user-gated steps (PC2 backup
+  copy, gate-manifest approval, transition workflow gate-maintenance PR,
+  ruleset apply, pilot).

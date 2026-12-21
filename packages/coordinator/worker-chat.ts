@@ -5,10 +5,10 @@
 // only source of truth, and the worktree is named from card, epoch and claim.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { cardBranchName, worktreePathForClaim, type ClaimWorktree } from './worktrees';
-import { parseClaimWorktreeName, type WorkerWorktrees } from './worker';
+import type { WorkerWorktrees } from './worker';
 import {
   WorkerLoopError,
   createClaimBundle,
@@ -169,13 +169,7 @@ export class ChatWorker {
 
   /** Worktree directories currently on disk for this slot. */
   private pendingWorktrees(): string[] {
-    const slotDir = this.worktrees.slotDir();
-    if (!existsSync(slotDir)) return [];
-    const names: string[] = [];
-    for (const entry of readdirSync(slotDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && parseClaimWorktreeName(entry.name)) names.push(entry.name);
-    }
-    return names.sort();
+    return this.worktrees.pending().map((entry) => path.basename(entry.path));
   }
 
   private worktreePathFor(input: { cardId: string; epoch: number; claimId: number }): string {
@@ -189,21 +183,9 @@ export class ChatWorker {
     });
   }
 
-  /** Remove only the claim worktrees whose directory name carries this claim id. */
+  /** Remove only the claim worktree whose directory name carries this claim id. */
   private removeWorktreeForClaim(claimId: number): boolean {
-    const slotDir = this.worktrees.slotDir();
-    if (!existsSync(slotDir)) return false;
-    const keep: Array<{ claimId: number; epoch: number }> = [];
-    let matched = false;
-    for (const entry of readdirSync(slotDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const parsed = parseClaimWorktreeName(entry.name);
-      if (!parsed) continue;
-      if (parsed.claimId === claimId) matched = true;
-      else keep.push({ claimId: parsed.claimId, epoch: parsed.epoch });
-    }
-    if (!matched) return false;
-    return this.worktrees.reconcile(keep).removed.length > 0;
+    return this.worktrees.removeClaim(claimId).removed.length > 0;
   }
 
   /**
@@ -222,14 +204,11 @@ export class ChatWorker {
     }
     await this.client.slotHeartbeat();
     const claim: WorkerClaimView = await this.client.claimCard(cardId);
+    const baseBranch = opts.baseRef ?? claim.base_branch ?? 'main';
     let baseSha: string;
     let worktree: ClaimWorktree;
     try {
-      baseSha = await resolveClaimBase(
-        this.repoDir,
-        opts.baseRef ? { ...claim, base_branch: opts.baseRef } : claim,
-        { fetch: this.fetchBase },
-      );
+      baseSha = await resolveClaimBase(this.repoDir, { ...claim, base_branch: baseBranch }, { fetch: this.fetchBase });
       worktree = this.worktrees.prepare({
         claimId: claim.claim_id,
         cardId: claim.card_id,
@@ -270,7 +249,7 @@ export class ChatWorker {
       claim_id: claim.claim_id,
       epoch: claim.epoch,
       branch: worktree.branch,
-      base_branch: claim.base_branch ?? 'main',
+      base_branch: baseBranch,
       base_sha: worktree.base_sha,
       worktree: worktree.path,
       scope,
@@ -278,10 +257,6 @@ export class ChatWorker {
       lease_expires_at: claim.lease_expires_at ?? null,
       env,
     };
-  }
-
-  async heartbeat(claimId?: number): Promise<ChatHeartbeatResult> {
-    return heartbeatWorker(this.client, claimId);
   }
 
   /**
@@ -337,16 +312,6 @@ export class ChatWorker {
     if (!existsSync(worktreePath)) {
       throw new WorkerLoopError('WORKTREE_MISSING', `claim worktree not found: ${worktreePath}; claim the card again or run worker reconcile`);
     }
-    try {
-      await this.client.slotHeartbeat();
-    } catch (error) {
-      throw new WorkerLoopError('SESSION_LOST', `slot heartbeat failed (${codeOf(error)}): ${messageOf(error)}`);
-    }
-    try {
-      await this.client.heartbeatClaim(input.claimId);
-    } catch (error) {
-      throw new WorkerLoopError('LEASE_LOST', `claim ${input.claimId} heartbeat failed (${codeOf(error)}): ${messageOf(error)}`);
-    }
     this.verifyWorktreeBranch(worktreePath, input);
     if (!isWorktreeClean(worktreePath)) {
       throw new WorkerLoopError('WORKTREE_DIRTY', `worktree ${worktreePath} has uncommitted changes; commit before submit`);
@@ -356,20 +321,48 @@ export class ChatWorker {
     if (headSha === baseSha) {
       throw new WorkerLoopError('NO_COMMIT', `the worktree did not create a commit on top of base ${baseSha.slice(0, 12)}`);
     }
-    const bundle = createClaimBundle(worktreePath, baseSha, headSha);
-    // Snapshot the event cursor before pushing so old events for this claim
-    // (an earlier push failure or push) cannot decide this attempt.
-    const baseline = await this.client.waitEvents(0, 0, { claimable: false });
-    const baselineCursor = Number(baseline?.cursor ?? 0);
-    const priorEvents = Array.isArray(baseline?.events) ? baseline.events : [];
-    const queued = await this.client.pushBundle(input.claimId, { bundle, baseSha, headSha });
-    this.log(`push queued: claim=${input.claimId} head=${headSha.slice(0, 12)} outbox=${queued?.outbox_id ?? '?'}`);
-    await this.waitForPushed(input.claimId, headSha, baselineCursor, priorEvents, Boolean(queued?.dedupe));
-    const submitted = await this.client.submitClaim(input.claimId, {
+    const submitInput = {
       head_sha: headSha,
+      base_branch: input.baseRef ?? 'main',
       ...(typeof input.title === 'string' && input.title.length > 0 ? { title: input.title } : {}),
       ...(input.body !== undefined ? { body: input.body } : {}),
-    });
+    };
+    try {
+      await this.client.slotHeartbeat();
+    } catch (error) {
+      throw new WorkerLoopError('SESSION_LOST', `slot heartbeat failed (${codeOf(error)}): ${messageOf(error)}`);
+    }
+    let submitted: any = null;
+    try {
+      await this.client.heartbeatClaim(input.claimId);
+    } catch (error) {
+      if (codeOf(error) !== 'CARD_STATE') {
+        throw new WorkerLoopError('LEASE_LOST', `claim ${input.claimId} heartbeat failed (${codeOf(error)}): ${messageOf(error)}`);
+      }
+      // A previous submit may have succeeded with its response lost: the card is
+      // already in_review at this head, so the heartbeat reports CARD_STATE.
+      // submitClaim is idempotent for (card, epoch, head); any other state fails closed.
+      try {
+        submitted = await this.client.submitClaim(input.claimId, submitInput);
+      } catch (retryError) {
+        throw new WorkerLoopError(
+          'LEASE_LOST',
+          `claim ${input.claimId} is not active and could not be re-submitted (${codeOf(retryError)}): ${messageOf(retryError)}`,
+        );
+      }
+    }
+    if (!submitted) {
+      const bundle = createClaimBundle(worktreePath, baseSha, headSha);
+      // Snapshot the event cursor before pushing so old events for this claim
+      // (an earlier push failure or push) cannot decide this attempt.
+      const baseline = await this.client.waitEvents(0, 0, { claimable: false });
+      const baselineCursor = Number(baseline?.cursor ?? 0);
+      const priorEvents = Array.isArray(baseline?.events) ? baseline.events : [];
+      const queued = await this.client.pushBundle(input.claimId, { bundle, baseSha, headSha });
+      this.log(`push queued: claim=${input.claimId} head=${headSha.slice(0, 12)} outbox=${queued?.outbox_id ?? '?'}`);
+      await this.waitForPushed(input.claimId, headSha, baselineCursor, priorEvents, Boolean(queued?.dedupe));
+      submitted = await this.client.submitClaim(input.claimId, submitInput);
+    }
     let worktreeRemoved = false;
     try {
       worktreeRemoved = this.removeWorktreeForClaim(input.claimId);

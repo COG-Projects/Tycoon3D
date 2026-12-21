@@ -725,6 +725,25 @@ function requiredIntFlag(parsed: Parsed, name: string, min = 1): number {
   return value;
 }
 
+function chatWorkerFromFlags(
+  parsed: Parsed,
+  slot: string,
+  worktrees: WorkerWorktrees,
+  repoDir: string,
+  options: { pushTimeoutMs?: number; waitTimeoutMs?: number } = {},
+): ChatWorker {
+  const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
+  return new ChatWorker({
+    slotId: slot,
+    client,
+    worktrees,
+    repoDir,
+    ...(options.pushTimeoutMs !== undefined ? { pushTimeoutMs: options.pushTimeoutMs } : {}),
+    ...(options.waitTimeoutMs !== undefined ? { waitTimeoutMs: options.waitTimeoutMs } : {}),
+    onLog: (line) => console.error(redactSecrets(line)),
+  });
+}
+
 function validateWorkerRoster(parsed: Parsed, slot: string, pc: string): void {
   const rosterPath = flag(parsed, 'roster');
   if (!rosterPath) return;
@@ -786,14 +805,7 @@ async function adminWorker(parsed: Parsed): Promise<number> {
   if (parsed.sub === 'claim') {
     const cardId = requireFlag(parsed, 'card');
     validateWorkerRoster(parsed, slot, pc);
-    const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
-    const helper = new ChatWorker({
-      slotId: slot,
-      client,
-      worktrees,
-      repoDir,
-      onLog: (line) => console.error(redactSecrets(line)),
-    });
+    const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir);
     const baseRef = flag(parsed, 'base-ref');
     const context = await helper.claim(cardId, baseRef ? { baseRef } : {});
     printJson({ ok: true, ...context });
@@ -814,15 +826,9 @@ async function adminWorker(parsed: Parsed): Promise<number> {
     if (waitMs !== undefined && waitMs > 60_000) throw new Error('--wait-timeout-ms must be 1..60000');
     validateWorkerRoster(parsed, slot, pc);
     const body = bodyFile !== undefined ? readFileSync(path.resolve(bodyFile), 'utf8') : bodyFlag;
-    const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
-    const helper = new ChatWorker({
-      slotId: slot,
-      client,
-      worktrees,
-      repoDir,
+    const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir, {
       ...(pushMs !== undefined ? { pushTimeoutMs: pushMs } : {}),
       ...(waitMs !== undefined ? { waitTimeoutMs: waitMs } : {}),
-      onLog: (line) => console.error(redactSecrets(line)),
     });
     const result = await helper.submit({
       claimId,
@@ -839,14 +845,7 @@ async function adminWorker(parsed: Parsed): Promise<number> {
   if (parsed.sub === 'release') {
     const claimId = requiredIntFlag(parsed, 'claim');
     validateWorkerRoster(parsed, slot, pc);
-    const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
-    const helper = new ChatWorker({
-      slotId: slot,
-      client,
-      worktrees,
-      repoDir,
-      onLog: (line) => console.error(redactSecrets(line)),
-    });
+    const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir);
     const result = await helper.release(claimId);
     printJson({ ok: true, ...result });
     return 0;

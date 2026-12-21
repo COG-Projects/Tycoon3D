@@ -114,49 +114,58 @@ a `--work-cmd` script:
   - `worker wait` now sends a slot session heartbeat before it parks, so the
     coordinator can wake a chat slot that is waiting for a card.
   - `worker claim` refreshes the session heartbeat, claims the card, resolves
-    the base commit (claim base, `--base-ref`, or local base branch), creates
-    a fresh worktree, and prints JSON with `claim_id`, `epoch`, `branch`,
-    `worktree`, `base_sha`, `scope`, `lease_expires_at` and the `V5_*` env
-    map. It refuses with `WORKTREE_EXISTS` while the slot already has a claim
-    worktree on disk, so a second claim cannot overwrite unfinished work. If
-    worktree preparation fails after the claim, the helper releases the claim
-    and removes the partial worktree.
+    the base commit and branch (`--base-ref`, else `main`), creates a fresh
+    worktree, and prints JSON with `claim_id`, `epoch`, `branch`,
+    `base_branch`, `worktree`, `base_sha`, `scope`, `lease_expires_at` and
+    the `V5_*` env map. It refuses with `WORKTREE_EXISTS` while the slot
+    already has a claim worktree on disk (`WorkerWorktrees.pending()`), so a
+    second claim cannot overwrite unfinished work. If worktree preparation
+    fails after the claim, the helper releases the claim and removes the
+    partial worktree.
   - `worker heartbeat [--claim <id>]` refreshes the slot session (60 s
     online window) and, with `--claim`, the sliding 10-minute claim lease.
     A chat runs it between edits and before long test runs.
-  - `worker submit` refreshes both heartbeats, checks the worktree branch,
-    a clean tree and a commit on top of the base (explicit `--base-sha` from
-    the claim output, else the merge-base with the base branch), creates and
-    uploads the bundle, waits for `claim.pushed` (fails on
-    `claim.push_failed`, lease end, mismatched head or timeout), calls submit
-    with title and optional body/body-file, and removes the worktree. It
+  - `worker submit` checks the worktree branch, a clean tree and a commit on
+    top of the base (explicit `--base-sha` from the claim output, else the
+    merge-base with the base branch), refreshes both heartbeats, creates and
+    uploads the bundle, waits for `claim.pushed` (fails on `claim.push_failed`,
+    lease end, mismatched head or timeout), calls submit with title, optional
+    body/body-file and `base_branch` (`--base-ref`, else `main`, so the PR
+    targets the same base as the claim), and removes the claim's worktree. It
     snapshots the event cursor before the push so earlier events for the same
     claim cannot decide the attempt; a deduplicated push reads its queued,
     pushed or failed event from history, so a retry after a failed submit call
-    reuses the finished push and a new commit retries a failed push. On
-    failure the claim and worktree stay in place so the chat can fix a dirty
-    tree, missing commit or scope violation and retry; a lost lease is cleared
-    with `worker release`.
+    reuses the finished push and a new commit retries a failed push. If the
+    claim heartbeat returns `CARD_STATE`, submit retries the idempotent
+    `submitClaim` for the same head: a previous submit that committed with a
+    lost response returns `dedupe: true` and succeeds; any other state fails
+    closed with `LEASE_LOST`. On failure the claim and worktree stay in place
+    so the chat can fix a dirty tree, missing commit or scope violation and
+    retry; a lost lease is cleared with `worker release`.
   - `worker release` releases the claim and removes that claim's worktree
-    only (other claim worktrees in the slot folder are kept); when the claim
-    already ended (expired, released or superseded) it reports
+    only (`WorkerWorktrees.removeClaim`, other claim worktrees are kept); when
+    the claim already ended (expired, released or superseded) it reports
     `already_ended: true` and still removes the worktree. Other release
     errors leave the worktree untouched. `worker reconcile` still removes
-    leftover worktrees by hand.
+    leftover worktrees by hand, but it never releases a live claim: use
+    `worker release` to end a claim.
   - `worker claim`, `worker submit` and `worker release` validate the roster
     slot role and PC when `--roster` is given. The CLI prints coded
     `WorkerLoopError` and `ClientConfigError` codes in its stderr JSON
     instead of `INTERNAL`.
 - Tests: `tests/coordinator/c7-worker-chat.test.ts` (5 tests: full chat
   claim/heartbeat/submit flow with worktree guard, dirty/no-commit refusals
-  and PR title/body; scope-violation recovery with release; push-failure and
-  lease-loss fail-closed paths; submit retry after a failed submit call and
-  after a rejected push with a new commit; live CLI flow for wait/claim/
-  heartbeat/submit/release and roster rejection).
+  and PR title/body, including a non-main `--base-ref` PR target; missing
+  worktree and scope-violation recovery with release; push-failure and
+  lease-loss fail-closed paths; submit retry after a failed submit call, a
+  lost submit response (server committed) and a rejected push with a new
+  commit; live CLI flow for wait/claim/heartbeat/submit/release and roster
+  rejection).
 
-The helper keeps the worker loop rules: one claim at a time, fresh worktree,
-no local fallback, no direct GitHub use, and protected gate paths stay out of
-card scope.
+The helper keeps the worker loop rules: one claim at a time (the on-disk
+worktree guard; do not run `worker reconcile` while a claim is live), fresh
+worktree, no local fallback, no direct GitHub use, and protected gate paths
+stay out of card scope.
 
 ## Gaps still open before the pilot
 
@@ -176,7 +185,7 @@ them until these remaining local gaps are closed or the prompts are adjusted:
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-5. **User-gated C7 steps still open:** copy the newest backup to PC2,
+4. **User-gated C7 steps still open:** copy the newest backup to PC2,
    gate-manifest approval after the transition workflow, gate-maintenance PR
    (`Gate-Change:`), live ruleset apply, pilot decisions. This slice stops
    before all of them.
