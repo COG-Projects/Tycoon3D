@@ -130,7 +130,9 @@ function errorText(error: unknown): string {
 }
 
 function runGit(args: string[], cwd: string, env: Record<string, string | undefined>) {
-  return spawnSync('git', ['-c', 'core.hooksPath=', ...args], {
+  // credential.helper= clears helpers from the host config: the push uses only
+  // the App token Authorization header, never a second stored credential.
+  return spawnSync('git', ['-c', 'core.hooksPath=', '-c', 'credential.helper=', ...args], {
     cwd,
     env: env as NodeJS.ProcessEnv,
     encoding: 'utf8',
@@ -143,6 +145,12 @@ function runGit(args: string[], cwd: string, env: Record<string, string | undefi
  * goes into git's environment config as an Authorization header, never into
  * argv or the remote URL, and is redacted from error text.
  */
+/** GitHub's git HTTP endpoint takes Basic auth with x-access-token as the user name. */
+export function pushAuthHeader(token: string): string {
+  const basic = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
+  return `Authorization: Basic ${basic}`;
+}
+
 export async function defaultGitPush(
   input: GitPushInput & { baseRepoDir?: string; remoteUrl?: string },
 ): Promise<{ ok: boolean; error?: string }> {
@@ -152,7 +160,7 @@ export async function defaultGitPush(
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.extraHeader',
-    GIT_CONFIG_VALUE_0: `Authorization: Bearer ${input.token}`,
+    GIT_CONFIG_VALUE_0: pushAuthHeader(input.token),
   };
   try {
     const init = runGit(['init', '--bare', '-q'], sandbox, env);
