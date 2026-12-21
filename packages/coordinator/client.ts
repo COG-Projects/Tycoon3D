@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { PROTOCOL_VERSION } from './contract';
 import { isLoopbackHost } from './host';
 import { redactSecrets } from './redact';
@@ -23,6 +24,8 @@ export interface ClientConfig {
   base_url: string;
   slot_token: string;
   slot_id?: string;
+  /** PEM certificate file to trust (LAN self-signed HTTPS). */
+  ca_file?: string;
 }
 
 export interface ClientConfigDeps {
@@ -46,7 +49,7 @@ function normalizeBaseUrl(raw: unknown): string {
 }
 
 /** Validate a client config object. Wrong protocol fails closed. */
-export function parseClientConfig(raw: unknown): ClientConfig {
+export function parseClientConfig(raw: unknown, baseDir?: string): ClientConfig {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new ClientConfigError('INVALID_CONFIG', 'client config must be a JSON object');
   }
@@ -67,6 +70,12 @@ export function parseClientConfig(raw: unknown): ClientConfig {
     slot_token: token,
   };
   if (typeof data.slot_id === 'string' && data.slot_id.length > 0) config.slot_id = data.slot_id;
+  if (data.ca_file !== undefined) {
+    if (typeof data.ca_file !== 'string' || data.ca_file.trim().length === 0) {
+      throw new ClientConfigError('INVALID_CONFIG', 'ca_file must be a non-empty path string');
+    }
+    config.ca_file = baseDir ? path.resolve(baseDir, data.ca_file) : data.ca_file;
+  }
   return config;
 }
 
@@ -86,7 +95,7 @@ export function loadClientConfig(filePath: string, deps: ClientConfigDeps = {}):
   } catch {
     throw new ClientConfigError('INVALID_CONFIG', 'client config is not valid JSON');
   }
-  return parseClientConfig(parsed);
+  return parseClientConfig(parsed, path.dirname(path.resolve(filePath)));
 }
 
 /** Load client config from V5_CONFIG (fail closed when unset). */
@@ -96,8 +105,10 @@ export function loadClientConfigFromEnv(env: Record<string, string | undefined> 
   return loadClientConfig(filePath, deps);
 }
 
+export type ClientRequestInit = RequestInit & { tls?: { ca?: string } };
+
 export interface ClientDeps {
-  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  fetch?: (url: string, init: ClientRequestInit) => Promise<Response>;
 }
 
 export interface RequestOptions {
@@ -115,11 +126,27 @@ export interface PushBundleInput {
 /** Coordinator API client. Every mutation carries the protocol header, the slot token, and an Idempotency-Key. */
 export class CoordinatorClient {
   readonly config: ClientConfig;
-  private readonly fetchImpl: (url: string, init: RequestInit) => Promise<Response>;
+  private readonly fetchImpl: (url: string, init: ClientRequestInit) => Promise<Response>;
+  private readonly caPem: string | null;
 
   constructor(config: unknown, deps: ClientDeps = {}) {
-    this.config = parseClientConfig(config);
+    const parsed = parseClientConfig(config);
+    this.config = parsed;
     this.fetchImpl = deps.fetch ?? ((url, init) => fetch(url, init));
+    if (parsed.ca_file) {
+      let caPem: string;
+      try {
+        caPem = readFileSync(path.resolve(parsed.ca_file), 'utf8');
+      } catch {
+        throw new ClientConfigError('CA_NOT_FOUND', `TLS CA file not found: ${parsed.ca_file}`);
+      }
+      if (!caPem.includes('BEGIN CERTIFICATE')) {
+        throw new ClientConfigError('CA_INVALID', `TLS CA file is not a PEM certificate: ${parsed.ca_file}`);
+      }
+      this.caPem = caPem;
+    } else {
+      this.caPem = null;
+    }
   }
 
   private async request(method: string, route: string, options: RequestOptions = {}): Promise<any> {
@@ -140,9 +167,11 @@ export class CoordinatorClient {
     if (method !== 'GET' && method !== 'HEAD') {
       headers['idempotency-key'] = options.idempotencyKey ?? randomUUID();
     }
+    const init: ClientRequestInit = { method, headers, body };
+    if (this.caPem) init.tls = { ca: this.caPem };
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.config.base_url}${route}`, { method, headers, body });
+      response = await this.fetchImpl(`${this.config.base_url}${route}`, init);
     } catch {
       throw new ClientConfigError('NETWORK', 'coordinator unreachable; no local fallback exists');
     }

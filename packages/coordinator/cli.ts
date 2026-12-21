@@ -6,8 +6,9 @@
 //   v5 check-gate --db <path> --dir <checkout> [--ref origin/main]
 //   v5 backup create|restore|verify ... (see usage)
 //   v5 ruleset plan|drift ...
+//   v5 lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force]
 //   v5 takeover --db <path> --instance <id>
-//   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--takeover]
+//   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
@@ -21,12 +22,14 @@ import { createBackup, parseBackupKey, restoreBackup, verifyBackupFile } from '.
 import { importCards, loadCardDefinitions, statusesFromBoardState, verifyCardsLock, type AuthoringIssue } from './cards';
 import { buildConflictReport } from './conflicts';
 import { checkGateAgainstRef, protectedFilesFromDir } from './gate';
+import { startHardenedServer } from './host';
+import { generateLanCert } from './lan';
+import { redactSecrets } from './redact';
 import { LIVE_REPO, V5_RULESET, buildRulesetApplyPreview, repoSettingsDrift, rulesetDrift } from './settings';
 import { COORDINATOR_STALE_MS, PROTOCOL_VERSION, WIP_STATES, errorBody } from './contract';
 import { Coordinator } from './core';
 import { ensureSchema, openDatabase, tx } from './db';
 import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
-import { createApp } from './server';
 
 interface Parsed {
   command: string;
@@ -358,20 +361,53 @@ function adminTakeover(parsed: Parsed): number {
   return 0;
 }
 
+function adminLanCert(parsed: Parsed): number {
+  const outDir = path.resolve(requireFlag(parsed, 'out-dir'));
+  const host = requireFlag(parsed, 'host');
+  const sanFlag = flag(parsed, 'san');
+  const san = sanFlag ? sanFlag.split(',').map((entry) => entry.trim()).filter(Boolean) : [];
+  const daysFlag = flag(parsed, 'days');
+  const days = daysFlag === undefined ? undefined : Number(daysFlag);
+  if (insideGitRepo(path.join(outDir, 'coordinator-key.pem'))) {
+    throw new Error('TLS certs and keys must stay outside the repository (for example %USERPROFILE%\\.tycoon3d\\tls)');
+  }
+  const opensslFlag = flag(parsed, 'openssl');
+  const result = generateLanCert({
+    outDir,
+    host,
+    san,
+    ...(days !== undefined ? { days } : {}),
+    force: parsed.flags.force === true,
+    ...(opensslFlag ? { openssl: opensslFlag } : {}),
+  });
+  printJson({
+    ...result,
+    usage_hint: `serve: --host ${host} --port 5185 --tls-cert ${result.cert_file} --tls-key ${result.key_file}; LAN clients: copy the cert file and set "ca_file" in client.json`,
+  });
+  return 0;
+}
+
 async function adminServe(parsed: Parsed): Promise<number> {
   const dbPath = requireFlag(parsed, 'db');
   const instance = flag(parsed, 'instance') ?? `coord-${process.pid}`;
   const host = flag(parsed, 'host') ?? '127.0.0.1';
   const port = Number(flag(parsed, 'port') ?? '5185');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('--port must be 1..65535');
-  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
-    throw new Error('plain HTTP is only allowed on loopback; TLS or a private VPN is required for non-loopback hosts (C4)');
+  const tlsCert = flag(parsed, 'tls-cert');
+  const tlsKey = flag(parsed, 'tls-key');
+  if ((tlsCert && !tlsKey) || (!tlsCert && tlsKey)) throw new Error('--tls-cert and --tls-key must be given together');
+  const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (!loopback && !tlsCert) {
+    throw new Error('plain HTTP is only allowed on loopback; for LAN hosts run `lan-cert` once and pass --tls-cert and --tls-key (no VPN needed)');
   }
   mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   const coordinator = new Coordinator({ dbPath, instanceId: instance, takeover: Boolean(parsed.flags.takeover) });
-  const app = createApp(coordinator);
-  const server = Bun.serve({ hostname: host, port, fetch: (request) => app.fetch(request) });
-  console.log(JSON.stringify({ ok: true, listening: `http://${host}:${server.port}`, instance_id: coordinator.instanceId, epoch: coordinator.epoch, note: 'outbox handlers are not attached in C2; dispatch runs in tests/C4' }));
+  const started = startHardenedServer(
+    coordinator,
+    { host, port, ...(tlsCert && tlsKey ? { tls: { certFile: path.resolve(tlsCert), keyFile: path.resolve(tlsKey) } } : {}) },
+    { logger: (line) => console.error(redactSecrets(line)) },
+  );
+  console.log(JSON.stringify({ ok: true, listening: started.url, instance_id: coordinator.instanceId, epoch: coordinator.epoch, tls: Boolean(tlsCert), note: 'outbox handlers are not attached yet; dispatch runs in tests/C5' }));
   return 0;
 }
 
@@ -495,6 +531,8 @@ async function main(): Promise<number> {
         return adminBackup(parsed);
       case 'ruleset':
         return adminRuleset(parsed);
+      case 'lan-cert':
+        return adminLanCert(parsed);
       case 'serve':
         return await adminServe(parsed);
       default:
@@ -509,9 +547,10 @@ async function main(): Promise<number> {
             '  backup verify --backup <file> --key-file <file>',
             '  backup restore --backup <file> --target <db> --key-file <file> [--overwrite]',
             '  ruleset plan | ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]',
+            '  lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force] [--openssl <path>]',
             '  takeover --db <path> --instance <id>',
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
-            '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--takeover]',
+            '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
           ].join('\n'),
         );
         return 2;

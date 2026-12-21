@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3 complete; C4 local slice complete (116 coordinator tests pass) with human-gated items open (host, backup target/key/RTO, real key check, clean-host restore drill); next: C5–C6, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3 complete; C4 complete except user-gated items (121 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill; next: C5–C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (C4 local slice: `docs/workflow-v5/C4-RESULTS.md`; modules `packages/coordinator/{redact,auth,backups,settings,gate,host,client}.ts`; CLI `backup`, `check-gate`, `ruleset`, `slot-token --token-file`, `doctor --dir`; PRs #234–#237 merged under v4 protection).
+Last updated: 2026-12-21 (host decision + LAN HTTPS follow-up: `lan.ts`, CLI `lan-cert`, `serve --tls-cert/--tls-key`, client `ca_file`, `c4-lan.test.ts`; C4 results in `docs/workflow-v5/C4-RESULTS.md`; PRs #234–#237 merged, LAN follow-up PR next under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,11 +10,12 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C5 (App worker and gate: bundle worker, promote pinned SHA,
-create/reuse PR, CI gate workflow + transition, enqueue, poll, prove merge,
-ejection handling, sync PR, CI pacing guard, base-checkout scope step),
-section 10 — after the user decides the open C4 host/backup items and runs
-the real-key check. Live `Tycoon3D` protection stays unchanged until C7.
+**Next action:** C5 local parts (GitHub write handlers, bundle worker, pacing
+guard, ejection/sync logic) and C6 local work (worktrees, PC config,
+load/deadlock simulation), section 10. Human-gated before C7: backup off-host
+target/key/RTO, real-key App token check, clean-host restore drill,
+gate-maintenance PR for the CI workflow transition, live ruleset apply. Live
+`Tycoon3D` protection stays unchanged until C7.
 
 ## Quick facts
 
@@ -124,9 +125,12 @@ Steps:
    conflict report; 82 coordinator tests pass (`C3-RESULTS.md`). **C4 local
    slice DONE 2026-12-21**: host hardening, App auth/refresh/revoke/key
    rotation, encrypted backups + restore drill (local), gate checks, ruleset
-   tooling, fail-closed client; 116 coordinator tests pass (`C4-RESULTS.md`);
-   human-gated items open (host PC/TLS, backup off-host target + key custody +
-   RTO, real key token check, clean-host drill). Next: C5.
+   tooling, fail-closed client; 116 coordinator tests pass (`C4-RESULTS.md`).
+   **C4 LAN follow-up 2026-12-21**: host decided (PC1 loopback now; LAN
+   self-signed HTTPS via `lan-cert` + `ca_file`, no VPN or third-party program;
+   remote helpers deferred); 121 coordinator tests pass. Still open for the
+   user: backup off-host target + key custody + RTO, real key token check,
+   clean-host drill. Next: C5/C6 local work.
 5. **C7 cutover** (section 11): land the transition workflow, swap protection,
    onboard PCs, run the 1-agent baseline and the 5-PC pilot, then rewrite docs
    and prompts.
@@ -1488,7 +1492,18 @@ run; `v5-spike` untouched. C4 did not check (needs user or C5-C7): real App
 token with the real key, real TLS handshake/host choice, clean-host restore
 RTO against the real off-host target, live ruleset apply/rollback (C7),
 GitHub write handlers + CI workflow/scope wiring (C5), worktrees/wait loops
-(C6). Next action: C5 after the user's C4 decisions.
+(C6).
+
+**C4 LAN follow-up (2026-12-21; host decision recorded, user-approved):**
+PC1 is the coordinator host. It binds loopback with plain HTTP for now; LAN
+machines use self-signed HTTPS built into the coordinator (`packages/coordinator/lan.ts`,
+CLI `lan-cert`, `serve --tls-cert/--tls-key`, client `ca_file`), so no VPN,
+no third-party program, and no cost. Remote helpers are deferred. Live tests
+cover cert generation (SANs, fingerprint, repo guard), LAN bind config rule,
+a real TLS handshake on loopback with `ca_file` trust and failure without or
+with a wrong CA, and CLI behavior. 121 coordinator tests in 20 files pass;
+`cutover:check` 10/10. Live `Tycoon3D` protection/rulesets/queue untouched;
+App key not read; `v5-spike` untouched. Next action: C5/C6 local work.
 
 ## 11. Cutover, rollback, and pilot
 
@@ -1582,7 +1597,7 @@ job-start wait; API usage.
 | Decision | Default / recommendation | Owner | Needed by |
 |---|---|---|---|
 | Delete personal `CrimsonOnGit/v5-spikeb` | Optional cleanup | User | Any time |
-| Coordinator host (which PC, always-on, service manager, TLS/VPN, LAN bind) | PC1 or a dedicated always-on PC; never public internet | User + assistant | Before C4 |
+| Coordinator host (which PC, always-on, service manager, TLS/VPN, LAN bind) | **Decided 2026-12-21 (user):** PC1 is the host; loopback now, LAN self-signed HTTPS via `lan-cert` + `ca_file` (no VPN, no third-party program, no cost); remote helpers deferred; never public internet | User + assistant | Before C4 |
 | Slot token storage, issuance, rotation, revocation | Example path `%USERPROFILE%\.tycoon3d\slot-token` outside repos; coordinator stores hashes only | Assistant | Before C4 |
 | Backup off-host target, encryption key custody, retention, RTO | 60s `VACUUM INTO` + integrity check + AES-256-GCM/age + off-host copy; 24 hourly + 7 daily; manual restore ≤30 min; key outside repo/DB | User + assistant | **Before C4 starts**; if undecided, C4 is blocked (no C7) |
 | Post-merge `push` CI removal | Drop only if C1-10 proves squash merge coverage; else keep light/full push `main` CI | Assistant | C1-10/C5; NO-GO fallback is keep push CI |
@@ -1763,3 +1778,14 @@ pilot).
   untouched. Open for the user: coordinator host/TLS, backup off-host target
   + key custody + RTO, real-key App token check, clean-host restore drill.
   Next action: C5 after those decisions (or C6 local work).
+- **2026-12-21 — C4 host decision + LAN self-signed HTTPS (no VPN).** User chose:
+  PC1 loopback now; LAN machines over self-signed HTTPS. Added
+  `packages/coordinator/lan.ts` (openssl once, cert + key outside the repo,
+  SANs, fingerprint), CLI `lan-cert` and `serve --tls-cert/--tls-key`, client
+  `ca_file` trust via Bun `tls.ca`; docs updated (C4-RESULTS, CONTRACT, PLAN).
+  Tests: 121 coordinator pass in 20 files (5 new in `c4-lan.test.ts`,
+  including a live TLS handshake on loopback); `cutover:check` 10/10. Live
+  `Tycoon3D` protection/rulesets/queue untouched; App key not read;
+  `v5-spike` untouched. Still open for the user: backup off-host target + key
+  custody + RTO, real-key token check, clean-host restore drill (needs a
+  second PC). Next action: C5/C6 local work.
