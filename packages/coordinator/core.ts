@@ -32,6 +32,15 @@ import {
 import { ensureSchema, getMeta, openDatabase, parseJson, setMeta, tx, type Db } from './db';
 import { validateBundle } from './bundle';
 import type { HandlerContext, OutboxHandlers, OutboxRow } from './github';
+import {
+  BREAKER_MAX_EJECTIONS,
+  BREAKER_MAX_FAILED_RETRIES,
+  BREAKER_WINDOW_MS,
+  INFRA_BACKOFF_MS,
+  QUEUE_RETRY_COOLDOWN_MS,
+  classifyEjection,
+  type QueueObservation,
+} from './queue';
 import { cardBranchName } from './worktrees';
 import {
   foldPath,
@@ -1233,7 +1242,7 @@ export class Coordinator {
     }
   }
 
-  requestEnqueue(cardId: string, input: { ciGateGreen: boolean; ciHeadSha: string }): any {
+  requestEnqueue(cardId: string, input: { ciGateGreen: boolean; ciHeadSha: string; gateMaintenance?: boolean }): any {
     return this.writeTx(() => {
       const card = this.requireCardRow(cardId);
       if (card.status !== 'in_review') throw new CoordinatorError('CARD_STATE', `card ${cardId} is ${card.status}, not in_review`);
@@ -1243,9 +1252,14 @@ export class Coordinator {
       if (!pr || pr.state !== 'open' || !pr.pr_node_id) {
         throw new CoordinatorError('PR_STATE', `pull request is not open (state ${pr?.state ?? 'missing'})`);
       }
+      if (input.gateMaintenance === true || this.gateMaintenancePrLocked(card.id, claim.epoch)) {
+        throw new CoordinatorError('PR_STATE', 'gate-maintenance PRs are never auto-enqueued; the user enqueues them through the queue');
+      }
       if (getMeta(this.db, 'sync_state') !== 'idle') {
         throw new CoordinatorError('SYNC_PENDING', `code enqueues are paused while sync_state is ${getMeta(this.db, 'sync_state')}`);
       }
+      const paused = this.enqueuePausedLocked(this.now());
+      if (paused) throw new CoordinatorError(paused.code, paused.message, paused.details);
       const manifest = getMeta(this.db, 'gate_manifest_digest');
       if (!manifest || getMeta(this.db, 'gate_manifest_status') === 'drift') {
         throw new CoordinatorError('MANIFEST_MISMATCH', 'gate manifest is missing or drifted; enqueues are paused');
@@ -1415,22 +1429,436 @@ export class Coordinator {
         this.auditLocked('coordinator', 'merge.proof_mismatch', cardId, payload);
         return { accepted: false, mismatch: true };
       }
-      this.transitionCardLocked(card, 'landing');
-      this.db.query("UPDATE pull_requests SET state = 'merged', merge_commit_sha = ?, updated_at = ? WHERE id = ?").run(mergeCommit, this.now(), pr.id);
-      const dedupeKey = `accept:${cardId}:${claim.epoch}:${pr.approved_head_sha}`;
-      const outbox = this.outboxAddLocked('accept_card', dedupeKey, {
-        card_id: cardId,
+      const accepted = this.acceptMergeLocked(pr, card, claim!, mergeCommit, this.now());
+      return { accepted: false, mismatch: false, pending: true, outbox_id: accepted.outbox_id, dedupe_key: accepted.dedupe_key };
+    });
+  }
+
+  /** Internal: move a queued/landing card to landing, record the merge, and queue accept_card once. */
+  private acceptMergeLocked(pr: any, card: any, claim: any, mergeCommit: string, nowV: number): { outbox_id: number; dedupe_key: string } {
+    if (card.status === 'queued') this.transitionCardLocked(card, 'landing');
+    this.db
+      .query(
+        "UPDATE pull_requests SET state = 'merged', merge_commit_sha = ?, queue_entry_state = NULL, queue_entry_id = NULL, enqueue_inflight = 0, updated_at = ? WHERE id = ?",
+      )
+      .run(mergeCommit, nowV, pr.id);
+    const dedupeKey = `accept:${card.id}:${claim.epoch}:${pr.approved_head_sha}`;
+    const outbox = this.outboxAddLocked('accept_card', dedupeKey, {
+      card_id: card.id,
+      epoch: claim.epoch,
+      claim_id: claim.id,
+      pull_request_id: pr.id,
+      pr_number: pr.pr_number,
+      approved_head_sha: pr.approved_head_sha,
+      merge_commit_sha: mergeCommit,
+      expected_merge_sha: pr.expected_merge_sha ?? mergeCommit,
+    });
+    this.emitEventLocked('board', 'merge.observed', { card_id: card.id, merge_commit_sha: mergeCommit });
+    this.auditLocked('coordinator', 'merge.observed', card.id, { merge_commit_sha: mergeCommit, outbox_id: outbox.row.id });
+    return { outbox_id: outbox.row.id, dedupe_key: dedupeKey };
+  }
+
+  // ------------------------------------------------------------ queue logic
+
+  private gateMaintenancePrLocked(cardId: string, epoch: number): boolean {
+    const row = this.db.query('SELECT payload FROM outbox WHERE action = ? AND dedupe_key = ?').get('create_pr', `pr:${cardId}:${epoch}`) as
+      | { payload?: string }
+      | null;
+    if (!row) return false;
+    const body = String(parseJson<Record<string, any>>(row.payload, {}).body ?? '');
+    return /^[ \t]*Gate-Change:[ \t]*(.*)$/m.test(body);
+  }
+
+  private enqueuePausedLocked(nowV: number): { code: string; message: string; details?: Record<string, unknown> } | null {
+    this.autoClearBreakerLocked(nowV);
+    if (getMeta(this.db, 'breaker_state') === 'open') {
+      return {
+        code: 'BREAKER_OPEN',
+        message: 'circuit breaker is open; new enqueues are paused',
+        details: { breaker_since: Number(getMeta(this.db, 'breaker_since') || '0') },
+      };
+    }
+    if (getMeta(this.db, 'mutations_paused') === '1') {
+      return { code: 'RATE_PAUSED', message: 'GraphQL self-cap is at the pause threshold; new enqueues are paused' };
+    }
+    const infraUntil = Number(getMeta(this.db, 'infra_pause_until') || '0');
+    if (infraUntil > nowV) {
+      return {
+        code: 'INFRA_HOLD',
+        message: 'the queue has repeated infrastructure failures; new enqueues are paused',
+        details: { until: infraUntil },
+      };
+    }
+    return null;
+  }
+
+  private closeBreakerLocked(reason: string, nowV: number): void {
+    setMeta(this.db, 'breaker_state', 'closed');
+    setMeta(this.db, 'breaker_ejections', '[]');
+    setMeta(this.db, 'breaker_failed_retries', '0');
+    this.emitEventLocked('board', 'breaker.closed', { reason, at: nowV });
+    this.auditLocked('coordinator', 'breaker.closed', null, { reason });
+  }
+
+  private autoClearBreakerLocked(nowV: number): boolean {
+    if (getMeta(this.db, 'breaker_state') !== 'open') return false;
+    const last = Number(getMeta(this.db, 'breaker_last_ejection') || '0');
+    if (last > 0 && nowV - last >= BREAKER_WINDOW_MS) {
+      this.closeBreakerLocked('auto: 10 min without a failed_checks ejection', nowV);
+      return true;
+    }
+    return false;
+  }
+
+  private recordCodeEjectionLocked(cardId: string, nowV: number, afterRetry: boolean): void {
+    const raw = parseJson<number[]>(getMeta(this.db, 'breaker_ejections'), []);
+    const ejections = raw.filter((at) => typeof at === 'number' && nowV - at < BREAKER_WINDOW_MS);
+    ejections.push(nowV);
+    setMeta(this.db, 'breaker_ejections', JSON.stringify(ejections));
+    setMeta(this.db, 'breaker_last_ejection', String(nowV));
+    const failedRetries = Number(getMeta(this.db, 'breaker_failed_retries') || '0') + (afterRetry ? 1 : 0);
+    setMeta(this.db, 'breaker_failed_retries', String(failedRetries));
+    if (getMeta(this.db, 'breaker_state') === 'open') return;
+    if (ejections.length >= BREAKER_MAX_EJECTIONS || failedRetries >= BREAKER_MAX_FAILED_RETRIES) {
+      setMeta(this.db, 'breaker_state', 'open');
+      setMeta(this.db, 'breaker_since', String(nowV));
+      const details = {
+        ejections_in_window: ejections.length,
+        consecutive_failed_retries: failedRetries,
+        window_ms: BREAKER_WINDOW_MS,
+      };
+      this.emitEventLocked('board', 'breaker.tripped', details);
+      this.auditLocked('coordinator', 'breaker.tripped', cardId, details);
+    }
+  }
+
+  /** Auto-clear the breaker after 10 min with no failed_checks ejection. */
+  checkBreaker(atNow?: number): { state: 'closed' | 'open'; cleared: boolean } {
+    const nowV = atNow ?? this.now();
+    return this.writeTx(() => {
+      const cleared = this.autoClearBreakerLocked(nowV);
+      return { state: getMeta(this.db, 'breaker_state') === 'open' ? 'open' : 'closed', cleared };
+    });
+  }
+
+  /** Early breaker clear by an online reviewer (local admin action). */
+  clearBreaker(actor: string): { state: 'closed'; cleared: boolean } {
+    return this.writeTx(() => {
+      const wasOpen = getMeta(this.db, 'breaker_state') === 'open';
+      if (wasOpen) this.closeBreakerLocked(`cleared by ${actor}`, this.now());
+      return { state: 'closed', cleared: wasOpen };
+    });
+  }
+
+  private queueOutboxPendingLocked(prId: number, action: 'enqueue_pr' | 'dequeue_pr'): boolean {
+    const rows = this.db.query("SELECT payload FROM outbox WHERE action = ? AND state IN ('pending', 'in_flight')").all(action) as Array<{
+      payload?: string;
+    }>;
+    for (const row of rows) {
+      const payload = parseJson<Record<string, any>>(row.payload, {});
+      if (Number(payload.pull_request_id) === Number(prId)) return true;
+    }
+    return false;
+  }
+
+  private queueProofMismatchLocked(pr: any, card: any, claim: any, detail: Record<string, unknown>, nowV: number): void {
+    const signature = JSON.stringify([detail.merge_commit_sha ?? null, detail.expected_merge_sha ?? null, detail.approved_head_sha ?? null]);
+    const key = `merge_mismatch:${pr.id}`;
+    if (getMeta(this.db, key) === signature) return;
+    setMeta(this.db, key, signature);
+    const payload = { card_id: card.id, pull_request_id: pr.id, ...detail, at: nowV };
+    this.emitEventLocked('board', 'merge.proof_mismatch', payload);
+    this.emitEventLocked(`slot:${claim.slot_id}`, 'merge.proof_mismatch', payload);
+    this.auditLocked('coordinator', 'merge.proof_mismatch', card.id, payload);
+  }
+
+  private scheduleReenqueueLocked(
+    pr: any,
+    card: any,
+    claim: any,
+    nowV: number,
+    nextAt: number,
+    opts: { infra: boolean; reason: string; beforeCommit: string | null },
+  ): void {
+    const attempt = Number(pr.queue_attempts) + 1;
+    if (card.status === 'landing') this.transitionCardLocked(card, 'queued');
+    this.db
+      .query(
+        `UPDATE pull_requests SET enqueue_inflight = 1, queue_entry_id = NULL, queue_entry_state = NULL,
+           expected_merge_sha = NULL, code_retries = code_retries + ?, retry_of_entry = ?, next_retry_at = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(opts.infra ? 0 : 1, opts.beforeCommit, nextAt, nowV, pr.id);
+    const dedupeKey = `enqueue:${pr.pr_node_id}:${claim.epoch}:${claim.head_sha}:${attempt}`;
+    const outbox = this.outboxAddLocked(
+      'enqueue_pr',
+      dedupeKey,
+      {
+        pull_request_id: pr.id,
+        card_id: card.id,
         epoch: claim.epoch,
         claim_id: claim.id,
-        pull_request_id: pr.id,
-        pr_number: pr.pr_number,
-        approved_head_sha: pr.approved_head_sha,
-        merge_commit_sha: mergeCommit,
-        expected_merge_sha: pr.expected_merge_sha,
+        pr_node_id: pr.pr_node_id,
+        expected_head_oid: claim.head_sha,
+        attempt,
+      },
+      { nextTryAt: nextAt },
+    );
+    const payload = {
+      card_id: card.id,
+      pull_request_id: pr.id,
+      epoch: claim.epoch,
+      attempt,
+      reason: opts.reason,
+      infra: opts.infra,
+      next_retry_at: nextAt,
+      outbox_id: outbox.row.id,
+    };
+    this.emitEventLocked('board', 'queue.retry_scheduled', payload);
+    this.auditLocked('coordinator', 'queue.retry_scheduled', card.id, { ...payload, dedupe_key: dedupeKey });
+  }
+
+  private moveToChangesLocked(pr: any, card: any, claim: any, reason: string, nowV: number, extra: Record<string, unknown> = {}): void {
+    this.db
+      .query(
+        `UPDATE pull_requests SET voided = 1, approved_head_sha = NULL, approved_epoch = NULL, approved_scope_digest = NULL,
+           approved_manifest_digest = NULL, approved_by = NULL, approved_at = NULL, enqueue_inflight = 0, queue_entry_state = NULL,
+           queue_entry_id = NULL, updated_at = ? WHERE id = ?`,
+      )
+      .run(nowV, pr.id);
+    if (card.status === 'queued' || card.status === 'landing') {
+      this.transitionCardLocked(card, 'changes');
+      this.db.query('UPDATE cards SET changes_since = ? WHERE id = ?').run(nowV, card.id);
+    }
+    this.db.query("UPDATE claims SET state = 'changes', lease_expires_at = NULL, updated_at = ? WHERE id = ?").run(nowV, claim.id);
+    const payload = { card_id: card.id, claim_id: claim.id, epoch: claim.epoch, reason, ...extra };
+    this.emitEventLocked(`slot:${claim.slot_id}`, 'card.changes', payload);
+    this.emitEventLocked('board', 'card.changes', payload);
+    this.auditLocked('coordinator', 'queue.changes', card.id, { pull_request_id: pr.id, reason, ...extra });
+  }
+
+  private applyQueueObservationLocked(
+    obs: QueueObservation,
+    nowV: number,
+    notify: Array<{ cardId: string; oldSlot: string }>,
+  ): 'skipped' | 'merged' | 'retried' | 'changes' | 'none' {
+    const pr = this.db.query('SELECT * FROM pull_requests WHERE pr_node_id = ? ORDER BY id DESC LIMIT 1').get(obs.pr_node_id) as any;
+    if (!pr) return 'skipped';
+    const card = this.cardRow(pr.card_id);
+    if (!card || (card.status !== 'queued' && card.status !== 'landing')) return 'skipped';
+    const claim = this.activeClaim(card.id);
+    if (!claim) return 'skipped';
+    if (pr.state === 'merged' || pr.state === 'closed' || pr.state === 'superseded') return 'skipped';
+    if (pr.enqueue_inflight || this.queueOutboxPendingLocked(pr.id, 'enqueue_pr') || this.queueOutboxPendingLocked(pr.id, 'dequeue_pr')) {
+      return 'skipped';
+    }
+    const head = String(obs.head_sha ?? '').toLowerCase();
+    const approved = String(pr.approved_head_sha ?? '').toLowerCase();
+
+    if (obs.merged) {
+      const mergeSha = String(obs.merge_commit_sha ?? '').toLowerCase();
+      const headOk =
+        Boolean(approved) &&
+        head === approved &&
+        approved === String(claim.head_sha ?? '').toLowerCase() &&
+        !pr.voided &&
+        pr.approved_epoch === claim.epoch;
+      const expected = String(pr.expected_merge_sha ?? '').toLowerCase();
+      if (!headOk || !mergeSha) {
+        this.queueProofMismatchLocked(
+          pr,
+          card,
+          claim,
+          {
+            merge_commit_sha: mergeSha || null,
+            approved_head_sha: approved || null,
+            expected_merge_sha: expected || null,
+            reason: 'merged PR does not match the approved binding',
+          },
+          nowV,
+        );
+        return 'skipped';
+      }
+      if (!expected) {
+        // Merge found before its record exists (crash after merge): adopt the merge commit as proof once.
+        this.db.query('UPDATE pull_requests SET expected_merge_sha = ?, updated_at = ? WHERE id = ?').run(mergeSha, nowV, pr.id);
+        pr.expected_merge_sha = mergeSha;
+        this.emitEventLocked('board', 'queue.merge_readback', { card_id: card.id, pull_request_id: pr.id, merge_commit_sha: mergeSha });
+        this.auditLocked('coordinator', 'queue.merge_readback', card.id, { pull_request_id: pr.id, merge_commit_sha: mergeSha });
+      } else if (expected !== mergeSha) {
+        this.queueProofMismatchLocked(
+          pr,
+          card,
+          claim,
+          { merge_commit_sha: mergeSha, expected_merge_sha: expected, approved_head_sha: approved, reason: 'merge commit does not equal the expected merge sha' },
+          nowV,
+        );
+        return 'skipped';
+      }
+      this.acceptMergeLocked(pr, card, claim, mergeSha, nowV);
+      return 'merged';
+    }
+
+    if (head && approved && head !== approved) {
+      // Stale head while queued: void approval and dequeue by PR node id (poller-driven dequeue).
+      this.voidApprovalLocked(
+        pr,
+        card,
+        claim,
+        `head changed while queued (${head.slice(0, 12)} != ${approved.slice(0, 12)})`,
+        'coordinator',
+      );
+      notify.push({ cardId: card.id, oldSlot: claim.slot_id });
+      return 'changes';
+    }
+
+    if (obs.in_queue) return 'none';
+    if (!pr.queue_entry_state || pr.queue_entry_state === 'merged') return 'skipped';
+
+    // Ejected from the merge queue (not in queue, not merged): classify the reason.
+    const reason = String(obs.removal_reason ?? 'unknown').toLowerCase();
+    const kind = classifyEjection(reason);
+    const beforeCommit = obs.removed_before_commit ?? pr.expected_merge_sha ?? null;
+    this.db
+      .query(
+        'UPDATE pull_requests SET last_ejection_reason = ?, last_ejection_at = ?, queue_entry_state = NULL, queue_entry_id = NULL, updated_at = ? WHERE id = ?',
+      )
+      .run(reason, nowV, nowV, pr.id);
+    this.emitEventLocked('board', 'queue.ejected', {
+      card_id: card.id,
+      pull_request_id: pr.id,
+      epoch: claim.epoch,
+      reason,
+      before_commit: beforeCommit,
+    });
+    this.auditLocked('coordinator', 'queue.ejected', card.id, { pull_request_id: pr.id, reason, before_commit: beforeCommit });
+
+    if (kind === 'code') {
+      const codeRetries = Number(pr.code_retries);
+      this.recordCodeEjectionLocked(card.id, nowV, codeRetries >= 1);
+      if (codeRetries < MAX_CODE_RETRIES) {
+        // First failed_checks ejection: one automatic retry, same epoch/approval, at the tail.
+        this.scheduleReenqueueLocked(pr, card, claim, nowV, nowV + QUEUE_RETRY_COOLDOWN_MS, { infra: false, reason, beforeCommit });
+        return 'retried';
+      }
+      this.moveToChangesLocked(pr, card, claim, `failed_checks ejected twice (${codeRetries} automatic retries used)`, nowV, {
+        ejection_reason: reason,
+        ejection_excerpt: null,
+        run_url: null,
+        retry_count: codeRetries,
+        before_commit: beforeCommit,
       });
-      this.emitEventLocked('board', 'merge.observed', { card_id: cardId, merge_commit_sha: mergeCommit });
-      this.auditLocked('coordinator', 'merge.observed', cardId, { merge_commit_sha: mergeCommit, outbox_id: outbox.row.id });
-      return { accepted: false, mismatch: false, pending: true, outbox_id: outbox.row.id, dedupe_key: dedupeKey };
+      notify.push({ cardId: card.id, oldSlot: claim.slot_id });
+      return 'changes';
+    }
+
+    if (kind === 'infra') {
+      const key = `infra_retry:${pr.id}`;
+      const count = Number(getMeta(this.db, key) || '0') + 1;
+      setMeta(this.db, key, String(count));
+      const backoff = INFRA_BACKOFF_MS[Math.min(count - 1, INFRA_BACKOFF_MS.length - 1)]!;
+      const events = parseJson<number[]>(getMeta(this.db, 'infra_events'), []).filter(
+        (at) => typeof at === 'number' && nowV - at < BREAKER_WINDOW_MS,
+      );
+      events.push(nowV);
+      setMeta(this.db, 'infra_events', JSON.stringify(events));
+      if (events.length >= 3) {
+        const until = nowV + BREAKER_WINDOW_MS;
+        setMeta(this.db, 'infra_pause_until', String(until));
+        this.emitEventLocked('board', 'infra.hold', { reason: '3 infrastructure failures in 10 minutes', until });
+        this.auditLocked('coordinator', 'infra.hold', card.id, { failures: events.length, until });
+      }
+      // Do not charge the code retry budget: keep queued and retry after the backoff.
+      this.scheduleReenqueueLocked(pr, card, claim, nowV, nowV + backoff, { infra: true, reason, beforeCommit });
+      return 'retried';
+    }
+
+    this.moveToChangesLocked(pr, card, claim, `queue ejection: ${reason}`, nowV, {
+      ejection_reason: reason,
+      ejection_excerpt: null,
+      run_url: null,
+      retry_count: Number(pr.code_retries),
+      before_commit: beforeCommit,
+    });
+    notify.push({ cardId: card.id, oldSlot: claim.slot_id });
+    return 'changes';
+  }
+
+  /**
+   * Reconcile batched queue read-back (poller). For queued/landing cards: accept
+   * a merged PR (also when the merge came before its record existed), void and
+   * dequeue on a stale head, and apply ejection policy (code retry once, infra
+   * retry with backoff, other reasons to changes).
+   */
+  applyQueueObservations(observations: QueueObservation[]): {
+    applied: number;
+    merged: number;
+    retried: number;
+    changes: number;
+    skipped: number;
+    pausing: 'breaker' | 'none';
+  } {
+    const notify: Array<{ cardId: string; oldSlot: string }> = [];
+    const result = this.writeTx(() => {
+      const nowV = this.now();
+      this.autoClearBreakerLocked(nowV);
+      const report = { applied: 0, merged: 0, retried: 0, changes: 0, skipped: 0, pausing: 'none' as 'breaker' | 'none' };
+      for (const obs of observations) {
+        const outcome = this.applyQueueObservationLocked(obs, nowV, notify);
+        if (outcome === 'skipped') report.skipped += 1;
+        else if (outcome === 'merged') {
+          report.applied += 1;
+          report.merged += 1;
+        } else if (outcome === 'retried') {
+          report.applied += 1;
+          report.retried += 1;
+        } else if (outcome === 'changes') {
+          report.applied += 1;
+          report.changes += 1;
+        }
+      }
+      report.pausing = getMeta(this.db, 'breaker_state') === 'open' ? 'breaker' : 'none';
+      return report;
+    });
+    for (const entry of notify) this.notifyClaimable(entry.cardId, entry.oldSlot);
+    return result;
+  }
+
+  /** Poller input: PR node ids for every queued/landing card not yet merged/closed. */
+  queuePrNodeIds(): string[] {
+    const rows = this.db
+      .query(
+        `SELECT DISTINCT p.pr_node_id FROM pull_requests p JOIN cards k ON k.id = p.card_id
+         WHERE k.status IN ('queued', 'landing') AND p.pr_node_id IS NOT NULL
+           AND p.state NOT IN ('merged', 'closed', 'superseded')`,
+      )
+      .all() as Array<{ pr_node_id: string }>;
+    return rows.map((row) => row.pr_node_id);
+  }
+
+  /** Poller cadence input: queue work needs 10 s polls; active reviews 30 s; else idle. */
+  pollWork(): { queue: boolean; active: boolean } {
+    const queue = this.queuePrNodeIds().length > 0;
+    const row = this.db.query("SELECT COUNT(*) AS n FROM cards WHERE status = 'in_review'").get() as { n: number };
+    return { queue, active: Number(row.n) > 0 };
+  }
+
+  /** Poller self-cap state: normal, slow (60%) or paused mutations (80%). */
+  setRateLimitState(state: 'normal' | 'slow' | 'paused', atNow?: number): { state: string; changed: boolean } {
+    const nowV = atNow ?? this.now();
+    return this.writeTx(() => {
+      const current = getMeta(this.db, 'rate_limit_state') || 'normal';
+      const changed = current !== state;
+      if (changed) {
+        setMeta(this.db, 'rate_limit_state', state);
+        setMeta(this.db, 'mutations_paused', state === 'paused' ? '1' : '0');
+        this.auditLocked('coordinator', 'rate_limit.state', null, { from: current, to: state });
+        if (state === 'paused') {
+          this.emitEventLocked('board', 'rate_limit.paused', { state, at: nowV });
+        } else if (current === 'paused') {
+          this.emitEventLocked('board', 'rate_limit.resumed', { state, at: nowV });
+        }
+      }
+      return { state, changed };
     });
   }
 
@@ -1639,6 +2067,8 @@ export class Coordinator {
         const pr = this.prRow(Number(payload.pull_request_id));
         if (!pr) return;
         const card = this.cardRow(pr.card_id);
+        const active = Boolean(card && card.status === 'queued' && !pr.voided);
+        const mergedReadBack = result.merged === true;
         this.db
           .query(
             `UPDATE pull_requests SET enqueue_inflight = 0, queue_attempts = queue_attempts + 1, queue_entry_id = ?,
@@ -1646,14 +2076,31 @@ export class Coordinator {
           )
           .run(
             result.queue_entry_id ?? null,
-            pr.voided || !card || card.status !== 'queued' ? null : 'queued',
-            result.expected_merge_sha ?? null,
+            !active || mergedReadBack ? null : 'queued',
+            result.expected_merge_sha ?? result.merge_commit_sha ?? null,
             nowV,
             pr.id,
           );
-        if (pr.voided || !card || card.status !== 'queued') {
+        if (!active) {
           this.auditLocked('coordinator', 'queue.enqueue_superseded', pr.card_id, { pull_request_id: pr.id, epoch: payload.epoch });
           return;
+        }
+        if (mergedReadBack) {
+          // Merge happened before its enqueue record existed: accept once from read-back.
+          const fresh = this.prRow(pr.id)!;
+          const claim = this.activeClaim(pr.card_id);
+          const mergeSha = String(result.merge_commit_sha ?? result.expected_merge_sha ?? '').toLowerCase();
+          if (
+            card &&
+            claim &&
+            fresh.approved_head_sha &&
+            fresh.approved_head_sha === claim.head_sha &&
+            mergeSha &&
+            fresh.expected_merge_sha === mergeSha
+          ) {
+            this.acceptMergeLocked(fresh, card, claim, mergeSha, nowV);
+            return;
+          }
         }
         this.emitEventLocked('board', 'queue.enqueued', {
           card_id: pr.card_id,
@@ -1714,6 +2161,8 @@ export class Coordinator {
           .query("UPDATE pull_requests SET state = 'merged', merged_commit_sha = ?, updated_at = ? WHERE id = ?")
           .run(result.merge_commit_sha ?? payload.merge_commit_sha, nowV, Number(payload.pull_request_id));
         this.releaseLocksLocked(card.id);
+        setMeta(this.db, 'breaker_failed_retries', '0');
+        setMeta(this.db, `infra_retry:${Number(payload.pull_request_id)}`, '0');
         const payloadEvent = {
           card_id: card.id,
           epoch: payload.epoch,
@@ -2179,6 +2628,7 @@ export class Coordinator {
       instance_id: this.instanceId,
       sync_state: getMeta(this.db, 'sync_state'),
       breaker_state: getMeta(this.db, 'breaker_state'),
+      rate_limit_state: getMeta(this.db, 'rate_limit_state') || 'normal',
       sweep_in_flight: getMeta(this.db, 'sweep_in_flight') || null,
       gate_manifest: {
         digest: getMeta(this.db, 'gate_manifest_digest'),

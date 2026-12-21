@@ -83,7 +83,7 @@ and instance before it writes (`COORDINATOR_FENCED` otherwise). DDL lives in
 
 | Table | Key columns and constraints |
 |---|---|
-| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state`, `breaker_since`, `sweep_in_flight`, `review_requeue_counter` |
+| `meta` | `key`, `value`: `schema_version`, `protocol_version`, `coordinator_epoch`, `coordinator_instance`, `coordinator_heartbeat`, `gate_manifest_digest`, `gate_manifest_status` (`ok` / `drift`), `sync_state` (`idle` / `pending` / `queued` / `merged` / `blocked`), `breaker_state` (`closed` / `open`), `breaker_since`, `breaker_last_ejection`, `breaker_ejections` (JSON timestamps), `breaker_failed_retries`, `infra_events` (JSON timestamps), `infra_pause_until`, `infra_retry:<pr_id>`, `rate_limit_state` (`normal` / `slow` / `paused`), `mutations_paused` (`0` / `1`), `merge_mismatch:<pr_id>`, `sweep_in_flight`, `review_requeue_counter` |
 | `cards` | `id` PK, `title`, `revision`, `hash`, `status`, `deps` (JSON), `scope` (JSON), `scope_digest`, `epoch_counter`, `sweep`, `redefinition_required`, `review_round`, `changes_since`, `needs_fresh_branch`, timestamps |
 | `card_scopes` | `(card_id, folded_key)` PK, `path` (display path) |
 | `slots` | `id` PK, `pc`, `account`, `role` (`worker` / `reviewer`), `token_hash` UNIQUE (SHA-256 hex only), `token_epoch`, `revoked`, `session_heartbeat`, `live_note`, `created_at` |
@@ -165,7 +165,9 @@ different entry.
 | `GATE_PATH_PROTECTED` | 422 | Scope, bundle, or manifest touches a protected gate path |
 | `SYNC_PENDING` | 423 | Code enqueue refused while `sync_state != idle` |
 | `COORDINATOR_FENCED` | 409 | Stale coordinator epoch/instance tried to write, take over, or dispatch |
-| `INFRA_HOLD` | 409 | Reserved for infrastructure hold (C5) |
+| `INFRA_HOLD` | 409 | New enqueues paused after 3 infrastructure queue failures in 10 min |
+| `BREAKER_OPEN` | 423 | Circuit breaker is open; new enqueues are paused |
+| `RATE_PAUSED` | 423 | GraphQL self-cap at the 80% pause threshold; new enqueues are paused |
 | `CARD_STATE` | 409 | Action not valid for the card/claim/review state (transport addition) |
 | `UNAUTHORIZED` | 401 | Missing or invalid slot token (transport addition) |
 | `PROTOCOL_MISMATCH` | 426 | Missing or wrong `x-v5-protocol` (transport addition) |
@@ -315,10 +317,16 @@ re-enqueue.
 
 ### 6.6 Enqueue preconditions, gate manifest, sync window
 
-`requestEnqueue(cardId, { ciGateGreen, ciHeadSha })` requires: card
-`in_review` with an active claim and an open PR row; `sync_state == 'idle'`
-(else `SYNC_PENDING`); manifest not drifted (`gate_manifest_status !=
-'drift'` and digest set, else `MANIFEST_MISMATCH`); approval present
+`requestEnqueue(cardId, { ciGateGreen, ciHeadSha, gateMaintenance? })`
+requires: card `in_review` with an active claim and an open PR row; a
+card PR, not a gate-maintenance PR (`Gate-Change:` marker in the PR body
+held in the `create_pr` outbox payload, or `gateMaintenance: true`, else
+`PR_STATE`; gate-maintenance PRs are user-enqueued only); `sync_state ==
+'idle'` (else `SYNC_PENDING`); no pause (`BREAKER_OPEN` when the breaker is
+open, `RATE_PAUSED` when the GraphQL self-cap pause is active, `INFRA_HOLD`
+while `infra_pause_until` is in the future); manifest not drifted
+(`gate_manifest_status != 'drift'` and digest set, else `MANIFEST_MISMATCH`);
+approval present
 (`PR_STATE`); approval binding equals the claim's current head, epoch, scope
 digest, and manifest digest (else `PR_STATE` / `MANIFEST_MISMATCH`); PR-head
 `CI gate` green on the exact head (`ciGateGreen === true` and `ciHeadSha ===
@@ -363,7 +371,69 @@ before the effect counts. On `done`, the card moves to `accepted`, the claim
 ends, locks are released, and `card.accepted` is emitted to board and the
 slot. A second `observeMerge` on an accepted card is `CARD_STATE`. A merge
 found before its coordinator record exists (crash after merge, before the
-enqueue record) is accepted once through read-back in C5.
+enqueue record) is accepted once through read-back: `enqueue_pr` read-back
+with `merged: true` moves `queued → landing` and queues `accept_card`; the
+queue poller does the same when `expected_merge_sha` is missing, adopting
+the observed merge commit as proof (`queue.merge_readback`) only when the
+merged head equals the approved head and the approval binding still holds.
+A head or merge-SHA mismatch emits `merge.proof_mismatch` once per distinct
+mismatch and never accepts.
+
+### 6.8 Queue reconciliation, ejection, retry, and breaker
+
+`applyQueueObservations(observations)` applies one batched queue read-back
+(poller) in one transaction. Observations are keyed by PR node id; rows
+with a pending/in-flight `enqueue_pr`/`dequeue_pr` (or `enqueue_inflight`),
+non-active cards, or PRs already `merged`/`closed`/`superseded` are skipped.
+
+- Merged: proof rules in 6.7; `accept_card` is queued once.
+- Stale head while queued (`headRefOid != approved_head_sha`):
+  `voidApprovalLocked` clears the approval, moves the card to `changes`,
+  sets `changes_since`, and adds `dequeue_pr` with only `pr_node_id` (no
+  `expectedHeadOid`).
+- Ejection (`isInMergeQueue: false`, not merged, card was queued with a
+  `queue_entry_state`): records `last_ejection_reason`, `last_ejection_at`,
+  emits `queue.ejected`. Reason is classified by `classifyEjection`:
+  - `failed_checks` (code): first ejection for `(card, epoch, head)` sets
+    `code_retries = 1`, `retry_of_entry = beforeCommit.oid`,
+    `next_retry_at = now + 60 s`, keeps the card `queued` with the same
+    epoch/approval/lock, and adds a new `enqueue_pr` row (next attempt) due
+    after 60 s (`queue.retry_scheduled`). A second `failed_checks` moves the
+    card to `changes` (approval cleared, lock kept, owner + board
+    `card.changes` with `ejection_reason`, `retry_count`, `before_commit`).
+  - `checks_timed_out` / `timed_out` (infra): keeps the card `queued`, does
+    not charge `code_retries`, re-enqueues with backoff 60 s → 5 min →
+    10 min (`infra_retry:<pr_id>`). 3 infra failures in 10 min set
+    `infra_pause_until = now + 10 min` and emit board `infra.hold` (new
+    enqueues get `INFRA_HOLD`).
+  - Other (manual removal, base conflict, unknown): `queued/landing →
+    changes` with no auto-retry; owner + board `card.changes`.
+  A card moved to `changes` wakes the old slot with first refusal.
+- Circuit breaker: 3 `failed_checks` ejections in 10 min across cards, or 2
+  consecutive failed auto-retries, set `breaker_state = open`
+  (`breaker_since`, board `breaker.tripped`). An open breaker pauses new
+  enqueues (`BREAKER_OPEN`); in-flight entries finish. Auto-clear once 10 min
+  pass since the last `failed_checks` ejection with no new ejection in that
+  window (`checkBreaker`, also run on each poll tick and enqueue attempt;
+  board `breaker.closed`). An online reviewer may clear early with local CLI
+  `breaker clear` / `clearBreaker(actor)`. A successful accept resets the
+  consecutive failed-retry count.
+
+### 6.9 Queue poller and GitHub self-cap
+
+`QueuePoller` (`packages/coordinator/poller.ts`) sends one global batched
+GraphQL query (`QUEUE_POLL_QUERY`, `nodes(ids: $ids)`) for all
+`queued`/`landing` PRs not yet merged/closed. Cadence: 10 s while queue work
+exists; 20 s at 60% of the 3,000 points/hour GraphQL self-cap (1 point per
+batched query); 30 s while a card is `in_review` (no query); 60 s and no
+query when idle. At 80% of the self-cap `rate_limit_state = paused`,
+`mutations_paused = 1`, board `rate_limit.paused` is emitted and `onAlert`
+fires once; new enqueues fail with `RATE_PAUSED`; `dequeue_pr` and
+`accept_card` reads/writes still run. At the cap the poller skips GitHub
+calls entirely until the hourly window drops, then returns to normal
+(`rate_limit.resumed`). GraphQL errors are logged and retried on the base
+interval. Each poll tick also runs `checkBreaker`. `serve` starts the poller
+with the App flags (`--poll-interval-ms`, default 10000).
 
 ## 7. Outbox
 
@@ -416,11 +486,13 @@ moves to `done` in the same transaction):
   event `claim.pushed` to the slot.
 - `create_pr`: PR row `state = 'open'`, `pr_number`, `pr_node_id`, `url`,
   `head_sha`; events `pr.opened` to board and slot.
-- `enqueue_pr`: PR `state = 'queued'`, `queue_entry_state = 'queued'`,
-  `queue_entry_id`, `expected_merge_sha`, `enqueue_inflight = 0`,
-  `queue_attempts` confirmed; event `queue.enqueued` (unless the PR was
-  voided meanwhile: then the entry is recorded for dequeue and no
-  `queue.enqueued` is emitted).
+- `enqueue_pr`: PR `queue_entry_state = 'queued'`, `queue_entry_id`,
+  `expected_merge_sha`, `enqueue_inflight = 0`, `queue_attempts` incremented;
+  event `queue.enqueued` (unless the PR was voided meanwhile: then the entry
+  is recorded for dequeue and no `queue.enqueued` is emitted). When the
+  read-back result is `merged: true` (merge happened before the enqueue
+  record), the card moves `queued → landing`, the PR becomes `merged`, and
+  `accept_card` is queued once instead.
 - `dequeue_pr`: PR queue entry fields cleared, `enqueue_inflight = 0`,
   `voided` stays set; card remains `changes`; event `queue.dequeued`.
 - `close_pr`: PR `state = 'closed'`/`superseded`; event `pr.closed`.
@@ -484,7 +556,8 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `gate-approve --db <path> --dir <checkout> --by <actor>` | Hashes protected files (`git ls-files` in `--dir`, filtered by `isProtectedGatePath`), refuses while any card is in a WIP state (drain window), writes the manifest and digest |
 | `takeover --db <path> --instance <id>` | Takes the fence when the holder heartbeat is stale or the holder is closed; prints `{ ok, epoch }` |
 | `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
-| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`) and dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200) |
+| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000) |
+| `breaker clear --db <path> [--by <actor>]` | C5: early circuit-breaker clear by an online reviewer (audit + board `breaker.closed`); prints `{ ok, breaker_state: 'closed', cleared }` |
 | `lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force]` | Self-signed LAN TLS cert + key outside the repo (openssl once); prints cert path, fingerprint, and hint, never the key. LAN clients copy the cert and set `ca_file` in `client.json` |
 | `cards lock\|verify\|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]` | C3 card tools: golden lock generate/verify with freeze checks, authoring report, conflict report (see `CARDS.md` section 7) |
 | `slot-token add\|rotate\|revoke --db <path> --slot <id> [--role worker\|reviewer] [--token-file <path>]` | C4: token plaintext goes to stdout once, or to a 0600 file outside the repo (never printed); DB stores only the hash; rotate/revoke take effect immediately |
@@ -542,3 +615,19 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   paths, and invalid paths; duplicate pushes are idempotent.
 - Events are persisted with a monotonic sequence; a `wait` cursor never
   repeats or skips an event; an unknown slot wait is `NOT_FOUND`.
+- Queue ejection/retry: one automatic `failed_checks` retry per
+  `(card, epoch, head)` after 60 s with the same epoch/approval; a second
+  `failed_checks` or a manual/base-conflict ejection moves the card to
+  `changes` and keeps the lock; infra failures never charge the code retry
+  and back off 60 s → 5 min → 10 min; 3 infra failures in 10 min pause new
+  enqueues (`INFRA_HOLD`). Gate-maintenance PRs are never auto-enqueued.
+- Merge proof: a PR merged before its record exists is accepted once from
+  read-back only when head = approved head and the approval binding holds;
+  mismatches emit `merge.proof_mismatch` and never accept.
+- Breaker: 3 `failed_checks` ejections in 10 min or 2 consecutive failed
+  auto-retries open it and new enqueues get `BREAKER_OPEN`; it auto-closes
+  after 10 min with no ejection, or early via reviewer CLI `breaker clear`.
+- Poller: one batched GraphQL query per tick for all queued/landing PRs; 60%
+  of the 3,000-point self-cap slows polls to 20 s, 80% pauses new enqueues
+  (`RATE_PAUSED`) with one alert, and the self-cap is never exceeded; poll
+  ticks also auto-clear the breaker.

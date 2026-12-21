@@ -47,6 +47,7 @@ class FakeAppApi {
     }
     if (method === 'GET' && url.pathname === '/installation/repositories') return json(200, { repositories: [] });
     if (method === 'DELETE' && url.pathname === '/installation/token') return json(204, {});
+    if (method === 'POST' && url.pathname === '/graphql') return json(200, { data: { nodes: [] } });
     if (url.pathname.endsWith('/actions/runs')) {
       return json(200, { workflow_runs: Array.from({ length: this.activeRuns }, () => ({ status: 'in_progress', event: 'pull_request' })) });
     }
@@ -157,6 +158,26 @@ describe('v5 runtime wiring: App handlers + pacing in serve (C5 part 3)', () => 
     const usageText = `${help.stdout}${help.stderr}`;
     expect(usageText).toContain('--app-key-file');
     expect(usageText).toContain('--dispatch-interval-ms');
+    expect(usageText).toContain('--poll-interval-ms');
     expect(usageText).toContain('--backup-key-file');
+  });
+
+  test('runtime graphql posts the batched poll over the installation token', async () => {
+    const api = new FakeAppApi();
+    const runtime = createGitHubRuntime({
+      repo: REPO,
+      appId: 6317297,
+      installationId: 195392300,
+      keyFile: testKeyFile(),
+      baseUrl: BASE,
+      fetch: api.fetch,
+    });
+    const result = await runtime.graphql({ query: 'query($ids: [ID!]!) { nodes(ids: $ids) { id } }', variables: { ids: ['PR_1', 'PR_2'] } });
+    expect(result).toEqual({ data: { nodes: [] } });
+    const gqlCall = api.requests.find((request) => request.path === '/graphql');
+    expect(gqlCall).toBeTruthy();
+    expect(gqlCall!.method).toBe('POST');
+    expect(gqlCall!.auth).toBe('Bearer ghs_runtime_token');
+    expect(gqlCall!.body.variables).toEqual({ ids: ['PR_1', 'PR_2'] });
   });
 });
