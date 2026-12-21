@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0 merged under v4; C1 complete on `v5-spike` with GO (2026-12-21) and deviations recorded; next: C2–C6, then C7 cutover.**
+Status: **Phase 0 and C1 complete; C2 complete (contract pack + coordinator core, 2026-12-21, 62 tests pass); next: C3–C6, then C7 cutover.**
 
-Last updated: 2026-12-21 (C1 complete on `v5-spike`: GO recorded in section 10, findings in `docs/workflow-v5/C1-FINDINGS.md`; Phase 0 PRs #230–#232 merged under v4 protection).
+Last updated: 2026-12-21 (C2 complete: contract pack in `docs/workflow-v5/CONTRACT.md`, core in `packages/coordinator/**`, results in `docs/workflow-v5/C2-RESULTS.md`; policy PR #234 and C2 tooling PR #235 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,9 +10,9 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C2 (contract pack → coordinator core), section 10, with the
-C1 fixes applied (section 10 result block and `C1-FINDINGS.md`). Live
-`Tycoon3D` protection stays unchanged until C7.
+**Next action:** C3 (card import, `cards.lock.json`, golden byte test, freeze
+rules, authoring rules, CI scope helper v5, case-folded path helper, conflict
+reports), section 10. Live `Tycoon3D` protection stays unchanged until C7.
 
 ## Quick facts
 
@@ -27,8 +27,8 @@ C1 fixes applied (section 10 result block and `C1-FINDINGS.md`). Live
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
 | PC1 `main` | In sync with `origin/main`; tied to the v4 protection state, not a fixed SHA |
 | Live protection | Classic protection on `main` and `workflow/v4` (unchanged); no rulesets, no merge queue |
-| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md` |
-| Workflow | v4 is live. v5 exists only on `v5-spike` (C1 spike); no v5 code, ruleset, or queue change on `Tycoon3D`. |
+| Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md` |
+| Workflow | v4 is live on `Tycoon3D`. v5 coordinator core (`packages/coordinator/**`) and docs are on `main` behind v4 protection and are not wired to `Tycoon3D`; no ruleset, queue, or protection change on `Tycoon3D` until C7. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
 
@@ -115,7 +115,9 @@ Steps:
    `docs/workflow-v5/C1-FINDINGS.md`; result block in section 10. Live
    `Tycoon3D` protection untouched; `github-protect` not run.
 4. **C2 through C6**, each behind its exit tests (section 10). Keep v4 live
-   protection untouched until C7.
+   protection untouched until C7. **C2 DONE 2026-12-21**: contract pack
+   (`CONTRACT.md`) and coordinator core (`packages/coordinator/**`, 62 tests
+   in `tests/coordinator/**` pass; `C2-RESULTS.md`). Next: C3.
 5. **C7 cutover** (section 11): land the transition workflow, swap protection,
    onboard PCs, run the 1-agent baseline and the 5-PC pilot, then rewrite docs
    and prompts.
@@ -1384,6 +1386,39 @@ groups; B=2 ejection rebuild of an entry stacked on a failing one; org rules
 without `admin:org`; required-workflows on Free; behavior under real 403/429
 secondary limits; auto-merge (not enabled, not needed).
 
+**C2 RESULT (2026-12-21; contract pack + coordinator core under v4
+protection): PASS.** All 18 C2 exit tests pass: 62 tests in 10 files under
+`tests/coordinator/**`, 0 failures (full matrix in
+`docs/workflow-v5/C2-RESULTS.md`). Contract pack: `docs/workflow-v5/CONTRACT.md`
+(protocol `5.0`, schema `1`; states, leases/limits, tables, HTTP API and
+envelopes, error codes, core rules, outbox actions + dedupe keys + read-back
+rules, crash matrix, C1 fixes, protected paths + manifest, admin CLI). Core:
+`packages/coordinator/{contract,paths,db,github,bundle,core,server,cli}.ts`
+(SQLite WAL single-writer transactions with coordinator-epoch fence; claims,
+epochs, case-folded scope locks, sweep single-flight, first refusal; bundle
+validation with 25 MiB cap, symlink/submodule/path/scope/protected/fast-forward
+checks; submit idempotency; review leases FIFO + max hold; approval binding
+void on head/epoch/scope/manifest change; enqueue preconditions; gate-manifest
+digest + drift pause; sync window that waits for queue drain; merge proof
+exact SHA; outbox with read-back-before-execute and crash adoption for all 7
+actions; persisted events + FIFO `wait`; HTTP Fetch app with protocol/auth/
+idempotency envelope; admin CLI `slot-token`, `gate-approve`, `doctor`,
+`takeover`, loopback-only `serve`). C1 fixes applied: dequeue-before-head-change
+and fresh epoch branch (`GH006`), dequeue by PR node id only (no
+`expectedHeadOid`), enqueue needs `CI gate` green on the exact head +
+`expectedHeadOid` + matching approval, merge proof = group head SHA, group
+fields per attempt, protected gate paths + manifest mandatory, ruleset
+defaults/scope-step/rate notes carried for C4/C5. Transport error additions
+documented in CONTRACT.md section 5 (`CARD_STATE`, `UNAUTHORIZED`,
+`PROTOCOL_MISMATCH`, `INVALID_REQUEST`, `NOT_FOUND`, `IDEMPOTENCY_MISMATCH`);
+scope change is rejected while `in_review`; `voided` is a flag. Policies:
+PR #234 added `packages/coordinator/**` and `tests/coordinator/**` to
+`TOOLING_PATHS`; C2 landed as tooling PR #235. Live `Tycoon3D` protection,
+rulesets, `allow_auto_merge`, and queue untouched; `github-protect` not run;
+`v5-spike` untouched. C2 did not check: real GitHub App handlers, HTTP server
+process/TLS, multi-process SQLite contention, card import, CI/queue tooling,
+backups, cutover (C3–C7). Next action: C3.
+
 ## 11. Cutover, rollback, and pilot
 
 ### 11.1 Cutover sequence
@@ -1614,3 +1649,14 @@ pilot).
   PRs closed; ruleset restored to template (`max_entries_to_build: 2`);
   scratch branches remain in `v5-spike`. Next action: C2 (contract pack →
   coordinator core) with the C1 fixes; C7 only after C2–C6 exit tests.
+- **2026-12-21 — C2 complete (contract pack + coordinator core); v4 live.**
+  PR #234 added `packages/coordinator/**` and `tests/coordinator/**` to
+  `TOOLING_PATHS` (merged `2fc0ee4`). C2 landed as tooling PR #235:
+  `docs/workflow-v5/CONTRACT.md`, `docs/workflow-v5/C2-RESULTS.md`, core
+  (`packages/coordinator/{contract,paths,db,github,bundle,core,server,cli}.ts`),
+  tests (`tests/coordinator/**`: 62 pass, 0 fail), PLAN update. All 18 C2
+  exit tests pass; C1 fixes applied in core. `Tycoon3D` protection, rulesets,
+  `allow_auto_merge`, and queue untouched; `github-protect` not run;
+  `v5-spike` untouched. Next action: C3 (card import, `cards.lock.json`,
+  golden byte test, freeze/authoring rules, CI scope helper v5, conflict
+  reports).
