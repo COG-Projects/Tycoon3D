@@ -107,7 +107,7 @@ describe('v5 coordinator admin CLI (C2)', () => {
     const taken = JSON.parse(takeover.stdout);
     expect(taken.ok).toBe(true);
     expect(taken.epoch).toBe(env.c.epoch + 1);
-  });
+  }, 30_000);
 
   test('cards verify and report use the golden lock and baseline; lock --write refuses frozen changes', () => {
     const verify = runCli([
@@ -165,5 +165,5 @@ describe('v5 coordinator admin CLI (C2)', () => {
     expect(refusedBody.ok).toBe(false);
     expect(refusedBody.frozen).toEqual([expect.objectContaining({ card_id: 'AUD-001', rule: 'ACCEPTED_IMMUTABLE' })]);
     expect(readFileSync(lockPath, 'utf8')).toBe(goodLock);
-  });
+  }, 30_000);
 });

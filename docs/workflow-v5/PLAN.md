@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) done (134 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done (141 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (C5 part 2: `packages/coordinator/github-api.ts` (7 GitHub App outbox handlers), `c5-github-api.test.ts`; C5 notes in `docs/workflow-v5/C5-NOTES.md`; PRs #234–#239 merged under v4 protection).
+Last updated: 2026-12-21 (C6 part 1: `packages/coordinator/worktrees.ts`, `roster.ts`, `c6-worktrees.test.ts`, `c6-load.test.ts`, `docs/workflow-v5/C6-NOTES.md`; PRs #234–#240 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -11,8 +11,9 @@ state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
 **Next action:** rest of C5 local parts (worker loop wiring, ejection/sync
-logic, poller) and C6 local work (worktrees, PC config, load/deadlock
-simulation), section 10; see `docs/workflow-v5/C5-NOTES.md`. Human-gated
+logic, poller) and rest of C6 (worker process using the worktree and PC
+config modules, remaining exit checks), section 10; see
+`docs/workflow-v5/C5-NOTES.md` and `C6-NOTES.md`. Human-gated
 before C7: backup off-host target/key/RTO, real-key App token check,
 clean-host restore drill, gate-maintenance PR for the CI workflow transition,
 live ruleset apply. Live `Tycoon3D` protection stays unchanged until C7.
@@ -1812,3 +1813,19 @@ pilot).
   changes; App key not read; `Tycoon3D` protection/rulesets/queue untouched;
   `v5-spike` untouched. Real GitHub calls and real `git push` not run. Next:
   worker loop + C6.
+- **2026-12-21 — C6 part 1 (worktrees, safe names, PC roster config, load
+  simulation); v4 live.** Added `packages/coordinator/worktrees.ts`
+  (`safeNameIssue`, `cardBranchName` reused by `core.ts` claim branches,
+  `worktreePathForClaim`, `createClaimWorktree`, `removeClaimWorktree`,
+  `listWorktrees`) and `packages/coordinator/roster.ts` (config-driven PCs and
+  slots, `validateRosterConfig`, `rosterSlots`, `defaultRosterConfig`; 1→5 PCs
+  = 25 slots, 20 workers + 5 reviewers). Tests: `c6-worktrees.test.ts` (3,
+  real git worktrees in temp dirs) and `c6-load.test.ts` (4: roster growth;
+  12 queued items with 25 chats, unique locks freed, 21-card cap fixture at
+  `MAX_IN_FLIGHT` 20 with `AT_CAPACITY` share 1/21; 12 cards in 3 shared-file
+  groups, 20 workers, no deadlock/starvation, locks freed; wake to oldest
+  eligible waiter only). Coordinator suite: 141 tests in 24 files pass;
+  `cutover:check` 10/10. Docs: `C6-NOTES.md`, PLAN status/next action. No live
+  changes; App key not read; `Tycoon3D` protection/rulesets/queue untouched;
+  `v5-spike` untouched. No real multi-PC run. Next: C5 worker loop + rest of
+  C6, then C7 (user-gated).
