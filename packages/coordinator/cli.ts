@@ -430,6 +430,9 @@ async function adminServe(parsed: Parsed): Promise<number> {
   const installationId = flag(parsed, 'installation-id');
   const keyFile = flag(parsed, 'app-key-file');
   const repo = flag(parsed, 'repo') ?? LIVE_REPO;
+  const repoDirFlag = flag(parsed, 'repo-dir');
+  const repoDir = repoDirFlag ? path.resolve(repoDirFlag) : null;
+  if (repoDir && !existsSync(repoDir)) throw new Error(`--repo-dir directory not found: ${repoDir}`);
   const intervalFlag = flag(parsed, 'dispatch-interval-ms');
   const dispatchIntervalMs = intervalFlag === undefined ? 2_000 : Number(intervalFlag);
   if (!Number.isInteger(dispatchIntervalMs) || dispatchIntervalMs < 200) throw new Error('--dispatch-interval-ms must be 200 or more');
@@ -443,6 +446,9 @@ async function adminServe(parsed: Parsed): Promise<number> {
   if (appId || installationId || keyFile) {
     if (!appId || !installationId || !keyFile) {
       throw new Error('--app-id, --installation-id and --app-key-file must be given together to attach GitHub handlers');
+    }
+    if (!repoDir) {
+      throw new Error('--repo-dir <checkout> is required with GitHub App handlers: bundle validation needs the base repository');
     }
     runtime = createGitHubRuntime({
       repo,
@@ -458,6 +464,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
     instanceId: instance,
     takeover: Boolean(parsed.flags.takeover),
     ...(runtime ? { handlers: runtime.handlers, reviewReader: runtime.reviewReader } : {}),
+    ...(repoDir ? { repoDir } : {}),
   });
   const backupDir = flag(parsed, 'backup-dir');
   const backupKeyFile = flag(parsed, 'backup-key-file');
@@ -476,6 +483,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
       outDir: path.resolve(backupDir),
       workDir: path.join(path.dirname(path.resolve(dbPath)), 'backup-work'),
       ...(backupOffhostDir ? { offhostDir: path.resolve(backupOffhostDir) } : {}),
+      ...(repoDir ? { repoDir } : {}),
       intervalMs: backupIntervalMs,
       onResult: (event) => {
         if (event.ok && event.backup) {
@@ -1286,7 +1294,7 @@ async function main(): Promise<number> {
             '  takeover --db <path> --instance <id>',
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
             '  import --db <path> --dir <backlog> --state <state.json> [--lock <lock>] [--git-dir <dir>] [--dry-run] [--allow-lock-drift]',
-            '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
+            '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--repo-dir <checkout>] [--takeover]',
             '        [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]',
             '        [--poll-interval-ms N] [--enqueue-interval-ms N]',
             '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',

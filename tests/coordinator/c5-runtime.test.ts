@@ -154,12 +154,28 @@ describe('v5 runtime wiring: App handlers + pacing in serve (C5 part 3)', () => 
     const partialBackup = spawnSync(process.execPath, ['packages/coordinator/cli.ts', 'serve', '--db', dbPath, '--backup-dir', path.join(tempDir('v5-runtime-bk-'), 'b')], { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
     expect(partialBackup.status).toBe(1);
     expect(partialBackup.stderr).toContain('--backup-dir and --backup-key-file must be given together');
+    // GitHub App handlers need the base checkout for bundle validation; without it every submit fails.
+    const missingRepoDir = spawnSync(
+      process.execPath,
+      ['packages/coordinator/cli.ts', 'serve', '--db', dbPath, '--app-id', '6317297', '--installation-id', '195392300', '--app-key-file', path.join(path.dirname(dbPath), 'missing.pem')],
+      { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 },
+    );
+    expect(missingRepoDir.status).toBe(1);
+    expect(missingRepoDir.stderr).toContain('--repo-dir <checkout> is required with GitHub App handlers');
+    const badRepoDir = spawnSync(
+      process.execPath,
+      ['packages/coordinator/cli.ts', 'serve', '--db', dbPath, '--repo-dir', path.join(path.dirname(dbPath), 'missing-checkout')],
+      { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 },
+    );
+    expect(badRepoDir.status).toBe(1);
+    expect(badRepoDir.stderr).toContain('--repo-dir directory not found');
     const help = spawnSync(process.execPath, ['packages/coordinator/cli.ts', 'help'], { cwd: ROOT, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
     const usageText = `${help.stdout}${help.stderr}`;
     expect(usageText).toContain('--app-key-file');
     expect(usageText).toContain('--dispatch-interval-ms');
     expect(usageText).toContain('--poll-interval-ms');
     expect(usageText).toContain('--backup-key-file');
+    expect(usageText).toContain('--repo-dir');
   });
 
   test('runtime graphql posts the batched poll over the installation token', async () => {

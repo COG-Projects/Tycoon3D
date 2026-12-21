@@ -123,6 +123,7 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    bun packages/coordinator/cli.ts serve --db "%USERPROFILE%/.tycoon3d/coordinator/coordinator-v5.db" \
      --instance pc1-coord --host <PC1 LAN IP> --port 5185 \
      --tls-cert <cert.pem> --tls-key <key.pem> --repo COG-Projects/Tycoon3D \
+     --repo-dir "<canonical checkout path>" \
      --app-id 6317297 --installation-id 195392300 \
      --app-key-file "%USERPROFILE%/.tycoon3d/github-app.pem" \
      --backup-dir "E:/Freebuff Project Backups/tycoon3d" \
@@ -132,6 +133,8 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
    Verify with the fail-closed client: `GET /v5/health` / `status` shows
    `sync_state: idle`, `gate_manifest.status: ok`, `reviews.online_reviewers: 0`;
    startup JSON shows `enqueue_interval_ms: 15000`; backup logs show `ok: true`.
+   `--repo-dir` is required with the App flags: bundle validation uses that base
+   checkout. Without it every `worker submit` fails with `BUNDLE_REJECTED`.
    **Done 2026-12-21:** coordinator running on PC1 (listener PID 408 on
    `https://192.168.178.101:5185`, instance `pc1-coord`, epoch 1); health:
    protocol 5.0, sync idle, gate manifest ok, WIP 0, claims 0, breaker closed,
