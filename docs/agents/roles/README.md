@@ -23,6 +23,10 @@ The project runs **2 accounts**, each with **7 slots** (2 taskmasters + 5 agents
 6. Browser tests: show the page in the side panel with preview tools (`load_tools {group: "preview"}`), then close the tab. Clean up processes you started; never stop the shared dev server `http://127.0.0.1:5173/`.
 7. Stop only when the ready queue is empty, no blocked card can be unlocked and the review queue is clear.
 
+## Workflow v5 (prepared for C7, not active yet)
+
+v5 is not live. Until C7 cutover, the v4 roles, prompts and [AGENTS.md](../../../AGENTS.md) above stay in effect. The prepared v5 files are [worker-v5.md](worker-v5.md), [reviewer-v5.md](reviewer-v5.md), [account-worker.md](../prompts/account-worker.md), [account-reviewer.md](../prompts/account-reviewer.md) and [first-message-v5.md](../prompts/first-message-v5.md). See [C7-NOTES.md](../../workflow-v5/C7-NOTES.md) for the remaining pre-pilot wiring gaps and [PLAN.md](../../workflow-v5/PLAN.md) for the cutover sequence.
+
 ## Project skills
 
 Shared skills live in `.agents/skills/<name>/SKILL.md`; Freebuff offers them in every chat in the project. Load one when it fits the task and name the skills you used in the submit note. To add a skill, add its folder and commit it: no registry update is needed. Source commits are pinned in `skills-lock.json`.

@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–5 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers, queue ejection/retry + merge read-back + stale-head dequeue, batched GraphQL poller + breaker wired into `serve`) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing + poller wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (186 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: v5 prompts and role docs, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; v5 worker/reviewer prompts and role docs prepared under `docs/agents/` (not active until C7); C5 parts 1–5 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers, queue ejection/retry + merge read-back + stale-head dequeue, batched GraphQL poller + breaker wired into `serve`) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing + poller wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (186 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: C7 cutover steps (backup copy, gate-manifest approval, transition workflow PR, ruleset apply, pilot) after the prompt/role docs slice.**
 
-Last updated: 2026-12-21 (C5 parts 4–5: queue ejection/retry, merge from read-back, stale-head dequeue, batched GraphQL queue poller and circuit breaker, wired into `serve`; C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#252 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
+Last updated: 2026-12-21 (v5 worker/reviewer prompts and role docs prepared under `docs/agents/` with C7 gaps in `C7-NOTES.md`; C5 parts 4–5: queue ejection/retry, merge from read-back, stale-head dequeue, batched GraphQL queue poller and circuit breaker, wired into `serve`; C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#252 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,10 +10,11 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C7: write v5 worker/reviewer prompts and role docs, copy newest
-backup to PC2, gate-manifest approval, transition workflow gate-maintenance PR
-(`Gate-Change:`), ruleset apply and pilot. See `docs/workflow-v5/C5-NOTES.md`
-and `C6-NOTES.md`. Human-gated before C7: gate-maintenance PR for the CI
+**Next action:** C7 (user-gated steps): copy newest backup to PC2,
+gate-manifest approval, transition workflow gate-maintenance PR
+(`Gate-Change:`), ruleset apply and pilot. The v5 worker/reviewer prompts and
+role docs are prepared under `docs/agents/` (not active until C7). See
+`docs/workflow-v5/C5-NOTES.md`, `C6-NOTES.md` and `C7-NOTES.md`. Human-gated before C7: gate-maintenance PR for the CI
 workflow transition and live ruleset apply. Live `Tycoon3D` protection stays
 unchanged until C7.
 
@@ -2058,3 +2059,20 @@ pilot).
   Deferred and noted in C5-NOTES: outbox GraphQL mutations not counted in the
   self-cap, REST self-cap, timeline removal event not filtered by
   `beforeCommit.oid`, run URLs/excerpts in the changes event.
+- **2026-12-21 — C7 start: v5 worker/reviewer prompts and role docs.** Added
+  `docs/agents/roles/worker-v5.md` and `reviewer-v5.md` (v3 archived names
+  stay reserved),
+  `docs/agents/prompts/account-worker.md`, `account-reviewer.md` and
+  `first-message-v5.md`, plus a prepared-for-C7 section in
+  `docs/agents/roles/README.md`; live v4 files stay active until cutover.
+  New `docs/workflow-v5/C7-NOTES.md` lists the prompt details and the still-open
+  pre-pilot wiring gaps (reviewer CLI/loop/wake, review packet endpoint,
+  reviewer first refusal, chat worker helper, unlock-first ordering, reviewer
+  pool-work tooling, no-reviewer-online alert, live docs swap). A read-only
+  audit of PR #254 found three doc/code mismatches (unlock ordering, pool-work
+  tooling, no-reviewer alert); all three were fixed in the docs and recorded
+  as gaps. No code, live
+  protection, rulesets, queue, App or runtime state changed; `Tycoon3D`
+  protection/rulesets/queue untouched; `v5-spike` untouched. Next: user-gated
+  C7 steps (PC2 backup copy, gate-manifest approval, transition workflow
+  gate-maintenance PR, ruleset apply, pilot).
