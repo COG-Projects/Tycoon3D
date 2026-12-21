@@ -76,6 +76,8 @@ export type WorkerLoopErrorCode =
   | 'NO_BASE'
   | 'BUNDLE_FAILED'
   | 'WORKTREE_DIRTY'
+  | 'WORKTREE_EXISTS'
+  | 'WORKTREE_MISSING'
   | 'NO_COMMIT'
   | 'PUSH_FAILED'
   | 'PUSH_TIMEOUT'

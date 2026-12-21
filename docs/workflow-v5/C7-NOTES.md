@@ -101,23 +101,76 @@ cannot stall behind it; abort kills the command tree (taskkill on Windows).
 Tests: `tests/coordinator/c7-reviewer.test.ts` (19 tests, including PR-open
 gating, wrong-role fail-closed and CLI heartbeat-during-command checks).
 
+## Done in the chat worker helper slice
+
+Closed the chat worker gap so a chat slot can claim and finish cards without
+a `--work-cmd` script:
+
+- **Chat worker helper.** Added `packages/coordinator/worker-chat.ts`
+  (`ChatWorker`, `heartbeatWorker`) and CLI
+  `worker heartbeat|claim|submit|release`. Commands are stateless one-shot
+  calls over `CoordinatorClient`; the coordinator stays the only source of
+  truth and each claim worktree is named from card, epoch and claim id.
+  - `worker wait` now sends a slot session heartbeat before it parks, so the
+    coordinator can wake a chat slot that is waiting for a card.
+  - `worker claim` refreshes the session heartbeat, claims the card, resolves
+    the base commit (claim base, `--base-ref`, or local base branch), creates
+    a fresh worktree, and prints JSON with `claim_id`, `epoch`, `branch`,
+    `worktree`, `base_sha`, `scope`, `lease_expires_at` and the `V5_*` env
+    map. It refuses with `WORKTREE_EXISTS` while the slot already has a claim
+    worktree on disk, so a second claim cannot overwrite unfinished work. If
+    worktree preparation fails after the claim, the helper releases the claim
+    and removes the partial worktree.
+  - `worker heartbeat [--claim <id>]` refreshes the slot session (60 s
+    online window) and, with `--claim`, the sliding 10-minute claim lease.
+    A chat runs it between edits and before long test runs.
+  - `worker submit` refreshes both heartbeats, checks the worktree branch,
+    a clean tree and a commit on top of the base (explicit `--base-sha` from
+    the claim output, else the merge-base with the base branch), creates and
+    uploads the bundle, waits for `claim.pushed` (fails on
+    `claim.push_failed`, lease end, mismatched head or timeout), calls submit
+    with title and optional body/body-file, and removes the worktree. It
+    snapshots the event cursor before the push so earlier events for the same
+    claim cannot decide the attempt; a deduplicated push reads its queued,
+    pushed or failed event from history, so a retry after a failed submit call
+    reuses the finished push and a new commit retries a failed push. On
+    failure the claim and worktree stay in place so the chat can fix a dirty
+    tree, missing commit or scope violation and retry; a lost lease is cleared
+    with `worker release`.
+  - `worker release` releases the claim and removes that claim's worktree
+    only (other claim worktrees in the slot folder are kept); when the claim
+    already ended (expired, released or superseded) it reports
+    `already_ended: true` and still removes the worktree. Other release
+    errors leave the worktree untouched. `worker reconcile` still removes
+    leftover worktrees by hand.
+  - `worker claim`, `worker submit` and `worker release` validate the roster
+    slot role and PC when `--roster` is given. The CLI prints coded
+    `WorkerLoopError` and `ClientConfigError` codes in its stderr JSON
+    instead of `INTERNAL`.
+- Tests: `tests/coordinator/c7-worker-chat.test.ts` (5 tests: full chat
+  claim/heartbeat/submit flow with worktree guard, dirty/no-commit refusals
+  and PR title/body; scope-violation recovery with release; push-failure and
+  lease-loss fail-closed paths; submit retry after a failed submit call and
+  after a rejected push with a new commit; live CLI flow for wait/claim/
+  heartbeat/submit/release and roster rejection).
+
+The helper keeps the worker loop rules: one claim at a time, fresh worktree,
+no local fallback, no direct GitHub use, and protected gate paths stay out of
+card scope.
+
 ## Gaps still open before the pilot
 
 The prompts describe the target v5 workflow. Do not start live v5 chats from
 them until these remaining local gaps are closed or the prompts are adjusted:
 
-1. **Chat worker path.** `worker run` drives a `--work-cmd` command and the
-   full claim/bundle/push/submit loop. A chat-oriented worker helper for
-   manual claims through `CoordinatorClient` is not built; the worker prompt
-   assumes the CLI loop with a work command.
-2. **Unlock-first ordering.** `nextClaimableForSlotLocked` orders by
+1. **Unlock-first ordering.** `nextClaimableForSlotLocked` orders by
    `created_at ASC, id ASC`, not unlock count. PLAN section 5.5 wants
    unlock-first ordering among conflict-free claimable cards. The worker docs
    describe the current order and mark this as a gap.
-3. **Reviewer pool-work tooling.** There is no coordinator route or CLI for
+2. **Reviewer pool-work tooling.** There is no coordinator route or CLI for
    card authoring, splitting, proposals or accepted-work audits. The reviewer
    docs keep that work as the target role but mark the tooling as unwired.
-4. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
+3. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
    `docs/GIT_WORKFLOW.md`, `docs/agents/roles/README.md`,
    `docs/agents/ownership.md`, `docs/agents/missions.md` and
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
