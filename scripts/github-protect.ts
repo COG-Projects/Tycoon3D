@@ -1,16 +1,22 @@
 #!/usr/bin/env bun
 // Branch protection apply/check helper (FND-053).
 //
-// Applies and verifies branch protection on main or workflow/v4:
+// Applies and verifies classic branch protection on main or workflow/v4:
 // required pull requests, 0 required approvals, required checks from
-// packages/board/policy.ts, and blocked force-push and deletion.
+// packages/board/policy.ts, enforce_admins on, and blocked force-push and
+// deletion.
+//
+// DO NOT APPLY before the v5 C7 cutover. Live protection on Tycoon3D stays
+// unchanged until C7. Phase 0 / C1 / C2-C6 may only run `--check` (read-only)
+// or the unit tests. The v5 cutover swaps this classic protection for the
+// `v5-main` ruleset (see docs/workflow-v5/PLAN.md section 11).
 
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_CHECKS } from '../packages/board/policy';
 
-const DEFAULT_REPO = 'CrimsonOnGit/Tycoon3D';
+const DEFAULT_REPO = 'COG-Projects/Tycoon3D';
 const PROTECTED_BRANCHES = ['main', 'workflow/v4'] as const;
 
 export interface GhResult {
@@ -122,7 +128,7 @@ export function desiredProtection(requiredChecks: readonly string[] = REQUIRED_C
       strict: true,
       contexts: [...requiredChecks],
     },
-    enforce_admins: false,
+    enforce_admins: true,
     required_pull_request_reviews: {
       dismiss_stale_reviews: false,
       require_code_owner_reviews: false,
@@ -154,10 +160,14 @@ export function protectionDrift(current: unknown, desired: ProtectionPayload = d
   const data = current as {
     required_pull_request_reviews?: { required_approving_review_count?: unknown } | null;
     required_status_checks?: { contexts?: unknown } | null;
+    enforce_admins?: unknown;
     allow_force_pushes?: unknown;
     allow_deletions?: unknown;
   };
   const drift: string[] = [];
+
+  const enforceAdmins = enabledValue(data.enforce_admins);
+  if (enforceAdmins !== true) drift.push('admins can bypass branch protection (enforce_admins must be true)');
 
   if (!data.required_pull_request_reviews || typeof data.required_pull_request_reviews !== 'object') {
     drift.push('pull requests are not required');
@@ -252,7 +262,7 @@ export function runGithubProtectCli(argv: string[] = process.argv.slice(2), opti
       for (const item of drift) console.error(`  - ${item}`);
       return 1;
     }
-    log(`Branch protection OK for ${branch}: PR required, 0 approvals, checks ${desired.required_status_checks.contexts.join(', ')}, force-push and deletion blocked.`);
+    log(`Branch protection OK for ${branch}: PR required, 0 approvals, checks ${desired.required_status_checks.contexts.join(', ')}, admins enforced, force-push and deletion blocked.`);
     return 0;
   }
 
@@ -271,16 +281,23 @@ export function runGithubProtectCli(argv: string[] = process.argv.slice(2), opti
     for (const item of drift) console.error(`  - ${item}`);
     return 1;
   }
-  log(`Applied and verified branch protection for ${branch}: PR required, 0 approvals, checks ${desired.required_status_checks.contexts.join(', ')}, force-push and deletion blocked.`);
+  log(`Applied and verified branch protection for ${branch}: PR required, 0 approvals, checks ${desired.required_status_checks.contexts.join(', ')}, admins enforced, force-push and deletion blocked.`);
   return 0;
 }
 
 function helpText(): string {
   return `Usage: bun run github:protect [--check] [--branch main|workflow/v4] [--repo owner/name]
 
-Applies branch protection (required pull request, 0 required approvals,
-required checks PR check and E2E smoke, force-push and deletion blocked) or
-verifies it with --check. --check exits non-zero when protection differs.`;
+Applies classic v4 branch protection (required pull request, 0 required
+approvals, required checks PR check and E2E smoke, enforce_admins on,
+force-push and deletion blocked) or verifies it with --check. --check exits
+non-zero when protection differs.
+
+Default repo: ${DEFAULT_REPO}.
+
+DO NOT APPLY during Phase 0 or C1, or before the v5 C7 cutover. Live
+protection on Tycoon3D stays unchanged until C7. Use --check (read-only)
+only.`;
 }
 
 const isCli = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

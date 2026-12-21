@@ -58,6 +58,8 @@ function fakeGh(initial: Record<string, unknown> | null, options: { putStatus?: 
   return { calls, runner };
 }
 
+const TEST_REPO = 'CrimsonOnGit/Tycoon3D';
+
 function quietProtect(argv: string[], ghRunner: GhRunner, extra: { branch?: string; repo?: string } = {}): { code: number; stdout: string; stderr: string } {
   const logs: string[] = [];
   const errors: string[] = [];
@@ -66,7 +68,7 @@ function quietProtect(argv: string[], ghRunner: GhRunner, extra: { branch?: stri
   console.log = (...args: unknown[]) => logs.push(args.join(' '));
   console.error = (...args: unknown[]) => errors.push(args.join(' '));
   try {
-    const code = runGithubProtectCli(argv, { ghRunner, repo: extra.repo ?? 'CrimsonOnGit/Tycoon3D', ...(extra.branch ? { branch: extra.branch } : {}) });
+    const code = runGithubProtectCli(argv, { ghRunner, repo: extra.repo ?? TEST_REPO, ...(extra.branch ? { branch: extra.branch } : {}) });
     return { code, stdout: logs.join('\n'), stderr: errors.join('\n') };
   } finally {
     console.log = log;
@@ -88,11 +90,12 @@ describe('github:protect branch protection helper (FND-053)', () => {
     expect(() => parseGithubProtectArgs(['--bogus'])).toThrow(/Unknown option/);
   });
 
-  test('desired payload requires PRs, 0 approvals, policy checks, and blocks force-push and deletion', () => {
+  test('desired payload requires PRs, 0 approvals, policy checks, enforce_admins and blocks force-push and deletion', () => {
     const desired = desiredProtection();
     expect(desired.required_pull_request_reviews.required_approving_review_count).toBe(0);
     expect(desired.required_status_checks.contexts).toEqual(['PR check', 'E2E smoke']);
     expect(desired.required_status_checks.contexts).toEqual([...REQUIRED_CHECKS]);
+    expect(desired.enforce_admins).toBe(true);
     expect(desired.allow_force_pushes).toBe(false);
     expect(desired.allow_deletions).toBe(false);
     expect(protectionDrift(matchingProtection(), desired)).toEqual([]);
@@ -103,8 +106,31 @@ describe('github:protect branch protection helper (FND-053)', () => {
     expect(protectionDrift(matchingProtection({ required_pull_request_reviews: null })).join('\n')).toMatch(/pull requests are not required/);
     expect(protectionDrift(matchingProtection({ required_pull_request_reviews: { required_approving_review_count: 2 } })).join('\n')).toMatch(/approvals must be 0/);
     expect(protectionDrift(matchingProtection({ required_status_checks: { strict: false, contexts: ['PR check'] } })).join('\n')).toMatch(/required check is missing: E2E smoke/);
+    expect(protectionDrift(matchingProtection({ enforce_admins: { enabled: false } })).join('\n')).toMatch(/enforce_admins must be true/);
+    expect(protectionDrift(matchingProtection({ enforce_admins: false })).join('\n')).toMatch(/enforce_admins must be true/);
+    expect(protectionDrift({ ...matchingProtection(), enforce_admins: undefined }).join('\n')).toMatch(/enforce_admins must be true/);
     expect(protectionDrift(matchingProtection({ allow_force_pushes: { enabled: true } })).join('\n')).toMatch(/force pushes are not blocked/);
     expect(protectionDrift(matchingProtection({ allow_deletions: { enabled: true } })).join('\n')).toMatch(/branch deletion is not blocked/);
+  });
+
+  test('default repo is the COG-Projects org repo and the helper warns not to apply before C7', () => {
+    const gh = fakeGh(matchingProtection());
+    const savedRepository = process.env.GITHUB_REPOSITORY;
+    delete process.env.GITHUB_REPOSITORY;
+    try {
+      const code = runGithubProtectCli(['--check'], { ghRunner: gh.runner, quiet: true });
+      expect(code).toBe(0);
+    } finally {
+      if (savedRepository === undefined) delete process.env.GITHUB_REPOSITORY;
+      else process.env.GITHUB_REPOSITORY = savedRepository;
+    }
+    expect(gh.calls[0].args).toEqual(['api', 'repos/COG-Projects/Tycoon3D/branches/main/protection']);
+
+    const help = quietProtect(['--help'], gh.runner);
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain('COG-Projects/Tycoon3D');
+    expect(help.stdout).toMatch(/DO NOT APPLY during Phase 0 or C1/);
+    expect(help.stdout).toMatch(/C7 cutover/);
   });
 
   test('--check exits 0 when protection matches and non-zero when it differs', () => {
@@ -150,6 +176,7 @@ describe('github:protect branch protection helper (FND-053)', () => {
     const payload = JSON.parse(put.input ?? '{}') as ReturnType<typeof desiredProtection>;
     expect(payload.required_status_checks.contexts).toEqual(['PR check', 'E2E smoke']);
     expect(payload.required_pull_request_reviews.required_approving_review_count).toBe(0);
+    expect(payload.enforce_admins).toBe(true);
     expect(payload.allow_force_pushes).toBe(false);
     expect(payload.allow_deletions).toBe(false);
     expect(gh.calls[1].args).toEqual(['api', 'repos/CrimsonOnGit/Tycoon3D/branches/main/protection']);
