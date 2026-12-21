@@ -20,6 +20,11 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_*.json
 .env.*
 !.env.example
 
+# secrets and keys (the repo is public; never commit these)
+*.pem
+*.key
+.agents/secrets/
+
 # caches
 .eslintcache
 .cache/

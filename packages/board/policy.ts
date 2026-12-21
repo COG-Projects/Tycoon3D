@@ -69,6 +69,7 @@ export const TOOLING_PATHS: readonly string[] = Object.freeze([
   'docs/archive/**',
   'docs/agent-requests/**',
   'docs/gates/**',
+  'docs/workflow-v5/**',
   'docs/handoff.md',
   'AGENTS.md',
   'README.md',

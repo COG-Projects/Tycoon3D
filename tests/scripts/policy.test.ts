@@ -41,6 +41,7 @@ describe('workflow v4 policy module (FND-044)', () => {
     for (const pattern of [
       'docs/agent-requests/**',
       'docs/gates/**',
+      'docs/workflow-v5/**',
       'docs/handoff.md',
       'docs/archive/**',
       'tests/e2e/**',
