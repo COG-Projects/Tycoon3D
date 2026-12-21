@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; v5 worker/reviewer prompts and role docs prepared under `docs/agents/` (not active until C7); C7 pre-pilot reviewer tooling slice done (reviewer CLI/loop + wake, review packet endpoint, 5-minute re-review first refusal, no-reviewer-online alert) and chat worker helper done (`worker wait|heartbeat|claim|submit|release`, `ChatWorker`) and remaining local gaps listed in `C7-NOTES.md`; C5 parts 1–5 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers, queue ejection/retry + merge read-back + stale-head dequeue, batched GraphQL poller + breaker wired into `serve`) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing + poller + review reader + 1 s maintenance tick wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (226 coordinator tests pass, 235 with docs contract). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: C7 cutover user-gated steps (gate-manifest approval after the transition workflow merge, transition workflow gate-maintenance PR, ruleset apply, fresh DB import, baseline + pilot); pilot setup decided 2026-12-21: 2 PCs with 1 Freebuff client each = 10 chats (2 reviewers + 8 workers: pc1 `taskmaster-a1` + `agent-a1..a4`, pc2 `taskmaster-b1` + `agent-b1..b4`), roster in `docs/workflow-v5/pilot-roster.json`, runbook in `docs/workflow-v5/PILOT-NOTES.md`; C7 pilot-readiness slice done: unlock-first ordering, reviewer pool work (routes + CLI + `pool.ts` + `card_drafts`/`card_audits`), card sync PR files flow, automatic enqueue driver (`--enqueue-interval-ms`), v4 card/state import CLI, docs/prompts updated; PC2 backup copy done; remaining local gap: live docs swap (cutover step 9); PR #257 (pilot readiness + audit fixes) merged 2026-12-21; transition gate-maintenance PR #258 merged 2026-12-21 as `4c573de` after user approval (workflow live: PR check from base-worktree scope, E2E smoke, `CI gate` on PR/merge_group; push CI on main green: Full check + E2E smoke, `CI gate` skipped on push); next: gate-manifest approval and protection swap.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; v5 worker/reviewer prompts and role docs prepared under `docs/agents/` (not active until C7); C7 pre-pilot reviewer tooling slice done (reviewer CLI/loop + wake, review packet endpoint, 5-minute re-review first refusal, no-reviewer-online alert) and chat worker helper done (`worker wait|heartbeat|claim|submit|release`, `ChatWorker`) and remaining local gaps listed in `C7-NOTES.md`; C5 parts 1–5 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers, queue ejection/retry + merge read-back + stale-head dequeue, batched GraphQL poller + breaker wired into `serve`) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing + poller + review reader + 1 s maintenance tick wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (226 coordinator tests pass, 235 with docs contract). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); C7 cutover steps 1–4 done 2026-12-21: transition workflow PR #258 merged; v4 drained/frozen with classic protection JSON saved; fresh DB `coordinator-v5.db` imported (369 accepted, 27 ready, 12 blocked, 11 forced blocked) and gate manifest approved (32 paths, digest `821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`); ruleset `v5-main` (id `30155374`) applied; classic protection deleted on `main` and `workflow/v4`; open: slot tokens/clients, coordinator start, pool health, 1 h baseline + 1 h pilot, live merge-queue/`merge_group` test, docs swap; test runs shortened by user decision 2026-12-21 to 1 h baseline + 1 h pilot; pilot setup decided 2026-12-21: 2 PCs with 1 Freebuff client each = 10 chats (2 reviewers + 8 workers: pc1 `taskmaster-a1` + `agent-a1..a4`, pc2 `taskmaster-b1` + `agent-b1..b4`), roster in `docs/workflow-v5/pilot-roster.json`, runbook in `docs/workflow-v5/PILOT-NOTES.md`; C7 pilot-readiness slice done: unlock-first ordering, reviewer pool work (routes + CLI + `pool.ts` + `card_drafts`/`card_audits`), card sync PR files flow, automatic enqueue driver (`--enqueue-interval-ms`), v4 card/state import CLI, docs/prompts updated; PC2 backup copy done; remaining local gap: live docs swap (cutover step 9); PR #257 (pilot readiness + audit fixes) merged 2026-12-21; transition gate-maintenance PR #258 merged 2026-12-21 as `4c573de` after user approval (workflow live: PR check from base-worktree scope, E2E smoke, `CI gate` on PR/merge_group; push CI on main green: Full check + E2E smoke, `CI gate` skipped on push); next: gate-manifest approval and protection swap.**
 
-Last updated: 2026-12-21 (C7 cutover: gate-maintenance PR #258 merged as `4c573de` after user approval; `CI gate` limited to `pull_request`/`merge_group`; push CI on main green; earlier: PR #257 merged (pilot-readiness slice + audit fixes: scope markers, sync branch force update, blocked queued sync dequeue, cancelled outbox safety, required import `--state` + lock drift guard, 226 coordinator tests / 235 with docs contract); earlier: C7 pilot-readiness slice: unlock-first ordering, reviewer pool work routes/CLI/`pool.ts`/tables, sync PR files flow with proof/retry/block/timeout, automatic enqueue driver in `serve`, v4 import CLI, 2-PC 10-chat pilot setup + runbook/roster, prompts/roles updated, 226 coordinator tests pass, `cutover:check` 10/10; earlier: C7 chat worker helper slice: `ChatWorker` in `worker-chat.ts`, CLI `worker heartbeat|claim|submit|release`, session heartbeat in `worker wait`, worktree guard and release handling, v5 worker docs updated; C7 reviewer tooling slice and audit fixes: reviewer CLI/loop and wake, review packet endpoint + GitHub reader, 5-minute re-review first refusal, no-reviewer-online alert, maintenance tick in `serve` and the poller; async review command heartbeats, PR-open claim gate, head-pinned/paginated reader, recomputed scope digest; v5 prompts/role docs updated, remaining pre-pilot gaps in `C7-NOTES.md`; v5 worker/reviewer prompts and role docs prepared under `docs/agents/`; C5 parts 4–5: queue ejection/retry, merge from read-back, stale-head dequeue, batched GraphQL queue poller and circuit breaker, wired into `serve`; C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#254 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
+Last updated: 2026-12-21 (C7 cutover progress: baseline and pilot shortened by user decision to 1 h each; gate-maintenance PR #258 merged as `4c573de`; v4 drained/frozen + rollback JSON saved; fresh DB `coordinator-v5.db` imported and gate manifest approved; ruleset `v5-main` id `30155374` active; classic protection deleted on `main` and `workflow/v4`; next: slot tokens/clients, coordinator start, pool health, 1 h baseline + 1 h pilot; earlier: PR #257 merged (pilot-readiness slice + audit fixes: scope markers, sync branch force update, blocked queued sync dequeue, cancelled outbox safety, required import `--state` + lock drift guard, 226 coordinator tests / 235 with docs contract); earlier: C7 pilot-readiness slice: unlock-first ordering, reviewer pool work routes/CLI/`pool.ts`/tables, sync PR files flow with proof/retry/block/timeout, automatic enqueue driver in `serve`, v4 import CLI, 2-PC 10-chat pilot setup + runbook/roster, prompts/roles updated, 226 coordinator tests pass, `cutover:check` 10/10; earlier: C7 chat worker helper slice: `ChatWorker` in `worker-chat.ts`, CLI `worker heartbeat|claim|submit|release`, session heartbeat in `worker wait`, worktree guard and release handling, v5 worker docs updated; C7 reviewer tooling slice and audit fixes: reviewer CLI/loop and wake, review packet endpoint + GitHub reader, 5-minute re-review first refusal, no-reviewer-online alert, maintenance tick in `serve` and the poller; async review command heartbeats, PR-open claim gate, head-pinned/paginated reader, recomputed scope digest; v5 prompts/role docs updated, remaining pre-pilot gaps in `C7-NOTES.md`; v5 worker/reviewer prompts and role docs prepared under `docs/agents/`; C5 parts 4–5: queue ejection/retry, merge from read-back, stale-head dequeue, batched GraphQL queue poller and circuit breaker, wired into `serve`; C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#254 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,13 +10,18 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** C7 (user-gated steps): gate-maintenance PR #258 is merged
-(`4c573de`). Next, in `PILOT-NOTES.md` order: drain/freeze v4 and capture
-classic protection JSON, swap protection with the user's `gh` (`ruleset
-plan`/`drift` preview, apply `v5-main`, verify, delete classic protection),
-fresh DB + import, gate-manifest approval, coordinator start, 1-agent
-baseline and the 2-PC 10-chat pilot. The PC2 backup copy is
-done. The v5 worker/reviewer prompts and role docs are prepared under
+**Next action:** C7 cutover (user-gated steps). Done 2026-12-21: transition
+workflow PR #258 merged (`4c573de`); v4 drained/frozen with classic
+protection JSON saved in `~/.tycoon3d/cutover/`; fresh DB
+`coordinator-v5.db` imported (369 accepted, 27 ready, 12 blocked, 11 forced
+blocked); gate manifest approved (32 paths, digest
+`821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`); ruleset
+`v5-main` (id `30155374`) applied; classic protection deleted on `main` and
+`workflow/v4`. Next, in `PILOT-NOTES.md` order: slot tokens + 10 per-chat
+client files, copy the 5 PC2 client files + cert to PC2, start the
+coordinator on PC1, pool health, 1-agent baseline (1 h) and the 2-PC
+10-chat pilot (1 h). User decision 2026-12-21: both runs are 1 h (not 2 h).
+The PC2 backup copy is done. The v5 worker/reviewer prompts and role docs are prepared under
 `docs/agents/` (not active until C7). The local pre-pilot gaps are closed
 (unlock-first ordering, reviewer pool work + sync PR, automatic enqueue
 driver, v4 import; see `C7-NOTES.md`); the only local gap left is the live
@@ -24,8 +29,8 @@ docs swap at cutover step 9. Pilot setup decided 2026-12-21: 2 PCs, 1
 Freebuff client per PC, 10 chats (2 reviewers + 8 workers); this is smaller
 than the plan's 5-PC gate, so report pilot counts honestly against the 2-PC
 baseline. Runbook: `docs/workflow-v5/PILOT-NOTES.md`; roster:
-`docs/workflow-v5/pilot-roster.json`. Live `Tycoon3D` protection stays
-unchanged until C7.
+`docs/workflow-v5/pilot-roster.json`. Live `Tycoon3D` protection is now the
+`v5-main` ruleset (id `30155374`).
 
 ## Quick facts
 
@@ -38,10 +43,10 @@ unchanged until C7.
 | Installation | ID `195392300` on `COG-Projects`; both `Tycoon3D` and `v5-spike` selected |
 | App private key | `%USERPROFILE%\.tycoon3d\github-app.pem` (never in the repo or chat) |
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
-| PC1 `main` | In sync with `origin/main`; tied to the v4 protection state, not a fixed SHA |
-| Live protection | Classic protection on `main` and `workflow/v4` (unchanged); no rulesets, no merge queue |
+| PC1 `main` | In sync with `origin/main` at cutover start (`e2e7a95`); moves via the v5 merge queue after the first queued PR |
+| Live protection | Ruleset `v5-main` (id `30155374`, active): required `CI gate`, merge queue (squash, 1–5 entries, 2 builds, 30 min), `bypass_actors: []`, `allow_auto_merge: false`; classic protection deleted on `main` and `workflow/v4` (2026-12-21) |
 | Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md`; C4 results in `docs/workflow-v5/C4-RESULTS.md` |
-| Workflow | v4 is live on `Tycoon3D`. v5 coordinator core (`packages/coordinator/**`) and docs are on `main` behind v4 protection and are not wired to `Tycoon3D`; no ruleset, queue, or protection change on `Tycoon3D` until C7. `v5-spike` holds C1 scratch only. |
+| Workflow | Cutover in progress (2026-12-21): transition workflow and `v5-main` ruleset live; fresh `coordinator-v5.db` imported and gate manifest approved; v4 docs still active until the live docs swap at step 9; coordinator not started yet. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
 
@@ -608,8 +613,10 @@ head and all approval bindings match.
     <1%, rolling 7 days.
   - API 429 rate = 429 responses ÷ all GitHub API responses; target 0 per hour.
   - queue wait = enqueue accepted → merge-group job start; job-start wait = run
-    created → job started; report p50/p95/p99, rolling 1 hour and pilot 2 hours.
-  - **2-hour pilot limit:** tens of runs cannot measure a 1% flake rate (with
+    created → job started; report p50/p95/p99, rolling 1 hour and over the
+    pilot (1 hour).
+  - **1-hour pilot limit (shortened from 2 h by user decision 2026-12-21):**
+    tens of runs cannot measure a 1% flake rate (with
     n=50 and zero flakes, the 95% upper bound is still ~5.8%). The pilot only
     checks crash/ejection/duplicate/owner-event behavior and reports counts;
     the 1% SLO waits for the 30-day/≥2,000-run window. Circuit breaker uses
@@ -1009,7 +1016,7 @@ of 20 with a full 30–45 min submit→accept cycle gives 27–40/hour. Queue
 B=2–3 at the 4-min gate ceiling is 30–45/hour; B=1 limits it to ~15/hour.
 So **20–45 accepted PRs/hour** is an estimate for B=2–3; scope conflicts,
 failures, and queue waits reduce it. The pilot gate remains ≥3× the 1-agent
-v5 baseline over 2 hours.
+v5 baseline over 1 hour.
 
 Soft triggers during the pilot:
 
@@ -1091,7 +1098,7 @@ authorized REST 304 polls free; 4-min CI; bursts/retries separate):
 
 GraphQL: one global poll every 10s = 360 points/hour plus enqueue mutations
 (≤75/hour at 5 secondary points each); hard stop at 80% of the 3,000/hour
-self-cap (section 5.7). The 2-hour pilot cannot measure the 1% flake SLO
+self-cap (section 5.7). The 1-hour pilot cannot measure the 1% flake SLO
 (section 5.6); it checks counts, crashes, duplicates, and rate limits.
 
 Default choice costs $0. Settings and decision thresholds:
@@ -1341,7 +1348,7 @@ tracked, key ignored.
 | **C4** | Coordinator host, slot tokens, App auth/refresh/revoke, ruleset/queue tooling, encrypted backups, restore drill, v5 doctor, cutover tools, fail-closed client, trust-boundary controls. | Clean-host restore within chosen RTO (default ≤30 min); old tokens fail; no local write path when config is missing or protocol is wrong; key rotation works; slot token rotation/revocation works; backup integrity and off-host copy verified; token hashes only, no secrets in logs/errors/audit rows; TLS/fail-closed and auth backoff pass; gate-manifest drift pauses enqueues; prompt-injection fixture cannot change scope/approve or print secrets; no key files tracked. |
 | **C5** | App worker and gate: bundle worker, promote pinned SHA, create/reuse PR, CI gate workflow + transition, enqueue, poll, prove merge, handle ejection (retry once → changes), sync PR with queue-empty sync window, CI pacing guard (default ON), Playwright flake metric, post-merge push CI decision, gate speedups, base-checkout scope step. | Full gate proven on PR and merge group; 2–5 PR batch lands (squash); first ejection in `queued` or `landing` retries once and lands with same epoch/approval; second failure goes to `changes` with owner event; queued head change/dequeue/base conflict/PR close reaches `changes` with owner; merge proof mismatch never auto-accepts; infra failure classified and auto-resumed without code retry charge; breaker auto-clears after clean window; sync PR never shares a group, code enqueues paused while `sync_state != idle`; sync ejection retried once, second failure sets `sync_state=blocked` with reviewer task and no code enqueue, reviewer regeneration succeeds; gate-maintenance PR never auto-enqueued; protected-path PR rejected; no duplicate enqueue after restart; 20-push burst with pacing guard p95 job-start wait ≤60s; measured queue timings and GraphQL/REST cost recorded. |
 | **C6** | Per-claim worktrees, safe names, case-folded locks, cleanup, wait-loop prompts, PC config, load and deadlock tests. | 25 simulated chats (5 reviewers + 20 workers) and 12 queued items: no deadlock, no starvation, locks freed once; at most 14 active claims against today's pool and 20 against a fixture with ≥20 independent cards; reviewer crash → lease expires → next reviewer takes over; no reviewer online >5 min raises alert and keeps card; old slot offline/busy at first refusal → immediate claim by another; online waiting window exactly 5 min for claim and re-review; third change round triggers redefine/blocked state and lock release; wake wakes only oldest eligible waiter first; AT_CAPACITY wait share measured. |
-| **C7** | Cutover, PC1 pilot, then 5 PCs. Baseline and swarm measurement. Docs and prompts rewrite. | Pilot cards complete end to end; 5-PC rate ≥3× 1-agent baseline over 2h at the same quality; pilot gates below pass; failover drill passes; rollback rehearsal on `v5-spike` restores exact saved protection payloads in ≤15 min; gate manifest active and matches `origin/main`; sync window and breaker clear tested on live pilot; no silent dead-ends; docs/prompts updated; no live v4 leftovers. |
+| **C7** | Cutover, PC1 pilot, then 5 PCs. Baseline and swarm measurement. Docs and prompts rewrite. | Pilot cards complete end to end; 5-PC rate ≥3× 1-agent baseline over 1h at the same quality; pilot gates below pass; failover drill passes; rollback rehearsal on `v5-spike` restores exact saved protection payloads in ≤15 min; gate manifest active and matches `origin/main`; sync window and breaker clear tested on live pilot; no silent dead-ends; docs/prompts updated; no live v4 leftovers. |
 
 ### C1 test matrix (`v5-spike` only)
 
@@ -1552,16 +1559,17 @@ App key not read; `v5-spike` untouched. Next action: C5/C6 local work.
    `gate_manifest` digest from `origin/main`; start the coordinator and verify
    health, sync idle, backups, fail-closed clients, and no gate drift.
 6. **Point of no return:** first PR merged to `main` through the v5 queue.
-7. **Baseline:** run a 1-agent v5 baseline for 2 hours on the live board.
+7. **Baseline:** run a 1-agent v5 baseline for 1 hour on the live board
+   (user decision 2026-12-21: shortened from 2 h; the pilot is also 1 h).
 8. **Pilot:** the user decided 2026-12-21 to run the first pilot on **2 PCs
    with 1 Freebuff client each = 10 chats** (5 per PC: 1 reviewer + 4
    workers): pc1 `taskmaster-a1` + `agent-a1..a4`, pc2 `taskmaster-b1` +
    `agent-b1..b4`; roster in `docs/workflow-v5/pilot-roster.json`, runbook in
-   `docs/workflow-v5/PILOT-NOTES.md`. Run it for 2 hours. Track metrics in
+   `docs/workflow-v5/PILOT-NOTES.md`. Run it for 1 hour. Track metrics in
    section 11.3 and report counts honestly for this smaller 2-PC pilot (the
    5-PC, 25-chat layout remains the growth target). Tune only the knobs named
    in section 7.6. Pacing guard starts ON; breaker/sync auto-resume; 1% flake
-   SLO is evaluated over the later 30-day/≥2,000-run window, not this 2-hour
+   SLO is evaluated over the later 30-day/≥2,000-run window, not this 1-hour
    pilot.
 9. **Decide** whether the 3× gate passes; fix the bottleneck with the worst
    metric and repeat, or roll forward to normal operation.
@@ -1585,7 +1593,7 @@ App key not read; `v5-spike` untouched. Next action: C5/C6 local work.
 
 Measured from coordinator `status`/flow metrics plus GitHub headers:
 
-- Throughput: accepted PRs/hour ≥3× the 1-agent v5 baseline over 2 hours at
+- Throughput: accepted PRs/hour ≥3× the 1-agent v5 baseline over 1 hour at
   the same acceptance quality. The user's 2-PC 10-chat pilot is smaller than
   the plan's 5-PC gate: measure it against the same 1-agent baseline and
   report the exact PC/chat counts with every rate.
@@ -1609,7 +1617,7 @@ Measured from coordinator `status`/flow metrics plus GitHub headers:
   job-start wait measured. Security: injection fixture cannot approve/change
   scope or leak secrets; logs contain no token/key material.
 - Statistics: report pilot counts (runs, ejections, retries, duplicates) with
-  exact numerators/denominators; do not claim the ≤1% flake SLO from 2 hours;
+  exact numerators/denominators; do not claim the ≤1% flake SLO from 1 hour;
   evaluate it over the rolling 30-day/≥2,000-run window in section 5.6.
 
 Expose a compact flow section in `board status`: accepted/hour; counts and
@@ -2284,3 +2292,24 @@ pilot).
   protection, queue, App or DB change yet. Next: drain/freeze v4, protection
   swap with the user's `gh`, fresh DB + import, gate-manifest approval,
   coordinator start, baseline and pilot.
+- 2026-12-21 (cutover steps 1–4, test duration 1 h): v4 drained/frozen and
+  classic protection JSON saved in `~/.tycoon3d/cutover/` (`main`:
+  enforce_admins true, strict, `PR check` + `E2E smoke`; `workflow/v4`:
+  enforce_admins false); old v5 test coordinator stopped (port 5185 free).
+  Fresh DB `coordinator-v5.db` created and imported (408 cards: 369
+  accepted, 27 ready, 12 blocked; 11 forced blocked: AUD-045, FLT-042..044,
+  FND-055, QA-054..057, UI-047, UI-048). Gate manifest approved by Crimson:
+  32 paths, digest `821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`.
+  Ruleset `v5-main` (id `30155374`)
+  applied with `CI gate` required and merge queue (squash, 1–5 entries, 2
+  builds, 30 min), `bypass_actors: []`, `allow_auto_merge: false`; classic
+  protection deleted on `main` and `workflow/v4` (GET 404); `ruleset drift`
+  ok; 0 open PRs. Push CI on main after #260 green. User decided 2026-12-21
+  to shorten the baseline and the pilot from 2 h to 1 h each; PLAN and
+  PILOT-NOTES updated. Two follow-ups before starting: finish this docs PR
+  through the merge queue (first live `merge_group` test); finish slot tokens
+  and client files. Not verified yet: live queue enqueue/merge, coordinator
+  `serve` start on the fresh DB, slots/clients, pool health, baseline,
+  pilot. Next: slot tokens + client files (`PILOT-NOTES.md` step 8),
+  coordinator start (step 9), pool health (step 10), 1 h baseline, 1 h
+  pilot. Live docs swap and old v4 branch/runtime cleanup stay open.

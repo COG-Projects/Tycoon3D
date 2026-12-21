@@ -1,9 +1,8 @@
 # Workflow v5 — 2-PC pilot runbook (C7)
 
-Date: 2026-12-21. **v5 is not live yet. The v4 docs and v4 board stay in
-charge until C7 cutover.** This file is the local runbook for the pilot; live
-protection, rulesets, queue and the GitHub App are unchanged until the user
-runs the gated steps below.
+Date: 2026-12-21. **v5 transition workflow and the `v5-main` ruleset are live;
+classic protection is deleted. The v4 docs still stay in charge until the
+live docs swap at cutover step 9.** This file is the runbook for the pilot.
 
 ## 1. Pilot setup (user decision, 2026-12-21)
 
@@ -18,6 +17,9 @@ runs the gated steps below.
 - This is smaller than the plan's 5-PC, 25-chat gate. Report pilot counts and
   rates honestly: **2 PCs, 10 chats (2 reviewers + 8 workers)**, measured
   against the same 1-agent baseline. The 5-PC layout stays the growth target.
+- **Run length (user decision, 2026-12-21):** baseline **1 h** and pilot
+  **1 h** (shortened from the plan's 2 h). Report the real durations and
+  counts honestly; 1 h of runs cannot measure the 1% flake SLO.
 - Default per-PC layout stays 1 reviewer + 4 workers; growth is config only.
 
 ## 2. Local readiness (done on `workflow/c7-pilot-ready`)
@@ -50,18 +52,21 @@ runs the gated steps below.
    it); a `merge_group` run is still to verify after the ruleset is applied.
 2. **Backup copy to PC2.** Done (user). Repeat before risky steps: copy the
    newest `*.t3backup` from `E:\Freebuff Project Backups\tycoon3d\` to PC2.
-3. **Freeze and drain v4** (PLAN 11.1 step 1): stop new claims, finish or
-   park active cards, stop the v4 broker and disable autostart on both PCs,
-   save the drained v4 state copy, capture classic protection JSON for `main`
-   and `workflow/v4` to backup storage outside the repo (user's `gh`).
+3. **Freeze and drain v4** (PLAN 11.1 step 1). **Done 2026-12-21:** old
+   test coordinator stopped (port 5185 free); drained state copy and classic
+   protection JSON saved in `~/.tycoon3d/cutover/`
+   (`classic-protection-main.json`, `classic-protection-workflow-v4.json`,
+   `v4-state-drained.json`). v4 stays drained.
 4. **Transition workflow merged** (PR #258, `4c573de`). Push CI on `main` is
    green (`Full check (main)` and `E2E smoke` pass; `PR check` and `CI gate`
    are skipped on push by design).
-5. **Swap protection with the user's `gh`** (PLAN 8.2 / 11.1 step 3):
-   `ruleset plan` / `ruleset drift` preview first, apply the `v5-main` ruleset
-   (`allow_auto_merge: false`, required `CI gate` check, merge queue), verify
-   saved JSON and `bypass_actors: []`, then delete classic protection on
-   `main` and `workflow/v4`. Live writes only with the user's explicit OK.
+5. **Swap protection with the user's `gh`** (PLAN 8.2 / 11.1 step 3).
+   **Done 2026-12-21:** ruleset `v5-main` (id `30155374`) active with
+   `CI gate` required, merge queue (squash, 1–5 entries, 2 builds, 30 min),
+   `bypass_actors: []`, `allow_auto_merge: false`; saved in
+   `~/.tycoon3d/cutover/v5-main-saved.json`; `ruleset drift` ok; classic
+   protection deleted on `main` and `workflow/v4` (GET 404). A `merge_group`
+   CI run is still to verify on the first queued PR.
 6. **Fresh coordinator DB and import** (existing
    `%USERPROFILE%\.tycoon3d\coordinator\coordinator.db` is an old test DB; do
    not reuse it):
@@ -73,8 +78,11 @@ runs the gated steps below.
    file. If the card files do not match `cards.lock.json`, the import refuses
    to run; regenerate the lock first (or pass `--allow-lock-drift` only when
    that drift is intended). Review `counts` and `forced_blocked`, then run
-   again without `--dry-run`. Baseline reference: 369 accepted, 33 ready,
-   6 blocked; open cards with protected gate paths, invalid/duplicate paths,
+   again without    `--dry-run`. **Done 2026-12-21:** fresh `coordinator-v5.db` created and
+   imported: 408 cards → 369 accepted, 27 ready, 12 blocked, 11 forced
+   blocked (AUD-045, FLT-042..044, FND-055, QA-054..057, UI-047, UI-048).
+   The v4 state reference was 369 accepted, 33 ready, 6 blocked. Open cards
+   with protected gate paths, invalid/duplicate paths,
    case collisions, forbidden write prefixes or more than 20 covered files
    (`NEEDS_SWEEP`, wide without sweep) are imported `blocked` with
    `redefinition_required = 1`. Forbidden globs (`EXPLICIT_FILES_REQUIRED`,
@@ -86,8 +94,17 @@ runs the gated steps below.
    bun packages/coordinator/cli.ts gate-approve --db "%USERPROFILE%/.tycoon3d/coordinator/coordinator-v5.db" \
      --dir <checkout at origin/main> --by <name>
    ```
+   **Done 2026-12-21:** approved by Crimson for `origin/main` at `e2e7a95`:
+   32 paths + 32 `gate_manifest` rows, digest
+   `821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`; `doctor`
+   ok, `issues: []`, wip 0, `sync_state: idle`, breaker closed,
+   `checkout_matches: true`. Repeat only if the gate manifest drifts.
 8. **Slots, tokens, clients** (all outside the repo; never commit or print
-   tokens): 10 slots (`taskmaster-a1` reviewer, `agent-a1..a4` workers,
+   tokens). **Next step.** Old files in `~/.tycoon3d/slots/` and
+   `~/.tycoon3d/pc2/client.json` belong to the old test DB; do not reuse
+   them. PC1 LAN IP is `192.168.178.101`; the TLS cert SAN still covers it
+   (valid to Mar 2029). New tokens/clients go under `~/.tycoon3d/cutover/`.
+   10 slots (`taskmaster-a1` reviewer, `agent-a1..a4` workers,
    `taskmaster-b1` reviewer, `agent-b1..b4` workers) via
    `slot-token add --db <db> --slot <id> --role worker|reviewer --token-file <path>`.
    Each chat gets its own `client.json`: `protocol: "5.0"`,
@@ -119,10 +136,13 @@ runs the gated steps below.
 
 ## 4. Baseline and pilot runs
 
-- **Baseline (2 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
+- **Baseline (1 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
   Record accepted PRs, claims, submits, reviews, change rounds, ejections,
   retries, lease expiries, `AT_CAPACITY` waits, queue wait and sync windows.
-- **Pilot (2 h):** start the other 9 chats: on PC1 `taskmaster-a1` +
+  Start the clock when the single worker starts its first claim; stop after
+  60 min.
+- **Pilot (1 h):** after the baseline ends and its card/queue is empty,
+  start the other 9 chats: on PC1 `taskmaster-a1` +
   `agent-a2..a4`; on PC2 `taskmaster-b1` + `agent-b1..b4` (1 Freebuff client
   per PC, 5 chats each). Workers use `worker wait` / `claim` / `heartbeat` /
   `submit` / `release`; reviewers use `reviewer run` (or `wait` + `packet`)
@@ -132,7 +152,7 @@ runs the gated steps below.
   (propose → approve → sync → merge → new ready card); auto-enqueue latency
   (approval → `CI gate` green → `queued`); breaker trips/auto-clears; any
   `sync.blocked` or `review.no_reviewer` events. Do not claim the 1% flake
-  SLO from 2 h.
+  SLO from 1 h.
 - **Stop:** chats finish or release claims first, then stop the coordinator
   (Ctrl+C writes a final backup). Do not run `worker reconcile` while a claim
   is live.
