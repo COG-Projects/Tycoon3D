@@ -230,6 +230,13 @@ Tests: `c7-pool.test.ts` (6), `c7-enqueue.test.ts` (7), `c7-import.test.ts`
 (3); coordinator suite 226 tests in 35 files pass (235 with docs contract);
 typecheck pass; `cutover:check` 10/10.
 
+Merged as PR #257 (`2c7cb52`) on 2026-12-21 after CI green; audit fixes
+included (see above). Transition gate-maintenance PR #258 is open from
+`workflow/c7-transition-gate` (only `.github/workflows/ci.yml` and
+`packages/board/policy.ts`); CI on that PR passed `PR check` (new base-worktree
+scope step: scope OK, tooling, 2 changed files, base main), `E2E smoke` and
+`CI gate`. It is not merged and not enqueued: user approval is required.
+
 ## Gaps still open before the pilot
 
 1. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
@@ -238,10 +245,10 @@ typecheck pass; `cutover:check` 10/10.
    `docs/agents/prompts/first-message.md` still describe v4 and stay that way
    until C7 cutover step 9. Do not delete the v4 role/prompt files before the
    swap.
-2. **User-gated C7 steps still open:** gate-manifest approval after the
-   transition workflow merge, gate-maintenance PR (`Gate-Change:`), live
-   ruleset apply + classic protection delete with the user's `gh`, fresh DB
-   import + coordinator start, baseline and 2-PC pilot execution. This slice
-   stops before all of them. The newest backup copy to PC2 is done, and the
-   pilot setup is decided: 2 PCs, 1 Freebuff client per PC, 10 chats
-   (2 reviewers + 8 workers). See `PILOT-NOTES.md`.
+2. **User-gated C7 steps still open:** approve and merge gate-maintenance PR
+   #258 (`Gate-Change:`, CI green, not merged), gate-manifest approval after
+   that merge, live ruleset apply + classic protection delete with the user's
+   `gh`, fresh DB import + coordinator start, baseline and 2-PC pilot
+   execution. This slice stops before all of them. The newest backup copy to
+   PC2 is done, and the pilot setup is decided: 2 PCs, 1 Freebuff client per
+   PC, 10 chats (2 reviewers + 8 workers). See `PILOT-NOTES.md`.
