@@ -33,7 +33,7 @@ export interface ReviewerClientPort {
   waitEvents(
     cursor?: number,
     timeoutMs?: number,
-    opts?: { claimable?: boolean },
+    opts?: { claimable?: boolean; signal?: AbortSignal },
   ): Promise<{ events: ReviewerEvent[]; cursor: number; timed_out?: boolean }>;
   claimReview(input?: { card_id?: string; takeover?: boolean }, idempotencyKey?: string): Promise<ReviewerClaimView>;
   heartbeatReview(reviewId: number, idempotencyKey?: string): Promise<any>;
@@ -102,11 +102,19 @@ export interface ReviewerRunSummary {
   changes: number;
 }
 
-const CLAIM_RETRY_CODES = new Set(['NOT_FOUND', 'NOT_OWNER', 'CARD_STATE', 'LEASE_EXPIRED', 'STALE_EPOCH']);
-
 function codeOf(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && code.length > 0 ? code : 'ERROR';
+}
+
+/** Only first-refusal contention makes NOT_OWNER retryable; wrong-role/auth errors throw. */
+function isRetryableClaimError(error: unknown): boolean {
+  const code = codeOf(error);
+  if (code === 'NOT_OWNER') {
+    const oldSlot = (error as { details?: { old_slot?: unknown } } | null)?.details?.old_slot;
+    return typeof oldSlot === 'string' && oldSlot.length > 0;
+  }
+  return code === 'NOT_FOUND' || code === 'CARD_STATE';
 }
 
 function messageOf(error: unknown): string {
@@ -138,7 +146,7 @@ export class ReviewerLoop {
   private readonly waitTimeoutMs: number;
   private readonly log: (line: string) => void;
   private cursor = 0;
-  private needClaim = true;
+  private needClaim = false;
 
   constructor(options: ReviewerLoopOptions) {
     this.slotId = options.slotId;
@@ -156,10 +164,12 @@ export class ReviewerLoop {
   }
 
   /**
-   * Wait for a review wake, then claim the oldest unleased review. A claim
-   * refused because the review is reserved for another reviewer, already
-   * taken, or gone is not fatal; the loop parks again. Auth, protocol and
-   * network failures are thrown (fail closed).
+   * Wait for a review wake, then claim the oldest unleased review. The loop
+   * does not claim on startup or on unrelated events: it waits for
+   * `review.available` (or a wait timeout, which covers a first-refusal
+   * window ending while parked). A claim refused by first-refusal contention,
+   * a still-opening PR, or a vanished review is not fatal; the loop parks
+   * again. Wrong-role/auth, protocol and network failures are thrown.
    */
   async nextReview(signal?: AbortSignal): Promise<ReviewerClaimView | null> {
     for (;;) {
@@ -171,18 +181,24 @@ export class ReviewerLoop {
           this.log(`claimed review ${claimed.review_id} for ${claimed.card_id} (epoch ${claimed.epoch})`);
           return claimed;
         } catch (error) {
-          const code = codeOf(error);
-          if (!CLAIM_RETRY_CODES.has(code)) throw error;
+          if (!isRetryableClaimError(error)) throw error;
           this.needClaim = false;
-          this.log(`no review claimed (${code})`);
+          this.log(`no review claimed (${codeOf(error)})`);
         }
       }
-      const batch = await this.client.waitEvents(this.cursor, this.waitTimeoutMs);
+      let batch: { events: ReviewerEvent[]; cursor: number; timed_out?: boolean };
+      try {
+        batch = await this.client.waitEvents(this.cursor, this.waitTimeoutMs, signal ? { signal } : {});
+      } catch (error) {
+        if (signal?.aborted || codeOf(error) === 'ABORTED') return null;
+        throw error;
+      }
       const nextCursor = Number(batch?.cursor);
       if (Number.isFinite(nextCursor) && nextCursor > this.cursor) this.cursor = nextCursor;
-      // Any wake or keep-alive timeout gets one fresh claim attempt. This also
-      // picks up a first-refusal window that ended while the slot was parked.
-      this.needClaim = true;
+      const events = Array.isArray(batch?.events) ? batch.events : [];
+      // Wake only on a review event; a timeout still retries a claim once so a
+      // first-refusal window that ended while parked is picked up.
+      this.needClaim = events.some((event) => event?.type === 'review.available') || Boolean(batch?.timed_out);
     }
   }
 

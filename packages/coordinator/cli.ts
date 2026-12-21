@@ -23,7 +23,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BACKUP_INTERVAL_MS, createBackup, parseBackupKey, restoreBackup, startBackupLoop, verifyBackupFile, type BackupLoop } from './backups';
 import { importCards, loadCardDefinitions, statusesFromBoardState, verifyCardsLock, type AuthoringIssue } from './cards';
@@ -815,6 +815,57 @@ async function adminWorker(parsed: Parsed): Promise<number> {
   }
 }
 
+/** Run the review command without blocking heartbeats; abort kills the command tree. */
+function runReviewCommand(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, {
+      cwd: opts.cwd,
+      env: opts.env,
+      shell: true,
+      stdio: ['inherit', process.stderr, 'inherit'],
+      windowsHide: true,
+    });
+    let aborted = false;
+    const killTree = (): void => {
+      if (aborted) return;
+      aborted = true;
+      if (child.pid && process.platform === 'win32') {
+        try {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        } catch {
+          child.kill();
+        }
+      } else {
+        child.kill('SIGTERM');
+      }
+    };
+    const onAbort = (): void => killTree();
+    if (opts.signal.aborted) onAbort();
+    else opts.signal.addEventListener('abort', onAbort, { once: true });
+    let settled = false;
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      opts.signal.removeEventListener('abort', onAbort);
+      fn();
+    };
+    child.once('error', (error) => {
+      finish(() => reject(new Error(`review command failed: ${error.message}`)));
+    });
+    child.once('close', (code, signal) => {
+      finish(() => {
+        if (aborted || opts.signal.aborted) {
+          reject(new Error('review command aborted'));
+        } else if (code !== 0) {
+          reject(new Error(`review command exited with code ${code ?? signal ?? 'null'}`));
+        } else {
+          resolve();
+        }
+      });
+    });
+  });
+}
+
 async function adminReviewer(parsed: Parsed): Promise<number> {
   if (parsed.sub === 'wait') {
     const configPath = path.resolve(requireFlag(parsed, 'config'));
@@ -872,7 +923,7 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
   const loop = new ReviewerLoop({
     slotId: slot,
     client,
-    review: async ({ review, packet }) => {
+    review: async ({ review, packet, signal }) => {
       const tempDir = mkdtempSync(path.join(os.tmpdir(), 'v5-review-'));
       try {
         const packetFile = path.join(tempDir, 'packet.json');
@@ -892,9 +943,8 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
           V5_VERDICT_FILE: verdictFile,
         };
         // Keep stdout for the final JSON summary; review command output goes to stderr.
-        const result = spawnSync(String(reviewCmd), { cwd: repoDir, env, shell: true, stdio: ['inherit', process.stderr, 'inherit'] });
-        if (result.error) throw new Error(`review command failed: ${result.error.message}`);
-        if (result.status !== 0) throw new Error(`review command exited with code ${result.status ?? 'null'}`);
+        // Async spawn keeps lease/session heartbeats running while the command works.
+        await runReviewCommand(String(reviewCmd), { cwd: repoDir, env, signal });
         if (!existsSync(verdictFile)) throw new Error('review command did not write a verdict file');
         let raw: unknown;
         try {

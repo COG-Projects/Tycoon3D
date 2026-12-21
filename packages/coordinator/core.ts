@@ -1162,18 +1162,33 @@ export class Coordinator {
       const reservation = this.reviewFirstRefusalForOldestLocked(queue, nowV);
       if (cardId) {
         // Explicit card claims keep their existing behavior, except that the
-        // oldest unleased re-review stays reserved for its old reviewer.
-        if (!activeToTakeOver && head && Number(head.id) === Number(claim.id) && reservation && reservation.reviewer_slot !== slotId) {
-          throw new CoordinatorError(
-            'NOT_OWNER',
-            `re-review first refusal: ${reservation.reviewer_slot} is online and waiting until ${reservation.exclusive_until}`,
-            { old_slot: reservation.reviewer_slot, exclusive_until: reservation.exclusive_until, card_id: claim.card_id },
-          );
+        // oldest unleased re-review stays reserved for its old reviewer and a
+        // new review is not claimable until the PR is open.
+        if (!activeToTakeOver) {
+          if (!this.reviewReadyForWakeLocked(claim)) {
+            throw new CoordinatorError('CARD_STATE', `card ${claim.card_id} is waiting for its PR to open before review`, {
+              card_id: claim.card_id,
+              claim_id: claim.id,
+            });
+          }
+          if (head && Number(head.id) === Number(claim.id) && reservation && reservation.reviewer_slot !== slotId) {
+            throw new CoordinatorError(
+              'NOT_OWNER',
+              `re-review first refusal: ${reservation.reviewer_slot} is online and waiting until ${reservation.exclusive_until}`,
+              { old_slot: reservation.reviewer_slot, exclusive_until: reservation.exclusive_until, card_id: claim.card_id },
+            );
+          }
         }
       } else {
         if (!head) throw new CoordinatorError('NOT_FOUND', 'no card is waiting for review');
         for (const candidate of queue) {
           if (reservation && Number(candidate.id) === Number(head.id) && reservation.reviewer_slot !== slotId) continue;
+          if (!this.reviewReadyForWakeLocked(candidate)) {
+            throw new CoordinatorError('CARD_STATE', `oldest waiting review for card ${candidate.card_id} is waiting for its PR to open`, {
+              card_id: candidate.card_id,
+              claim_id: candidate.id,
+            });
+          }
           claim = candidate;
           break;
         }
@@ -1454,7 +1469,8 @@ export class Coordinator {
     const changedFiles = rawDiffFiles.map((file) => file.filename);
     const outOfScope = changedFiles.filter((file) => !writePaths.some((pattern) => pathMatches(pattern, file)));
     const protectedHits = protectedPathsAmong(changedFiles);
-    const digestMatches = card.scope_digest === view.scope_digest;
+    const computedScopeDigest = scopeDigest(writePaths);
+    const digestMatches = computedScopeDigest === card.scope_digest && card.scope_digest === view.scope_digest;
     const scopeCheck = diff.available
       ? {
           available: true,
@@ -1466,6 +1482,7 @@ export class Coordinator {
             digestMatches,
           write_paths: writePaths,
           scope_digest: card.scope_digest,
+          computed_scope_digest: computedScopeDigest,
           scope_digest_matches: digestMatches,
           changed_files: changedFiles.map((file) => cleanText(file, 500)),
           out_of_scope: outOfScope.map((file) => cleanText(file, 500)),
@@ -1477,6 +1494,7 @@ export class Coordinator {
           ok: false,
           write_paths: writePaths,
           scope_digest: card.scope_digest,
+          computed_scope_digest: computedScopeDigest,
           scope_digest_matches: digestMatches,
           changed_files: [],
           error: cleanText(diff.error ?? 'diff unavailable', 500),
@@ -1502,6 +1520,7 @@ export class Coordinator {
       ci_gate_name: V5_CHECK_NAME,
       ci_gate: gate ? cleanCheck(gate) : null,
       checks: checkRuns.map(cleanCheck),
+      truncated: Boolean(checksResult.truncated),
       ...(checksResult.available ? {} : { error: cleanText(checksResult.error ?? 'unavailable', 500) }),
     };
 

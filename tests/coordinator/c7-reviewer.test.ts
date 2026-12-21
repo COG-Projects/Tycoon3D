@@ -127,7 +127,7 @@ function reviewerTestClient(real: CoordinatorClient) {
       counts.slotHeartbeats += 1;
       return real.slotHeartbeat();
     },
-    waitEvents: (cursor?: number, timeoutMs?: number, opts?: { claimable?: boolean }) => real.waitEvents(cursor, timeoutMs, opts),
+    waitEvents: (cursor?: number, timeoutMs?: number, opts?: { claimable?: boolean; signal?: AbortSignal }) => real.waitEvents(cursor, timeoutMs, opts),
     claimReview: (input?: { card_id?: string; takeover?: boolean }) => {
       counts.claims += 1;
       return real.claimReview(input);
@@ -524,8 +524,12 @@ describe('v5 review packet (C7)', () => {
       urls.push(request.url);
       const url = new URL(request.url);
       const data = (status: number, body: unknown) => ({ status, json: async () => body });
+      if (url.pathname === '/repos/COG-Projects/Tycoon3D/pulls/42') {
+        return data(200, { number: 42, head: { sha: 'abc123' } });
+      }
       if (url.pathname === '/repos/COG-Projects/Tycoon3D/pulls/42/files') {
         expect(url.searchParams.get('per_page')).toBe('100');
+        expect(url.searchParams.get('page')).toBe('1');
         return data(200, [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 2, changes: 3, patch: '+x' }]);
       }
       if (url.pathname === '/repos/COG-Projects/Tycoon3D/contents/docs/backlog/RV-1.md') {
@@ -545,14 +549,19 @@ describe('v5 review packet (C7)', () => {
     const reader = createGitHubReviewReader({ repo: 'COG-Projects/Tycoon3D', http, baseUrl: 'https://api.github.test' });
     const diff = await reader.readDiff({ prNumber: 42, headSha: 'abc123' });
     expect(diff.available).toBe(true);
+    expect(diff.truncated).toBe(false);
     expect(diff.files).toEqual([
       { filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 2, changes: 3, patch: '+x' },
     ]);
+    const moved = await reader.readDiff({ prNumber: 42, headSha: 'different-head' });
+    expect(moved.available).toBe(false);
+    expect(moved.error).toContain('does not match the review head SHA');
     const card = await reader.readCardDefinition({ cardId: 'RV-1', baseBranch: 'main' });
     expect(card).toMatchObject({ available: true, title: 'Reviewer packet card', acceptance: ['works'], write_paths: ['src/a.ts'] });
     expect(card.body).toContain('Read carefully.');
     const checks = await reader.readChecks({ headSha: 'abc123' });
     expect(checks.available).toBe(true);
+    expect(checks.truncated).toBe(false);
     expect(checks.check_runs[0]).toMatchObject({ id: 11, conclusion: 'success', url: 'https://checks/11' });
     expect(checks.check_runs[1]).toMatchObject({ id: 10, conclusion: 'failure' });
     const missing = await reader.readCardDefinition({ cardId: 'MISSING', baseBranch: 'main' });
@@ -561,8 +570,9 @@ describe('v5 review packet (C7)', () => {
     const noPr = await reader.readDiff({ prNumber: null, headSha: 'abc123' });
     expect(noPr).toMatchObject({ available: false, files: [] });
     expect(noPr.error).toContain('not open');
-    expect(urls.length).toBe(4);
+    expect(urls.length).toBe(6);
     expect(urls.some((url) => url.includes('pulls/42/files'))).toBe(true);
+    expect(urls.filter((url) => url.includes('pulls/42/files')).length).toBe(1);
   });
 });
 
@@ -797,6 +807,91 @@ describe('v5 reviewer loop (C7)', () => {
     }
   });
 
+  test('does not claim before the PR opens; dispatch wakes it and the packet has the open PR', async () => {
+    const env = makeEnv({
+      reviewReader: fakeReader({
+        diffFiles: [
+          { filename: 'src/cards/RL-OPEN/file.ts', status: 'modified', additions: 1, deletions: 0, changes: 1, patch: '+x' },
+        ],
+      }),
+    });
+    try {
+      const tokens = seedSlots(env.c);
+      seedManifest(env.c);
+      const cb = cardBundle('RL-OPEN');
+      const fx = getBundleFixture();
+      env.c.addCard({ id: 'RL-OPEN', scope: cb.scope, title: 'RL-OPEN' });
+      const claim = env.c.claimCard(WORKER, 'RL-OPEN');
+      env.c.pushBundle(WORKER, claim.claim_id, { bundle: cb.bundle, baseSha: fx.baseSha, headSha: cb.headSha });
+      await env.c.dispatchOutbox();
+      env.c.submitClaim(WORKER, claim.claim_id, { headSha: cb.headSha, title: 'RL-OPEN' });
+      expect(env.c.getPr('RL-OPEN').state).toBe('opening');
+      expectCoordinatorError(() => env.c.claimReview(REVIEWER), 'CARD_STATE');
+      expectCoordinatorError(() => env.c.claimReview(REVIEWER, 'RL-OPEN'), 'CARD_STATE');
+      const client = reviewerTestClient(appClient(env, tokens.reviewer));
+      let sawOpen = false;
+      const loop = new ReviewerLoop({
+        slotId: REVIEWER,
+        client,
+        waitTimeoutMs: 500,
+        heartbeatIntervalMs: 1_000,
+        sessionHeartbeatIntervalMs: 1_000,
+        review: async ({ packet }) => {
+          sawOpen =
+            packet.pull_request?.state === 'open' &&
+            packet.pull_request?.pr_number != null &&
+            packet.pr_diff.available === true;
+          return { verdict: 'approve' };
+        },
+      });
+      const running = loop.run({ maxReviews: 1 });
+      await sleep(80);
+      expect(client.counts.claims).toBe(0);
+      expect((env.c.db.query("SELECT COUNT(*) AS n FROM reviews WHERE card_id = 'RL-OPEN'").get() as { n: number }).n).toBe(0);
+      await env.c.dispatchOutbox();
+      const summary = await running;
+      expect(summary).toEqual({ reviews: 1, approved: 1, changes: 0 });
+      expect(sawOpen).toBe(true);
+      expect(client.counts.packets).toBe(1);
+    } finally {
+      env.close();
+    }
+  });
+
+  test('wrong-role NOT_OWNER fails closed instead of parking forever', async () => {
+    const env = makeEnv({ reviewReader: fakeReader() });
+    try {
+      const tokens = seedSlots(env.c);
+      seedManifest(env.c);
+      await driveToInReview(env, 'RL-ROLE', { worker: WORKER });
+      const client = reviewerTestClient(appClient(env, tokens.worker));
+      let reviewed = false;
+      const loop = new ReviewerLoop({
+        slotId: WORKER,
+        client,
+        waitTimeoutMs: 60,
+        heartbeatIntervalMs: 1_000,
+        sessionHeartbeatIntervalMs: 1_000,
+        review: async () => {
+          reviewed = true;
+          return { verdict: 'approve' };
+        },
+      });
+      let caught: any = null;
+      try {
+        await loop.run({ maxReviews: 1 });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.code).toBe('NOT_OWNER');
+      expect(reviewed).toBe(false);
+      expect(client.counts.packets).toBe(0);
+      expect((env.c.db.query("SELECT COUNT(*) AS n FROM reviews WHERE card_id = 'RL-ROLE'").get() as { n: number }).n).toBe(0);
+    } finally {
+      env.close();
+    }
+  });
+
   test('verdict parser accepts approve and changes-with-note only', () => {
     expect(parseReviewerVerdict({ verdict: 'approve' })).toEqual({ verdict: 'approve' });
     expect(parseReviewerVerdict({ verdict: 'changes', note: '- fix' })).toEqual({ verdict: 'changes', note: '- fix' });
@@ -874,6 +969,7 @@ describe('v5 reviewer CLI (C7)', () => {
           "if (!packet.untrusted || packet.binding.card_id !== 'RV-CLI' || packet.scope_check.ok !== true) process.exit(3);",
           "if (process.env.V5_REVIEW_ID !== String(packet.review.review_id)) process.exit(4);",
           "if (!process.env.V5_VERDICT_FILE || !process.env.V5_SLOT || !process.env.V5_HEAD_SHA) process.exit(5);",
+          "await new Promise((resolve) => setTimeout(resolve, 180));",
           "writeFileSync(String(process.env.V5_VERDICT_FILE), JSON.stringify({ verdict: 'approve' }));",
           "console.log('review script ran');",
         ].join('\n'),
@@ -924,6 +1020,15 @@ describe('v5 reviewer CLI (C7)', () => {
       const pr = env.c.getPr('RV-CLI');
       expect(pr.approved_head_sha).toBe(cb.headSha);
       expect(pr.approved_by).toBe(REVIEWER);
+      // The async review command keeps running while lease/session heartbeats fire.
+      const reviewHeartbeats = env.c.db
+        .query("SELECT COUNT(*) AS n FROM api_usage WHERE method = 'POST' AND path GLOB '/v5/reviews/*/heartbeat'")
+        .get() as { n: number };
+      expect(Number(reviewHeartbeats.n)).toBeGreaterThanOrEqual(2);
+      const sessionHeartbeats = env.c.db
+        .query("SELECT COUNT(*) AS n FROM api_usage WHERE method = 'POST' AND path = '/v5/slots/heartbeat'")
+        .get() as { n: number };
+      expect(Number(sessionHeartbeats.n)).toBeGreaterThanOrEqual(2);
 
       // Roster validation: a worker slot cannot run as a reviewer.
       const badRoster = await runCliAsync(

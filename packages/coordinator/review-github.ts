@@ -5,6 +5,8 @@
 import { parseCardDefinition } from './cards';
 import type { GitHubHttp } from './github-api';
 
+const MAX_PAGES = 10;
+
 export interface ReviewDiffFile {
   filename: string;
   status: string;
@@ -41,6 +43,7 @@ export interface ReviewCheckRun {
 export interface ReviewChecksResult {
   available: boolean;
   check_runs: ReviewCheckRun[];
+  truncated?: boolean;
   error?: string;
 }
 
@@ -72,28 +75,43 @@ export function createGitHubReviewReader(options: {
   }
 
   return {
-    async readDiff({ prNumber }) {
+    async readDiff({ prNumber, headSha }) {
       if (!prNumber) return { available: false, files: [], error: 'pull request is not open yet' };
-      const result = await getJson(`/repos/${repo}/pulls/${prNumber}/files?per_page=100`);
-      if (result.status !== 200 || !Array.isArray(result.data)) {
-        return { available: false, files: [], error: `pull request files failed with HTTP ${result.status}` };
+      if (!headSha) return { available: false, files: [], error: 'review head SHA is missing' };
+      // Pin the diff to the reviewed head; if the PR moved, fail closed.
+      const pr = await getJson(`/repos/${repo}/pulls/${prNumber}`);
+      if (pr.status !== 200 || !pr.data || typeof pr.data !== 'object') {
+        return { available: false, files: [], error: `pull request read failed with HTTP ${pr.status}` };
+      }
+      const actualHead = String(pr.data?.head?.sha ?? '').toLowerCase();
+      if (actualHead !== String(headSha).toLowerCase()) {
+        return { available: false, files: [], error: 'pull request head does not match the review head SHA' };
       }
       const files: ReviewDiffFile[] = [];
-      for (const raw of result.data) {
-        if (!raw || typeof raw !== 'object') continue;
-        const filename = typeof raw.filename === 'string' ? raw.filename : '';
-        if (!filename) continue;
-        const file: ReviewDiffFile = {
-          filename,
-          status: typeof raw.status === 'string' ? raw.status : 'modified',
-          additions: Number.isFinite(Number(raw.additions)) ? Number(raw.additions) : 0,
-          deletions: Number.isFinite(Number(raw.deletions)) ? Number(raw.deletions) : 0,
-          changes: Number.isFinite(Number(raw.changes)) ? Number(raw.changes) : 0,
-        };
-        if (typeof raw.patch === 'string') file.patch = raw.patch;
-        files.push(file);
+      let truncated = false;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        const result = await getJson(`/repos/${repo}/pulls/${prNumber}/files?per_page=100&page=${page}`);
+        if (result.status !== 200 || !Array.isArray(result.data)) {
+          return { available: false, files: [], error: `pull request files failed with HTTP ${result.status}` };
+        }
+        for (const raw of result.data) {
+          if (!raw || typeof raw !== 'object') continue;
+          const filename = typeof raw.filename === 'string' ? raw.filename : '';
+          if (!filename) continue;
+          const file: ReviewDiffFile = {
+            filename,
+            status: typeof raw.status === 'string' ? raw.status : 'modified',
+            additions: Number.isFinite(Number(raw.additions)) ? Number(raw.additions) : 0,
+            deletions: Number.isFinite(Number(raw.deletions)) ? Number(raw.deletions) : 0,
+            changes: Number.isFinite(Number(raw.changes)) ? Number(raw.changes) : 0,
+          };
+          if (typeof raw.patch === 'string') file.patch = raw.patch;
+          files.push(file);
+        }
+        if (result.data.length < 100) break;
+        if (page === MAX_PAGES) truncated = true;
       }
-      return { available: true, files, truncated: files.length >= 100 };
+      return { available: true, files, truncated };
     },
 
     async readCardDefinition({ cardId, baseBranch }) {
@@ -125,30 +143,41 @@ export function createGitHubReviewReader(options: {
 
     async readChecks({ headSha }) {
       if (!headSha) return { available: false, check_runs: [], error: 'head SHA is missing' };
-      const result = await getJson(`/repos/${repo}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`);
-      if (result.status !== 200 || !Array.isArray(result.data?.check_runs)) {
-        return { available: false, check_runs: [], error: `check runs read failed with HTTP ${result.status}` };
-      }
       const runs: ReviewCheckRun[] = [];
-      for (const raw of result.data.check_runs) {
-        if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string' || raw.name.length === 0) continue;
-        const id = Number(raw.id);
-        runs.push({
-          ...(Number.isFinite(id) && id > 0 ? { id } : {}),
-          name: raw.name,
-          status: typeof raw.status === 'string' ? raw.status : 'unknown',
-          conclusion: typeof raw.conclusion === 'string' ? raw.conclusion : null,
-          url:
-            typeof raw.details_url === 'string'
-              ? raw.details_url
-              : typeof raw.html_url === 'string'
-                ? raw.html_url
-                : null,
-        });
+      let total: number | null = null;
+      let truncated = false;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        const result = await getJson(
+          `/repos/${repo}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100&page=${page}`,
+        );
+        if (result.status !== 200 || !Array.isArray(result.data?.check_runs)) {
+          return { available: false, check_runs: [], error: `check runs read failed with HTTP ${result.status}` };
+        }
+        if (Number.isFinite(Number(result.data.total_count))) total = Number(result.data.total_count);
+        for (const raw of result.data.check_runs) {
+          if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string' || raw.name.length === 0) continue;
+          const id = Number(raw.id);
+          runs.push({
+            ...(Number.isFinite(id) && id > 0 ? { id } : {}),
+            name: raw.name,
+            status: typeof raw.status === 'string' ? raw.status : 'unknown',
+            conclusion: typeof raw.conclusion === 'string' ? raw.conclusion : null,
+            url:
+              typeof raw.details_url === 'string'
+                ? raw.details_url
+                : typeof raw.html_url === 'string'
+                  ? raw.html_url
+                  : null,
+          });
+        }
+        if (result.data.check_runs.length < 100) break;
+        if (total != null && runs.length >= total) break;
+        if (page === MAX_PAGES) truncated = true;
       }
+      if (total != null && runs.length < total) truncated = true;
       // Highest check-run id is the newest run for a re-run check name.
       runs.sort((a, b) => (b.id ?? 0) - (a.id ?? 0));
-      return { available: true, check_runs: runs };
+      return { available: true, check_runs: runs, truncated };
     },
   };
 }

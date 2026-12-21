@@ -136,7 +136,7 @@ writes one best-effort `api_usage` row.
 | `POST /v5/claims/:id/submit` | owner slot | `{ head_sha, title?, body?, base_branch? }` | `{ state: 'in_review', pull_request_id, outbox_id, dedupe_key, dedupe }` |
 | `POST /v5/claims/:id/release` | owner slot | — | release result (prior state, locks kept for `changes`) |
 | `POST /v5/claims/:id/scope` | owner slot | `{ scope: string[] }` | `{ scope, scope_digest, voided }` |
-| `POST /v5/reviews/claim` | reviewer slot | `{ card_id?, takeover? }` | review view (`review_id`, `card_id`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`); without `card_id`, picks the oldest unleased review while skipping another reviewer's first-refusal reservation, or returns `NOT_OWNER` with `old_slot`/`exclusive_until`; `card_id` claim returns `NOT_OWNER` when that card is the reserved oldest re-review |
+| `POST /v5/reviews/claim` | reviewer slot | `{ card_id?, takeover? }` | review view (`review_id`, `card_id`, `lease_expires_at`, `head_sha`, `scope_digest`, `manifest_digest`); a new review is claimable only after its PR is open, otherwise `CARD_STATE`; without `card_id`, picks the oldest unleased review while skipping another reviewer's first-refusal reservation, or returns `NOT_OWNER` with `old_slot`/`exclusive_until`; `card_id` claim returns `NOT_OWNER` when that card is the reserved oldest re-review |
 | `GET /v5/reviews/:id/packet` | active review owner | — | review packet: binding, card, PR, worker evidence, PR diff, scope check, CI status; see section 6.5 |
 | `POST /v5/reviews/:id/heartbeat` | reviewer slot | — | review view with slid lease (capped at max hold) |
 | `POST /v5/reviews/:id/approve` | reviewer slot | `{ head_sha, scope_digest, manifest_digest }` | `{ verdict: 'approved', ... }` |
@@ -286,7 +286,9 @@ Submit validates state, never capacity.
 
 ### 6.5 Review leases, FIFO, approval binding
 
-`claimReview(slot, cardId?, { takeover? })` requires a reviewer slot. With
+`claimReview(slot, cardId?, { takeover? })` requires a reviewer slot and an
+open PR for a new review (`pr_number` set or PR state `open`); while the PR
+is still opening, the claim returns `CARD_STATE`. With
 `cardId`: the card must be `in_review`; an existing active review returns
 itself for the owner, or `NOT_OWNER` for another reviewer unless
 `takeover: true` (old review becomes `taken_over`). Without `cardId`: pick
@@ -322,12 +324,15 @@ fails. The packet binds `(card, claim, epoch, head SHA, scope digest,
 manifest digest)`, includes card write paths and acceptance criteria plus
 the definition from `docs/backlog/<ID>.md`, worker evidence from the
 `create_pr` outbox payload, a scope check (changed files vs write paths,
-protected gate paths, scope-digest match), PR diff files, and CI check runs
+protected gate paths, scope digest recomputed from write paths against the
+stored card digest and review binding), PR diff files, and CI check runs
 (`CI gate`). `createGitHubReviewReader` performs the read-only GitHub
-requests with the coordinator's installation token; `serve` attaches it when
-the App flags are set. Packet free text is marked untrusted, redacted with
-`redactSecrets`, and clipped; a review lease that expires during remote reads
-fails with `LEASE_EXPIRED`.
+requests with the coordinator's installation token, pins the diff to the
+review's head SHA (a moved PR head fails the diff read), paginates PR files
+and check runs up to 10 pages each, and reports truncation; `serve` attaches
+it when the App flags are set. Packet free text is marked untrusted, redacted
+with `redactSecrets`, and clipped; a review lease that expires during remote
+reads fails with `LEASE_EXPIRED`.
 
 **No-reviewer-online alert:** `checkReviewAlerts` (run by `maintenance`,
 `serve` every 1 s, and each queue poll tick) counts reviewer slots with a
@@ -622,7 +627,7 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `backup create --db <path> --work-dir <dir> --out-dir <dir> [--offhost <dir>] [--repo <dir>] --key-file <file>` / `backup verify --backup <file> --key-file <file>` / `backup restore --backup <file> --target <db> --key-file <file> [--overwrite]` | C4: encrypted snapshot (`VACUUM INTO`, integrity check, AES-256-GCM, off-host copy checksum, retention: default 1 per day for 7 days, no hourly copies, newest kept; user decision 2026-12-21); verify; restore to a fresh DB with integrity/row-count/manifest-digest checks; key file holds a base64 32-byte key or a passphrase. `serve --backup-dir <dir> --backup-key-file <file> [--backup-offhost-dir <dir>] [--backup-interval-ms N]` runs `startBackupLoop` (default 60 s, min 1000 ms, single-flight) |
 | `ruleset plan` / `ruleset drift --current <ruleset.json> [--repo-settings <repo.json>]` | C4: print the v5 ruleset template (live blocked) / compare a ruleset read-back and repo settings (`allow_auto_merge: false`, default branch `main`) with the template (exit 1 on drift). No apply command in C4 |
 | `worker wait --config <client.json> [--cursor N] [--timeout-ms N]` / `worker reconcile ...` / `worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command> [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]` | C6: fail-closed worker client commands; `run` validates the roster slot role/PC, waits, claims, prepares a fresh worktree, heartbeats, pushes, waits for push, submits and cleans up; work command gets `V5_*` env vars and its stdout goes to stderr |
-| `reviewer wait --config <client.json> [--cursor N] [--timeout-ms N]` / `reviewer packet --config <client.json> --review <id>` / `reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command> [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]` | C7: fail-closed reviewer client commands; `run` validates the roster slot is a reviewer on that PC, waits, claims, fetches the packet, heartbeats the review lease, runs the review command in a temp directory outside the repo with `V5_PACKET_FILE`, `V5_VERDICT_FILE` and binding `V5_*` env vars, applies the verdict file (`approve` or `changes` with non-empty `note`), and cleans up. Review command stdout goes to stderr; the CLI prints a JSON summary |
+| `reviewer wait --config <client.json> [--cursor N] [--timeout-ms N]` / `reviewer packet --config <client.json> --review <id>` / `reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command> [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]` | C7: fail-closed reviewer client commands; `run` validates the roster slot is a reviewer on that PC, waits for `review.available` or a timeout, claims (oldest unleased, PR must be open), fetches the packet, heartbeats the review lease, runs the review command asynchronously in the `--repo` working directory (default: current directory) with `V5_PACKET_FILE`, `V5_VERDICT_FILE` and binding `V5_*` env vars, applies the verdict file (`approve` or `changes` with non-empty `note`), and cleans up. Heartbeats continue while the command runs; abort kills the command and makes no verdict apply. Review command stdout goes to stderr; the CLI prints a JSON summary |
 
 ## 11. Invariants (checked by the C2 suite)
 

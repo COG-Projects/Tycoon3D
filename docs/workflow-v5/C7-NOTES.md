@@ -37,9 +37,16 @@ Closed the four reviewer gaps from the first C7 notes list:
   for review events, claims FIFO, reads the packet, heartbeats the 15-minute
   review lease (capped at 60 minutes) while the review command runs, and
   applies `approve` or `changes` with a consolidated note. `reviewer run`
-  passes the packet as a temp `V5_PACKET_FILE` outside the repo and a
-  `V5_VERDICT_FILE`; the review command writes `{ "verdict": "approve" }` or
-  `{ "verdict": "changes", "note": "..." }`. The coordinator now emits
+  runs the review command asynchronously in the `--repo` working directory
+  (default: current directory), so lease/session heartbeats keep firing while
+  it works and an abort kills it; it passes the packet as a temp
+  `V5_PACKET_FILE` outside the repo and a `V5_VERDICT_FILE`, and the review
+  command writes `{ "verdict": "approve" }` or
+  `{ "verdict": "changes", "note": "..." }`. The loop waits for
+  `review.available` or a wait timeout before claiming (it does not claim on
+  startup or unrelated events) and fails closed on a wrong-role `NOT_OWNER`
+  instead of parking. A new review is claimable only after its PR is open;
+  `claimReview` returns `CARD_STATE` while the PR is `opening`. The coordinator now emits
   `review.available` and wakes the oldest eligible waiting reviewer when a new
   unleased review's PR is open (`create_pr` complete), on review lease expiry,
   and when a reviewer heartbeats while parked; a reviewer that calls `wait`
@@ -55,13 +62,16 @@ Closed the four reviewer gaps from the first C7 notes list:
   write paths and acceptance criteria (plus the definition from
   `docs/backlog/<ID>.md`), worker evidence from the `create_pr` outbox
   payload, a scope-check result (changed files vs write paths, protected gate
-  paths, scope-digest match), PR diff files, and CI check runs. Remote reads
+  paths, scope digest recomputed from write paths against the stored card
+  digest and review binding), PR diff files, and CI check runs. Remote reads
   use the coordinator's GitHub App installation through
-  `createGitHubReviewReader` (wired in `runtime.ts` and `serve`). All free
-  text is labelled untrusted, redacted with `redactSecrets`, and clipped. A
-  missing or failing reader returns a partial packet with `available: false`
-  and redacted errors; losing the review lease during remote reads fails
-  closed with `LEASE_EXPIRED`.
+  `createGitHubReviewReader` (wired in `runtime.ts` and `serve`); the reader
+  pins the diff to the review's head SHA (a moved PR head fails the diff
+  read), paginates PR files and check runs up to 10 pages each, and reports
+  truncation. All free text is labelled untrusted, redacted with
+  `redactSecrets`, and clipped. A missing or failing reader returns a partial
+  packet with `available: false` and redacted errors; losing the review lease
+  during remote reads fails closed with `LEASE_EXPIRED`.
 - **Re-review first refusal.** `claimReview` now gives the reviewer who
   requested changes a 5-minute exclusive re-review window from the new
   claim's `submitted_at`, only when that claim has no review row yet, the
@@ -83,7 +93,13 @@ Closed the four reviewer gaps from the first C7 notes list:
   `serve` runs a 1-second maintenance tick, and each queue poll tick runs
   maintenance before polling.
 
-Tests: `tests/coordinator/c7-reviewer.test.ts` (17 tests).
+Review wait fails closed on SIGINT/abort (the long-poll request carries the
+abort signal), and the loop's session-loss path also stops a parked wait
+promptly. The review command is spawned asynchronously so the lease heartbeat
+cannot stall behind it; abort kills the command tree (taskkill on Windows).
+
+Tests: `tests/coordinator/c7-reviewer.test.ts` (19 tests, including PR-open
+gating, wrong-role fail-closed and CLI heartbeat-during-command checks).
 
 ## Gaps still open before the pilot
 
