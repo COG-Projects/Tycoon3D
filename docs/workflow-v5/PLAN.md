@@ -1703,9 +1703,13 @@ earlier only if they cannot affect the live gate or queue.
   running and `tests/architecture/docs-contract.test.ts` pins its links, size
   and terms.
 - **`docs/ideas/` folder:** a place for proposals for later (one file per
-  idea, status line at the top). It is in `TOOLING_PATHS`, so tooling PRs can
-  add or edit idea files without a card; ideas are not rules or active work
-  until promoted to a card or the plan.
+  idea, status line at the top). `packages/board/policy.ts` is a protected
+  gate path, so `docs/ideas/**` is added to `TOOLING_PATHS` in the C7
+  gate-maintenance PR (with the workflow change), not in a tooling PR. The
+  draft `docs/ideas/readme-rewrite.md` stays as an untracked local file until
+  then; after that PR merges, land `docs/ideas/` (plus a short `README.md`)
+  as a tooling PR. Ideas are not rules or active work until promoted to a
+  card or the plan.
 
 ## 14. Handoff reply
 
@@ -1947,11 +1951,13 @@ pilot).
   Taskmaster 2's skills work: PRs #246/#247 already on main add
   `.agents/skills/**` (6 skills, 213 tracked files), `skills-lock.json`,
   `TOOLING_PATHS` entries, the AGENTS.md project-skills bullet and the
-  roles/README section. Finished the gaps in tooling PRs: `docs/ideas/**`
-  added to `TOOLING_PATHS`; project-skills line added to both v4 prompt
-  templates (kept under the 3 KB docs-contract budget); PLAN section 13.1
-  "Later ideas" lists skills carry-over to v5 prompts, the README rewrite
-  (at/after C7) and the ideas folder; PLAN open-decisions backup row fixed
-  to the decided values; `docs/ideas/README.md` + `readme-rewrite.md`
-  committed. No live changes; skills are not active v5 rules; `Tycoon3D`
+  roles/README section. Finished the gaps: project-skills line added to both
+  v4 prompt templates (kept under the 3 KB docs-contract budget); PLAN
+  section 13.1 "Later ideas" lists skills carry-over to v5 prompts, the
+  README rewrite (at/after C7) and the ideas folder; PLAN open-decisions
+  backup row fixed to the decided values. Local v5 scope check rejected a
+  tooling edit to `packages/board/policy.ts` (GATE_PATH_PROTECTED), so
+  `docs/ideas/**` goes into `TOOLING_PATHS` in the C7 gate-maintenance PR;
+  `docs/ideas/readme-rewrite.md` stays an untracked local file until then.
+  No live changes; skills are not active v5 rules; `Tycoon3D`
   protection/rulesets/queue untouched; `v5-spike` untouched.
