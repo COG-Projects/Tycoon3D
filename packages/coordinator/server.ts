@@ -185,7 +185,12 @@ async function route(
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) {
       throw new CoordinatorError('INVALID_REQUEST', 'timeout_ms must be 0..60000');
     }
-    const result = await coordinator.wait(slot.id, { cursor: Number(cursorRaw), timeoutMs });
+    const claimableRaw = url.searchParams.get('claimable');
+    if (claimableRaw !== null && claimableRaw !== '0' && claimableRaw !== '1' && claimableRaw !== 'true' && claimableRaw !== 'false') {
+      throw new CoordinatorError('INVALID_REQUEST', 'claimable must be 0, 1, true or false');
+    }
+    const claimable = claimableRaw === null ? true : claimableRaw === '1' || claimableRaw === 'true';
+    const result = await coordinator.wait(slot.id, { cursor: Number(cursorRaw), timeoutMs, claimable });
     return ok(result);
   }
   if (method === 'POST' && pathname === '/v5/claims') {

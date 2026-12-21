@@ -39,7 +39,11 @@ export interface WorkerClaimView {
 /** The subset of CoordinatorClient the worker loop calls (PLAN 5.4 / CONTRACT route table). */
 export interface WorkerClientPort {
   slotHeartbeat(idempotencyKey?: string): Promise<any>;
-  waitEvents(cursor?: number, timeoutMs?: number): Promise<{ events: WorkerEvent[]; cursor: number; timed_out?: boolean }>;
+  waitEvents(
+    cursor?: number,
+    timeoutMs?: number,
+    opts?: { claimable?: boolean },
+  ): Promise<{ events: WorkerEvent[]; cursor: number; timed_out?: boolean }>;
   claimCard(cardId: string, idempotencyKey?: string): Promise<WorkerClaimView>;
   heartbeatClaim(claimId: number, idempotencyKey?: string): Promise<any>;
   releaseClaim(claimId: number, idempotencyKey?: string): Promise<any>;
@@ -56,8 +60,7 @@ export interface WorkerWorkContext {
   cardId: string;
   claim: WorkerClaimView;
   worktree: ClaimWorktree;
-  /** True once the claim lease is lost, the loop stops, or work must stop. */
-  aborted: () => boolean;
+  /** Aborted when the claim lease is lost, the session is lost, or the loop stops. */
   signal: AbortSignal;
 }
 
@@ -109,8 +112,6 @@ export interface WorkerLoopOptions {
   pushTimeoutMs?: number;
   /** Long-poll timeout for `wait`. Default 25 s (server maximum 60 s). */
   waitTimeoutMs?: number;
-  /** Cards to try before waiting for a `card.claimable` event. */
-  initialCandidates?: string[];
   onLog?: (line: string) => void;
 }
 
@@ -208,7 +209,7 @@ export function resolveClaimBase(
 ): string {
   if (typeof claim.base_sha === 'string' && SHA_RE.test(claim.base_sha.toLowerCase())) return claim.base_sha.toLowerCase();
   const branchRaw = typeof claim.base_branch === 'string' && claim.base_branch.length > 0 ? claim.base_branch : 'main';
-  if (!/^[A-Za-z0-9._/-]+$/.test(branchRaw) || branchRaw.includes('..')) {
+  if (!/^[A-Za-z0-9._/-]+$/.test(branchRaw) || branchRaw.startsWith('-') || branchRaw.includes('..')) {
     throw new WorkerLoopError('NO_BASE', `unsafe base branch name: ${branchRaw}`);
   }
   if (opts.fetch !== false) {
@@ -273,10 +274,9 @@ export class WorkerLoop {
     this.pushTimeoutMs = Math.max(1, options.pushTimeoutMs ?? 120_000);
     this.waitTimeoutMs = Math.max(1, Math.min(60_000, options.waitTimeoutMs ?? 25_000));
     this.log = options.onLog ?? (() => {});
-    for (const cardId of options.initialCandidates ?? []) this.candidates.push({ cardId, priority: 1 });
   }
 
-  /** Last event sequence consumed from the coordinator (replayed on restart). */
+  /** Last event sequence consumed from the coordinator (diagnostic only; the cursor is not persisted). */
   position(): number {
     return this.cursor;
   }
@@ -418,7 +418,6 @@ export class WorkerLoop {
           cardId: claim.card_id,
           claim,
           worktree,
-          aborted: () => workAbort.signal.aborted,
           signal: workAbort.signal,
         })) ?? {};
       if (leaseError) throw leaseError;
@@ -465,7 +464,10 @@ export class WorkerLoop {
   private async cleanupFailedClaim(claim: WorkerClaimView): Promise<void> {
     this.log(`releasing claim ${claim.claim_id} and removing its worktree`);
     try {
-      await this.client.releaseClaim(claim.claim_id);
+      const release = await this.client.releaseClaim(claim.claim_id);
+      if (release && release.released === false) {
+        this.log(`release of claim ${claim.claim_id} is pending the in-flight push; the coordinator quarantines it when the push ends`);
+      }
     } catch {
       // Lease lost, already submitted, or stale epoch: the claim is not ours to end.
     }
@@ -525,6 +527,7 @@ export class WorkerLoop {
           await this.completeClaim(claim, controller.signal);
           summary.submitted += 1;
         } catch (error) {
+          if (sessionError) throw sessionError;
           if (error instanceof WorkerLoopError && error.code === 'ABORTED' && externalAborted()) break;
           throw error;
         }
@@ -562,26 +565,41 @@ export class WorkerLoop {
         throw new WorkerLoopError('PUSH_TIMEOUT', `push for claim ${claim.claim_id} did not finish within ${this.pushTimeoutMs} ms`);
       }
       const timeoutMs = Math.max(1, Math.min(this.waitTimeoutMs, remaining));
-      const batch = await this.client.waitEvents(this.cursor, timeoutMs);
+      // Park for events only: never pull claimable cards while a push is pending.
+      const batch = await this.client.waitEvents(this.cursor, timeoutMs, { claimable: false });
+      const events = Array.isArray(batch?.events) ? batch.events : [];
       const nextCursor = Number(batch?.cursor);
       if (Number.isFinite(nextCursor) && nextCursor > this.cursor) this.cursor = nextCursor;
-      for (const event of Array.isArray(batch?.events) ? batch.events : []) {
+      for (let i = 0; i < events.length; i += 1) {
+        const event = events[i]!;
         const payload = event.payload && typeof event.payload === 'object' ? event.payload : {};
         const ours = Number(payload.claim_id) === Number(claim.claim_id);
         if (ours && event.type === 'claim.pushed') {
+          this.stashCardEvents(events.slice(i + 1));
           const pushedHead = String(payload.head_sha ?? '').toLowerCase();
           if (pushedHead === headSha) return;
           throw new WorkerLoopError('PUSH_FAILED', `push finished at ${pushedHead || 'unknown head'}, expected ${headSha}`);
         }
         if (ours && event.type === 'claim.push_failed') {
+          this.stashCardEvents(events.slice(i + 1));
           throw new WorkerLoopError('PUSH_FAILED', String(payload.error ?? 'push failed'));
         }
         if (ours && (event.type === 'claim.expired' || event.type === 'claim.released' || event.type === 'claim.quarantined')) {
+          this.stashCardEvents(events.slice(i + 1));
           throw new WorkerLoopError('LEASE_LOST', `claim ${claim.claim_id} ended while the push was in flight (${event.type})`);
         }
-        if (event.type === 'card.claimable' || event.type === 'card.changes' || event.type === 'card.blocked') {
-          this.pendingEvents.push(event);
-        }
+        this.stashCardEvents([event]);
+      }
+    }
+  }
+
+  /** Keep card events for the next claim search (the cursor has moved past them). */
+  private stashCardEvents(events: readonly WorkerEvent[]): void {
+    for (const event of events) {
+      const payload = event && event.payload && typeof event.payload === 'object' ? event.payload : {};
+      if (typeof payload.card_id !== 'string' || payload.card_id.length === 0) continue;
+      if (event.type === 'card.claimable' || event.type === 'card.changes' || event.type === 'card.blocked') {
+        this.pendingEvents.push(event);
       }
     }
   }

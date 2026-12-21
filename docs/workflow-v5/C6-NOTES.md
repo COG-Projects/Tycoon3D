@@ -84,18 +84,34 @@ the pilot.**
 - **Claimable card wakes** (`core.ts`): workers now learn of free cards instead
   of only `changes` cards.
   - `nextClaimableForSlotLocked`: picks the slot's own `changes` card inside
-    the 5-minute first-refusal window first, then the oldest conflict-free
-    `ready`/`changes` card. Skips cards whose scope overlaps another card's
-    lock, `ready` cards at the WIP cap, and `ready` cards while a sweep claim
-    is in flight.
-  - `notifyNextClaimable`: wakes the oldest eligible waiting worker with a
-    persisted `card.claimable` event. It runs after `addCard` (ready cards),
-    `claimCard` (next waiter gets the next card), `releaseClaim`,
-    `expireLeases` and `dispatchOutbox` (accept frees capacity).
-  - `wait`: a worker that registers with a claimable card gets a
-    `card.claimable` event at once. `changes` cards inside their first-refusal
-    window stay with the request-changes wake, so the old slot keeps its
-    exclusive window while parked (C2 first-refusal test unchanged).
+    the 5-minute first-refusal window first (exclusive), then the oldest
+    conflict-free `ready`/`changes` card. It mirrors `claimCard`: a `changes`
+    card inside its window is reserved for the old slot and skipped by others
+    only while the old slot is online and waiting; otherwise any worker can
+    take it (non-exclusive, `first_refusal_until` = window end). Skips cards
+    whose scope overlaps another card's lock, `ready` cards at the WIP cap,
+    and cards while a sweep claim is in flight.
+  - Wake eligibility (`slotEligibleForWake`): unrevoked worker slot, fresh
+    60 s session heartbeat, no active claim in `claimed`/`submitting`/
+    `in_review`, no active review lease. The same rule gates the immediate
+    wake in `wait`, so a busy worker parks instead of being handed a card.
+  - `notifyNextClaimable`: wakes the oldest eligible waiter that has a
+    claimable card (FIFO with fallback to the next eligible waiter). It runs
+    after `addCard` (ready cards), `claimCard` (next waiter gets the next
+    card), `releaseClaim`, `expireLeases`, `dispatchOutbox` (accept frees
+    capacity) and `slotHeartbeat` (a slot came online).
+  - `wait`: a worker that registers with a claimable, non-exclusive card gets
+    a `card.claimable` event at once. A parked old slot in its window is not
+    woken at registration; it keeps the reservation and gets its exclusive
+    card on the next wake trigger (the C2 first-refusal test is unchanged).
+    `wait` also takes `claimable: false` (`GET /v5/wait?...&claimable=0`):
+    it parks without announcing cards (used while a worker waits for its
+    push).
+  - `deliverSlotEvents`: after `dispatchOutbox` and `expireLeases`, parked
+    waiters with pending slot-targeted events (e.g. `claim.pushed`,
+    `claim.push_failed`, `claim.expired`) get them at once, with the same
+    event batch a cursor replay would return. This keeps the cursor rule
+    (never repeat or skip an event).
   - `POST /v5/slots/heartbeat` (any slot) + `CoordinatorClient.slotHeartbeat`
     refresh the 60 s slot session heartbeat that wake eligibility uses.
 - **Worker slot loop** (`packages/coordinator/worker-loop.ts`):
@@ -107,18 +123,24 @@ the pilot.**
     and throws fail-closed errors (auth, protocol, network). Own
     `card.changes` events are tried before `card.claimable` events.
   - `completeClaim` resolves the base (claim base, else `origin/<branch>`, else
-    local branch), creates the fresh worktree, keeps it via
-    `reconcile([{claimId, epoch}])`, heartbeats the claim lease while `work`
-    runs (default 60 s; a heartbeat failure aborts `work` and ends with
-    `LEASE_LOST`), requires a clean worktree with a new commit
-    (`WORKTREE_DIRTY`, `NO_COMMIT`), builds the bundle (`base..HEAD`),
-    uploads it, waits for `claim.pushed` (or `claim.push_failed`,
-    `PUSH_FAILED`; timeout `PUSH_TIMEOUT`), submits, removes the worktree and
-    reconciles. Any failure releases the claim (best effort), removes the
-    worktree and rethrows.
+    local branch; branch names with `..` or a leading `-` are rejected), creates
+    the fresh worktree, keeps it via `reconcile([{claimId, epoch}])`,
+    heartbeats the claim lease while `work` runs (default 60 s; a heartbeat
+    failure aborts `work` and ends with `LEASE_LOST`), requires a clean worktree
+    with a new commit (`WORKTREE_DIRTY`, `NO_COMMIT`), builds the bundle
+    (`base..HEAD`), uploads it, waits for `claim.pushed` in a cards-off park
+    (`waitEvents(cursor, timeout, { claimable: false })`, so a second ready
+    card is never announced or taken; `claim.push_failed` → `PUSH_FAILED`,
+    timeout → `PUSH_TIMEOUT`), submits, removes the worktree and reconciles.
+    Card events that follow the claim event in one batch move to
+    `pendingEvents` (the cursor has passed them; nothing is dropped). A failed
+    worktree preparation is cleaned up like any other failure. On failure the
+    client releases the claim (best effort; a release during an in-flight push
+    is logged as pending quarantine), removes the worktree and rethrows.
   - `run` reconciles leftovers at start, sends the slot session heartbeat (a
-    failure stops the loop with `SESSION_LOST`), and stops on abort or
-    `maxClaims`.
+    failure stops the loop with `SESSION_LOST`, including a failure while work
+    runs), and stops on abort or `maxClaims`. The work context exposes
+    `signal` (aborted on lease loss, session loss or stop).
   - Helpers: `resolveClaimBase`, `createClaimBundle`, `worktreeHead`,
     `isWorktreeClean`, `WorkerLoopError`.
 - **Worker CLI** (`cli.ts` `worker`):
@@ -127,23 +149,32 @@ the pilot.**
     [--push-timeout-ms] [--max-claims]` runs the loop; the work command runs in
     the fresh worktree with `V5_SLOT`, `V5_CARD_ID`, `V5_CLAIM_ID`, `V5_EPOCH`,
     `V5_BRANCH`, `V5_WORKTREE`, `V5_BASE_SHA`, `V5_SCOPE`. With `--roster` the
-    slot must be a worker on that PC.
+    slot must be a worker on that PC. The work command inherits stdin and
+    stderr; its stdout goes to stderr so the final JSON summary stays clean.
   - `worker reconcile --repo --worktrees --pc --slot [--keep <claimId[:epoch]>,…]`
     removes ended, expired and leftover claim worktrees for one slot.
   - `worker wait --config [--cursor N] [--timeout-ms N]` prints the next event
     batch (prompt helper).
-- **Tests:** `tests/coordinator/c6-wake.test.ts` (5): ready-card wake to the
+- **Tests:** `tests/coordinator/c6-wake.test.ts` (8): ready-card wake to the
   oldest waiter only; existing ready card at once, oldest first; lock-conflict
-  skip and non-conflicting wake; first-refusal window keeps `changes` out of
-  wait registration until it ends; slot heartbeat route + Idempotency-Key.
-  `tests/coordinator/c6-worker-loop.test.ts` (6): full loop over a real HTTP
+  skip and non-conflicting wake; first refusal applies only while the old slot
+  is online and waiting; a parked old slot keeps first refusal and gets its
+  exclusive card on the next wake trigger; a busy worker parks and is woken
+  after it releases its claim; `claimable: false` parks without announcing
+  ready cards; slot heartbeat route + Idempotency-Key.
+  `tests/coordinator/c6-worker-loop.test.ts` (8): full loop over a real HTTP
   `createApp` + `CoordinatorClient` + real git worktree (wait → claim →
   commit → bundle → fake push outbox → submit → cleanup, heartbeats counted);
   work throw → release + cleanup; `WORKTREE_DIRTY` and `NO_COMMIT`; lease loss
   during work → `LEASE_LOST` + cleanup; rejected push → `PUSH_FAILED` +
-  cleanup; CLI `worker reconcile` and `worker run` end-to-end against a live
-  loopback hardened host with `--roster` validation.
-  Coordinator suite: 160 tests in 28 files pass; `cutover:check` 10/10.
+  cleanup; the push wait does not announce or consume a second ready card
+  (exactly one `card.claimable` event); slot session loss during work →
+  `SESSION_LOST` + cleanup; CLI `worker reconcile` and `worker run`
+  end-to-end against a live loopback hardened host with `--roster` validation.
+  `tests/coordinator/wait.test.ts`: the C2 "nothing new" timeout check claims
+  the announced card first (a still-claimable card is announced again by
+  design at wait registration).
+  Coordinator suite: 165 tests in 28 files pass; `cutover:check` 10/10.
 - Not verified: the loop ran against the fake GitHub outbox handlers only;
   no real GitHub push/PR from the loop and no real multi-PC run.
 

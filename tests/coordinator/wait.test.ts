@@ -37,8 +37,10 @@ describe('v5 events and FIFO wait wake (C2)', () => {
     // Same cursor: the event is replayed from the persisted log.
     const replay = await env.c.wait(WORKER, { cursor, timeoutMs: 25 });
     expect(replay.events.some((event: any) => event.type === 'card.claimable')).toBe(true);
-    // Newer cursor: nothing new, so it times out.
-    const quiet = await env.c.wait(WORKER, { cursor: woken.cursor, timeoutMs: 25 });
+    // The non-exclusive card can be claimed; with nothing new and nothing
+    // claimable, a newer cursor times out.
+    expect(env.c.claimCard(WORKER, 'WT-1').epoch).toBe(2);
+    const quiet = await env.c.wait(WORKER, { cursor: latestSeq(env.c), timeoutMs: 25 });
     expect(quiet.events).toEqual([]);
     expect(quiet.timed_out).toBe(true);
     env.close();

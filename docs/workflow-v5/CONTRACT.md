@@ -129,7 +129,7 @@ writes one best-effort `api_usage` row.
 | `GET /v5/health` | open | — | protocol, epoch, instance id, status summary |
 | `GET /v5/status` | any slot | — | coordinator epoch, sync state, breaker, manifest status, counts, cards/WIP status |
 | `POST /v5/slots/heartbeat` | any slot | — | `{ slot_id, session_heartbeat }`; refreshes the 60 s slot session heartbeat used for wake eligibility (C6 part 3) |
-| `GET /v5/wait?cursor=<seq>&timeout_ms=<n>` | any slot | `timeout_ms` default 25000, max 60000 | `{ events, cursor, timed_out }`; cursor is the last delivered `seq`; events are persisted and replayed for an older cursor |
+| `GET /v5/wait?cursor=<seq>&timeout_ms=<n>[&claimable=0|1]` | any slot | `timeout_ms` default 25000, max 60000; `claimable` default 1 | `{ events, cursor, timed_out }`; cursor is the last delivered `seq`; events are persisted and replayed for an older cursor; `claimable=0` parks without announcing cards |
 | `POST /v5/claims` | worker slot | `{ card_id }` | claim view (`claim_id`, `epoch`, `branch`, `lease_expires_at`, ...) |
 | `POST /v5/claims/:id/heartbeat` | owner slot | — | claim view with slid lease |
 | `POST /v5/claims/:id/push` | owner slot | headers `x-base-sha`, `x-head-sha`; body = git bundle bytes | `{ claim_id, card_id, epoch, head_sha, branch, outbox_id, dedupe_key, dedupe }` |
@@ -519,14 +519,24 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   minutes; expiry re-queues at the front; takeover supersedes the old lease.
 - Approval binds head, epoch, scope digest, and manifest digest; any change
   voids it. Request-changes round ≥3 blocks and releases locks.
-- Wait wake is FIFO: the oldest eligible waiter gets the oldest claimable
-  card. A claimable `ready` card wakes the oldest eligible waiter when it is
-  added, when a worker registers a `wait`, and after a claim, release or
-  outbox completion; cards that conflict with a held lock, `ready` cards at
-  the WIP cap and `ready` cards during a sweep are skipped. First refusal
-  wakes the online waiting old slot exclusively for 5 minutes; other workers
-  get the next card. `POST /v5/slots/heartbeat` keeps a slot online for wake
-  eligibility.
+- Wait wake is FIFO: the oldest eligible waiter that has a claimable card
+  gets it; if that waiter has none, the next eligible waiter is tried. A
+  waiter is eligible when its slot is an unrevoked worker with a fresh 60 s
+  session heartbeat, no active claim in `claimed`/`submitting`/`in_review`
+  and no active review lease. The next card mirrors `claim`: the slot's own
+  `changes` card inside its 5-minute first-refusal window first (exclusive),
+  then the oldest conflict-free `ready`/`changes` card; lock conflicts,
+  `ready` cards at the WIP cap and cards during a sweep are skipped. A
+  `changes` card in its window is reserved for the old slot only while that
+  slot is online and waiting; otherwise any worker gets it (non-exclusive).
+  Wake triggers: a worker `wait` on a claimable, non-exclusive card
+  (immediate; a busy worker parks), `addCard`, `claimCard`, `releaseClaim`,
+  `expireLeases`, outbox completion, `slotHeartbeat` and request-changes. A
+  parked old slot in its window keeps the reservation and gets its exclusive
+  card on the next wake trigger. `wait` also delivers pending slot-targeted
+  events (e.g. `claim.pushed`, `claim.expired`) to a parked waiter when they
+  are emitted; `claimable=0` parks without announcing cards (worker push
+  wait). `POST /v5/slots/heartbeat` keeps a slot online for wake eligibility.
 - Bundle validation rejects bad SHA, wrong base, non-ancestor base,
   non-fast-forward, out-of-scope, oversize, symlink, submodule, protected
   paths, and invalid paths; duplicate pushes are idempotent.

@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (160 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 (queue ejection/retry, batched poller, breaker) and v5 prompts, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (165 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 (queue ejection/retry, batched poller, breaker) and v5 prompts, then C7 cutover.**
 
-Last updated: 2026-12-21 (C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#250 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
+Last updated: 2026-12-21 (C6 part 3 audit fixes; C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#250 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -1993,3 +1993,29 @@ pilot).
   C6-NOTES, CONTRACT, PLAN. No live changes; no real GitHub write or
   multi-PC run; `Tycoon3D` protection/rulesets/queue untouched; `v5-spike`
   untouched. Next: C5 queue ejection/retry + batched poller/breaker, prompts.
+- **2026-12-21 — C6 part 3 audit fixes (PR #251 follow-up).** The read-only
+  auditor of PR #251 reproduced a hot loop in the push wait (each `wait` call
+  announced a second ready card at once, flooding events and starving the
+  outbox), dropped card events after `claim.pushed` in the same batch,
+  reported session loss during work as `ABORTED`, let busy slots get an
+  immediate card, and made first-refusal wakes disagree with `claimCard`.
+  Fixes: `nextClaimableForSlotLocked` mirrors `claimCard` (in-window
+  `changes` reserved only while the old slot is online and waiting; others
+  get it non-exclusive); `wait` uses wake eligibility and skips the immediate
+  wake for exclusive first-refusal cards; `notifyNextClaimable` tries
+  eligible waiters in FIFO order with fallback; `deliverSlotEvents` gives
+  parked waiters their pending slot-targeted events (e.g. `claim.pushed`)
+  after `dispatchOutbox` and `expireLeases`; `wait` accepts
+  `claimable: false` (`GET /v5/wait?…&claimable=0`) and the push wait uses
+  it; `slotHeartbeat` runs a wake check. `WorkerLoop` stashes card events
+  after the claim event in `pendingEvents`, cleans up failed preparation,
+  logs a release pending an in-flight push, rejects `-`/`..` base branches,
+  and reports `SESSION_LOST` during work; CLI work command stdout goes to
+  stderr so the JSON summary stays clean. Tests: `c6-wake.test.ts` 8 and
+  `c6-worker-loop.test.ts` 8 (new: first refusal only while the old slot
+  waits, parked old slot wake, busy worker park/wake, `claimable: false`,
+  push wait with a second ready card, session loss); `wait.test.ts` quiet
+  check claims the announced card first. Coordinator suite: 165 tests in 28
+  files pass; typecheck pass; `cutover:check` 10/10. Docs: C6-NOTES,
+  CONTRACT, PLAN. No live changes; no real GitHub write or multi-PC run;
+  `Tycoon3D` protection/rulesets/queue untouched; `v5-spike` untouched.
