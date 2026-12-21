@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 parts 1–2 (per-claim worktrees, worker worktree manager, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (149 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 worker loop/poller + C6 worker process wiring, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 parts 1–3 (per-claim worktrees, worker worktree manager, claimable card wakes, slot heartbeat route, worker loop + CLI, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (160 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 (queue ejection/retry, batched poller, breaker) and v5 prompts, then C7 cutover.**
 
-Last updated: 2026-12-21 (C6 part 2 worker worktree manager added; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#248 merged under v4 protection).
+Last updated: 2026-12-21 (C6 part 3 claimable wakes, slot heartbeat route, worker slot loop and worker CLI added; C6 part 2 worker worktree manager; project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#250 merged under v4 protection; a prior TM1 run ended; a new chat took over safely and reviewed the prior chat before continuing).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,13 +10,13 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** remaining C5 logic (ejection/sync, batched poller, breaker)
-and C6 worker process wiring; then C7: copy newest backup to PC2, gate-manifest
-approval, transition workflow gate-maintenance PR (`Gate-Change:`), ruleset
-apply and pilot. See `docs/workflow-v5/C5-NOTES.md` and `C6-NOTES.md`. Human-gated
-before C7: backup off-host target/key/RTO, real-key App token check,
-clean-host restore drill, gate-maintenance PR for the CI workflow transition,
-live ruleset apply. Live `Tycoon3D` protection stays unchanged until C7.
+**Next action:** remaining C5 logic (queue ejection/retry, batched poller,
+breaker); then C7: write v5 worker/reviewer prompts and role docs, copy newest
+backup to PC2, gate-manifest approval, transition workflow gate-maintenance PR
+(`Gate-Change:`), ruleset apply and pilot. See `docs/workflow-v5/C5-NOTES.md`
+and `C6-NOTES.md`. Human-gated before C7: gate-maintenance PR for the CI
+workflow transition and live ruleset apply. Live `Tycoon3D` protection stays
+unchanged until C7.
 
 ## Quick facts
 
@@ -1972,3 +1972,24 @@ pilot).
   PLAN status/handoff. No live changes; not wired to the coordinator client
   or the worker loop yet; `Tycoon3D` protection/rulesets/queue untouched;
   `v5-spike` untouched.
+- **2026-12-21 — takeover: prior TM1 chat read; C6 part 3 claimable wakes,
+  slot heartbeat, worker loop and worker CLI.** A new chat read the Taskmaster 1
+  chat (runs up to its end after PR #250) and the plan; local `main` matched
+  `origin/main` at `7ccba3f`; the PC1 LAN coordinator answered health 200
+  (protocol 5.0, instance `pc1-host`, epoch 4, empty board). Found and closed a
+  wake gap: only request-changes woke waiters, so waiting workers never heard
+  of `ready` cards. Added core `nextClaimableForSlotLocked` and
+  `notifyNextClaimable` (wake on `addCard`, `claimCard`, `releaseClaim`,
+  `expireLeases`, `dispatchOutbox`, and at `wait` registration; own changes
+  card first, then oldest conflict-free card; lock conflicts, WIP cap and
+  sweep skipped; first-refusal window unchanged), `POST /v5/slots/heartbeat`
+  route and `CoordinatorClient.slotHeartbeat`, `packages/coordinator/worker-loop.ts`
+  (`WorkerLoop`, `resolveClaimBase`, `createClaimBundle`, `worktreeHead`,
+  `isWorktreeClean`, `WorkerLoopError`),
+  and CLI `worker wait|reconcile|run` with `--roster` slot validation. Tests:
+  `c6-wake.test.ts` (5) and `c6-worker-loop.test.ts` (6, real HTTP host +
+  fail-closed client + real git worktree + CLI end-to-end). Coordinator suite:
+  160 tests in 28 files pass; typecheck pass; `cutover:check` 10/10. Docs:
+  C6-NOTES, CONTRACT, PLAN. No live changes; no real GitHub write or
+  multi-PC run; `Tycoon3D` protection/rulesets/queue untouched; `v5-spike`
+  untouched. Next: C5 queue ejection/retry + batched poller/breaker, prompts.
