@@ -726,7 +726,8 @@ async function adminWorker(parsed: Parsed): Promise<number> {
         V5_BASE_SHA: worktree.base_sha,
         V5_SCOPE: JSON.stringify(claim.scope ?? []),
       };
-      const result = spawnSync(String(workCmd), { cwd: worktree.path, env, shell: true, stdio: 'inherit' });
+      // Keep stdout for the final JSON summary; work command output goes to stderr.
+      const result = spawnSync(String(workCmd), { cwd: worktree.path, env, shell: true, stdio: ['inherit', process.stderr, 'inherit'] });
       if (result.error) throw new Error(`work command failed: ${result.error.message}`);
       if (result.status !== 0) throw new Error(`work command exited with code ${result.status ?? 'null'}`);
     },

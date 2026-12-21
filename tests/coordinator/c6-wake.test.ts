@@ -11,6 +11,7 @@ import {
   latestSeq,
   makeEnv,
   seedManifest,
+  expectCoordinatorError,
   seedSlots,
 } from './helpers';
 
@@ -79,24 +80,85 @@ describe('v5 claimable card wakes (C6 part 3)', () => {
     env.close();
   });
 
-  test('the first-refusal window keeps a changes card out of wait registration until it ends', async () => {
+  test('first refusal applies only while the old slot is online and waiting', async () => {
     const env = makeEnv();
     seedSlots(env.c);
     seedManifest(env.c);
     await driveToInReview(env, 'WK-FR', { worker: WORKER });
     const review = env.c.claimReview(REVIEWER, 'WK-FR');
+    const changedAt = env.clock.now();
     env.c.requestChangesReview(REVIEWER, review.review_id, { note: 'fix it' });
 
-    // No waiter at change time. Inside the 5-minute window a new waiter parks.
+    // No waiter at change time and the old slot is not waiting: any worker gets it at once.
     const during = await env.c.wait(WORKER2, { cursor: latestSeq(env.c), timeoutMs: 40 });
-    expect(during.events.filter((event: any) => event.type === 'card.claimable')).toEqual([]);
-    expect(during.timed_out).toBe(true);
-
-    env.clock.advance(FIRST_REFUSAL_MS + 1);
-    const after = await env.c.wait(WORKER2, { cursor: latestSeq(env.c), timeoutMs: 250 });
-    const claimable = after.events.find((event: any) => event.type === 'card.claimable');
+    const claimable = during.events.find((event: any) => event.type === 'card.claimable');
     expect(claimable?.payload.card_id).toBe('WK-FR');
     expect(claimable?.payload.exclusive).toBe(false);
+    expect(claimable?.payload.first_refusal_until).toBe(changedAt + FIRST_REFUSAL_MS);
+    expect(env.c.claimCard(WORKER2, 'WK-FR').epoch).toBe(2);
+    env.close();
+  });
+
+  test('a parked old slot keeps first refusal and is woken for its own changes card', async () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    await driveToInReview(env, 'WK-FR2', { worker: WORKER });
+    const review = env.c.claimReview(REVIEWER, 'WK-FR2');
+    env.c.requestChangesReview(REVIEWER, review.review_id, { note: 'fix it' });
+    const cursor = latestSeq(env.c);
+
+    // The old slot parks inside its window (no immediate event); other workers park too.
+    const oldSlotWaiter = env.c.wait(WORKER, { cursor, timeoutMs: 800 });
+    const other = await env.c.wait(WORKER3, { cursor, timeoutMs: 60 });
+    expect(other.events.filter((event: any) => event.type === 'card.claimable')).toEqual([]);
+    expect(other.timed_out).toBe(true);
+    expectCoordinatorError(() => env.c.claimCard(WORKER3, 'WK-FR2'), 'NOT_OWNER');
+
+    // A later wake trigger delivers the exclusive card to the parked old slot first.
+    env.c.addCard({ id: 'WK-NEW', scope: ['src/wk/new.ts'] });
+    const woken = await oldSlotWaiter;
+    const claimable = woken.events.find((event: any) => event.type === 'card.claimable');
+    expect(claimable?.payload.card_id).toBe('WK-FR2');
+    expect(claimable?.payload.exclusive).toBe(true);
+    expect(env.c.claimCard(WORKER, 'WK-FR2').epoch).toBe(2);
+    env.close();
+  });
+
+  test('a busy worker parks in wait and is woken after it releases its claim', async () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'WK-B1', scope: ['src/wk/b1.ts'] });
+    env.c.addCard({ id: 'WK-B2', scope: ['src/wk/b2.ts'] });
+    const claim = env.c.claimCard(WORKER, 'WK-B1');
+    const cursor = latestSeq(env.c);
+
+    // Holding a claim: wait parks instead of announcing a card at once.
+    const blocked = await env.c.wait(WORKER, { cursor, timeoutMs: 40 });
+    expect(blocked.events.filter((event: any) => event.type === 'card.claimable')).toEqual([]);
+    expect(blocked.timed_out).toBe(true);
+
+    const waiting = env.c.wait(WORKER, { cursor, timeoutMs: 500 });
+    env.c.releaseClaim(WORKER, claim.claim_id);
+    const woken = await waiting;
+    const claimable = woken.events.find((event: any) => event.type === 'card.claimable');
+    expect(claimable?.payload.card_id).toBe('WK-B1');
+    expect(claimable?.payload.exclusive).toBe(false);
+    env.close();
+  });
+
+  test('wait with claimable false parks without announcing ready cards', async () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'WK-P1', scope: ['src/wk/p1.ts'] });
+    const cursor = latestSeq(env.c);
+    const quiet = await env.c.wait(WORKER, { cursor, timeoutMs: 40, claimable: false });
+    expect(quiet.events).toEqual([]);
+    expect(quiet.timed_out).toBe(true);
+    const normal = await env.c.wait(WORKER, { cursor, timeoutMs: 40 });
+    expect(normal.events.find((event: any) => event.type === 'card.claimable')?.payload.card_id).toBe('WK-P1');
     env.close();
   });
 

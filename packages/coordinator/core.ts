@@ -276,7 +276,7 @@ export class Coordinator {
   }
 
   slotHeartbeat(slotId: string, opts: { note?: string } = {}): { slot_id: string; session_heartbeat: number } {
-    return this.writeTx(() => {
+    const result = this.writeTx(() => {
       const slot = this.slotRow(slotId);
       if (!slot) throw new CoordinatorError('NOT_FOUND', `slot ${slotId} not found`);
       const nowV = this.now();
@@ -285,6 +285,9 @@ export class Coordinator {
         .run(nowV, opts.note ?? null, slotId);
       return { slot_id: slotId, session_heartbeat: nowV };
     });
+    // A slot that just came online may be waiting with a claimable card.
+    if (this.waiters.length > 0) this.notifyNextClaimable();
+    return result;
   }
 
   // ------------------------------------------------------------------ cards
@@ -738,7 +741,10 @@ export class Coordinator {
       }
       return { claims, reviews, quarantined };
     });
-    if (result.claims > 0) this.notifyNextClaimable();
+    if (result.claims > 0) {
+      this.deliverSlotEvents();
+      this.notifyNextClaimable();
+    }
     return result;
   }
 
@@ -1569,7 +1575,10 @@ export class Coordinator {
         report.items.push({ id: row.id, action: row.action, dedupe_key: row.dedupe_key, outcome: 'rejected' });
       }
     }
-    if (this.waiters.length > 0) this.notifyNextClaimable();
+    if (this.waiters.length > 0) {
+      this.deliverSlotEvents();
+      this.notifyNextClaimable();
+    }
     return report;
   }
 
@@ -1786,13 +1795,13 @@ export class Coordinator {
   /**
    * Find a card this worker slot could claim right now (PLAN 5.4): prefer the
    * slot's own `changes` card inside the 5-minute first-refusal window, then
-   * the oldest conflict-free claimable card. `waitOnly` skips `changes` cards
-   * inside their first-refusal window; the request-changes wake owns those.
+   * the oldest conflict-free claimable card. The first-refusal rule mirrors
+   * `claimCard`: a `changes` card inside the window is reserved for its old
+   * slot and skipped by others only while the old slot is online and waiting.
    */
   private nextClaimableForSlotLocked(
     slotId: string,
     nowV: number,
-    opts: { waitOnly?: boolean } = {},
   ): { card_id: string; exclusive: boolean; first_refusal_until: number | null } | null {
     const wip = this.wipCountLocked();
     const sweepInFlight = getMeta(this.db, 'sweep_in_flight');
@@ -1811,16 +1820,19 @@ export class Coordinator {
         const windowEnd = since + FIRST_REFUSAL_MS;
         const inWindow = nowV < windowEnd;
         const oldSlot = this.lastClaim(card.id)?.slot_id ?? null;
-        if (inWindow && oldSlot && oldSlot !== slotId && this.isOnlineAndWaiting(oldSlot)) continue;
-        if (inWindow && opts.waitOnly) continue;
-        if (inWindow && oldSlot === slotId) {
-          if (!ownChanges) {
-            const scopeRows = this.scopeRows(card.id) as Array<{ path: string }>;
-            if (scopeRows.length > 0 && !scopeRows.some((row) => this.findLockConflict(card.id, row.path))) {
-              ownChanges = { card, until: windowEnd };
+        if (inWindow) {
+          if (oldSlot && oldSlot !== slotId && this.isOnlineAndWaiting(oldSlot)) continue;
+          until = windowEnd;
+          if (oldSlot === slotId) {
+            exclusive = true;
+            if (!ownChanges) {
+              const scopeRows = this.scopeRows(card.id) as Array<{ path: string }>;
+              if (scopeRows.length > 0 && !scopeRows.some((row) => this.findLockConflict(card.id, row.path))) {
+                ownChanges = { card, until: windowEnd };
+              }
             }
+            continue;
           }
-          continue;
         }
       }
       if (other) continue;
@@ -1834,16 +1846,10 @@ export class Coordinator {
     return null;
   }
 
-  /** Wake the oldest eligible waiting worker with the next claimable card, if any. */
-  private notifyNextClaimable(): void {
-    if (this.closed) return;
+  /** Emit card.claimable for a parked waiter and deliver its pending events. */
+  private wakeWaiter(waiter: Waiter, payload: Record<string, unknown>): void {
     const nowV = this.now();
-    const waiter = this.waiters.find((entry) => this.slotEligibleForWake(entry.slotId));
-    if (!waiter) return;
-    const next = this.nextClaimableForSlotLocked(waiter.slotId, nowV);
-    if (!next) return;
     const target = waiter.slotId;
-    const payload = { card_id: next.card_id, exclusive: next.exclusive, first_refusal_until: next.first_refusal_until };
     const event = this.writeTx(() => this.emitEventLocked(`slot:${target}`, 'card.claimable', payload));
     const index = this.waiters.indexOf(waiter);
     if (index >= 0) this.waiters.splice(index, 1);
@@ -1854,45 +1860,56 @@ export class Coordinator {
     );
   }
 
+  /** Wake the oldest eligible waiting worker that has a claimable card (FIFO with fallback). */
+  private notifyNextClaimable(): void {
+    if (this.closed) return;
+    const nowV = this.now();
+    for (const waiter of [...this.waiters]) {
+      if (!this.slotEligibleForWake(waiter.slotId)) continue;
+      const next = this.nextClaimableForSlotLocked(waiter.slotId, nowV);
+      if (!next) continue;
+      this.wakeWaiter(waiter, { card_id: next.card_id, exclusive: next.exclusive, first_refusal_until: next.first_refusal_until });
+      return;
+    }
+  }
+
+  /** Deliver pending events to parked waiters that have a slot-targeted event (e.g. claim.pushed). */
+  private deliverSlotEvents(): void {
+    if (this.closed || this.waiters.length === 0) return;
+    for (const waiter of [...this.waiters]) {
+      const pending = this.eventsFor(waiter.slotId, waiter.cursor);
+      if (!pending.some((event: any) => event.target === `slot:${waiter.slotId}`)) continue;
+      const index = this.waiters.indexOf(waiter);
+      if (index >= 0) this.waiters.splice(index, 1);
+      clearTimeout(waiter.timer);
+      waiter.resolve(pending);
+    }
+  }
+
   /** Wake the old slot (exclusive first refusal) or the oldest eligible waiter. */
   private notifyClaimable(cardId: string, oldSlot: string | null): void {
     const nowV = this.now();
     const card = this.cardRow(cardId);
-    let target: string | null = null;
     let exclusive = false;
+    let waiter: Waiter | undefined;
     if (oldSlot && card && card.status === 'changes' && card.changes_since != null && nowV - Number(card.changes_since) < FIRST_REFUSAL_MS) {
       if (this.isOnlineAndWaiting(oldSlot)) {
-        target = oldSlot;
-        exclusive = true;
+        waiter = this.waiters.find((entry) => entry.slotId === oldSlot);
+        exclusive = Boolean(waiter);
       }
     }
-    if (!target) {
-      for (const waiter of this.waiters) {
-        if (this.slotEligibleForWake(waiter.slotId)) {
-          target = waiter.slotId;
-          break;
-        }
-      }
+    if (!waiter) {
+      waiter = this.waiters.find((entry) => this.slotEligibleForWake(entry.slotId));
     }
-    if (!target) return;
-    const event = this.writeTx(() =>
-      this.emitEventLocked(`slot:${target}`, 'card.claimable', {
-        card_id: cardId,
-        exclusive,
-        first_refusal_until: exclusive && card?.changes_since != null ? Number(card.changes_since) + FIRST_REFUSAL_MS : null,
-      }),
-    );
-    const index = this.waiters.findIndex((waiter) => waiter.slotId === target);
-    if (index >= 0) {
-      const waiter = this.waiters[index]!;
-      this.waiters.splice(index, 1);
-      clearTimeout(waiter.timer);
-      const delivered = this.eventsFor(target, waiter.cursor);
-      waiter.resolve(delivered.length > 0 ? delivered : [{ seq: event, target: `slot:${target}`, type: 'card.claimable', payload: { card_id: cardId, exclusive }, created_at: nowV }]);
-    }
+    if (!waiter) return;
+    this.wakeWaiter(waiter, {
+      card_id: cardId,
+      exclusive,
+      first_refusal_until: exclusive && card?.changes_since != null ? Number(card.changes_since) + FIRST_REFUSAL_MS : null,
+    });
   }
 
-  wait(slotId: string, opts: { cursor?: number; timeoutMs?: number } = {}): Promise<{ events: any[]; cursor: number; timed_out?: boolean }> {
+  wait(slotId: string, opts: { cursor?: number; timeoutMs?: number; claimable?: boolean } = {}): Promise<{ events: any[]; cursor: number; timed_out?: boolean }> {
     const cursor = Number(opts.cursor ?? 0);
     const timeoutMs = opts.timeoutMs ?? 25_000;
     const slot = this.slotRow(slotId);
@@ -1907,12 +1924,14 @@ export class Coordinator {
       });
       return Promise.resolve({ events: existing, cursor: next });
     }
-    // A waiting worker with a claimable card gets it at once. Cards inside
-    // the first-refusal window wait for the request-changes wake instead.
-    if (slot.role === 'worker') {
+    // An idle, online worker gets a claimable card at once. An exclusive
+    // first-refusal card (own changes inside the window) parks the old slot
+    // instead, so first refusal sees it as online and waiting. `claimable: false`
+    // parks without announcing cards (worker push wait).
+    if (opts.claimable !== false && slot.role === 'worker' && this.slotEligibleForWake(slotId)) {
       const nowV = this.now();
-      const next = this.nextClaimableForSlotLocked(slotId, nowV, { waitOnly: true });
-      if (next) {
+      const next = this.nextClaimableForSlotLocked(slotId, nowV);
+      if (next && !next.exclusive) {
         const payload = { card_id: next.card_id, exclusive: next.exclusive, first_refusal_until: next.first_refusal_until };
         const seq = this.writeTx(() => this.emitEventLocked(`slot:${slotId}`, 'card.claimable', payload));
         const delivered = this.eventsFor(slotId, cursor);

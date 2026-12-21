@@ -202,8 +202,9 @@ export class CoordinatorClient {
     return this.request('POST', '/v5/slots/heartbeat', { body: {}, ...(idempotencyKey ? { idempotencyKey } : {}) });
   }
 
-  async waitEvents(cursor = 0, timeoutMs = 25_000): Promise<any> {
-    return this.request('GET', `/v5/wait?cursor=${encodeURIComponent(String(cursor))}&timeout_ms=${encodeURIComponent(String(timeoutMs))}`);
+  async waitEvents(cursor = 0, timeoutMs = 25_000, opts: { claimable?: boolean } = {}): Promise<any> {
+    const claimable = opts.claimable === false ? '&claimable=0' : '';
+    return this.request('GET', `/v5/wait?cursor=${encodeURIComponent(String(cursor))}&timeout_ms=${encodeURIComponent(String(timeoutMs))}${claimable}`);
   }
 
   async claimCard(cardId: string, idempotencyKey?: string): Promise<any> {

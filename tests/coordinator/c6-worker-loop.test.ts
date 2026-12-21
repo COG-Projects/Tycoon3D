@@ -39,7 +39,7 @@ function countingClient(real: CoordinatorClient) {
       counts.slotHeartbeats += 1;
       return real.slotHeartbeat();
     },
-    waitEvents: (cursor?: number, timeoutMs?: number) => real.waitEvents(cursor, timeoutMs),
+    waitEvents: (cursor?: number, timeoutMs?: number, opts?: { claimable?: boolean }) => real.waitEvents(cursor, timeoutMs, opts),
     claimCard: (cardId: string) => {
       counts.claims += 1;
       return real.claimCard(cardId);
@@ -263,13 +263,13 @@ describe('v5 worker slot loop (C6 part 3)', () => {
       waitTimeoutMs: 400,
       heartbeatIntervalMs: 10,
       sessionHeartbeatIntervalMs: 5_000,
-      work: async ({ worktree, aborted }) => {
+      work: async ({ worktree, signal }) => {
         mkdirSync(path.join(worktree.path, 'src/cards/WL-4'), { recursive: true });
         writeFileSync(path.join(worktree.path, 'src/cards/WL-4/file.ts'), 'export const late = 1;\n');
         env.clock.advance(CLAIM_LEASE_MS + 1);
         const started = Date.now();
-        while (!aborted() && Date.now() - started < 1000) await new Promise((resolve) => setTimeout(resolve, 10));
-        abortedSeen = aborted();
+        while (!signal.aborted && Date.now() - started < 1000) await new Promise((resolve) => setTimeout(resolve, 10));
+        abortedSeen = signal.aborted;
       },
     });
     let caught: unknown = null;
@@ -329,6 +329,102 @@ describe('v5 worker slot loop (C6 part 3)', () => {
     expect(env.c.cardView('WL-5').status).toBe('ready');
     expect(env.c.cardView('WL-5').locks.length).toBe(0);
     expect(client.counts.releases).toBe(1);
+    env.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test('the push wait does not announce or consume a second ready card', async () => {
+    const env = makeEnv();
+    const token = newSlot(env);
+    env.c.addCard({ id: 'WL-6', scope: ['src/cards/WL-6/file.ts'] });
+    env.c.addCard({ id: 'WL-7', scope: ['src/cards/WL-7/file.ts'] });
+    const root = tempDir('v5-c6-loop-');
+    const worktrees = new WorkerWorktrees({ repoDir: env.repoDir, root, pc: 'pc1', slotId: 'agent-a1' });
+    const client = countingClient(appClient(env, token));
+    const stop = startDispatcher(env);
+    let claimed = '';
+    const loop = new WorkerLoop({
+      slotId: 'agent-a1',
+      client,
+      worktrees,
+      fetchBase: false,
+      waitTimeoutMs: 500,
+      pushTimeoutMs: 5000,
+      work: async ({ cardId, worktree }) => {
+        claimed = cardId;
+        mkdirSync(path.join(worktree.path, `src/cards/${cardId}`), { recursive: true });
+        writeFileSync(path.join(worktree.path, `src/cards/${cardId}/file.ts`), `export const c = '${cardId}';\n`);
+        git(['add', '--', `src/cards/${cardId}/file.ts`], worktree.path);
+        git(['commit', '-q', '-m', `feat(${cardId}): second card waits`], worktree.path);
+      },
+    });
+    try {
+      const summary = await loop.run({ maxClaims: 1 });
+      expect(summary).toEqual({ claims: 1, submitted: 1 });
+      expect(claimed).toBe('WL-6');
+      const claimables = env.c.eventsFor('agent-a1', 0).filter((event: any) => event.type === 'card.claimable');
+      expect(claimables.length).toBe(1);
+      expect(claimables[0].payload.card_id).toBe('WL-6');
+      expect(env.c.cardView('WL-6').status).toBe('in_review');
+      expect(env.c.cardView('WL-7').status).toBe('ready');
+      expect(env.c.cardView('WL-7').locks.length).toBe(0);
+    } finally {
+      stop();
+      env.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('reports SESSION_LOST and cleans up when the slot session heartbeat fails during work', async () => {
+    const env = makeEnv();
+    const token = newSlot(env);
+    env.c.addCard({ id: 'WL-8', scope: ['src/cards/WL-8/file.ts'] });
+    const root = tempDir('v5-c6-loop-');
+    const worktrees = new WorkerWorktrees({ repoDir: env.repoDir, root, pc: 'pc1', slotId: 'agent-a1' });
+    const base = countingClient(appClient(env, token));
+    let sessionCalls = 0;
+    const client = {
+      ...base,
+      slotHeartbeat: () => {
+        sessionCalls += 1;
+        if (sessionCalls > 1) {
+          return Promise.reject(Object.assign(new Error('session rejected by coordinator'), { code: 'UNAVAILABLE' }));
+        }
+        return base.slotHeartbeat();
+      },
+    };
+    const expectedPath = path.resolve(root, 'pc1', 'agent-a1', 'WL-8-e1-c1');
+    let sawAbort = false;
+    const loop = new WorkerLoop({
+      slotId: 'agent-a1',
+      client,
+      worktrees,
+      fetchBase: false,
+      waitTimeoutMs: 400,
+      heartbeatIntervalMs: 5_000,
+      sessionHeartbeatIntervalMs: 10,
+      work: async ({ worktree, signal }) => {
+        mkdirSync(path.join(worktree.path, 'src/cards/WL-8'), { recursive: true });
+        writeFileSync(path.join(worktree.path, 'src/cards/WL-8/file.ts'), 'export const lost = 1;\n');
+        const started = Date.now();
+        while (!signal.aborted && Date.now() - started < 1000) await new Promise((resolve) => setTimeout(resolve, 10));
+        sawAbort = signal.aborted;
+      },
+    });
+    let caught: unknown = null;
+    try {
+      await loop.run({ maxClaims: 1 });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WorkerLoopError);
+    expect((caught as WorkerLoopError).code).toBe('SESSION_LOST');
+    expect(sawAbort).toBe(true);
+    expect(existsSync(expectedPath)).toBe(false);
+    expect(worktrees.tracked()).toEqual([]);
+    expect(base.counts.releases).toBe(1);
+    expect(env.c.cardView('WL-8').status).toBe('ready');
+    expect(env.c.cardView('WL-8').locks.length).toBe(0);
     env.close();
     rmSync(root, { recursive: true, force: true });
   });
