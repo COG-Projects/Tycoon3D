@@ -129,10 +129,12 @@ export function generateLanCert(options: LanCertOptions): LanCertResult {
         `/CN=${host}`,
         '-addext',
         `subjectAltName=${sanValue}`,
+        // Self-signed trust anchor: clients such as Bun (BoringSSL) reject a
+        // leaf with CA:FALSE passed through tls.ca; curl accepts either.
         '-addext',
-        'basicConstraints=critical,CA:FALSE',
+        'basicConstraints=critical,CA:TRUE',
         '-addext',
-        'keyUsage=critical,digitalSignature,keyEncipherment',
+        'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign,cRLSign',
         '-addext',
         'extendedKeyUsage=serverAuth',
       ],

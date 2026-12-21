@@ -125,15 +125,26 @@ C4 exit tests that still need the user (block C7, not the code):
     test in `c4-lan.test.ts`: spawns `cli.ts serve` on loopback, waits for the
     listening line, checks the child is still alive, and gets `/v5/health`
     200 ok.
+11. **LAN cert CA flag (real second-PC test, 2026-12-21).** Bun 1.4.2 on PC2
+    rejected the self-signed cert with "unable to verify the first
+    certificate" (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`) because it had
+    `basicConstraints=critical,CA:FALSE`; curl `--cacert` accepted it
+    (health 200; authenticated status 200, protocol 5.0). `lan-cert` now
+    creates a self-signed cert with `basicConstraints=critical,CA:TRUE` and
+    `keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign,cRLSign`
+    (same `serverAuth` EKU and SANs). Certs made before this fix must be
+    regenerated with `lan-cert --force`; clients then copy the new cert.
+    Tests assert `X509Certificate.ca === true`.
 
 ## What C4 did not check (needs user or later slices)
 
 - Real GitHub write calls through `createGitHubHandlers` (C5); the real-key
   token check (mint, permission match, both repos, revoke) passed 2026-12-21.
-- A real second LAN PC connecting to the LAN IP: PC1 side prepared 2026-12-21
-  (`lan-cert --host 192.168.178.101`, slot `agent-b1` token file,
-  `%USERPROFILE%\.tycoon3d\pc2\` with cert, `client.json`, `pc2-check.ts`);
-  the PC2 check is pending.
+- A real second LAN PC passing the v5 client check: PC2 (192.168.178.114,
+  Bun 1.4.2) reached PC1 and passed with curl `--cacert` (health 200, status
+  200, protocol 5.0, instance `pc1-host`) on 2026-12-21, but Bun fetch failed
+  on the old `CA:FALSE` cert. After the `CA:TRUE` fix and cert regeneration,
+  the PC2 `pc2-check.ts` rerun is pending.
 - Clean-host restore timing (RTO measurement) against the real off-host target
   and the user's encryption key custody.
 - Live ruleset apply, classic-protection removal, and the saved-protection
