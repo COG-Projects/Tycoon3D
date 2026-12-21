@@ -1,7 +1,8 @@
 // Outbox action handler ports. C2 ships the crash-safe outbox engine and
 // tests it with fake handlers. The real GitHub App handlers (bundle push,
-// PR create, enqueue/dequeue with C1 fixes, sync PR, merge proof) wire in
-// C4/C5 and must follow the read-back rules in docs/workflow-v5/CONTRACT.md.
+// PR create, enqueue/dequeue with C1 fixes, sync PR, merge proof) live in
+// github-api.ts (C5) and follow the read-back rules in
+// docs/workflow-v5/CONTRACT.md.
 
 import type { OutboxAction } from './contract';
 

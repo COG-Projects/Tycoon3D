@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 part 1 (CI pacing guard + protected v5 scope helper) done (126 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) done (134 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); open: backup off-host target/key/RTO, real key check, clean-host restore drill, CI workflow gate PR, live ruleset apply; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (C5 part 1: `packages/coordinator/pacing.ts`, `c5-pacing.test.ts`, `scripts/ci-scope-v5.ts` on the deny list, `docs/workflow-v5/C5-NOTES.md`; PRs #234–#238 merged under v4 protection).
+Last updated: 2026-12-21 (C5 part 2: `packages/coordinator/github-api.ts` (7 GitHub App outbox handlers), `c5-github-api.test.ts`; C5 notes in `docs/workflow-v5/C5-NOTES.md`; PRs #234–#239 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -10,8 +10,8 @@ Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** rest of C5 local parts (GitHub write handlers, worker loop,
-ejection/sync logic) and C6 local work (worktrees, PC config, load/deadlock
+**Next action:** rest of C5 local parts (worker loop wiring, ejection/sync
+logic, poller) and C6 local work (worktrees, PC config, load/deadlock
 simulation), section 10; see `docs/workflow-v5/C5-NOTES.md`. Human-gated
 before C7: backup off-host target/key/RTO, real-key App token check,
 clean-host restore drill, gate-maintenance PR for the CI workflow transition,
@@ -1800,3 +1800,15 @@ pilot).
   `.github/workflows/**` change (needs user gate-maintenance approval); no
   live changes; `Tycoon3D` protection/rulesets/queue untouched; App key not
   read; `v5-spike` untouched. Next: rest of C5 local parts + C6.
+- **2026-12-21 — C5 part 2 (GitHub App outbox handlers); v4 live.** Added
+  `packages/coordinator/github-api.ts`: `createGitHubHandlers` for all seven
+  outbox actions (`push_branch`, `create_pr`, `enqueue_pr`, `dequeue_pr`,
+  `close_pr`, `sync_pr`, `accept_card`) with injectable REST/GraphQL/gitPush
+  ports, section-7 read-back rules, `expectedHeadOid` on enqueue only, id-only
+  dequeue, merge-proof verification on accept, and `defaultGitPush` (git CLI,
+  token in env config, never argv). `tests/coordinator/c5-github-api.test.ts`
+  (8 tests, fake GitHub). Coordinator suite: 134 tests in 22 files pass;
+  `cutover:check` 10/10. Docs: C5-NOTES, CONTRACT section 7 pointer. No live
+  changes; App key not read; `Tycoon3D` protection/rulesets/queue untouched;
+  `v5-spike` untouched. Real GitHub calls and real `git push` not run. Next:
+  worker loop + C6.
