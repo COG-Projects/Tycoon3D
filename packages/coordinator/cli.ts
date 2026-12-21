@@ -9,6 +9,7 @@
 //   v5 lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force]
 //   v5 takeover --db <path> --instance <id>
 //   v5 serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]
+//            [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
@@ -28,6 +29,7 @@ import { redactSecrets } from './redact';
 import { LIVE_REPO, V5_RULESET, buildRulesetApplyPreview, repoSettingsDrift, rulesetDrift } from './settings';
 import { COORDINATOR_STALE_MS, PROTOCOL_VERSION, WIP_STATES, errorBody } from './contract';
 import { Coordinator } from './core';
+import { createGitHubRuntime, type GitHubRuntime } from './runtime';
 import { ensureSchema, openDatabase, tx } from './db';
 import { duplicateCasePaths, manifestDigest, pathsOverlap, sha256Hex } from './paths';
 
@@ -400,16 +402,77 @@ async function adminServe(parsed: Parsed): Promise<number> {
   if (!loopback && !tlsCert) {
     throw new Error('plain HTTP is only allowed on loopback; for LAN hosts run `lan-cert` once and pass --tls-cert and --tls-key (no VPN needed)');
   }
+  const appId = flag(parsed, 'app-id');
+  const installationId = flag(parsed, 'installation-id');
+  const keyFile = flag(parsed, 'app-key-file');
+  const repo = flag(parsed, 'repo') ?? LIVE_REPO;
+  const intervalFlag = flag(parsed, 'dispatch-interval-ms');
+  const dispatchIntervalMs = intervalFlag === undefined ? 2_000 : Number(intervalFlag);
+  if (!Number.isInteger(dispatchIntervalMs) || dispatchIntervalMs < 200) throw new Error('--dispatch-interval-ms must be 200 or more');
+  let runtime: GitHubRuntime | null = null;
+  if (appId || installationId || keyFile) {
+    if (!appId || !installationId || !keyFile) {
+      throw new Error('--app-id, --installation-id and --app-key-file must be given together to attach GitHub handlers');
+    }
+    runtime = createGitHubRuntime({
+      repo,
+      appId,
+      installationId,
+      keyFile: path.resolve(keyFile),
+      onLog: (line) => console.error(redactSecrets(line)),
+    });
+  }
   mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
-  const coordinator = new Coordinator({ dbPath, instanceId: instance, takeover: Boolean(parsed.flags.takeover) });
+  const coordinator = new Coordinator({
+    dbPath,
+    instanceId: instance,
+    takeover: Boolean(parsed.flags.takeover),
+    ...(runtime ? { handlers: runtime.handlers } : {}),
+  });
   const started = startHardenedServer(
     coordinator,
     { host, port, ...(tlsCert && tlsKey ? { tls: { certFile: path.resolve(tlsCert), keyFile: path.resolve(tlsKey) } } : {}) },
     { logger: (line) => console.error(redactSecrets(line)) },
   );
-  console.log(JSON.stringify({ ok: true, listening: started.url, instance_id: coordinator.instanceId, epoch: coordinator.epoch, tls: Boolean(tlsCert), note: 'outbox handlers are not attached yet; dispatch runs in tests/C5' }));
+  let dispatching = false;
+  const dispatchOnce = async () => {
+    if (!runtime || dispatching) return;
+    dispatching = true;
+    try {
+      const report = await coordinator.dispatchOutbox();
+      if (report.processed > 0) {
+        console.error(
+          redactSecrets(
+            JSON.stringify({ outbox: { processed: report.processed, done: report.done, adopted: report.adopted, retried: report.retried, failed: report.failed } }),
+          ),
+        );
+      }
+    } catch (error) {
+      console.error(redactSecrets(`outbox dispatch error: ${error instanceof Error ? error.message : String(error)}`));
+    } finally {
+      dispatching = false;
+    }
+  };
+  const timer = runtime ? setInterval(() => void dispatchOnce(), dispatchIntervalMs) : null;
+  if (runtime) void dispatchOnce();
+  console.log(
+    JSON.stringify({
+      ok: true,
+      listening: started.url,
+      instance_id: coordinator.instanceId,
+      epoch: coordinator.epoch,
+      tls: Boolean(tlsCert),
+      github_handlers: Boolean(runtime),
+      repo: runtime ? repo : null,
+      dispatch_interval_ms: runtime ? dispatchIntervalMs : null,
+      note: runtime
+        ? 'GitHub outbox handlers attached; dispatch runs on the interval'
+        : 'outbox handlers are not attached (pass --app-id, --installation-id and --app-key-file)',
+    }),
+  );
   // Stay alive while the server runs: main() exits the process when it resolves.
   const shutdown = () => {
+    if (timer) clearInterval(timer);
     try {
       started.stop();
       coordinator.close();
@@ -563,6 +626,7 @@ async function main(): Promise<number> {
             '  takeover --db <path> --instance <id>',
             '  cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]',
             '  serve --db <path> --instance <id> [--host 127.0.0.1] [--port 5185] [--tls-cert <file> --tls-key <file>] [--takeover]',
+            '        [--repo owner/name] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N]',
           ].join('\n'),
         );
         return 2;
