@@ -16,10 +16,15 @@ function trackedFiles(): string[] {
   return result.stdout.split('\0').filter(Boolean);
 }
 
+const BASELINE_STATUSES = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
+
+/** Only the 408 cards pinned by the C3 baseline snapshot; pool-synced cards are outside it. */
+function baselineCards(): CardDefinition[] {
+  return loadCardDefinitions(BACKLOG).filter((card) => Object.prototype.hasOwnProperty.call(BASELINE_STATUSES, card.id));
+}
+
 function report() {
-  const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
-  const cards = loadCardDefinitions(BACKLOG);
-  return buildConflictReport(cards, statuses, trackedFiles());
+  return buildConflictReport(baselineCards(), BASELINE_STATUSES, trackedFiles());
 }
 
 function overlap(a: CardDefinition, b: CardDefinition): boolean {
@@ -48,8 +53,8 @@ describe('v5 conflict report (C3)', () => {
     expect(r.max_independent_ready_cards.length).toBe(14);
 
     // The reported max set is a real independent set of ready cards, and the best possible (14).
-    const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
-    const cards = loadCardDefinitions(BACKLOG);
+    const statuses = BASELINE_STATUSES;
+    const cards = baselineCards();
     const byId = new Map(cards.map((card) => [card.id, card]));
     const chosen = r.max_independent_ready_cards.map((id) => byId.get(id)!);
     for (const card of chosen) expect(statuses[card.id]).toBe('ready');
@@ -84,8 +89,8 @@ describe('v5 conflict report (C3)', () => {
     }
     // Active hot locks: none in the baseline (no claimed or in-review card), shown when one is locked.
     expect(r.hot.active_hot_locks).toEqual([]);
-    const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
-    const cards = loadCardDefinitions(BACKLOG);
+    const statuses = BASELINE_STATUSES;
+    const cards = baselineCards();
     const lockedCard = cards.find((card) => statuses[card.id] === 'ready' && isIntegrationV5(card))!;
     const locked = buildConflictReport(cards, { ...statuses, [lockedCard.id]: 'in_review' }, trackedFiles());
     expect(locked.hot.active_hot_locks).toContain(lockedCard.id);
