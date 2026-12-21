@@ -1,8 +1,8 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (146 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 + C6 local work, then C7 cutover.**
+Status: **Phase 0, C1, C2, C3, C4 complete except user-gated items; C5 parts 1–2 (CI pacing guard, protected v5 scope helper, GitHub App outbox handlers) and C6 part 1 (per-claim worktrees, safe names, PC roster config, 25-chat load simulation) done; `serve` keep-alive fixed and App handlers + pacing wired into `serve`; scheduled backups (60 s default) with `serve --backup-dir/--backup-key-file` and decided retention 1/day for 7 days; RTO ≤30 min (146 coordinator tests pass). Host decided: PC1 loopback now, LAN self-signed HTTPS built (no VPN); real App token check passed; real second-PC LAN check passed 2026-12-21 (PC2, `taskmaster-b1`); clean-host restore drill passed 2026-12-21 on PC2 in 14 s (target ≤30 min); PC2 backup copy is manual (no shared folder/auto sync); project skills landed in `.agents/skills` (#246–#247); `docs/ideas/` added for later ideas (README rewrite draft); open: CI workflow gate PR + live ruleset apply at C7; next: rest of C5 + C6 local work, then C7 cutover.**
 
-Last updated: 2026-12-21 (clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; real PC2 LAN check passed; PRs #234–#245 merged under v4 protection).
+Last updated: 2026-12-21 (project skills + ideas folder integrated as later items; clean-host restore drill passed on PC2 in 14 s; PC2 backup copy is manual; scheduled 60 s backups live in `serve`; PRs #234–#248 merged under v4 protection).
 
 Order is fixed across sections 3, 9, and 10: Phase 0 tooling PRs first (under live v4 protection), then C1 on `v5-spike`, then C2–C6, then C7 cutover. Live `Tycoon3D` protection stays unchanged until C7.
 
@@ -1605,7 +1605,7 @@ job-start wait; API usage.
 | Delete personal `CrimsonOnGit/v5-spikeb` | Optional cleanup | User | Any time |
 | Coordinator host (which PC, always-on, service manager, TLS/VPN, LAN bind) | **Decided 2026-12-21 (user):** PC1 is the host; loopback now, LAN self-signed HTTPS via `lan-cert` + `ca_file` (no VPN, no third-party program, no cost); remote helpers deferred; never public internet | User + assistant | Before C4 |
 | Slot token storage, issuance, rotation, revocation | Example path `%USERPROFILE%\.tycoon3d\slot-token` outside repos; coordinator stores hashes only | Assistant | Before C4 |
-| Backup off-host target, encryption key custody, retention, RTO | 60s `VACUUM INTO` + integrity check + AES-256-GCM/age + off-host copy; 24 hourly + 7 daily; manual restore ≤30 min; key outside repo/DB | User + assistant | **Before C4 starts**; if undecided, C4 is blocked (no C7) |
+| Backup off-host target, encryption key custody, retention, RTO | **Decided 2026-12-21 (user):** 60 s scheduled backups (`serve --backup-dir/--backup-key-file`, default 60 s) with `VACUUM INTO` + integrity check + AES-256-GCM; retention 1 copy per day kept 7 days (no hourly copies, newest kept); key `%USERPROFILE%\.tycoon3d\backup.key` on PC1 with a copy on PC2; off-host target `E:\Freebuff Project Backups\tycoon3d\` plus a manual copy on PC2 (no shared folder/auto sync); RTO ≤30 min manual restore; clean-host drill passed on PC2 in 14 s | User + assistant | Done; keep PC2 copy fresh before risky steps |
 | Post-merge `push` CI removal | Drop only if C1-10 proves squash merge coverage; else keep light/full push `main` CI | Assistant | C1-10/C5; NO-GO fallback is keep push CI |
 | Exact ruleset/queue fields and org rulesets | Read back in C1-03/17; never guess on the live repo; `allow_auto_merge` stays false (platform fact, C1-05 confirms) | Assistant | C1 |
 | Scope check on `merge_group` | PR-only base-checkout scope + coordinator queue-time + protected-path/manifest checks | Assistant | C1/C5 |
@@ -1677,6 +1677,39 @@ job-start wait; API usage.
 | `docs/GIT_WORKFLOW.md`, `docs/agent-protocol.md`, `docs/handoff.md`, `AGENTS.md`, role docs and prompts under `docs/agents/**` | Rewrite for v5: coordinator, roles, review flow, waiting, scopes, read-only auditing subagents only, fail-closed | C7 |
 | `.agents/board/**` runtime files, old `client.json`, `join.json`, `lan-token` | Removed at cutover; no broker autostart | C7 |
 | Retired branches and flows | `workflow/v4`, `board-state`; classic protection | C7 |
+
+### Later ideas (non-critical, safe to do after C7 cutover)
+
+These came from other chats on 2026-12-21. They are not part of the C5/C6 code
+or the C7 cutover. Do them as ordinary v5 tooling/docs PRs after cutover, or
+earlier only if they cannot affect the live gate or queue.
+
+- **Project skills for agents** (from Taskmaster 2; landed in PRs #246 and
+  #247): six shared skills live in `.agents/skills/<name>/SKILL.md`
+  (`agent-browser`, `color-expert`, `emil-design-eng`, `frontend-design`,
+  `ux-writing`, `web-design-guidelines`), pinned in `skills-lock.json`.
+  `.agents/skills/**` and `skills-lock.json` are in `TOOLING_PATHS`; adding a
+  skill needs only its folder plus lock entry (no registry update). `AGENTS.md`,
+  the v4 prompt templates and `docs/agents/roles/README.md` tell agents to
+  load a skill when it fits the task and name it in the submit/review note.
+  Still to do: carry the same rule into the v5 prompts/roles when they are
+  written at C7, and confirm every new chat lists all six skills (Freebuff
+  loads `.agents/skills` when a chat starts; the chat that added them was
+  opened before they existed).
+- **README rewrite** (draft: `docs/ideas/readme-rewrite.md`, from Swarm
+  Agent 2): a friendlier, non-technical opening that explains how the project
+  works, plus a short GitHub About line. Do it at or after C7 when v5 is
+  live, because the README must describe the workflow that is actually
+  running and `tests/architecture/docs-contract.test.ts` pins its links, size
+  and terms.
+- **`docs/ideas/` folder:** a place for proposals for later (one file per
+  idea, status line at the top). `packages/board/policy.ts` is a protected
+  gate path, so `docs/ideas/**` is added to `TOOLING_PATHS` in the C7
+  gate-maintenance PR (with the workflow change), not in a tooling PR. The
+  draft `docs/ideas/readme-rewrite.md` stays as an untracked local file until
+  then; after that PR merges, land `docs/ideas/` (plus a short `README.md`)
+  as a tooling PR. Ideas are not rules or active work until promoted to a
+  card or the plan.
 
 ## 14. Handoff reply
 
@@ -1913,3 +1946,18 @@ pilot).
   left in the PC2 drill folder. User decision: PC2 backup copy stays manual
   (both PCs at home; no shared folder, no automatic sync). Docs: C4-RESULTS,
   PLAN 5.8/status/handoff.
+- **2026-12-21 — other-chat files reviewed and finished as later items.**
+  Inspected Swarm Agent 2's `docs/ideas/readme-rewrite.md` (untracked draft) and
+  Taskmaster 2's skills work: PRs #246/#247 already on main add
+  `.agents/skills/**` (6 skills, 213 tracked files), `skills-lock.json`,
+  `TOOLING_PATHS` entries, the AGENTS.md project-skills bullet and the
+  roles/README section. Finished the gaps: project-skills line added to both
+  v4 prompt templates (kept under the 3 KB docs-contract budget); PLAN
+  section 13.1 "Later ideas" lists skills carry-over to v5 prompts, the
+  README rewrite (at/after C7) and the ideas folder; PLAN open-decisions
+  backup row fixed to the decided values. Local v5 scope check rejected a
+  tooling edit to `packages/board/policy.ts` (GATE_PATH_PROTECTED), so
+  `docs/ideas/**` goes into `TOOLING_PATHS` in the C7 gate-maintenance PR;
+  `docs/ideas/readme-rewrite.md` stays an untracked local file until then.
+  No live changes; skills are not active v5 rules; `Tycoon3D`
+  protection/rulesets/queue untouched; `v5-spike` untouched.
