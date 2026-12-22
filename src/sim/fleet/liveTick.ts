@@ -5,6 +5,7 @@ import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { getSimCargo } from '../cargo/types';
 import { recordDeliveryIncome } from '../economy/ledger';
+import { recordLiveContractDelivery } from '../economy/contracts';
 import {
   recordRuntimeDelivery,
   runtimeAcceptsCargo,
@@ -778,6 +779,16 @@ function serveLiveStopCore(
   bookDelivery(state, vehicle, payable, stop);
   // A booked delivery updates company milestone counters and applies unlocks right away.
   if (payable > 0) applyLiveDeliveryMilestones(state, runtime.milestones);
+  // ECO-014: sold cargo is a live delivery for active contracts. Each cargo type advances
+  // its cargo goal; a boat sale counts one sea delivery for the stop visit. Completion
+  // pays one contract_reward ledger row and adds the contract id and vehicle unlock.
+  if (result.sold.length > 0) {
+    recordLiveContractDelivery(state, {
+      transport: vehicle.transport,
+      sales: result.sold,
+      day: state.day,
+    });
+  }
 
   // Take loaded recipe outputs and by-products off the linked industry's recipe store.
   if (station && supply.typeId !== null && supply.entries.length > 0) {
