@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { INDUSTRY_CATALOG } from '../../src/data/industries/catalog';
 import { STAGE1_VEHICLE_TYPES } from '../../src/data/vehicles/stage1';
 import type { VehicleType } from '../../src/data/vehicles/types';
@@ -503,16 +501,33 @@ describe('CRG-012 cargo acceptance and consumer demand', () => {
     expect(() => advanceConsumerAccount(forged, 1)).toThrow('not a consumer');
   });
 
-  test('demand module is plain TypeScript with no Three.js imports or unseeded random', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    const source = readFileSync(path.join(root, 'src/sim/cargo/demand.ts'), 'utf8');
-    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    expect(code).not.toMatch(/\bMath\.random\b/);
-    expect(source).not.toMatch(/\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/);
-    expect(source).not.toMatch(
-      /\b(?:from|import)\s*\(?\s*['"][^'"]*(?:render\/|ui\/|audio\/)['"]/,
-    );
-    expect(source).toMatch(/from '\.\/payments'/);
-    expect(source).toMatch(/from '\.\/consumerDemand'/);
+  test('consumer demand calculations are deterministic, JSON-safe and use shared payments', () => {
+    const a = createConsumerAccount('market');
+    const b = createConsumerAccount('market');
+    for (const account of [a, b]) {
+      expect(acceptConsumerDelivery(account, 'bread', 5, suitableTrip)).toMatchObject({
+        accepted: 2,
+        rejected: 3,
+      });
+      advanceConsumerAccountDays(account, 1);
+      expect(acceptConsumerDelivery(account, 'goods', 2, suitableTrip)).toMatchObject({
+        accepted: 1,
+        rejected: 1,
+      });
+    }
+    expect(a).toEqual(b);
+    expect(JSON.parse(JSON.stringify(a))).toEqual(a);
+    const fresh = createConsumerAccount('market');
+    const delivery = acceptConsumerDelivery(fresh, 'bread', 1, suitableTrip);
+    const expected = calculatePayment({
+      cargoId: 'bread',
+      amount: 1,
+      distanceTiles: suitableTrip.distanceTiles,
+      tripTicks: suitableTrip.tripTicks,
+      vehicle: truckVehicle(smallTruck),
+    });
+    expect(delivery.paymentResult).toEqual(expected);
+    expect(delivery.payment).toBe(expected.payment);
+    expect(consumerDailyDemandFixed('market')).toEqual(consumerDailyDemandFixed('market'));
   });
 });

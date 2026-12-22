@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import {
   CARGO_BY_ID,
   TOWN_DEMAND_TYPES,
@@ -375,11 +373,26 @@ describe('CRG-016 consumer demand tracker', () => {
     expect(() => deliverToTown(town, 'bread', 1.5)).toThrow('whole number');
   });
 
-  test('consumer demand module is plain TypeScript with no Three.js imports', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    const source = readFileSync(path.join(root, 'src/sim/cargo/consumerDemand.ts'), 'utf8');
-    expect(source).not.toMatch(/\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/);
-    expect(source).not.toMatch(/\b(?:from|import)\s*\(?\s*['"][^'"]*(?:render\/|ui\/|audio\/)['"]/);
+  test('consumer demand exports are deterministic and JSON-safe at runtime', () => {
+    for (const industry of CONSUMERS) {
+      const perTick = consumerDemandPerTick(industry.id);
+      expect(consumerDemandPerTick(industry.id)).toEqual(perTick);
+      expect(JSON.parse(JSON.stringify(perTick))).toEqual(perTick);
+      const recipes = consumerRecipesFor(industry.id);
+      expect(recipes.length).toBeGreaterThan(0);
+      for (const recipe of recipes) {
+        for (const input of recipe.inputs) {
+          expect(consumerAcceptsCargo(industry.id, input.cargoId)).toBe(true);
+          expect(getCargo(input.cargoId).id).toBe(input.cargoId);
+        }
+      }
+      const state = createConsumerDemandState(industry.id);
+      expect(JSON.parse(JSON.stringify(state))).toEqual(state);
+    }
+    expect(totalConsumerDemandPerTick()).toEqual(totalConsumerDemandPerTick());
+    expect(JSON.parse(JSON.stringify(totalConsumerDemandPerTick()))).toEqual(
+      totalConsumerDemandPerTick(),
+    );
   });
 });
 

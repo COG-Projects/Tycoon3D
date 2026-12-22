@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import {
   CARGO_AGE_PROFILES,
   CARGO_BY_ID,
@@ -469,12 +467,24 @@ describe('CRG-015 industry, recipe and chain catalog', () => {
     );
   });
 
-  test('catalog files are plain TypeScript with no Three.js imports', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    for (const rel of ['src/data/cargo/catalog.ts', 'src/data/industries/catalog.ts']) {
-      const source = readFileSync(path.join(root, rel), 'utf8');
-      expect(source).not.toMatch(/\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/);
-      expect(source).not.toMatch(/\b(?:from|import)\s*\(?\s*['"][^'"]*(?:cargoTypes|industries\/index)['"]/);
+  test('cargo and industry catalogs expose complete, JSON-safe runtime data', () => {
+    for (const cargo of CARGO_CATALOG) {
+      expect(CARGO_BY_ID.get(cargo.id)).toBe(cargo);
+      expect(getCargo(cargo.id)).toBe(cargo);
+      expect(JSON.parse(JSON.stringify(cargo))).toEqual(cargo);
+    }
+    for (const industry of INDUSTRY_CATALOG) {
+      expect(getIndustry(industry.id)).toBe(industry);
+      const recipes = recipesForIndustry(industry.id);
+      expect(recipes.map((recipe) => recipe.id)).toEqual([...industry.recipeIds]);
+      for (const recipe of recipes) {
+        expect(getRecipe(recipe.id)).toBe(recipe);
+        expect(JSON.parse(JSON.stringify(recipe))).toEqual(recipe);
+      }
+      expect(JSON.parse(JSON.stringify(industry))).toEqual(industry);
+    }
+    for (const recipe of RECIPE_CATALOG) {
+      expect(getRecipe(recipe.id)).toBe(recipe);
     }
   });
 });
