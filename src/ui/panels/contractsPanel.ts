@@ -423,8 +423,11 @@ export interface ContractsPanelShell {
 
 export interface ContractsPanelWiringOptions {
   shell: ContractsPanelShell;
-  /** Live game state; the simulation mutates it in place and the wiring reads it on each update. */
-  state: ContractStateCarrier;
+  /**
+   * Resolve the live game state at use time. A load or new game replaces the state object
+   * (`Simulation.loadState` assigns `ctx.state = state`), so the wiring must never capture it.
+   */
+  getState: () => ContractStateCarrier;
   /** Guarded runner for frame and click errors (main.ts passes errorBoundary.run). */
   run?: (label: string, fn: () => void) => void;
   /** Minimum time between frame refreshes while the panel is open; default 500 ms. */
@@ -444,8 +447,10 @@ export interface ContractsPanelWiring {
 
 /**
  * Register the Contracts panel in the HUD shell and return the hooks main.ts calls.
- * Accepting an offer mutates the live game state through acceptGameContract and refreshes the
- * panel at once; the frame hook keeps progress and deadlines live while the panel is open.
+ * The live state is resolved through getState on every use, so a load or new game that replaces
+ * the state object stays live. Accepting an offer mutates the live game state through
+ * acceptGameContract and refreshes the panel at once; the frame hook keeps progress and
+ * deadlines live while the panel is open.
  */
 export function wireContractsPanel(options: ContractsPanelWiringOptions): ContractsPanelWiring {
   if (!isRecord(options)) throw new TypeError('Contracts panel wiring needs an options object.');
@@ -453,10 +458,17 @@ export function wireContractsPanel(options: ContractsPanelWiringOptions): Contra
   if (!shell || typeof shell.registerPanel !== 'function') {
     throw new TypeError('Contracts panel wiring needs a HUD shell.');
   }
-  const state = options.state as ContractStateCarrier | undefined;
-  if (!state || typeof state !== 'object') {
-    throw new TypeError('Contracts panel wiring needs a game state.');
+  const getState = options.getState as (() => ContractStateCarrier) | undefined;
+  if (typeof getState !== 'function') {
+    throw new TypeError('Contracts panel wiring needs a state getter.');
   }
+  const resolveState = (): ContractStateCarrier => {
+    const current = getState();
+    if (!current || typeof current !== 'object') {
+      throw new TypeError('Contracts panel state getter must return a game state.');
+    }
+    return current;
+  };
   const run = typeof options.run === 'function' ? options.run : (_label: string, fn: () => void): void => fn();
   const refreshMs = options.refreshMs ?? CONTRACTS_PANEL_REFRESH_MS;
   if (typeof refreshMs !== 'number' || !Number.isFinite(refreshMs) || refreshMs < 0) {
@@ -468,6 +480,8 @@ export function wireContractsPanel(options: ContractsPanelWiringOptions): Contra
 
   const accept = (contractId: string): void => {
     run('contracts.accept', () => {
+      // Resolve at click time: a load or new game replaces the live state object.
+      const state = resolveState();
       acceptGameContract(state, contractId);
       panel?.update(buildContractsPanelUpdate(state));
     });
@@ -475,7 +489,7 @@ export function wireContractsPanel(options: ContractsPanelWiringOptions): Contra
 
   shell.registerPanel('contracts', (body) => {
     panel ??= new ContractsPanel({ onAccept: accept });
-    panel.update(buildContractsPanelUpdate(state));
+    panel.update(buildContractsPanelUpdate(resolveState()));
     panel.mount(body);
     return () => {
       panel?.unmount();
@@ -494,10 +508,12 @@ export function wireContractsPanel(options: ContractsPanelWiringOptions): Contra
       if (shell.getActivePanel() !== 'contracts' || !panel) return false;
       if (now - lastRefresh < refreshMs) return false;
       lastRefresh = now;
+      let updated = false;
       run('frame.contracts', () => {
-        panel?.update(buildContractsPanelUpdate(state));
+        panel?.update(buildContractsPanelUpdate(resolveState()));
+        updated = true;
       });
-      return true;
+      return updated;
     },
     getPanel(): ContractsPanel | null {
       return panel;

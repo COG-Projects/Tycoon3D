@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createErrorBoundary } from '../../src/app/errorBoundary';
 import { CONTRACT_DEFINITIONS, type ContractDefinition } from '../../src/data/economy/contracts';
 import type { ContractState } from '../../src/sim/economy/contracts';
+import { Simulation } from '../../src/sim/simulation';
 import {
   HUD_ALL_PANEL_IDS,
   HUD_ECONOMY_PANEL_IDS,
@@ -278,6 +279,18 @@ function collectHtmlWrites(root: FakeElement): string[] {
   const writes: string[] = [...root.htmlWrites];
   for (const child of root.children) writes.push(...collectHtmlWrites(child));
   return writes;
+}
+
+function collectTags(root: FakeElement): string[] {
+  const tags: string[] = [];
+  const visit = (node: FakeElement): void => {
+    for (const child of node.children) {
+      tags.push(child.tagName);
+      visit(child);
+    }
+  };
+  visit(root);
+  return tags;
 }
 
 // Starter accepted on day 30 (deadline day 45, 1/3 delivered on day 34), rail_haul completed,
@@ -627,10 +640,12 @@ describe('ECO-014 Contracts panel rendering and callbacks', () => {
       expect(button.attributes['aria-label']).toBe(`Retry contract: Offer ${markup}`);
       expect(offerRow.children).toHaveLength(3);
 
-      // No element or attribute was created from the markup, and no HTML string reached the DOM.
-      expect(findAll(root, 'IMG')).toHaveLength(0);
-      expect(findAll(root, 'SCRIPT')).toHaveLength(0);
-      expect(findAll(root, 'B')).toHaveLength(0);
+      // No element was created from the markup, and no HTML string reached the DOM.
+      const tags = collectTags(root);
+      expect(tags).toContain('BUTTON');
+      expect(tags).not.toContain('IMG');
+      expect(tags).not.toContain('SCRIPT');
+      expect(tags).not.toContain('B');
       expect(collectHtmlWrites(root)).toEqual([]);
       expect((globalThis as { __contractsXss?: unknown }).__contractsXss).toBeUndefined();
     });
@@ -668,19 +683,31 @@ function setupHud(): HudSetup {
   return { doc, win, host, title, body, close, buttons };
 }
 
-// Wire the real Contracts panel into a real HudShell, with the same hooks main.ts passes
-// (a guarded runner for click and frame errors, like errorBoundary.run).
+// Wire the real Contracts panel into a real HudShell, with the same hooks main.ts passes:
+// a state getter (sim.state can be replaced by a load) and a guarded runner (errorBoundary.run).
 function mountLiveContracts(initial: { day: number; contracts?: ContractState }) {
   const dom = setupHud();
   const shell = createHudShell();
   const boundary = createErrorBoundary({ notify: () => {}, log: () => {} });
-  const state = initial;
+  let current = initial;
   const wiring = wireContractsPanel({
     shell,
-    state,
+    getState: () => current,
     run: (label, fn) => boundary.run(label, fn),
   });
-  return { ...dom, shell, boundary, state, wiring };
+  return {
+    ...dom,
+    shell,
+    boundary,
+    wiring,
+    // Mirrors sim.state: a tick mutates the object in place, a load replaces the object.
+    get state() {
+      return current;
+    },
+    setState(next: { day: number; contracts?: ContractState }) {
+      current = next;
+    },
+  };
 }
 
 describe('ECO-014 Contracts panel in the live HUD shell', () => {
@@ -837,8 +864,9 @@ describe('ECO-014 Contracts panel in the live HUD shell', () => {
     expect(ctx.boundary.failures).toBe(0);
   });
 
-  test('refreshAfterLoad re-renders only when the Contracts panel is active', () => {
-    const ctx = mountLiveContracts({ day: 10 });
+  test('refreshAfterLoad and Accept follow a replaced state object after a load', () => {
+    const initial: { day: number; contracts?: ContractState } = { day: 10 };
+    const ctx = mountLiveContracts(initial);
     expect(buildContractsPanelUpdate(ctx.state)).toEqual({
       contracts: { version: 1, active: [], completed: [], failed: [] },
       day: 10,
@@ -852,14 +880,18 @@ describe('ECO-014 Contracts panel in the live HUD shell', () => {
     expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 10');
     expect(findAll(ctx.body, 'contract-offer')).toHaveLength(CONTRACT_DEFINITIONS.length);
 
-    // A loaded save replaces the day and contracts; the active panel shows the loaded data.
-    ctx.state.day = 12;
-    ctx.state.contracts = {
-      version: 1,
-      active: [{ id: 'starter_contract', acceptedDay: 12, deadlineDay: 27, delivered: 1 }],
-      completed: ['rail_haul'],
-      failed: [],
+    // A load replaces the state object (Simulation.loadState assigns ctx.state = state).
+    // The active panel must show the loaded data, not the pre-load object.
+    const loaded: { day: number; contracts?: ContractState } = {
+      day: 12,
+      contracts: {
+        version: 1,
+        active: [{ id: 'starter_contract', acceptedDay: 12, deadlineDay: 27, delivered: 1 }],
+        completed: ['rail_haul'],
+        failed: [],
+      },
     };
+    ctx.setState(loaded);
     ctx.wiring.refreshAfterLoad();
     expect(ctx.shell.getActivePanel()).toBe('contracts');
     expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 12');
@@ -868,15 +900,122 @@ describe('ECO-014 Contracts panel in the live HUD shell', () => {
     expect(activeRow.dataset.delivered).toBe('1');
     expect(activeRow.dataset.daysLeft).toBe('15');
     expect(findAll(ctx.body, 'contract-done')).toHaveLength(1);
+
+    // Accept writes into the loaded state object; the pre-load object stays untouched.
+    const fuelRow = findAll(ctx.body, 'contract-offer').find((row) => row.dataset.contractId === 'fuel_run')!;
+    findAll(fuelRow, 'contract-accept-btn')[0]!.click();
+    expect(loaded.contracts?.active).toEqual([
+      { id: 'starter_contract', acceptedDay: 12, deadlineDay: 27, delivered: 1 },
+      { id: 'fuel_run', acceptedDay: 12, deadlineDay: 162, delivered: 0 },
+    ]);
+    expect(initial).toEqual({ day: 10 });
+    expect(ctx.state).toBe(loaded);
+    expect(findAll(ctx.body, 'contract-active').map((row) => row.dataset.contractId)).toEqual([
+      'starter_contract',
+      'fuel_run',
+    ]);
+    expect(findAll(ctx.body, 'contracts-summary')[0]!.textContent).toBe('2 active · 3 offers · 1 completed');
+    expect(ctx.boundary.failures).toBe(0);
+
+    // A second load (a new object again) is picked up by the frame refresh as well.
+    const reloaded: { day: number; contracts?: ContractState } = {
+      day: 20,
+      contracts: {
+        version: 1,
+        active: [{ id: 'starter_contract', acceptedDay: 20, deadlineDay: 35, delivered: 2 }],
+        completed: [],
+        failed: [],
+      },
+    };
+    ctx.setState(reloaded);
+    expect(ctx.wiring.refreshFrame(2000)).toBe(true);
+    expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 20');
+    expect(findAll(ctx.body, 'contract-active')[0]!.dataset.delivered).toBe('2');
+    expect(findAll(ctx.body, 'contract-active')[0]!.dataset.daysLeft).toBe('15');
+    expect(initial).toEqual({ day: 10 });
+    expect(loaded.contracts?.active).toHaveLength(2);
   });
 
-  test('rejects a missing shell, state or invalid refresh interval', () => {
+  test('follows the live Simulation state across loadState, like main.ts getState: () => sim.state', () => {
+    const dom = setupHud();
+    const shell = createHudShell();
+    const boundary = createErrorBoundary({ notify: () => {}, log: () => {} });
+    const sim = Simulation.newGame(11);
+    sim.state.day = 5;
+    const wiring = wireContractsPanel({
+      shell,
+      getState: () => sim.state,
+      run: (label, fn) => boundary.run(label, fn),
+    });
+    dom.buttons.contracts.click();
+    expect(findAll(dom.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 5');
+
+    // Simulation.loadState replaces the state object, as New game, Load and slot import do.
+    const source = Simulation.newGame(12);
+    source.state.day = 40;
+    const before = sim.state;
+    sim.loadState(source.state);
+    expect(sim.state).not.toBe(before);
+
+    wiring.refreshAfterLoad();
+    expect(findAll(dom.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 40');
+    const fuelRow = findAll(dom.body, 'contract-offer').find((row) => row.dataset.contractId === 'fuel_run')!;
+    findAll(fuelRow, 'contract-accept-btn')[0]!.click();
+    expect(sim.state.contracts?.active).toEqual([
+      { id: 'fuel_run', acceptedDay: 40, deadlineDay: 190, delivered: 0 },
+    ]);
+    expect(before.contracts).toBeUndefined();
+    expect(boundary.failures).toBe(0);
+  });
+
+  test('a failing state getter is caught by the guard and refreshFrame returns false', () => {
+    const dom = setupHud();
+    const shell = createHudShell();
+    const boundary = createErrorBoundary({ notify: () => {}, log: () => {} });
+    const live = { day: 7 };
+    let broken = false;
+    const wiring = wireContractsPanel({
+      shell,
+      getState: () => {
+        if (broken) throw new Error('state unavailable');
+        return live;
+      },
+      run: (label, fn) => boundary.run(label, fn),
+    });
+    dom.buttons.contracts.click();
+    expect(findAll(dom.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 7');
+    broken = true;
+    expect(wiring.refreshFrame(1000)).toBe(false);
+    expect(boundary.failures).toBe(1);
+    // The throttle still applies after the failed refresh.
+    expect(wiring.refreshFrame(1100)).toBe(false);
+    expect(boundary.failures).toBe(1);
+  });
+
+  test('rejects a missing shell, getter, state or invalid refresh interval', () => {
     const shell = { registerPanel: () => undefined, getActivePanel: () => null, open: () => false, toggle: () => false };
     expect(() => wireContractsPanel(null as never)).toThrow(TypeError);
-    expect(() => wireContractsPanel({ shell: null as never, state: { day: 0 } })).toThrow(TypeError);
-    expect(() => wireContractsPanel({ shell, state: null as never })).toThrow(TypeError);
-    expect(() => wireContractsPanel({ shell, state: { day: 0 }, refreshMs: -1 })).toThrow(TypeError);
-    expect(() => wireContractsPanel({ shell, state: { day: 0 }, refreshMs: Number.NaN })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell: null as never, getState: () => ({ day: 0 }) })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell, getState: null as never })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell, getState: () => ({ day: 0 }), refreshMs: -1 })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell, getState: () => ({ day: 0 }), refreshMs: Number.NaN })).toThrow(TypeError);
+
+    // A getter that stops returning a state object fails with a TypeError when the panel opens.
+    let renderer: ((body: HTMLElement) => void | (() => void)) | null = null;
+    const capture = {
+      registerPanel: (
+        _panelId: 'contracts',
+        fn: (body: HTMLElement) => void | (() => void),
+      ): unknown => {
+        renderer = fn;
+      },
+      getActivePanel: () => 'contracts',
+      open: () => true,
+      toggle: () => true,
+    };
+    const bad = wireContractsPanel({ shell: capture, getState: () => null as never });
+    expect(() => renderer!(new FakeElement('DIV') as unknown as HTMLElement)).toThrow(TypeError);
+    expect(bad.getPanel()?.getRenderCount()).toBe(0);
   });
 });
 

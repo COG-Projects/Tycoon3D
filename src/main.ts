@@ -1867,7 +1867,7 @@ hudShell.registerPanel('rivals', (body) => {
 // live state and keeps the open panel fresh. tests/ui/contractsPanel.test.ts covers it in the shell.
 contractsWiring = wireContractsPanel({
   shell: hudShell,
-  state: sim.state,
+  getState: () => sim.state,
   run: (label, fn) => {
     errorBoundary.run(label, fn);
   },
