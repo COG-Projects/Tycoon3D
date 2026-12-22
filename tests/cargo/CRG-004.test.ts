@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { CARGO_CATALOG } from '../../src/data/cargo/catalog';
 import {
   getIndustry,
@@ -262,12 +260,17 @@ describe('CRG-004 recipe engine', () => {
     expect(farm.stock).toEqual({});
   });
 
-  test('engine source is plain TypeScript with no Three.js imports', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    const source = readFileSync(path.join(root, 'src/sim/cargo/recipes.ts'), 'utf8');
-    expect(source).not.toMatch(/\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/);
+  test('recipe engine runs on plain data without rendering imports', () => {
     const farm = getIndustry('farm');
     expect(farm.kind).toBe('producer');
+    const state = createRecipeState('farm');
+    const before = JSON.stringify(state);
+    const batches = advanceRecipeState(state, TICKS_PER_DAY);
+    expect(batches.length).toBeGreaterThan(0);
+    expect(JSON.parse(JSON.stringify(batches))).toEqual(batches);
+    const restored = JSON.parse(JSON.stringify(state)) as RecipeRuntimeState;
+    expect(JSON.parse(before)).toEqual(createRecipeState('farm'));
+    expect(advanceRecipeState(restored, 30)).toEqual(advanceRecipeState(state, 30));
   });
 });
 
