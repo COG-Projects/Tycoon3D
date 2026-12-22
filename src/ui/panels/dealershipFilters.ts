@@ -238,12 +238,21 @@ export interface DealershipFilterOption {
   readonly count: number;
 }
 
+export type DealershipFilterDimension =
+  | 'transport'
+  | 'vehicleClass'
+  | 'era'
+  | 'cargoClass'
+  | 'availability'
+  | 'airport'
+  | 'draft';
+
 // Options for one filter dimension, with counts for the current year and unlock state.
 export function dealershipFilterOptions(
   types: readonly VehicleType[],
   unlockState: UnlockState,
   year: number,
-  dimension: 'transport' | 'vehicleClass' | 'era' | 'cargoClass' | 'availability' | 'airport' | 'draft',
+  dimension: DealershipFilterDimension,
 ): DealershipFilterOption[] {
   const values = new Map<string, number>();
   for (const type of types) {
