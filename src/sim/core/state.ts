@@ -1,9 +1,8 @@
 import { SETTINGS } from '../../data/settings';
 import { createCompanyLivery, validateCompanyLivery } from '../../data/vehicles/liveries';
 import { createIndustryRuntimeMaps } from '../cargo/runtime';
-import { createFleetState, syncFleetFromTruck } from '../fleet/state';
+import { createFleetState, installTruckProjection } from '../fleet/state';
 import { createLiveFleetRuntime, type LiveFleetRuntime } from '../fleet/liveTick';
-import type { FleetState } from '../fleet/types';
 import { generateIndustries } from '../industryGen';
 import { normalizeSeed } from '../rng';
 import { generateHeights } from '../terrain';
@@ -50,50 +49,6 @@ export function createSimContext(state: GameState): SimContext {
     comps: new Int32Array(0),
     fleet: createLiveFleetRuntime(state),
   };
-}
-
-// Fleet fields on a new game state sync from the legacy truck when read. Core systems and the
-// Simulation facade both work on this state shape, so the fleet mirror stays in step for both.
-function attachFleet(state: GameState, fleet: FleetState, initialNextId: number): void {
-  let syncing = false;
-  let nextId = initialNextId;
-  const sync = (): void => {
-    if (syncing) return;
-    syncing = true;
-    try {
-      syncFleetFromTruck(state);
-    } finally {
-      syncing = false;
-    }
-  };
-  const field = <K extends 'vehicles' | 'routes' | 'groups' | 'unlocks'>(key: K) => ({
-    enumerable: true,
-    configurable: true,
-    get() {
-      sync();
-      return fleet[key];
-    },
-    set(value: FleetState[K]) {
-      fleet[key] = value;
-    },
-  });
-  Object.defineProperties(state, {
-    nextId: {
-      enumerable: true,
-      configurable: true,
-      get() {
-        sync();
-        return nextId;
-      },
-      set(value: number) {
-        nextId = value;
-      },
-    },
-    vehicles: field('vehicles'),
-    routes: field('routes'),
-    groups: field('groups'),
-    unlocks: field('unlocks'),
-  });
 }
 
 export function createNewGameState(seed?: number): GameState {
@@ -143,7 +98,7 @@ export function createNewGameState(seed?: number): GameState {
     consumerDemand: runtime.consumerDemand,
     fleetViews: [],
   };
-  attachFleet(state, fleet, nextId);
+  installTruckProjection(state);
   return state;
 }
 
@@ -152,6 +107,7 @@ export function loadSimState(ctx: SimContext, state: GameState): void {
   if (state.company && !validateCompanyLivery(state.company.livery)) {
     state.company = { ...state.company, livery: createCompanyLivery('company_red') };
   }
+  installTruckProjection(state);
   ctx.state = state;
   ctx.fleet = createLiveFleetRuntime(state);
   ctx.roadVersion++;

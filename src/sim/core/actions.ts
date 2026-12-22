@@ -2,7 +2,6 @@ import { isOrientation, type Orientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { TRUCK_TYPES } from '../../data/truckTypes';
 import type { Action } from '../../contracts/sim';
-import { syncFleetFromTruck } from '../fleet/state';
 import type {
   ActionResult,
   GameState,
@@ -282,9 +281,6 @@ export function createActions(
 ): SimActions {
   const ctx: SimContext = isSimContext(source) ? source : contextFromHost(source);
   const now = (): number => currentTick(ctx.state);
-  const sync = (): void => {
-    syncFleetFromTruck(ctx.state);
-  };
   const finish = (before: TruckDeliverySnapshot | null): void =>
     emitDetectedDelivery(ctx, events, before);
 
@@ -294,7 +290,6 @@ export function createActions(
     const beforeMoney = ctx.state.money;
     const result = systems.buildRoadLine(ctx, from, to);
     if (!result.ok) return result;
-    sync();
     events.emit(
       'roadBuilt',
       {
@@ -316,7 +311,6 @@ export function createActions(
     );
     const result = systems.removeRoadLine(ctx, from, to);
     if (!result.ok) return result;
-    sync();
     events.emit('roadRemoved', { tiles: removedTiles }, now());
     finish(before);
     return result;
@@ -342,7 +336,6 @@ export function createActions(
     const beforeMoney = ctx.state.money;
     const result = systems.buildDepot(ctx, x, y, resolvedOrientation);
     if (!result.ok) return result;
-    sync();
     const depot = depotAt(ctx, x, y);
     if (depot) {
       events.emit(
@@ -371,7 +364,6 @@ export function createActions(
     const beforeMoney = ctx.state.money;
     const result = systems.buildStation(ctx, x, y, resolvedOrientation);
     if (!result.ok) return result;
-    sync();
     const station = stationAt(ctx, x, y);
     if (station) {
       events.emit(
@@ -403,7 +395,6 @@ export function createActions(
     const station = owner === 'player' && !road && !depot ? stationAt(ctx, x, y) : null;
     const result = systems.bulldoze(ctx, x, y);
     if (!result.ok) return result;
-    sync();
 
     if (road) {
       events.emit('roadRemoved', { tiles: [{ x, y }] }, now());
@@ -440,7 +431,6 @@ export function createActions(
     const beforeMoney = ctx.state.money;
     const result = systems.buyTruck(ctx, x, y, typeId);
     if (!result.ok) return result;
-    sync();
     const truck = ctx.state.truck;
     if (truck) {
       events.emit(
@@ -465,7 +455,6 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const result = systems.addOrderAt(ctx, x, y);
     if (!result.ok) return result;
-    sync();
     const truck = ctx.state.truck;
     const order =
       truck && truck.orders.length > 0 ? truck.orders[truck.orders.length - 1] : null;
@@ -493,7 +482,6 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const result = systems.removeOrder(ctx, index);
     if (!result.ok) return result;
-    sync();
     if (order) {
       events.emit(
         'orderRemoved',
@@ -520,7 +508,6 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const result = systems.moveOrder(ctx, index, dir);
     if (!result.ok) return result;
-    sync();
     if (order) {
       events.emit(
         'orderMoved',
@@ -556,7 +543,6 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const result = systems.setOrderLoad(ctx, index, load);
     if (!result.ok) return result;
-    sync();
     emitOrderLoad(index);
     finish(before);
     return result;
@@ -566,7 +552,6 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const result = systems.toggleOrderLoad(ctx, index);
     if (!result.ok) return result;
-    sync();
     emitOrderLoad(index);
     finish(before);
     return result;
@@ -578,7 +563,6 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const count = truck.orders.length;
     systems.clearOrders(ctx);
-    sync();
     if (count > 0) events.emit('ordersCleared', { count }, now());
     finish(before);
     return { ok: true };
