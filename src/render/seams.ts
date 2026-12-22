@@ -7,6 +7,8 @@ import type {
   GameEventListener,
   TypedGameEventListener,
 } from '../sim/core/events';
+import { findTruckMirror } from '../sim/fleet/state';
+import type { VehicleState } from '../sim/fleet/types';
 import type { Simulation } from '../sim/simulation';
 import type {
   DepotState,
@@ -16,10 +18,9 @@ import type {
   TileCoord,
   TownBuilding,
   TownState,
-  TruckPose,
-  TruckState,
 } from '../sim/types';
 import type { RenderLayer } from './contracts';
+import { readVehicleTilePose } from './core/cameraFollow';
 
 // Seams between the renderer layers and the simulation (FND-010).
 // Layers read a narrow read-only view, drain frozen simulation events once per frame and
@@ -68,7 +69,7 @@ export type RenderReadableState = Pick<
   | 'depots'
   | 'stations'
   | 'towns'
-  | 'truck'
+  | 'vehicles'
   | 'company'
 >;
 
@@ -83,7 +84,6 @@ export interface RenderStateSource {
   hasStructureAt?(x: number, y: number): boolean;
   townBuildingAt?(x: number, y: number): { town: TownState; building: TownBuilding } | null;
   adjacentIndustry?(x: number, y: number): IndustryState | null;
-  getTruckPose?(): TruckPose | null;
 }
 
 export interface RenderStateView {
@@ -166,10 +166,16 @@ function fallbackStationActive(state: RenderReadableState, station: StationState
   return hasRoadIn(state, station.tile.x + o.dx, station.tile.y + o.dy);
 }
 
+// The live truck vehicle comes from fleet state (no legacy truck mirror reads).
+function readLiveTruck(state: RenderReadableState): VehicleState | null {
+  if (!Array.isArray(state.vehicles)) return null;
+  return findTruckMirror(state as unknown as GameState);
+}
+
 function readTruckPose(source: RenderStateSource): RenderTruckPose | null {
-  if (!source.getTruckPose) return null;
-  const pose = source.getTruckPose();
-  if (!pose) return null;
+  const truck = readLiveTruck(source.state);
+  if (!truck) return null;
+  const pose = readVehicleTilePose(truck);
   return Object.freeze({
     x: pose.x,
     y: pose.y,
@@ -182,15 +188,16 @@ function readTruckPose(source: RenderStateSource): RenderTruckPose | null {
 }
 
 function readTruck(source: RenderStateSource): RenderTruckView | null {
-  const t: TruckState | null = source.state.truck;
+  const t = readLiveTruck(source.state);
   if (!t) return null;
+  const cargo = t.units[0]?.cargo ?? null;
   return Object.freeze({
     id: t.id,
     typeId: t.typeId,
     tile: Object.freeze({ x: t.tile.x, y: t.tile.y }),
-    cargoTypeId: t.cargo ? t.cargo.typeId : null,
-    cargoAmount: t.cargo ? t.cargo.amount : 0,
-    alert: t.alert,
+    cargoTypeId: cargo ? cargo.typeId : null,
+    cargoAmount: cargo ? cargo.amount : 0,
+    alert: t.alert ?? null,
     pose: readTruckPose(source),
   });
 }

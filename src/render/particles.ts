@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { getIndustryType, rotateOffset, type IndustryModel } from '../data/industries';
+import { findTruckMirror } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import { FOG_FAR, FOG_NEAR, SKY_COLOR, TILE_SIZE } from './constants';
 import { tileCenterX, tileCenterZ, tileTopY } from './coords';
+import { readVehicleTilePose } from './core/cameraFollow';
 import { hash01 } from './noise';
 
 // Visual-only particle layer: factory smoke, train steam and truck dust. All puffs are drawn
@@ -423,9 +425,9 @@ function collectEmitters(sim: Simulation, stepIndex: number, trains: readonly Tr
     });
   }
 
-  const truck = sim.state.truck;
+  const truck = findTruckMirror(sim.state);
   if (truck && truck.status === 'driving') {
-    const pose = sim.getTruckPose();
+    const pose = readVehicleTilePose(truck);
     if (pose && (pose.dirX !== 0 || pose.dirY !== 0)) {
       const size = sim.state.mapSize;
       const heights = sim.state.heights;

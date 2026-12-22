@@ -52,8 +52,8 @@ import { readCompanyLivery } from './truck';
 // aircraft layers; FleetVehicleRenderer then keeps position proxies for picking, counts
 // and the selection marker instead of drawing a second model.
 //
-// The legacy single truck mirror in state.vehicles is skipped here because the renderer
-// already draws state.truck as its own mesh; that keeps one mesh per vehicle.
+// The live truck vehicle in fleet state is skipped here because the renderer already
+// draws it as its own truck mesh; that keeps one mesh per vehicle.
 
 const VEHICLE_TYPES_BY_ID = new Map<string, VehicleType>();
 for (const list of [ALL_TRUCK_TYPES, RAIL_VEHICLE_TYPES, AIRCRAFT_VEHICLE_TYPES, SHIP_VEHICLE_TYPES]) {
@@ -478,15 +478,15 @@ export class FleetVehicleRenderer {
     const state = sim.state;
     const companyLivery = livery ?? readCompanyLivery(state);
     const vehicles = Array.isArray(state.vehicles) ? state.vehicles : [];
-    const mirror = findTruckMirror(state);
+    const liveTruck = findTruckMirror(state);
     const time = isFiniteNumber(timeSeconds) ? timeSeconds : 0;
     const proxyNonTrucks = !!this.options.proxyNonTrucks;
     const seen = new Set<number>();
 
     for (const vehicle of vehicles) {
       if (!vehicle || typeof vehicle.id !== 'number') continue;
-      // The legacy single truck has its own mesh in the renderer; skip its mirror here.
-      if (mirror && vehicle.id === mirror.id) continue;
+      // The live truck has its own mesh in the renderer; skip it here.
+      if (liveTruck && vehicle.id === liveTruck.id) continue;
       if (options.skipTrucks && vehicle.transport === 'truck') continue;
       const pose = readFleetVehiclePose(vehicle, state);
       if (!pose) continue;

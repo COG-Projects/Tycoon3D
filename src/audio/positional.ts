@@ -315,7 +315,6 @@ function groundAt(state: GroundState, tx: number, ty: number): number {
 }
 
 export interface VehicleSourceState extends GroundState {
-  readonly truck?: (PoseInput & { readonly id?: number }) | null;
   readonly vehicles?: readonly (PoseInput & { readonly id?: number; readonly transport?: string })[];
 }
 
@@ -341,8 +340,9 @@ function sourceFromPose(
   });
 }
 
-// Read every live vehicle as a positioned source: the legacy single truck plus
-// road, rail, water and air fleet vehicles. Pure and capped at POSITIONAL_BOUNDS.maxSources.
+// Read every live vehicle as a positioned source from fleet state: road, rail, water
+// and air vehicles. The live truck is a fleet vehicle too, so it gets one source.
+// Pure and capped at POSITIONAL_BOUNDS.maxSources.
 export function readVehicleSources(state: VehicleSourceState | null | undefined): PositionedSource[] {
   if (!state || typeof state !== 'object') return [];
   const out: PositionedSource[] = [];
@@ -355,11 +355,6 @@ export function readVehicleSources(state: VehicleSourceState | null | undefined)
     out.push(source);
   };
 
-  const truck = state.truck;
-  if (truck && typeof truck === 'object') {
-    const id = typeof truck.id === 'number' && Number.isFinite(truck.id) ? truck.id : 0;
-    add(`truck:${id}`, 'road', truck);
-  }
   const vehicles = Array.isArray(state.vehicles) ? state.vehicles : [];
   for (const vehicle of vehicles) {
     if (!vehicle || typeof vehicle !== 'object') continue;

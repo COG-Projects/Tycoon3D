@@ -1,6 +1,7 @@
+import { findTruckMirror } from '../../sim/fleet/state';
 import type { VehicleState } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
-import type { GameState, TileCoord, TruckState } from '../../sim/types';
+import type { GameState, TileCoord } from '../../sim/types';
 import { CameraRig } from '../cameraRig';
 import { WATER_LEVEL } from '../constants';
 import { tileCenterX, tileCenterZ, tileTopY } from '../coords';
@@ -9,7 +10,7 @@ import { tileCenterX, tileCenterZ, tileTopY } from '../coords';
 //
 // The controller wraps the existing CameraRig (it never rebuilds the camera) and adds:
 // - Follow: the camera target locks onto a selected vehicle (a fleet vehicle by ID, or the
-//   legacy single truck when no ID is given). The first update snaps the target to the truck;
+//   live truck vehicle when no ID is given). The first update snaps the target to the truck;
 //   later updates ease the target toward the moving truck so the view stays smooth. Orbit and
 //   zoom stay free around the truck. If the vehicle disappears, follow releases cleanly and the
 //   camera stays where it was.
@@ -28,7 +29,7 @@ import { tileCenterX, tileCenterZ, tileTopY } from '../coords';
 export type CameraViewMode = 'orbit' | 'topDown';
 
 export interface FollowTarget {
-  // Fleet vehicle ID, or null for the legacy single truck.
+  // Fleet vehicle ID, or null for the default live truck.
   readonly vehicleId: number | null;
   readonly name: string;
   // Tile the vehicle is on (the start tile of the current leg while driving).
@@ -87,7 +88,7 @@ function isTileCoord(value: unknown): value is TileCoord {
   );
 }
 
-interface PoseRead {
+export interface VehicleTilePose {
   readonly x: number;
   readonly y: number;
   readonly dirX: number;
@@ -97,7 +98,7 @@ interface PoseRead {
   readonly progress: number;
 }
 
-function stillPose(tile: TileCoord, lastDir: { dx?: unknown; dy?: unknown } | null | undefined): PoseRead {
+function stillPose(tile: TileCoord, lastDir: { dx?: unknown; dy?: unknown } | null | undefined): VehicleTilePose {
   const from = { x: tile.x, y: tile.y };
   return {
     x: from.x,
@@ -118,7 +119,7 @@ function readPose(
   progress: number | undefined,
   tile: TileCoord,
   lastDir: { dx?: unknown; dy?: unknown } | null | undefined,
-): PoseRead {
+): VehicleTilePose {
   if (
     status === 'driving' &&
     Array.isArray(path) &&
@@ -146,6 +147,12 @@ function readPose(
   return stillPose(tile, lastDir);
 }
 
+// Tile-space pose of a fleet vehicle, read from fleet state only. A driving vehicle
+// interpolates along its current leg; otherwise it stands on its tile facing lastDir.
+export function readVehicleTilePose(vehicle: VehicleState): VehicleTilePose {
+  return readPose(vehicle.status, vehicle.path, vehicle.pathIndex, vehicle.progress, vehicle.tile, vehicle.lastDir);
+}
+
 function groundHeightAt(heights: readonly number[] | undefined, size: number, tile: TileCoord): number {
   if (!Array.isArray(heights) || !Number.isInteger(size) || size < 1) return 0;
   if (tile.x < 0 || tile.y < 0 || tile.x >= size || tile.y >= size) return 0;
@@ -157,7 +164,7 @@ function groundHeightAt(heights: readonly number[] | undefined, size: number, ti
 function buildFollowTarget(
   vehicleId: number | null,
   name: string,
-  pose: PoseRead,
+  pose: VehicleTilePose,
   state: Pick<GameState, 'mapSize' | 'heights'>,
 ): FollowTarget {
   const size = state.mapSize;
@@ -181,7 +188,7 @@ function buildFollowTarget(
 }
 
 // World focus point for a followed vehicle. Pass a fleet vehicle ID, or null / undefined for
-// the legacy single truck. Returns null when that vehicle does not exist or has no tile.
+// the live truck vehicle. Returns null when that vehicle does not exist or has no tile.
 export function readFollowTarget(sim: Simulation, vehicleId: number | null = null): FollowTarget | null {
   const state = sim.state;
   if (!state || typeof state !== 'object') return null;
@@ -191,14 +198,7 @@ export function readFollowTarget(sim: Simulation, vehicleId: number | null = nul
     const vehicles: readonly VehicleState[] = Array.isArray(state.vehicles) ? state.vehicles : [];
     const vehicle = vehicles.find((entry) => entry && entry.id === vehicleId);
     if (!vehicle || !isTileCoord(vehicle.tile)) return null;
-    const pose = readPose(
-      vehicle.status,
-      vehicle.path,
-      vehicle.pathIndex,
-      vehicle.progress,
-      vehicle.tile,
-      vehicle.lastDir,
-    );
+    const pose = readVehicleTilePose(vehicle);
     const name =
       typeof vehicle.name === 'string' && vehicle.name.trim().length > 0
         ? vehicle.name
@@ -206,9 +206,9 @@ export function readFollowTarget(sim: Simulation, vehicleId: number | null = nul
     return buildFollowTarget(vehicle.id, name, pose, state);
   }
 
-  const truck: TruckState | null | undefined = state.truck;
-  if (!truck || typeof truck !== 'object' || !isTileCoord(truck.tile)) return null;
-  const pose = readPose(truck.status, truck.path, truck.pathIndex, truck.progress, truck.tile, truck.lastDir);
+  const truck = findTruckMirror(state);
+  if (!truck || !isTileCoord(truck.tile)) return null;
+  const pose = readVehicleTilePose(truck);
   const name = typeof truck.name === 'string' && truck.name.trim().length > 0 ? truck.name : 'Truck';
   return buildFollowTarget(null, name, pose, state);
 }
@@ -269,7 +269,7 @@ export class CameraFollowController {
     return this.isFollowing;
   }
 
-  // Followed fleet vehicle ID, or null when no vehicle is followed or the legacy truck is followed.
+  // Followed fleet vehicle ID, or null when no vehicle is followed or the live truck is followed.
   get followVehicleId(): number | null {
     return this.followId;
   }
@@ -314,7 +314,7 @@ export class CameraFollowController {
     return this.viewMode === 'topDown' ? this.enterOrbit() : this.enterTopDown();
   }
 
-  // Follow a fleet vehicle by ID, or the legacy single truck when vehicleId is null.
+  // Follow a fleet vehicle by ID, or the live truck vehicle when vehicleId is null.
   // The camera snaps to the truck on the next update, then follows smoothly.
   followVehicle(vehicleId: number | null = null): boolean {
     if (vehicleId !== null && (!Number.isInteger(vehicleId) || vehicleId <= 0)) return false;

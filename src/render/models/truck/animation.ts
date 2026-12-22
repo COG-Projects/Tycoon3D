@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { getTruckType } from '../../../data/truckTypes';
+import { findTruckMirror } from '../../../sim/fleet/state';
 import type { Simulation } from '../../../sim/simulation';
 import type { TruckPose } from '../../../sim/types';
 import { TILE_SIZE } from '../../constants';
 import { tileCenterX, tileCenterZ, tileTopY } from '../../coords';
+import { readVehicleTilePose } from '../../core/cameraFollow';
 
 // Visual-only truck animation: wheel spin, smooth yaw and steering, and suspension
 // response to slopes and bumps. Every state value is interpolated from the current pose
@@ -13,7 +15,7 @@ import { tileCenterX, tileCenterZ, tileTopY } from '../../coords';
 export type TruckGroundSampler = (worldX: number, worldZ: number) => number;
 
 export interface TruckAnimationInput {
-  // Pose from Simulation.getTruckPose(), in tile coordinates. null hides motion.
+  // Truck pose in tile coordinates. null hides motion.
   readonly pose: TruckPose | null;
   readonly mapSize: number;
   readonly heights: readonly number[];
@@ -392,19 +394,20 @@ export class TruckAnimator {
     return this.state;
   }
 
-  // Convenience adapter for the live Simulation facade. Reads sim.state and getTruckPose()
-  // only; the simulation is never ticked or changed here.
+  // Convenience adapter for the live Simulation facade. Reads the live truck vehicle
+  // from fleet state only; the simulation is never ticked or changed here.
   updateFromSimulation(
     sim: Simulation,
     dt: number,
     options: { groundAt?: TruckGroundSampler; speedTilesPerSec?: number } = {},
   ): TruckAnimationState {
-    const truck = sim.state.truck;
+    const state = sim.state;
+    const truck = findTruckMirror(state);
     if (!truck) {
       return this.update({
         pose: null,
-        mapSize: sim.state.mapSize,
-        heights: sim.state.heights,
+        mapSize: state.mapSize,
+        heights: state.heights,
         dt,
       });
     }
@@ -414,9 +417,9 @@ export class TruckAnimator {
         ? getTruckType(truck.typeId).speedTilesPerSec
         : options.speedTilesPerSec;
     return this.update({
-      pose: sim.getTruckPose(),
-      mapSize: sim.state.mapSize,
-      heights: sim.state.heights,
+      pose: readVehicleTilePose(truck),
+      mapSize: state.mapSize,
+      heights: state.heights,
       moving,
       speedTilesPerSec: speed,
       dt,

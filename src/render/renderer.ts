@@ -11,6 +11,7 @@ import { AirportModelLayer } from './airports';
 import { CameraRig } from './cameraRig';
 import { FOG_FAR, FOG_NEAR, SKY_COLOR, WATER_LEVEL } from './constants';
 import { tileCenterX, tileCenterZ, tileTopY, worldToTileX, worldToTileY } from './coords';
+import { readVehicleTilePose } from './core/cameraFollow';
 import { InstancedFleetRenderer, type FleetInstance, type InstancedFleetStats } from './core/instancing';
 import { attachRendererPerf, type RenderPerfReport, type RendererPerfProbe } from './core/perf';
 import { evaluateSceneBudget, type BudgetEvaluation } from './core/rendererBudget';
@@ -785,7 +786,7 @@ export class Renderer {
     }
     this.lastVehicleCount = vehicles.length;
 
-    const t = sim.state.truck;
+    const t = findTruckMirror(sim.state);
     const typeId = t ? t.typeId : null;
     // Rebuild the truck mesh when the truck type or the saved company livery changes.
     const visualKey = typeId ? `${typeId}|${getLiveryKey(livery)}` : null;
@@ -804,7 +805,8 @@ export class Renderer {
     }
 
     if (t && this.truckMesh) {
-      const cargoTypeId = t.cargo ? t.cargo.typeId : null;
+      const cargo = t.units[0]?.cargo ?? null;
+      const cargoTypeId = cargo ? cargo.typeId : null;
       if (cargoTypeId !== this.truckCargoTypeId) {
         const cargoBox = this.truckMesh.getObjectByName('cargo');
         if (cargoBox instanceof THREE.Mesh) {
@@ -816,7 +818,7 @@ export class Renderer {
         }
         this.truckCargoTypeId = cargoTypeId;
       }
-      const pose = sim.getTruckPose();
+      const pose = readVehicleTilePose(t);
       if (pose) {
         const size = sim.state.mapSize;
         const px = tileCenterX(pose.x, size);
