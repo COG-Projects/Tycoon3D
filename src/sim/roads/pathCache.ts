@@ -1,11 +1,29 @@
-import type { TileCoord } from '../types';
+import type { GameState, TileCoord } from '../types';
+import type { VehicleType } from '../../data/vehicles/types';
+import { getBaseSpeed, getHillRating } from '../fleet/stats';
 import {
   PATHFIND_RULES,
   findRoadPath,
   type RoadPath,
   type RoadPathOptions,
 } from './pathfinding';
-import type { RoadGraph } from './graph';
+import { ROAD_GRAPH_RULES, type RoadGraph } from './graph';
+import {
+  SURFACE_RULES,
+  findTruckSurfacePath,
+  summarizeTruckSurfacePath,
+  type TruckSurfacePath,
+} from './surfaces';
+import {
+  getOneWayStateSignature,
+  type OneWayState,
+  type ReadonlyOneWayState,
+} from './oneway';
+import {
+  getPathCongestion,
+  type CongestionModel,
+  type CongestionPathCost,
+} from './congestion';
 
 // Route path cache (RD-010). Keeps A* results per route and graph version so 100+ trucks
 // do not replan every tick. A request is a cache hit only when the route ID, graph version,
@@ -404,4 +422,298 @@ export function createPathCache(options: PathCacheOptions = {}): PathCache {
     stats,
   };
   return Object.freeze(cache);
+}
+
+// --- Truck road path planner ---
+
+export interface TruckRoadPlanRequest {
+  readonly routeId: string | number;
+  readonly graph: RoadGraph;
+  readonly from: TileCoord;
+  readonly to: TileCoord;
+  // Truck type: gives hill power (unless hillPower is set) and vehicle speed.
+  readonly vehicleType?: VehicleType;
+  // Flat top speed when no vehicleType is given. Default Infinity (surface limit applies).
+  readonly baseSpeed?: number;
+  // Optional hill power override. Defaults to the vehicle type hill rating, or Infinity.
+  readonly hillPower?: number;
+  // Surface turn time overrides in seconds. Default SURFACE_RULES values.
+  readonly turnTime?: number;
+  readonly uTurnTime?: number;
+  // One-way marks. Explicit oneWay takes precedence over state.oneWay.
+  readonly oneWay?: OneWayState | ReadonlyOneWayState | null;
+  readonly state?: Pick<GameState, 'oneWay'> | null;
+  // Congestion cost view. Busy edges cost more but stay legal.
+  readonly congestion?: CongestionModel | null;
+  // Multiplier for congestion delay time. Default 1.
+  readonly congestionWeight?: number;
+}
+
+export interface TruckRoadPlannerOptions {
+  // Maximum cached routes. Default PATH_CACHE_RULES.maxEntries.
+  readonly maxEntries?: number;
+}
+
+export interface TruckRoadPlanResult {
+  readonly routeId: string | number;
+  readonly graphVersion: number;
+  // Planned route with surface cost, congestion view and total cost. Null when no path.
+  readonly path: TruckSurfacePath | null;
+  // Cost in seconds before congestion (surface travel time + turn time).
+  readonly surfaceCost: number;
+  // Extra cost in seconds from congestion delay.
+  readonly congestionCost: number;
+  // Total route cost in seconds: surfaceCost + congestionCost.
+  readonly cost: number;
+  // Congestion cost view for the route (zeroes when no path).
+  readonly congestion: CongestionPathCost;
+  readonly hillPower: number;
+  readonly hit: boolean;
+  readonly replanned: boolean;
+  readonly invalidated: boolean;
+  readonly fallback: boolean;
+  readonly replans: number;
+}
+
+export interface TruckRoadPlanner {
+  plan(request: TruckRoadPlanRequest): TruckRoadPlanResult;
+  // Drop cached routes for one route ID, or every cached route when routeId is omitted.
+  invalidate(routeId?: string | number): number;
+  clear(): void;
+  stats(): PathCacheStats;
+}
+
+interface ActiveTruckPlan {
+  readonly request: TruckRoadPlanRequest;
+  readonly rawOneWay: OneWayState | ReadonlyOneWayState | null;
+  readonly hillPower: number;
+  readonly turnTime: number;
+  readonly uTurnTime: number;
+  readonly congestionWeight: number;
+}
+
+const ZERO_CONGESTION: CongestionPathCost = Object.freeze({
+  edgeCount: 0,
+  congestedEdges: 0,
+  baseCost: 0,
+  delayTicks: 0,
+  delaySeconds: 0,
+  extraCost: 0,
+  totalCost: 0,
+});
+
+function truckVehicleSignature(vehicleType: VehicleType | undefined): string {
+  if (!vehicleType) return 'none';
+  return `${vehicleType.id}:${vehicleType.transport}:${getBaseSpeed(vehicleType)}:${getHillRating(vehicleType) ?? 'none'}`;
+}
+
+function truckBaseSpeedSignature(baseSpeed: number | undefined): string {
+  if (baseSpeed === undefined || baseSpeed === Infinity) return 'inf';
+  if (typeof baseSpeed === 'number' && Number.isFinite(baseSpeed) && baseSpeed > 0) {
+    return String(baseSpeed);
+  }
+  return '0';
+}
+
+function congestionModelSignature(model: CongestionModel | null | undefined): string {
+  if (!model) return 'none';
+  try {
+    const edges = model
+      .edges()
+      .map((edge) => `${edge.fromIndex}>${edge.toIndex}:${edge.count}:${edge.capacity}`)
+      .join(',');
+    return `cap:${model.edgeCapacity}:base:${model.baseCost}:${edges}`;
+  } catch {
+    return 'invalid';
+  }
+}
+
+// Create one cached planner for truck paths that composes surface speed cost, truck hill
+// power, one-way marks and a congestion cost view. The cache key includes the road graph
+// version, endpoints, hill power, surface turn times, truck speed, one-way marks and the
+// congestion view, so unchanged inputs reuse the result and changed inputs or a broken path
+// replan. Congestion only changes edge cost; it never makes an edge illegal.
+export function createTruckRoadPlanner(
+  options: TruckRoadPlannerOptions = {},
+): TruckRoadPlanner {
+  if (!options || typeof options !== 'object') {
+    throw new Error('Truck road planner options must be an object.');
+  }
+  let active: ActiveTruckPlan | null = null;
+  const finder: PathCacheFinder = (graph, from, to) => {
+    const activePlan = active;
+    if (!activePlan) return null;
+    try {
+      const found = findTruckSurfacePath(graph, from, to, {
+        vehicleType: activePlan.request.vehicleType,
+        baseSpeed: activePlan.request.baseSpeed,
+        hillPower: activePlan.hillPower,
+        turnTime: activePlan.turnTime,
+        uTurnTime: activePlan.uTurnTime,
+        oneWay: activePlan.rawOneWay,
+        congestion: activePlan.request.congestion ?? null,
+        congestionWeight: activePlan.congestionWeight,
+      });
+      if (!found) return null;
+      const base = ROAD_GRAPH_RULES.baseEdgeCost;
+      let step = 0;
+      let slope = 0;
+      for (const edge of found.edges) {
+        step += base;
+        slope += Math.max(0, edge.cost - base);
+      }
+      const roadPath: RoadPath = {
+        path: found.path,
+        edges: found.edges,
+        directions: found.directions,
+        cost: found.totalCost,
+        breakdown: {
+          step,
+          slope,
+          turn: found.turnTime,
+          total: found.totalCost,
+        },
+        hillPower: found.hillPower,
+        expanded: found.expanded,
+      };
+      return roadPath;
+    } catch {
+      return null;
+    }
+  };
+  const cache = createPathCache({ finder, maxEntries: options.maxEntries });
+  const latestRouteKey = new Map<string, string>();
+
+  const plan = (request: TruckRoadPlanRequest): TruckRoadPlanResult => {
+    if (!request || typeof request !== 'object') {
+      throw new Error('Truck road plan request is missing.');
+    }
+    const baseRouteKey = routeKeyOf(request.routeId);
+    const hillPower =
+      request.hillPower !== undefined
+        ? normalizeHillPower(request.hillPower)
+        : normalizeHillPower(
+            request.vehicleType ? getHillRating(request.vehicleType) ?? Infinity : Infinity,
+          );
+    const turnTime = normalizeNonNegative(request.turnTime, SURFACE_RULES.turnTime);
+    const uTurnTime = normalizeNonNegative(request.uTurnTime, SURFACE_RULES.uTurnTime);
+    const congestionWeight = normalizeNonNegative(request.congestionWeight, 1);
+    const rawOneWay = request.oneWay ?? request.state?.oneWay ?? null;
+    const oneWaySignature = getOneWayStateSignature(request.graph, rawOneWay);
+    const congestionSignature = congestionModelSignature(request.congestion);
+    const compositeRouteId = `truck:${JSON.stringify([
+      baseRouteKey,
+      truckVehicleSignature(request.vehicleType),
+      truckBaseSpeedSignature(request.baseSpeed),
+      oneWaySignature,
+      congestionSignature,
+      congestionWeight,
+    ])}`;
+
+    let invalidated = false;
+    const previousKey = latestRouteKey.get(baseRouteKey);
+    if (previousKey !== undefined && previousKey !== compositeRouteId) {
+      if (cache.invalidate(previousKey) > 0) invalidated = true;
+    }
+    latestRouteKey.set(baseRouteKey, compositeRouteId);
+
+    const activePlan: ActiveTruckPlan = {
+      request,
+      rawOneWay,
+      hillPower,
+      turnTime,
+      uTurnTime,
+      congestionWeight,
+    };
+    let cacheResult: PathCacheResult | null = null;
+    let summary: TruckSurfacePath | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      active = activePlan;
+      try {
+        cacheResult = cache.getPath({
+          routeId: compositeRouteId,
+          graph: request.graph,
+          from: request.from,
+          to: request.to,
+          hillPower,
+          turnCost: turnTime,
+          uTurnCost: uTurnTime,
+        });
+      } finally {
+        active = null;
+      }
+      if (cacheResult.path === null) {
+        summary = null;
+        break;
+      }
+      summary = summarizeTruckSurfacePath(
+        request.graph,
+        cacheResult.path.path,
+        cacheResult.path.edges,
+        cacheResult.path.directions,
+        {
+          vehicleType: request.vehicleType,
+          baseSpeed: request.baseSpeed,
+          hillPower,
+          turnTime,
+          uTurnTime,
+          oneWay: rawOneWay,
+          congestion: request.congestion ?? null,
+          congestionWeight,
+        },
+        cacheResult.path.expanded,
+      );
+      if (summary) break;
+      if (cache.invalidate(compositeRouteId) > 0) invalidated = true;
+      if (attempt === 1) break;
+    }
+    if (!cacheResult) throw new Error('Truck road plan did not produce a cache result.');
+    if (summary === null && cacheResult.path !== null) {
+      // The cached path failed validation twice. Drop it so a later call can replan cleanly.
+      if (cache.invalidate(compositeRouteId) > 0) invalidated = true;
+    }
+    const pathSummary = summary;
+    const congestion = pathSummary
+      ? pathSummary.congestion
+      : request.congestion
+        ? getPathCongestion(request.congestion, [])
+        : ZERO_CONGESTION;
+    return Object.freeze({
+      routeId: request.routeId,
+      graphVersion: cacheResult.graphVersion,
+      path: pathSummary,
+      surfaceCost: pathSummary ? pathSummary.cost : 0,
+      congestionCost: pathSummary ? pathSummary.congestionCost : 0,
+      cost: pathSummary ? pathSummary.totalCost : 0,
+      congestion,
+      hillPower,
+      hit: cacheResult.hit,
+      replanned: cacheResult.replanned,
+      invalidated: invalidated || cacheResult.invalidated,
+      fallback: cacheResult.fallback,
+      replans: cacheResult.replans,
+    });
+  };
+
+  const invalidate = (routeId?: string | number): number => {
+    if (routeId === undefined) {
+      const removed = cache.invalidate();
+      latestRouteKey.clear();
+      return removed;
+    }
+    const baseKey = routeKeyOf(routeId);
+    const compositeKey = latestRouteKey.get(baseKey);
+    if (compositeKey === undefined) return 0;
+    latestRouteKey.delete(baseKey);
+    return cache.invalidate(compositeKey);
+  };
+
+  const clear = (): void => {
+    cache.clear();
+    latestRouteKey.clear();
+  };
+
+  const stats = (): PathCacheStats => cache.stats();
+
+  return Object.freeze({ plan, invalidate, clear, stats });
 }

@@ -1,4 +1,4 @@
-import type { TileCoord } from '../types';
+import type { GameState, TileCoord } from '../types';
 import { getEffectiveSpeed, getHillRating } from '../fleet/stats';
 import type { VehicleType } from '../../data/vehicles/types';
 import {
@@ -19,6 +19,18 @@ import {
   type RoadSurface,
 } from './graph';
 import { isRoadEdgeUsable } from './pathfinding';
+import {
+  CONGESTION_RULES,
+  createCongestionModel,
+  getPathCongestion,
+  type CongestionModel,
+  type CongestionPathCost,
+} from './congestion';
+import {
+  createOneWayRestrictedGraph,
+  type OneWayState,
+  type ReadonlyOneWayState,
+} from './oneway';
 
 // Road surface rules (RD-006): build/upgrade/maintenance costs, speed limits and
 // surface-aware pathfinding. Edge travel time in A* is one tile divided by the slower of
@@ -74,6 +86,28 @@ export interface SurfacePath {
   readonly expanded: number;
 }
 
+export interface TruckSurfacePathOptions extends SurfacePathOptions {
+  // One-way marks applied to the route. Edge marks block the reverse edge and tile marks
+  // only allow travel through the tile in the marked direction. Explicit oneWay takes
+  // precedence over state.oneWay.
+  oneWay?: OneWayState | ReadonlyOneWayState | null;
+  state?: Pick<GameState, 'oneWay'> | null;
+  // Congestion cost view. A busy edge adds time cost but never becomes illegal.
+  congestion?: CongestionModel | null;
+  // Multiplier for congestion delay time in A* and totalCost. Default 1.
+  congestionWeight?: number;
+}
+
+export interface TruckSurfacePath extends SurfacePath {
+  readonly hillPower: number;
+  // Congestion cost view for the planned edges (zero extra cost when no model is given).
+  readonly congestion: CongestionPathCost;
+  // Extra route cost in seconds from congestion delay: delaySeconds * costPerDelayTick * weight.
+  readonly congestionCost: number;
+  // Surface cost plus congestion cost in seconds (travelTime + turnTime + congestionCost).
+  readonly totalCost: number;
+}
+
 const DIRECTION_SLOT: Record<RoadDirection, number> = {
   north: 0,
   east: 1,
@@ -86,6 +120,7 @@ const STATE_STRIDE = 5;
 const MAX_SURFACE_SPEED = Math.max(
   ...ROAD_SURFACE_DEFS.map((def) => def.speedLimitTilesPerSec),
 );
+const NO_CONGESTION_MODEL = createCongestionModel({ baseCost: 0 });
 
 function assertSurface(surface: RoadSurface | RoadSurfaceId): RoadSurfaceId {
   if (!isRoadSurfaceId(surface)) {
@@ -238,25 +273,111 @@ function edgeSpeed(edge: RoadEdge, options: SurfacePathOptions): number {
   });
 }
 
-// Surface-aware A* over the road graph. Slower surfaces, hill slowdown and surface speed
-// limits increase travel time. Uphill edges above hillPower and water edges are rejected.
-export function findSurfacePath(
+function resolveTruckHillPower(options: TruckSurfacePathOptions): number {
+  const raw =
+    options.hillPower ??
+    (options.vehicleType ? getHillRating(options.vehicleType) ?? Infinity : Infinity);
+  if (raw === undefined || raw === Infinity) return Infinity;
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.floor(raw));
+}
+
+function resolveSurfaceTurnTimes(options: TruckSurfacePathOptions): {
+  turnTime: number;
+  uTurnTime: number;
+} {
+  return {
+    turnTime: normalizeNonNegative(options.turnTime, SURFACE_RULES.turnTime),
+    uTurnTime: normalizeNonNegative(options.uTurnTime, SURFACE_RULES.uTurnTime),
+  };
+}
+
+function resolveCongestionWeight(options: TruckSurfacePathOptions): number {
+  return normalizeNonNegative(options.congestionWeight, 1);
+}
+
+function edgeCongestionSeconds(
+  model: CongestionModel | null | undefined,
+  edge: RoadEdge,
+  weight: number,
+): number {
+  if (!model || weight === 0) return 0;
+  const data = model.getEdge(edge.fromIndex, edge.toIndex);
+  if (!data) return 0;
+  return (data.extraCost / CONGESTION_RULES.ticksPerSecond) * weight;
+}
+
+function buildTruckSurfacePath(
+  path: TileCoord[],
+  edges: RoadEdge[],
+  directions: RoadDirection[],
+  options: TruckSurfacePathOptions,
+  hillPower: number,
+  expanded: number,
+): TruckSurfacePath | null {
+  const surfaceOptions: SurfacePathOptions = {
+    vehicleType: options.vehicleType,
+    baseSpeed: options.baseSpeed,
+  };
+  const { turnTime, uTurnTime } = resolveSurfaceTurnTimes(options);
+  const surfaces: RoadSurfaceId[] = [];
+  let travelTime = 0;
+  for (const edge of edges) {
+    const speed = edgeSpeed(edge, surfaceOptions);
+    if (!Number.isFinite(speed) || speed <= 0) return null;
+    travelTime += 1 / speed;
+    surfaces.push(assertSurface(edge.surface));
+  }
+  let totalTurnTime = 0;
+  for (let i = 1; i < directions.length; i++) {
+    totalTurnTime += turnTimeFor(
+      DIRECTION_SLOT[directions[i - 1]],
+      DIRECTION_SLOT[directions[i]],
+      turnTime,
+      uTurnTime,
+    );
+  }
+  const model = options.congestion ?? null;
+  const weight = resolveCongestionWeight(options);
+  const congestion = getPathCongestion(model ?? NO_CONGESTION_MODEL, edges);
+  const congestionCost = model
+    ? congestion.delaySeconds * CONGESTION_RULES.costPerDelayTick * weight
+    : 0;
+  const cost = travelTime + totalTurnTime;
+  return {
+    path,
+    edges,
+    directions,
+    surfaces,
+    travelTime,
+    turnTime: totalTurnTime,
+    cost,
+    expanded,
+    hillPower,
+    congestion,
+    congestionCost,
+    totalCost: cost + congestionCost,
+  };
+}
+
+function searchTruckSurfacePath(
   graph: RoadGraph,
   from: TileCoord,
   to: TileCoord,
-  options: SurfacePathOptions = {},
-): SurfacePath | null {
+  options: TruckSurfacePathOptions,
+): TruckSurfacePath | null {
   if (!graph || !from || !to) return null;
-  const size = graph.mapSize;
-  const startIndex = tileIndexAt(graph, from);
-  const goalIndex = tileIndexAt(graph, to);
+  const rawOneWay = options.oneWay ?? options.state?.oneWay ?? null;
+  const workingGraph = rawOneWay
+    ? createOneWayRestrictedGraph(graph, rawOneWay)
+    : graph;
+  const size = workingGraph.mapSize;
+  const startIndex = tileIndexAt(workingGraph, from);
+  const goalIndex = tileIndexAt(workingGraph, to);
   if (startIndex === null || goalIndex === null) return null;
 
-  const turnTime = normalizeNonNegative(options.turnTime, SURFACE_RULES.turnTime);
-  const uTurnTime = normalizeNonNegative(options.uTurnTime, SURFACE_RULES.uTurnTime);
-  const hillPower =
-    options.hillPower ??
-    (options.vehicleType ? getHillRating(options.vehicleType) ?? Infinity : Infinity);
+  const { turnTime, uTurnTime } = resolveSurfaceTurnTimes(options);
+  const hillPower = resolveTruckHillPower(options);
   const vehicleBase = options.vehicleType
     ? getEffectiveSpeed(options.vehicleType, 0)
     : options.baseSpeed === undefined || options.baseSpeed === Infinity
@@ -270,18 +391,18 @@ export function findSurfacePath(
   if (startIndex !== goalIndex && maxSpeed <= 0) return null;
 
   if (startIndex === goalIndex) {
-    return {
-      path: [{ x: from.x, y: from.y }],
-      edges: [],
-      directions: [],
-      surfaces: [],
-      travelTime: 0,
-      turnTime: 0,
-      cost: 0,
-      expanded: 0,
-    };
+    return buildTruckSurfacePath(
+      [{ x: from.x, y: from.y }],
+      [],
+      [],
+      options,
+      hillPower,
+      0,
+    );
   }
 
+  const model = options.congestion ?? null;
+  const weight = resolveCongestionWeight(options);
   const goalX = to.x;
   const goalY = to.y;
   const stateCount = size * size * STATE_STRIDE;
@@ -372,7 +493,7 @@ export function findSurfacePath(
     }
     const incomingSlot = state % STATE_STRIDE;
     const currentG = gScore[state];
-    const edges = graph.edgesFrom(tileIndex, { includeBlocked: true });
+    const edges = workingGraph.edgesFrom(tileIndex, { includeBlocked: true });
     for (const edge of edges) {
       if (!isRoadEdgeUsable(edge, hillPower)) continue;
       const speed = edgeSpeed(edge, options);
@@ -381,7 +502,8 @@ export function findSurfacePath(
       const nextState = edge.toIndex * STATE_STRIDE + nextSlot;
       if (closed[nextState] === 1) continue;
       const turn = turnTimeFor(incomingSlot, nextSlot, turnTime, uTurnTime);
-      const tentative = currentG + 1 / speed + turn;
+      const penalty = edgeCongestionSeconds(model, edge, weight);
+      const tentative = currentG + 1 / speed + turn + penalty;
       if (tentative < gScore[nextState]) {
         gScore[nextState] = tentative;
         previous[nextState] = state;
@@ -410,38 +532,124 @@ export function findSurfacePath(
   }
   const edges: RoadEdge[] = [];
   const directions: RoadDirection[] = [];
-  const surfaces: RoadSurfaceId[] = [];
-  let travelTime = 0;
   for (let i = 1; i < tileIndexes.length; i++) {
-    const edge = graph.edgeBetween(tileIndexes[i - 1], tileIndexes[i]);
+    const edge = workingGraph.edgeBetween(tileIndexes[i - 1], tileIndexes[i]);
     if (!edge || !isRoadEdgeUsable(edge, hillPower)) return null;
     const speed = edgeSpeed(edge, options);
     if (!Number.isFinite(speed) || speed <= 0) return null;
-    travelTime += 1 / speed;
     edges.push(edge);
     directions.push(edge.direction);
-    surfaces.push(assertSurface(edge.surface));
   }
-  let totalTurnTime = 0;
-  for (let i = 1; i < directions.length; i++) {
-    totalTurnTime += turnTimeFor(
-      DIRECTION_SLOT[directions[i - 1]],
-      DIRECTION_SLOT[directions[i]],
-      turnTime,
-      uTurnTime,
-    );
-  }
+  return buildTruckSurfacePath(path, edges, directions, options, hillPower, expanded);
+}
 
+// Surface-aware A* over the road graph. Slower surfaces, hill slowdown and surface speed
+// limits increase travel time. Uphill edges above hillPower and water edges are rejected.
+export function findSurfacePath(
+  graph: RoadGraph,
+  from: TileCoord,
+  to: TileCoord,
+  options: SurfacePathOptions = {},
+): SurfacePath | null {
+  const found = searchTruckSurfacePath(graph, from, to, options);
+  if (!found) return null;
   return {
-    path,
-    edges,
-    directions,
-    surfaces,
-    travelTime,
-    turnTime: totalTurnTime,
-    cost: travelTime + totalTurnTime,
-    expanded,
+    path: found.path,
+    edges: found.edges,
+    directions: found.directions,
+    surfaces: found.surfaces,
+    travelTime: found.travelTime,
+    turnTime: found.turnTime,
+    cost: found.cost,
+    expanded: found.expanded,
   };
+}
+
+// Truck pathfinder that composes surface speed cost and hill power with one-way marks and
+// an optional congestion cost view. Busy edges add cost but never lose legality.
+export function findTruckSurfacePath(
+  graph: RoadGraph,
+  from: TileCoord,
+  to: TileCoord,
+  options: TruckSurfacePathOptions = {},
+): TruckSurfacePath | null {
+  return searchTruckSurfacePath(graph, from, to, options);
+}
+
+// Rebuild the full truck surface path view for a known route and check that it is still
+// legal for this graph, vehicle, hill power and one-way state. Returns null when any tile,
+// edge or one-way rule no longer allows the route.
+export function summarizeTruckSurfacePath(
+  graph: RoadGraph,
+  path: readonly TileCoord[],
+  edges: readonly RoadEdge[],
+  directions: readonly RoadDirection[],
+  options: TruckSurfacePathOptions = {},
+  expanded = 0,
+): TruckSurfacePath | null {
+  if (
+    !graph ||
+    typeof graph !== 'object' ||
+    !Array.isArray(path) ||
+    path.length === 0 ||
+    !Array.isArray(edges) ||
+    !Array.isArray(directions)
+  ) {
+    return null;
+  }
+  if (edges.length !== path.length - 1 || directions.length !== edges.length) return null;
+  const rawOneWay = options.oneWay ?? options.state?.oneWay ?? null;
+  const workingGraph = rawOneWay
+    ? createOneWayRestrictedGraph(graph, rawOneWay)
+    : graph;
+  const size = workingGraph.mapSize;
+  if (!Number.isInteger(size) || size < 1 || !Array.isArray(workingGraph.tiles)) return null;
+  const hillPower = resolveTruckHillPower(options);
+  const checkedEdges: RoadEdge[] = [];
+  const checkedDirections: RoadDirection[] = [];
+  const copyPath: TileCoord[] = [];
+  let previousIndex: number | null = null;
+  for (let i = 0; i < path.length; i++) {
+    const tile = path[i];
+    if (!tile || typeof tile !== 'object') return null;
+    const { x, y } = tile;
+    if (!Number.isInteger(x) || !Number.isInteger(y)) return null;
+    if (x < 0 || y < 0 || x >= size || y >= size) return null;
+    if (!workingGraph.hasRoad(x, y)) return null;
+    const index = y * size + x;
+    if (i > 0) {
+      if (previousIndex === null) return null;
+      const actual = workingGraph.edgeBetween(previousIndex, index);
+      if (!actual || !isRoadEdgeUsable(actual, hillPower)) return null;
+      const expected = edges[i - 1];
+      if (
+        !expected ||
+        expected.fromIndex !== previousIndex ||
+        expected.toIndex !== index ||
+        directions[i - 1] !== actual.direction
+      ) {
+        return null;
+      }
+      const speed = getSurfaceSpeed(actual.surface, {
+        vehicleType: options.vehicleType,
+        baseSpeed: options.baseSpeed,
+        grade: actual.grade,
+      });
+      if (!Number.isFinite(speed) || speed <= 0) return null;
+      checkedEdges.push(actual);
+      checkedDirections.push(actual.direction);
+    }
+    copyPath.push({ x, y });
+    previousIndex = index;
+  }
+  return buildTruckSurfacePath(
+    copyPath,
+    checkedEdges,
+    checkedDirections,
+    options,
+    hillPower,
+    Number.isFinite(expanded) ? expanded : 0,
+  );
 }
 
 export { getNextRoadSurface };
