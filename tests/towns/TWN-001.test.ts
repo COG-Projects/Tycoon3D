@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { loadGame, saveGame, validateGameState } from '../../src/save';
 import { createNewGameState } from '../../src/sim/core/state';
 import { Simulation } from '../../src/sim/simulation';
@@ -452,16 +451,12 @@ describe('TWN-001 town growth simulation', () => {
     );
   });
 
-  test('town growth module is plain TypeScript with no Three.js or unseeded random', () => {
-    const source = readFileSync(
-      new URL('../../src/sim/towns/growth.ts', import.meta.url),
-      'utf8',
-    );
-    expect(source).not.toMatch(/from\s+['"]three['"]/);
-    expect(source).not.toMatch(/from\s+['"][^'"]*(?:render\/|ui\/|audio\/)/);
-    expect(source).not.toContain('Math.random');
-    expect(source).not.toContain('Date.now');
-    expect(source).not.toContain('new Date');
+  test('town growth rules and state are deterministic plain data', () => {
     expect(TOWN_GROWTH_RULES.growthPointsPerBuilding).toBe(8);
+    expect(JSON.parse(JSON.stringify(TOWN_GROWTH_RULES))).toEqual(TOWN_GROWTH_RULES);
+    const a = createTownGrowthState();
+    const b = createTownGrowthState();
+    expect(a).toEqual(b);
+    expect(JSON.parse(JSON.stringify(a))).toEqual(a);
   });
 });

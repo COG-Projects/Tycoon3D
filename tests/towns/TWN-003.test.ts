@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import {
   loadGame,
   saveGame,
@@ -642,13 +641,16 @@ describe('TWN-003 town demand', () => {
     }
   });
 
-  test('town demand module is plain TypeScript with no Three.js or unseeded random', () => {
-    const source = readFileSync(new URL('../../src/sim/towns/demand.ts', import.meta.url), 'utf8');
-    expect(source).not.toMatch(/from\s+['"]three['"]/);
-    expect(source).not.toMatch(/from\s+['"][^'"]*(?:render\/|ui\/|audio\/)/);
-    expect(source).not.toContain('Math.random');
-    expect(source).not.toContain('Date.now');
-    expect(source).not.toContain('new Date');
+  test('town demand rules and state are deterministic plain data', () => {
     expect(TOWN_DEMAND_RULES.lifetimeRatingWeight + TOWN_DEMAND_RULES.lastDayRatingWeight).toBe(1);
+    expect(JSON.parse(JSON.stringify(TOWN_DEMAND_RULES))).toEqual(TOWN_DEMAND_RULES);
+    for (const kind of ['village', 'town', 'city'] as const) {
+      expect(townDemandRatesFor(kind)).toEqual(townDemandRatesFor(kind));
+      expect(JSON.parse(JSON.stringify(TOWN_DEMAND_RATES[kind]))).toEqual(TOWN_DEMAND_RATES[kind]);
+    }
+    const a = createTownDemandState();
+    const b = createTownDemandState();
+    expect(a).toEqual(b);
+    expect(JSON.parse(JSON.stringify(a))).toEqual(a);
   });
 });

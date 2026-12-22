@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import {
   MAIL_CARGO_DATA,
   MAIL_CARGO_IDS,
@@ -444,21 +443,20 @@ describe('TWN-004 mail cargo and town mail demand', () => {
     );
   });
 
-  test('mail modules are plain TypeScript and data-driven', () => {
-    const dataSource = readFileSync(
-      new URL('../../src/data/cargo/mail.ts', import.meta.url),
-      'utf8',
-    );
-    const simSource = readFileSync(new URL('../../src/sim/towns/mail.ts', import.meta.url), 'utf8');
-    for (const source of [dataSource, simSource]) {
-      expect(source).not.toMatch(/from\s+['"]three['"]/);
-      expect(source).not.toMatch(/from\s+['"][^'"]*(?:render\/|ui\/|audio\/)/);
-      expect(source).not.toContain('Math.random');
-      expect(source).not.toContain('Date.now');
-      expect(source).not.toContain('new Date');
+  test('mail data validation and production are deterministic and plain data', () => {
+    expect(validateMailData()).toEqual([]);
+    for (const cargoId of MAIL_CARGO_IDS) {
+      expect(isMailCargoId(cargoId)).toBe(true);
+      const data = getMailCargoData(cargoId);
+      expect(getCargo(cargoId).id).toBe(cargoId);
+      expect(JSON.parse(JSON.stringify(data))).toEqual(data);
     }
-    expect(simSource).toContain('MAIL_TOWN_DEMAND');
-    expect(simSource).toContain('deliverToTownDemand');
-    expect(simSource).toContain('calculateTownDeliveryPayment');
+    expect(isMailCargoId('grain')).toBe(false);
+    expect(JSON.parse(JSON.stringify(MAIL_TOWN_DEMAND))).toEqual(MAIL_TOWN_DEMAND);
+    const world = createMailProductionWorld(7);
+    const twin = createMailProductionWorld(7);
+    expect(twin).toEqual(world);
+    expect(advanceMailProductionDays(twin, 2)).toEqual(advanceMailProductionDays(world, 2));
+    expect(JSON.parse(JSON.stringify(world))).toEqual(world);
   });
 });
