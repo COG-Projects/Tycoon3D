@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ClientConfigError } from '../../packages/coordinator/client';
 import {
@@ -14,7 +14,7 @@ import {
   type ClaimWatchClient,
 } from '../../packages/coordinator/claim-watch';
 import { startHardenedServer } from '../../packages/coordinator/host';
-import { makeEnv, seedManifest, tempDir } from './helpers';
+import { makeEnv, seedManifest, tempDir, type Env } from './helpers';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
 
@@ -59,6 +59,32 @@ async function waitFor(check: () => boolean, timeoutMs: number, label: string): 
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+}
+
+function git(args: string[], cwd: string): string {
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args],
+    { cwd, encoding: 'utf8', timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+  );
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr || result.stdout}`);
+  return result.stdout.trim();
+}
+
+/** Single-flight outbox dispatcher (the real serve loop is async on an interval). */
+function startDispatcher(env: Env): () => void {
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void env.c
+      .dispatchOutbox()
+      .catch(() => {})
+      .finally(() => {
+        busy = false;
+      });
+  }, 5);
+  return () => clearInterval(timer);
 }
 
 describe('v5 chat worker automatic claim lease keeper', () => {
@@ -285,12 +311,14 @@ describe('v5 chat worker automatic claim lease keeper', () => {
     }
   });
 
-  test('worker claim starts the lease keeper, renews the lease and release stops it', async () => {
+  test('worker claim starts the lease keeper; it renews the lease and submit and release stop it', async () => {
     const env = makeEnv({ now: () => Date.now() });
     seedManifest(env.c);
     const slot = env.c.addSlot({ id: 'agent-a1', role: 'worker', pc: 'pc1', account: 'a' });
     env.c.addCard({ id: 'WC-WATCH-1', scope: ['src/cards/WC-WATCH-1/file.ts'], title: 'Watch card' });
+    env.c.addCard({ id: 'WC-WATCH-2', scope: ['src/cards/WC-WATCH-2/file.ts'], title: 'Watch card 2' });
     const host = startHardenedServer(env.c, { host: '127.0.0.1', port: 0 });
+    const stopDispatcher = startDispatcher(env);
     const cfgDir = tempDir('v5-claim-watch-cli-');
     const root = tempDir('v5-claim-watch-wt-');
     const stateDir = tempDir('v5-claim-watch-state-');
@@ -321,18 +349,39 @@ describe('v5 chat worker automatic claim lease keeper', () => {
         'the detached lease keeper to renew the claim lease',
       );
 
-      // Release ends the claim and writes the stop file; the keeper exits and removes its files.
-      const releaseRes = await runCli(
-        ['worker', 'release', ...baseArgs, '--claim', String(claimOut.claim_id)],
-        30_000,
+      // Submit stops the keeper: commit in the worktree, submit, then both keeper files are gone.
+      mkdirSync(path.join(claimOut.worktree, 'src/cards/WC-WATCH-1'), { recursive: true });
+      writeFileSync(path.join(claimOut.worktree, 'src/cards/WC-WATCH-1/file.ts'), 'export const watch = 1;\n');
+      git(['add', '--', 'src/cards/WC-WATCH-1/file.ts'], claimOut.worktree);
+      git(['commit', '-q', '-m', 'feat(WC-WATCH-1): keeper submit'], claimOut.worktree);
+      const submitRes = await runCli(
+        [
+          'worker',
+          'submit',
+          ...baseArgs,
+          '--card',
+          'WC-WATCH-1',
+          '--claim',
+          String(claimOut.claim_id),
+          '--epoch',
+          String(claimOut.epoch),
+          '--title',
+          'WC-WATCH-1 keeper submit',
+          '--body',
+          'Files: src/cards/WC-WATCH-1/file.ts. Tests: focused pass.',
+          '--push-timeout-ms',
+          '10000',
+        ],
+        60_000,
         watchEnv,
       );
-      expect(releaseRes.code, releaseRes.stderr).toBe(0);
-      expect(JSON.parse(releaseRes.stdout)).toMatchObject({ ok: true, released: true, worktree_removed: true });
-      await waitFor(() => !existsSync(paths.state_file) && !existsSync(paths.stop_file), 10_000, 'the lease keeper to exit after release');
+      expect(submitRes.code, submitRes.stderr).toBe(0);
+      expect(JSON.parse(submitRes.stdout)).toMatchObject({ ok: true, card_id: 'WC-WATCH-1', state: 'in_review', worktree_removed: true });
+      expect(env.c.cardView('WC-WATCH-1').status).toBe('in_review');
+      await waitFor(() => !existsSync(paths.state_file) && !existsSync(paths.stop_file), 10_000, 'the lease keeper to exit after submit');
 
       // --no-watch: no keeper starts and the claim output says so.
-      const claim2Res = await runCli(['worker', 'claim', ...baseArgs, '--card', 'WC-WATCH-1', '--no-watch'], 30_000, watchEnv);
+      const claim2Res = await runCli(['worker', 'claim', ...baseArgs, '--card', 'WC-WATCH-2', '--no-watch'], 30_000, watchEnv);
       expect(claim2Res.code, claim2Res.stderr).toBe(0);
       const claim2Out = JSON.parse(claim2Res.stdout);
       expect(claim2Out.watch).toMatchObject({ enabled: false, reason: 'no_watch' });
@@ -364,6 +413,7 @@ describe('v5 chat worker automatic claim lease keeper', () => {
       expect(endedRes.code, endedRes.stderr).toBe(0);
       expect(JSON.parse(endedRes.stdout)).toMatchObject({ ok: true, claim_id: claim2Out.claim_id, reason: 'ended', beats: 0, last_error: 'CARD_STATE' });
     } finally {
+      stopDispatcher();
       host.stop();
       env.close();
       rmSync(stateDir, { recursive: true, force: true });
