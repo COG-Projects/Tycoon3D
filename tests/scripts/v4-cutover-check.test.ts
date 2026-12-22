@@ -14,7 +14,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runCutoverCheck, type CutoverCheck, type CutoverReport } from '../../scripts/v4-cutover-check';
+import { DOCS_BUDGETS, runCutoverCheck, type CutoverCheck, type CutoverReport } from '../../scripts/v4-cutover-check';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'v4-cutover-check.ts');
@@ -301,7 +301,7 @@ describe('v4 cutover readiness check (FND-054)', () => {
 
   testWithTimeout('fails docs-budgets when an active doc exceeds its byte budget', async () => {
     const repo = newFixture();
-    appendFileSync(path.join(repo, 'AGENTS.md'), `\n${'x'.repeat(500)}\n`);
+    appendFileSync(path.join(repo, 'AGENTS.md'), `\n${'x'.repeat(DOCS_BUDGETS['AGENTS.md'] ?? 12288)}\n`);
     const report = checkWithCli(repo).report;
     const check = findCheck(report, 'docs-budgets');
     expect(check.ok).toBe(false);
