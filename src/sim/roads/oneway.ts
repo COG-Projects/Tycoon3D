@@ -536,6 +536,65 @@ function createRestrictedGraph(graph: RoadGraph, blocked: ReadonlySet<string>): 
   });
 }
 
+// Canonical signature of the one-way marks that apply to a road graph. Marks on non-road
+// tiles, out-of-bounds marks and invalid shapes are dropped, so unchanged marks always give
+// the same string and any effective edit gives a new one.
+export function getOneWayStateSignature(
+  graph: RoadGraph,
+  oneWay: OneWayState | ReadonlyOneWayState | null | undefined,
+): string {
+  if (
+    !graph ||
+    typeof graph !== 'object' ||
+    !Number.isInteger(graph.mapSize) ||
+    graph.mapSize < 1
+  ) {
+    return 'none';
+  }
+  const clean =
+    sanitizeInternal(oneWay, graph.mapSize, (x, y) => graph.hasRoad(x, y)) ??
+    createOneWayState();
+  return JSON.stringify(clean);
+}
+
+// Graph view with both one-way edge marks and one-way tile rules applied. Edge marks block
+// the reverse edge; a one-way tile only accepts edges that arrive and leave in its marked
+// direction. Surface-aware pathfinders use this view; legality matches findOneWayPath.
+export function createOneWayRestrictedGraph(
+  graph: RoadGraph,
+  oneWay?: OneWayState | ReadonlyOneWayState | null,
+): RoadGraph {
+  if (
+    !graph ||
+    typeof graph !== 'object' ||
+    !Number.isInteger(graph.mapSize) ||
+    graph.mapSize < 1
+  ) {
+    return graph;
+  }
+  const clean =
+    sanitizeInternal(oneWay, graph.mapSize, (x, y) => graph.hasRoad(x, y)) ??
+    createOneWayState();
+  const blocked = blockedEdgeKeys(clean, graph.mapSize);
+  const tileDirections = new Map<number, RoadDirection>();
+  for (const tile of clean.tiles) {
+    tileDirections.set(tile.y * graph.mapSize + tile.x, tile.direction);
+  }
+  if (tileDirections.size > 0) {
+    for (const edge of graph.edges) {
+      const fromDirection = tileDirections.get(edge.fromIndex);
+      const toDirection = tileDirections.get(edge.toIndex);
+      if (
+        (fromDirection !== undefined && fromDirection !== edge.direction) ||
+        (toDirection !== undefined && toDirection !== edge.direction)
+      ) {
+        blocked.add(`${edge.fromIndex}>${edge.toIndex}`);
+      }
+    }
+  }
+  return createRestrictedGraph(graph, blocked);
+}
+
 function tileRuleMap(oneWay: OneWayState, mapSize: number): Map<number, TileJunctionRule> {
   const rules = new Map<number, TileJunctionRule>();
   for (const tile of oneWay.tiles) {
