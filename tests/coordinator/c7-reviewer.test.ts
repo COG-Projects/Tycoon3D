@@ -1124,17 +1124,21 @@ describe('v5 reviewer CLI (C7)', () => {
         expect(waitRes.code).toBe(0);
         expect(heartbeatCount()).toBeGreaterThan(beforeWait);
 
-        // claim by card id, heartbeat the lease, then request changes with one gap list.
+        // claim by card id, heartbeat the lease (and the slot session), then request changes with one gap list.
         await driveToInReview(env, 'RV-CLI-A', { worker: WORKER });
+        const beforeClaim = heartbeatCount();
         const claimRes = await runCliAsync(['reviewer', 'claim', '--config', configFile, '--card', 'RV-CLI-A'], 30_000);
         expect(claimRes.code).toBe(0);
+        expect(heartbeatCount()).toBeGreaterThan(beforeClaim);
         const claimed = JSON.parse(claimRes.stdout);
         expect(claimed.review.card_id).toBe('RV-CLI-A');
         const reviewA = Number(claimed.review.review_id);
 
+        const beforeLeaseHeartbeat = heartbeatCount();
         const hbRes = await runCliAsync(['reviewer', 'heartbeat', '--config', configFile, '--review', String(reviewA)], 30_000);
         expect(hbRes.code).toBe(0);
         expect(JSON.parse(hbRes.stdout)).toMatchObject({ ok: true });
+        expect(heartbeatCount()).toBeGreaterThan(beforeLeaseHeartbeat);
 
         const noNote = await runCliAsync(
           ['reviewer', 'request-changes', '--config', configFile, '--review', String(reviewA)],

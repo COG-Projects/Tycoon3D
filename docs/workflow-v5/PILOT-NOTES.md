@@ -244,8 +244,9 @@ conflict-free. Ready for the 1 h 2-PC / 10-chat pilot.
   start the other 9 chats: on PC1 `taskmaster-a1` +
   `agent-a2..a4`; on PC2 `taskmaster-b1` + `agent-b1..b4` (1 Freebuff client
   per PC, 5 chats each). Workers use `worker wait` / `claim` / `heartbeat` /
-  `submit` / `release`; reviewers use `reviewer run` (or `wait` + `packet`)
-  and `reviewer pool ...` when no review waits.
+  `submit` / `release`; reviewers use `reviewer wait` / `claim` /
+  `packet` / `heartbeat` / `approve` / `request-changes` and `reviewer pool ...`
+  when no review waits.
 - **Record honestly:** 2 PCs, 10 chats total; exact numerators and
   denominators for runs, ejections, retries, duplicates; sync PR cycles
   (propose → approve → sync → merge → new ready card); auto-enqueue latency
@@ -300,7 +301,7 @@ Fix order and status (PLAN 11.4):
 
 | Fix | Status | Where |
 |---|---|---|
-| Reviewer verdict CLI (`claim`, `heartbeat`, `approve`, `request-changes`); `reviewer wait` refreshes the slot heartbeat | Done | `packages/coordinator/cli.ts`, `tests/coordinator/c7-reviewer.test.ts`, `AGENTS.md`, v5 prompts/roles |
+| Reviewer verdict CLI (`claim`, `heartbeat`, `approve`, `request-changes`); `reviewer wait`, `claim` and `heartbeat` refresh the slot session | Done | `packages/coordinator/cli.ts`, `tests/coordinator/c7-reviewer.test.ts`, `AGENTS.md`, v5 prompts/roles |
 | Docs and rules: v5 `ownership.md`, v5 docs active, CI verifies `bun run check`, QA-059 drift-guard notes, worktree root inside the repo, pinned-version line | Done | `docs/agents/**`, `AGENTS.md`, `docs/workflow-v5/**` |
 | 10 ready cards named non-allowlisted card-named test files (ECO-018, UI-038..UI-046) | Done: pool splits → ECO-019, UI-054..UI-062; sync run 5 (PR #307, merge `fe8b86d`); drafts 39 synced | `docs/backlog/**` |
 | Gate-Change PR: archive v4 role files, update `docs-contract.test.ts` | Open: needs user approval | `tests/architecture/docs-contract.test.ts` |

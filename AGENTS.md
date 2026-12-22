@@ -72,7 +72,7 @@ Each chat uses one slot token and one `client.json` outside the repo: `protocol:
 | `... worker reconcile --repo <repo> --worktrees <root> --pc <pc> --slot <slot>` | Remove leftover claim worktrees only |
 | `... reviewer wait --config <client.json> [--cursor <n>] [--timeout-ms <ms>]` | Wait for a review wake (refreshes slot heartbeat) |
 | `... reviewer claim --config <client.json> [--card <ID>] [--takeover]` | Claim the oldest unleased review |
-| `... reviewer heartbeat --config <client.json> --review <id>` | Refresh the review lease |
+| `... reviewer heartbeat --config <client.json> --review <id>` | Refresh the review lease and slot session |
 | `... reviewer packet --config <client.json> --review <id>` | Read a review packet |
 | `... reviewer approve --config <client.json> --review <id>` | Approve with the packet binding |
 | `... reviewer request-changes --config <client.json> --review <id> --note-file <file>` | Request changes with one gap list |

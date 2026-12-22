@@ -1071,6 +1071,8 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
     const cardId = flag(parsed, 'card');
     const takeover = parsed.flags['takeover'] === true;
     const client = createClientFromFile(configPath);
+    // A claim starts a review session: refresh the slot session so the reviewer shows online at once.
+    await client.slotHeartbeat();
     const review = await client.claimReview({
       ...(cardId ? { card_id: cardId } : {}),
       ...(takeover ? { takeover: true } : {}),
@@ -1082,6 +1084,8 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
     const configPath = path.resolve(requireFlag(parsed, 'config'));
     const reviewId = positiveIntFlag(parsed, 'review');
     const client = createClientFromFile(configPath);
+    // The review lease does not show the slot online (reviewer alerts, re-review first refusal): refresh the session too.
+    await client.slotHeartbeat();
     const review = await client.heartbeatReview(reviewId);
     printJson({ ok: true, review });
     return 0;
