@@ -2,7 +2,7 @@
 
 ## Project and GitHub
 
-- Project `tycoon3d`, public repo `CrimsonOnGit/Tycoon3D`, default branch `main`. Work only in the canonical checkout or its git worktrees.
+- Project `tycoon3d`, public repo `COG-Projects/Tycoon3D`, default branch `main`. Work only in the canonical checkout or its git worktrees.
 - The coordinator is the source of truth for cards, claims, locks, reviews, PRs and merges. Never edit the SQLite database, card files or runtime state by hand. Do not start the v4 broker or use board commands, the GitHub UI or `gh` for card work.
 - Each chat pushes only its claim branch `card/<ID>-<slot>` through `worker submit`; the coordinator creates or reuses the PR and merges through the queue after approval and green `CI gate`.
 
@@ -23,7 +23,7 @@
 
 - Card scope lists are the only files a card may edit; shared areas, hot files, tooling paths and required checks live once in [packages/board/policy.ts](../../packages/board/policy.ts). Do not copy those lists into new docs.
 - Reviewers own `docs/backlog/**`, main docs, `packages/coordinator/**`, `packages/board/**`, `.github/**`, `tests/scripts/**`, `tests/architecture/**` and reusable scripts, through pool drafts, sync PRs, tooling PRs (`Workflow: tooling`) or user-approved `Gate-Change:` PRs. `src/generated/**` is read-only.
-- Protected gate paths (`.github/**`, `scripts/check*.ts`, `scripts/ci-scope*.ts`, `scripts/gen-registries.ts`, `package.json`, `bun.lock`, `tsconfig.json`, `playwright.config.ts`, `tests/scripts/**`, `tests/architecture/**`, `packages/board/policy.ts`) are never card scope.
+- Protected gate paths (the `GATE_MANIFEST_PROTECTED_PATHS` list in `packages/coordinator/contract.ts`) are never card scope; only a `Gate-Change:` PR with a reason can change them.
 - Test guards (QA-059): no new card-named test files (`XXXX-000.test.ts`) and no new tests that read `src/**` as text unless the reviewed allowlist diff (`tests/coordinator/test-drift-allowlists.ts`) is part of the task.
 
 ## User authority and secrets

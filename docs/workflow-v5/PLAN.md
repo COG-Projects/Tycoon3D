@@ -1638,6 +1638,8 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
    `reviewer claim`, `heartbeat`, `approve` (binds the packet tuple) and
    `request-changes --note-file`; `reviewer wait` now refreshes the slot
    session heartbeat (it did not, so a waiting reviewer showed offline).
+   `reviewer claim` and `reviewer heartbeat` refresh the slot session too, so
+   a chat reviewer stays online for alerts and re-review first refusal.
    `reviewer run --review-cmd` stays for scripted loops.
 2. **Docs and rules (done).** `docs/agents/ownership.md` rewritten for v5;
    the "prepared for C7 / not active before cutover" banners removed; card
