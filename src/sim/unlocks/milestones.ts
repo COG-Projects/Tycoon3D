@@ -1,7 +1,7 @@
-import { BASE_VEHICLE_TYPES } from '../../data/vehicles/base';
-import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
-import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
+import { AIRCRAFT_VEHICLE_TYPES } from '../../data/vehicles/aircraft';
 import { RAIL_VEHICLE_TYPES } from '../../data/vehicles/railRoster';
+import { SHIP_VEHICLE_TYPES } from '../../data/vehicles/ships';
+import { ALL_TRUCK_TYPES } from '../../data/vehicles/stage3';
 import { CARGO_CLASSES } from '../../data/vehicles/types';
 import type {
   CargoClass,
@@ -29,10 +29,10 @@ import { evaluateUnlock } from './rules';
 function buildMilestoneRegistry(): VehicleRegistry {
   const byId = new Map<string, VehicleType>();
   const lists: readonly (readonly VehicleType[])[] = [
-    BASE_VEHICLE_TYPES,
-    STAGE1_VEHICLE_TYPES,
-    STAGE2_VEHICLE_TYPES,
+    ALL_TRUCK_TYPES,
     RAIL_VEHICLE_TYPES,
+    AIRCRAFT_VEHICLE_TYPES,
+    SHIP_VEHICLE_TYPES,
   ];
   for (const list of lists) {
     for (const type of list) if (!byId.has(type.id)) byId.set(type.id, type);
@@ -40,8 +40,8 @@ function buildMilestoneRegistry(): VehicleRegistry {
   return createVehicleRegistry([...byId.values()]);
 }
 
-// Every vehicle type the data files hold now: base, Stage 1 and Stage 2 trucks and the rail
-// roster. Plane and boat types join when their roster cards add them, or pass a custom registry.
+// Every vehicle type the data rosters hold: all trucks, the rail roster, aircraft and ships.
+// One registry with unique type IDs feeds milestone progress, unlock detection and live\n// delivery unlock hooks.
 export const MILESTONE_VEHICLE_REGISTRY: VehicleRegistry = buildMilestoneRegistry();
 
 // --- Company milestone counters ---
