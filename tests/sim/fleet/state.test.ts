@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { SETTINGS } from '../../../src/data/settings';
 import {
   addVehicle,
   createFleetState,
+  findTruckMirror,
   getVehicle,
   parseFleetState,
   removeVehicle,
@@ -9,6 +11,7 @@ import {
   validateFleetState,
   type VehicleInput,
 } from '../../../src/sim/fleet/state';
+import { Simulation } from '../../../src/sim/simulation';
 import type { FleetState } from '../../../src/sim/fleet/types';
 import type { OrderLoadRule, RouteOrder } from '../../../src/sim/routes/types';
 import type { TileCoord } from '../../../src/sim/types';
@@ -772,5 +775,86 @@ describe('FLT-001 fleet state', () => {
     const missingUnlocks = loadRaw(fleet);
     missingUnlocks.unlocks = null;
     expect(validateFleetState(missingUnlocks)).toBeNull();
+  });
+});
+
+describe('live truck is a view over fleet state (FLT-045)', () => {
+  test('truck, order, cargo and tile writes land in the fleet vehicle, route and unit', () => {
+    const sim = Simulation.newGame(2024);
+    sim.state.truck = {
+      id: 7,
+      name: 'Truck 1',
+      typeId: SETTINGS.defaultTruckTypeId,
+      tile: { x: 1, y: 1 },
+      lastDir: { dx: 0, dy: 1 },
+      orders: [{ id: 11, stopId: 5, tile: { x: 2, y: 2 }, load: 'load', status: 'active', ghostTicks: 0 }],
+      currentOrder: 0,
+      path: [],
+      pathIndex: 0,
+      progress: 0,
+      status: 'idle',
+      dwellTicks: 0,
+      dwellReason: null,
+      cargo: null,
+      tripDistance: 0,
+      tripTicks: 0,
+      alert: null,
+      ticksActive: 0,
+      trips: 0,
+      incomeTotal: 0,
+      runningCostTotal: 0,
+    };
+    const vehicle = findTruckMirror(sim.state);
+    expect(vehicle).not.toBeNull();
+    if (!vehicle) return;
+    const route = sim.state.routes.find((entry) => entry.id === vehicle.routeId);
+    expect(route).toBeDefined();
+    if (!route) return;
+    const view = sim.state.truck;
+    expect(view).not.toBeNull();
+    if (!view) return;
+    // The truck ID stays the legacy ID; the fleet vehicle and route order keep their own IDs.
+    expect(view.id).toBe(7);
+    expect(vehicle.id).not.toBe(7);
+    expect(view.orders[0]!.id).toBe(11);
+    expect(route.orders[0]!.id).not.toBe(11);
+
+    view.ticksActive = 5;
+    view.tile = { x: 3, y: 4 };
+    view.cargo = { typeId: 'coal', amount: 2 };
+    view.orders[0]!.load = 'full';
+    view.orders[0]!.ghostTicks = 3;
+    expect(vehicle.ticksActive).toBe(5);
+    expect(vehicle.tile).toEqual({ x: 3, y: 4 });
+    expect(vehicle.units[0]!.cargo).toEqual({ typeId: 'coal', amount: 2 });
+    expect(route.orders[0]!.load).toBe('full');
+    expect(route.orders[0]!.ghostTicks).toBe(3);
+
+    // Pushing an order creates the fleet route order and keeps the truck ID mapping.
+    view.orders.push({ id: 12, stopId: 6, tile: { x: 4, y: 4 }, load: 'load', status: 'active', ghostTicks: 0 });
+    expect(route.orders.length).toBe(2);
+    expect(route.orders[1]!.stopId).toBe(6);
+    expect(view.orders[1]!.id).toBe(12);
+    expect(route.orders[1]!.id).toBeGreaterThan(12);
+
+    // A typeId write also updates the lead unit so the saved fleet stays valid.
+    view.typeId = 'box_truck';
+    expect(vehicle.typeId).toBe('box_truck');
+    expect(vehicle.units[0]!.typeId).toBe('box_truck');
+
+    // Frozen views and frozen order lists still read and serialize like plain data.
+    const beforeFreeze = JSON.stringify(view);
+    Object.freeze(view.orders);
+    Object.freeze(view);
+    expect(JSON.stringify(view)).toBe(beforeFreeze);
+
+    // An assigned plain truck object is adopted as the view, keeping its identity.
+    const sim2 = Simulation.newGame(2025);
+    const plain = JSON.parse(beforeFreeze) as NonNullable<typeof sim2.state.truck>;
+    sim2.state.truck = plain;
+    expect(sim2.state.truck).toBe(plain);
+    Object.freeze(plain.orders);
+    Object.freeze(plain);
+    expect(JSON.stringify(sim2.state.truck)).toContain('"box_truck"');
   });
 });

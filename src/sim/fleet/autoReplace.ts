@@ -56,7 +56,7 @@ import {
 } from './actions';
 import { DEPOT_KIND_FOR_TRANSPORT } from './draftTypes';
 import { getVehicleReliability } from './service';
-import { findTruckMirror, syncFleetFromTruck } from './state';
+import { findTruckMirror } from './state';
 import {
   isDepotKind,
   isTransportKind,
@@ -1096,9 +1096,6 @@ function planReplace(
   if (!Array.isArray(state.vehicles)) {
     return fail('Game state needs a vehicle list to auto-replace.');
   }
-  // Repair the legacy truck mirror first so checks and actions see the same fleet.
-  syncFleetFromTruck(state);
-
   const raw: unknown = request;
   if (!isRecord(raw)) return fail('Auto-replace request must be an object.');
   if (!isPositiveInt(raw.vehicleId)) return fail('Vehicle ID must be a positive integer.');

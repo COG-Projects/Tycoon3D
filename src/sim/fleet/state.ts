@@ -1,4 +1,4 @@
-import type { CargoLoad, Dir, DwellReason, GameState, TileCoord } from '../types';
+import type { CargoLoad, Dir, DwellReason, GameState, TileCoord, TruckOrder, TruckState } from '../types';
 import type { Route, RouteOrder } from '../routes/types';
 import { isOrderLoadRule } from '../routes/types';
 import { createUnlockState } from '../unlocks/registry';
@@ -193,53 +193,367 @@ export function getFleetFromGameState(game: GameState): FleetState {
   };
 }
 
-// The fleet vehicle that mirrors the legacy single truck, or null when the game has no truck
-// or no mirror vehicle yet.
-export function findTruckMirror(game: GameState): VehicleState | null {
-  const truck = game.truck;
-  if (!truck) return null;
-  return (
-    game.vehicles.find(
-      (v) => v.transport === 'truck' && v.name === truck.name && v.typeId === truck.typeId,
-    ) ?? null
-  );
+// --- Live truck: fleet state is the single writable source ---
+// GameState.truck is a read/write view over the fleet truck vehicle, its route
+// orders and its lead unit. Live actions and tick mutate the view, which writes
+// straight into fleet state. A loaded legacy save is imported once; after that
+// nothing copies state.truck into vehicles[].
+
+const ROUTE_ORDER_LINK = Symbol('truckRouteOrder');
+const TRUCK_ORDER_KEYS = ['id', 'stopId', 'tile', 'load', 'status', 'ghostTicks'] as const;
+const TRUCK_VIEW_KEYS = [
+  'id',
+  'name',
+  'typeId',
+  'tile',
+  'lastDir',
+  'orders',
+  'currentOrder',
+  'path',
+  'pathIndex',
+  'progress',
+  'status',
+  'dwellTicks',
+  'dwellReason',
+  'cargo',
+  'tripDistance',
+  'tripTicks',
+  'alert',
+  'ticksActive',
+  'trips',
+  'incomeTotal',
+  'runningCostTotal',
+] as const;
+
+interface TruckBinding {
+  vehicle: VehicleState | null;
+  legacyId: number | null;
+  view: TruckState | null;
+  orders: TruckOrder[] | null;
 }
 
-const syncingStates = new WeakSet<GameState>();
-// Links each legacy truck order object to its mirror route order ID. Legacy order edits move,
-// remove or change the same objects, so route order IDs stay stable even for orders on one tile.
-const truckOrderMirrorIds = new WeakMap<object, number>();
+const truckBindings = new WeakMap<GameState, TruckBinding>();
+const routeOrderLegacyIds = new WeakMap<RouteOrder, number>();
+const truckOrderViews = new WeakMap<RouteOrder, TruckOrder>();
 
-// Keep the fleet vehicle, route and group that mirror the legacy single truck in sync with
-// state.truck. The first call creates the mirror with IDs from state.nextId. Returns the mirror
-// vehicle, or null when the game has no truck.
-export function syncFleetFromTruck(game: GameState): VehicleState | null {
-  if (syncingStates.has(game)) return null;
-  const truck = game.truck;
-  if (!truck) return null;
-  syncingStates.add(game);
-  try {
-    return syncFleetFromTruckState(game, truck);
-  } finally {
-    syncingStates.delete(game);
+function isIndexKey(prop: string | symbol): prop is string {
+  return typeof prop === 'string' && /^(0|[1-9]\d*)$/.test(prop);
+}
+
+function legacyOrderId(routeOrder: RouteOrder): number {
+  let id = routeOrderLegacyIds.get(routeOrder);
+  if (id === undefined) {
+    id = routeOrder.id;
+    routeOrderLegacyIds.set(routeOrder, id);
+  }
+  return id;
+}
+
+function defineAccessorProperties(
+  target: Record<string, unknown>,
+  keys: readonly string[],
+  read: (key: string) => unknown,
+  write: (key: string, value: unknown) => void,
+): void {
+  for (const key of keys) {
+    Object.defineProperty(target, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        return read(key);
+      },
+      set(value: unknown) {
+        write(key, value);
+      },
+    });
   }
 }
 
-function syncFleetFromTruckState(
-  game: GameState,
-  truck: NonNullable<GameState['truck']>,
-): VehicleState | null {
-  const fleet = getFleetFromGameState(game);
-  let vehicle = findTruckMirror(game);
+function truckOrderView(routeOrder: RouteOrder): TruckOrder {
+  const cached = truckOrderViews.get(routeOrder);
+  if (cached) return cached;
+  const view = {} as Record<string | symbol, unknown>;
+  Object.defineProperty(view, ROUTE_ORDER_LINK, {
+    value: routeOrder,
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  });
+  const read = (prop: string): unknown => {
+    if (prop === 'id') return legacyOrderId(routeOrder);
+    if (prop === 'stopId') return routeOrder.stopId;
+    if (prop === 'tile') return routeOrder.tile;
+    if (prop === 'load') return routeOrder.load;
+    if (prop === 'status') return routeOrder.status;
+    if (prop === 'ghostTicks') return routeOrder.ghostTicks;
+    return undefined;
+  };
+  const write = (prop: string, value: unknown): void => {
+    if (prop === 'id') {
+      routeOrderLegacyIds.set(routeOrder, Number(value));
+      return;
+    }
+    if (prop === 'stopId') {
+      routeOrder.stopId = value as number;
+      return;
+    }
+    if (prop === 'tile') {
+      routeOrder.tile = value as TileCoord;
+      return;
+    }
+    if (prop === 'load') {
+      routeOrder.load = value as RouteOrder['load'];
+      return;
+    }
+    if (prop === 'status') {
+      routeOrder.status = value as RouteOrder['status'];
+      return;
+    }
+    if (prop === 'ghostTicks') {
+      routeOrder.ghostTicks = Number(value);
+    }
+  };
+  // Plain accessor object: Object.freeze works (accessors stay live) and JSON
+  // round-trips keep the legacy order shape.
+  defineAccessorProperties(view, TRUCK_ORDER_KEYS, read, write);
+  const typed = view as unknown as TruckOrder;
+  truckOrderViews.set(routeOrder, typed);
+  return typed;
+}
 
-  if (!vehicle) {
-    const routeId = game.nextId++;
-    const groupId = game.nextId++;
-    const orders: RouteOrder[] = truck.orders.map((o) => {
-      const id = game.nextId++;
-      truckOrderMirrorIds.set(o, id);
-      return {
-        id,
+function createOrdersView(game: GameState, binding: TruckBinding, route: Route): TruckOrder[] {
+  const target: TruckOrder[] = [];
+  const routeOrderFor = (value: unknown): RouteOrder | null => {
+    if (value && typeof value === 'object') {
+      const linked = (value as Record<string | symbol, unknown>)[ROUTE_ORDER_LINK];
+      if (linked && typeof linked === 'object') return linked as RouteOrder;
+      const rec = value as Record<string, any>;
+      if (typeof rec.stopId === 'number' && rec.tile && typeof rec.tile.x === 'number' && typeof rec.tile.y === 'number') {
+        const legacy = Number.isInteger(rec.id) ? Number(rec.id) : game.nextId++;
+        const ro: RouteOrder = {
+          id: game.nextId++,
+          stopId: rec.stopId as number,
+          tile: { x: rec.tile.x, y: rec.tile.y },
+          load: rec.load,
+          status: rec.status,
+          ghostTicks: rec.ghostTicks ?? 0,
+          waitTicks: 0,
+          cargoId: null,
+        };
+        routeOrderLegacyIds.set(ro, legacy);
+        return ro;
+      }
+    }
+    return null;
+  };
+  // Before Object.freeze makes the proxy non-extensible, copy the current
+  // order view keys into the array target so ownKeys stays invariant and a
+  // frozen orders list is a stable snapshot.
+  const syncTarget = (): void => {
+    const length = route.orders.length;
+    if (target.length !== length) target.length = length;
+    for (let i = 0; i < length; i += 1) {
+      const ro = route.orders[i];
+      if (ro) target[i] = truckOrderView(ro);
+    }
+  };
+  const proxy = new Proxy(target, {
+    get(t, prop) {
+      if (prop === 'length') return Object.isExtensible(t) ? route.orders.length : Reflect.get(t, 'length');
+      if (isIndexKey(prop)) {
+        if (!Object.isExtensible(t)) return Reflect.get(t, prop);
+        const ro = route.orders[Number(prop)];
+        return ro ? truckOrderView(ro) : undefined;
+      }
+      if (prop === Symbol.iterator) {
+        return function* () {
+          for (const ro of [...route.orders]) yield truckOrderView(ro);
+        };
+      }
+      return Reflect.get(t, prop);
+    },
+    set(_t, prop, value) {
+      if (prop === 'length') {
+        if (typeof value === 'number' && value >= 0 && value < route.orders.length) route.orders.length = value;
+        return true;
+      }
+      if (isIndexKey(prop)) {
+        const index = Number(prop);
+        const ro = routeOrderFor(value);
+        if (ro) {
+          while (route.orders.length < index) route.orders.push(ro);
+          route.orders[index] = ro;
+        }
+        return true;
+      }
+      return true;
+    },
+    deleteProperty(_t, prop) {
+      if (isIndexKey(prop)) {
+        const index = Number(prop);
+        if (index < route.orders.length) route.orders.splice(index, 1);
+      }
+      return true;
+    },
+    has(_t, prop) {
+      if (prop === 'length') return true;
+      if (isIndexKey(prop)) return Number(prop) < route.orders.length;
+      return typeof prop === 'string' && prop in Array.prototype;
+    },
+    ownKeys(t) {
+      if (!Object.isExtensible(t)) return Reflect.ownKeys(t);
+      return [...route.orders.map((_, index) => String(index)), 'length'];
+    },
+    getOwnPropertyDescriptor(t, prop) {
+      if (!Object.isExtensible(t)) return Reflect.getOwnPropertyDescriptor(t, prop);
+      if (prop === 'length') {
+        return { value: route.orders.length, writable: true, enumerable: false, configurable: false };
+      }
+      if (isIndexKey(prop)) {
+        const ro = route.orders[Number(prop)];
+        if (!ro) return undefined;
+        return { value: truckOrderView(ro), writable: true, enumerable: true, configurable: true };
+      }
+      return Reflect.getOwnPropertyDescriptor(t, prop);
+    },
+    preventExtensions(t) {
+      syncTarget();
+      return Reflect.preventExtensions(t);
+    },
+  });
+  void binding;
+  return proxy as unknown as TruckOrder[];
+}
+
+function truckRoute(game: GameState, vehicle: VehicleState): Route {
+  let route = vehicle.routeId !== null ? game.routes.find((entry) => entry.id === vehicle.routeId) ?? null : null;
+  if (route) return route;
+  const routeId = game.nextId++;
+  const groupId = vehicle.groupId ?? game.nextId++;
+  route = { id: routeId, name: 'Route 1', transport: 'truck', orders: [], groupId };
+  game.routes.push(route);
+  vehicle.routeId = routeId;
+  if (vehicle.groupId === null) vehicle.groupId = groupId;
+  if (!game.groups.some((entry) => entry.id === groupId)) {
+    game.groups.push({ id: groupId, name: 'Group 1', routeIds: [routeId], vehicleIds: [vehicle.id], sharedOrders: null, color: null });
+  }
+  const group = game.groups.find((entry) => entry.id === groupId);
+  if (group) {
+    if (!group.routeIds.includes(routeId)) group.routeIds.push(routeId);
+    if (!group.vehicleIds.includes(vehicle.id)) group.vehicleIds.push(vehicle.id);
+  }
+  return route;
+}
+
+function truckViewAccessors(
+  game: GameState,
+  binding: TruckBinding,
+): { read: (prop: string) => unknown; write: (prop: string, value: unknown) => void } {
+  const vehicle = binding.vehicle!;
+  if (!binding.orders) binding.orders = createOrdersView(game, binding, truckRoute(game, vehicle));
+  const read = (prop: string): unknown => {
+    if (prop === 'id') return binding.legacyId ?? 1;
+    if (prop === 'orders') return binding.orders;
+    if (prop === 'cargo') return vehicle.units[0]?.cargo ?? null;
+    return (vehicle as unknown as Record<string, unknown>)[prop];
+  };
+  const write = (prop: string, value: unknown): void => {
+    if (prop === 'id') {
+      binding.legacyId = Number(value);
+      return;
+    }
+    if (prop === 'orders') {
+      const route = truckRoute(game, vehicle);
+      if (Array.isArray(value)) {
+        const next: RouteOrder[] = [];
+        for (const item of value) {
+          const linked = item && typeof item === 'object' ? (item as Record<string | symbol, unknown>)[ROUTE_ORDER_LINK] : null;
+          if (linked && typeof linked === 'object') {
+            next.push(linked as RouteOrder);
+            continue;
+          }
+          const rec = item as Record<string, any>;
+          if (!rec || typeof rec.stopId !== 'number' || !rec.tile) continue;
+          const legacy = Number.isInteger(rec.id) ? Number(rec.id) : game.nextId++;
+          const ro: RouteOrder = {
+            id: game.nextId++,
+            stopId: rec.stopId as number,
+            tile: { x: rec.tile.x, y: rec.tile.y },
+            load: rec.load,
+            status: rec.status,
+            ghostTicks: rec.ghostTicks ?? 0,
+            waitTicks: 0,
+            cargoId: null,
+          };
+          routeOrderLegacyIds.set(ro, legacy);
+          next.push(ro);
+        }
+        route.orders = next;
+      }
+      return;
+    }
+    if (prop === 'cargo') {
+      const unit = vehicle.units[0];
+      if (unit) unit.cargo = value ? { typeId: (value as any).typeId, amount: (value as any).amount } : null;
+      return;
+    }
+    if (prop === 'typeId') {
+      vehicle.typeId = value as string;
+      const unit = vehicle.units[0];
+      if (unit) unit.typeId = value as string;
+      return;
+    }
+    (vehicle as unknown as Record<string, unknown>)[prop] = value;
+  };
+  return { read, write };
+}
+
+function createTruckView(game: GameState, binding: TruckBinding): TruckState {
+  const view = {} as Record<string, unknown>;
+  const { read, write } = truckViewAccessors(game, binding);
+  // Plain accessor object: Object.freeze works (accessors stay live), JSON
+  // round-trips keep the legacy truck shape and the fleet stays the source.
+  defineAccessorProperties(view, TRUCK_VIEW_KEYS, read, write);
+  return view as unknown as TruckState;
+}
+
+// Reuse an assigned plain truck object as the view (keeps object identity for
+// callers) by turning its own data properties into fleet-backed accessors.
+function adoptPlainTruckView(game: GameState, binding: TruckBinding, truck: TruckState): TruckState | null {
+  const obj = truck as unknown as Record<string, unknown>;
+  if (!Object.isExtensible(obj)) return null;
+  for (const key of TRUCK_VIEW_KEYS) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (desc && !desc.configurable) return null;
+  }
+  const { read, write } = truckViewAccessors(game, binding);
+  defineAccessorProperties(obj, TRUCK_VIEW_KEYS, read, write);
+  return truck;
+}
+
+function truckViewForPlain(game: GameState, binding: TruckBinding, truck: TruckState): TruckState {
+  return adoptPlainTruckView(game, binding, truck) ?? createTruckView(game, binding);
+}
+
+function findPlainTruckMirror(game: GameState, truck: TruckState | null): VehicleState | null {
+  if (!truck) return null;
+  return game.vehicles.find((v) => v.transport === 'truck' && v.name === truck.name && v.typeId === truck.typeId) ?? null;
+}
+
+function linkRouteOrders(game: GameState, route: Route, truckOrders: readonly TruckOrder[]): void {
+  const next: RouteOrder[] = [];
+  const used = new Set<RouteOrder>();
+  for (let i = 0; i < truckOrders.length; i++) {
+    const o = truckOrders[i]!;
+    let match: RouteOrder | undefined;
+    const byIndex = route.orders[i];
+    if (byIndex && !used.has(byIndex) && byIndex.tile.x === o.tile.x && byIndex.tile.y === o.tile.y) match = byIndex;
+    if (!match) {
+      match = route.orders.find((candidate) => !used.has(candidate) && candidate.tile.x === o.tile.x && candidate.tile.y === o.tile.y);
+    }
+    if (!match) {
+      match = {
+        id: game.nextId++,
         stopId: o.stopId,
         tile: { x: o.tile.x, y: o.tile.y },
         load: o.load,
@@ -248,81 +562,22 @@ function syncFleetFromTruckState(
         waitTicks: 0,
         cargoId: null,
       };
-    });
-    const route: Route = {
-      id: routeId,
-      name: 'Route 1',
-      transport: 'truck',
-      orders,
-      groupId,
-    };
-    fleet.routes.push(route);
-    fleet.groups.push({
-      id: groupId,
-      name: 'Group 1',
-      routeIds: [routeId],
-      vehicleIds: [],
-      sharedOrders: null,
-      color: null,
-    });
-    vehicle = addVehicle(
-      fleet,
-      {
-        name: truck.name,
-        transport: 'truck',
-        typeId: truck.typeId,
-        routeId,
-        groupId,
-        tile: { x: truck.tile.x, y: truck.tile.y },
-        lastDir: { dx: truck.lastDir.dx, dy: truck.lastDir.dy },
-        currentOrder: truck.currentOrder,
-        path: truck.path.map((p) => ({ x: p.x, y: p.y })),
-        pathIndex: truck.pathIndex,
-        progress: truck.progress,
-        status: truck.status,
-        dwellTicks: truck.dwellTicks,
-        dwellReason: truck.dwellReason,
-        alert: truck.alert,
-        tripDistance: truck.tripDistance,
-        tripTicks: truck.tripTicks,
-        ticksActive: truck.ticksActive,
-        trips: truck.trips,
-        incomeTotal: truck.incomeTotal,
-        runningCostTotal: truck.runningCostTotal,
-        units: [
-          {
-            typeId: truck.typeId,
-            condition: 1,
-            mileage: truck.tripDistance,
-            ageTicks: truck.ticksActive,
-            cargo: truck.cargo ? { typeId: truck.cargo.typeId, amount: truck.cargo.amount } : null,
-          },
-        ],
-      },
-      () => game.nextId++,
-    );
+    }
+    used.add(match);
+    match.stopId = o.stopId;
+    match.tile = { x: o.tile.x, y: o.tile.y };
+    match.load = o.load;
+    match.status = o.status;
+    match.ghostTicks = o.ghostTicks;
+    if (match.waitTicks === undefined) match.waitTicks = 0;
+    if (match.cargoId === undefined) match.cargoId = null;
+    routeOrderLegacyIds.set(match, o.id);
+    next.push(match);
   }
+  route.orders = next;
+}
 
-  // Find or repair the mirror route and group.
-  let route =
-    vehicle.routeId !== null ? (fleet.routes.find((r) => r.id === vehicle!.routeId) ?? null) : null;
-  if (!route) {
-    const routeId = game.nextId++;
-    route = {
-      id: routeId,
-      name: 'Route 1',
-      transport: 'truck',
-      orders: [],
-      groupId: vehicle.groupId,
-    };
-    fleet.routes.push(route);
-    vehicle.routeId = routeId;
-  }
-  if (vehicle.groupId !== null && !fleet.groups.some((g) => g.id === vehicle!.groupId)) {
-    vehicle.groupId = null;
-  }
-
-  // Copy the truck state to the mirror vehicle.
+function writeVehicleFromPlainTruck(vehicle: VehicleState, truck: TruckState): void {
   vehicle.name = truck.name;
   vehicle.typeId = truck.typeId;
   vehicle.tile = { x: truck.tile.x, y: truck.tile.y };
@@ -341,70 +596,183 @@ function syncFleetFromTruckState(
   vehicle.trips = truck.trips;
   vehicle.incomeTotal = truck.incomeTotal;
   vehicle.runningCostTotal = truck.runningCostTotal;
-
-  // Mirror the orders. A linked route order keeps its ID; otherwise match by stop tile.
-  const nextOrders: RouteOrder[] = [];
-  const used = new Set<RouteOrder>();
-  for (const order of truck.orders) {
-    const linkedId = truckOrderMirrorIds.get(order);
-    let match: RouteOrder | undefined;
-    if (linkedId !== undefined) {
-      const linked = route.orders.find((ro) => ro.id === linkedId);
-      if (linked && !used.has(linked)) match = linked;
-    }
-    if (!match) {
-      for (const candidate of route.orders) {
-        if (used.has(candidate)) continue;
-        if (candidate.tile.x === order.tile.x && candidate.tile.y === order.tile.y) {
-          match = candidate;
-          break;
-        }
-      }
-    }
-    if (match) {
-      used.add(match);
-      truckOrderMirrorIds.set(order, match.id);
-      match.stopId = order.stopId;
-      match.tile = { x: order.tile.x, y: order.tile.y };
-      match.load = order.load;
-      match.status = order.status;
-      match.ghostTicks = order.ghostTicks;
-      match.waitTicks = 0;
-      match.cargoId = null;
-      nextOrders.push(match);
-    } else {
-      const id = game.nextId++;
-      truckOrderMirrorIds.set(order, id);
-      nextOrders.push({
-        id,
-        stopId: order.stopId,
-        tile: { x: order.tile.x, y: order.tile.y },
-        load: order.load,
-        status: order.status,
-        ghostTicks: order.ghostTicks,
-        waitTicks: 0,
-        cargoId: null,
-      });
-    }
-  }
-  route.orders = nextOrders;
-
-  // Unit 0 mirrors the truck cargo and counters.
   const unit = vehicle.units[0];
-  unit.typeId = truck.typeId;
-  unit.cargo = truck.cargo ? { typeId: truck.cargo.typeId, amount: truck.cargo.amount } : null;
-  unit.ageTicks = truck.ticksActive;
-  unit.mileage = Math.max(unit.mileage, truck.tripDistance);
+  if (unit) {
+    unit.typeId = truck.typeId;
+    unit.cargo = truck.cargo ? { typeId: truck.cargo.typeId, amount: truck.cargo.amount } : null;
+    unit.ageTicks = truck.ticksActive;
+    unit.mileage = Math.max(unit.mileage, truck.tripDistance);
+  }
+}
 
-  // Keep group membership consistent.
-  if (vehicle.groupId !== null) {
-    const group = fleet.groups.find((g) => g.id === vehicle!.groupId);
+function importPlainTruck(game: GameState, truck: TruckState, existing?: VehicleState | null): VehicleState {
+  const vehicle = existing ?? findPlainTruckMirror(game, truck);
+  if (vehicle) {
+    let route = vehicle.routeId !== null ? game.routes.find((r) => r.id === vehicle.routeId) ?? null : null;
+    if (!route) {
+      const routeId = game.nextId++;
+      const groupId = vehicle.groupId ?? game.nextId++;
+      route = { id: routeId, name: 'Route 1', transport: 'truck', orders: [], groupId };
+      game.routes.push(route);
+      vehicle.routeId = routeId;
+      if (vehicle.groupId === null) vehicle.groupId = groupId;
+    }
+    if (vehicle.groupId !== null && !game.groups.some((g) => g.id === vehicle.groupId)) {
+      game.groups.push({ id: vehicle.groupId, name: 'Group 1', routeIds: [route.id], vehicleIds: [vehicle.id], sharedOrders: null, color: null });
+    }
+    const group = vehicle.groupId !== null ? game.groups.find((g) => g.id === vehicle.groupId) : null;
     if (group) {
       if (!group.routeIds.includes(route.id)) group.routeIds.push(route.id);
       if (!group.vehicleIds.includes(vehicle.id)) group.vehicleIds.push(vehicle.id);
     }
+    linkRouteOrders(game, route, truck.orders);
+    writeVehicleFromPlainTruck(vehicle, truck);
+    return vehicle;
   }
-  return vehicle;
+  const routeId = game.nextId++;
+  const groupId = game.nextId++;
+  const orders: RouteOrder[] = truck.orders.map((o) => {
+    const id = game.nextId++;
+    const ro: RouteOrder = {
+      id,
+      stopId: o.stopId,
+      tile: { x: o.tile.x, y: o.tile.y },
+      load: o.load,
+      status: o.status,
+      ghostTicks: o.ghostTicks,
+      waitTicks: 0,
+      cargoId: null,
+    };
+    routeOrderLegacyIds.set(ro, o.id);
+    return ro;
+  });
+  const route: Route = { id: routeId, name: 'Route 1', transport: 'truck', orders, groupId };
+  game.routes.push(route);
+  game.groups.push({ id: groupId, name: 'Group 1', routeIds: [routeId], vehicleIds: [], sharedOrders: null, color: null });
+  return addVehicle(
+    getFleetFromGameState(game),
+    {
+      name: truck.name,
+      transport: 'truck',
+      typeId: truck.typeId,
+      routeId,
+      groupId,
+      tile: { x: truck.tile.x, y: truck.tile.y },
+      lastDir: { dx: truck.lastDir.dx, dy: truck.lastDir.dy },
+      currentOrder: truck.currentOrder,
+      path: truck.path.map((p) => ({ x: p.x, y: p.y })),
+      pathIndex: truck.pathIndex,
+      progress: truck.progress,
+      status: truck.status,
+      dwellTicks: truck.dwellTicks,
+      dwellReason: truck.dwellReason,
+      alert: truck.alert,
+      tripDistance: truck.tripDistance,
+      tripTicks: truck.tripTicks,
+      ticksActive: truck.ticksActive,
+      trips: truck.trips,
+      incomeTotal: truck.incomeTotal,
+      runningCostTotal: truck.runningCostTotal,
+      units: [
+        {
+          typeId: truck.typeId,
+          condition: 1,
+          mileage: truck.tripDistance,
+          ageTicks: truck.ticksActive,
+          cargo: truck.cargo ? { typeId: truck.cargo.typeId, amount: truck.cargo.amount } : null,
+        },
+      ],
+    },
+    () => game.nextId++,
+  );
+}
+
+/** Install the GameState.truck view over fleet state. Safe to call more than once. */
+export function installTruckProjection(game: GameState): void {
+  if (truckBindings.has(game)) return;
+  const plain = (game as unknown as { truck?: TruckState | null }).truck ?? null;
+  const binding: TruckBinding = { vehicle: null, legacyId: null, view: null, orders: null };
+  if (plain) {
+    const vehicle = importPlainTruck(game, plain);
+    binding.vehicle = vehicle;
+    binding.legacyId = plain.id;
+    binding.view = truckViewForPlain(game, binding, plain);
+  }
+  truckBindings.set(game, binding);
+  Object.defineProperty(game, 'truck', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      const current = truckBindings.get(game);
+      if (!current || !current.vehicle) return null;
+      if (!game.vehicles.includes(current.vehicle)) {
+        current.vehicle = null;
+        current.view = null;
+        current.orders = null;
+        return null;
+      }
+      if (!current.view) current.view = createTruckView(game, current);
+      return current.view;
+    },
+    set(value: TruckState | null | undefined) {
+      const current = truckBindings.get(game);
+      if (!current) return;
+      if (value === null || value === undefined) {
+        current.vehicle = null;
+        current.view = null;
+        current.orders = null;
+        return;
+      }
+      if (current.view && value === current.view) return;
+      if (current.vehicle && game.vehicles.includes(current.vehicle)) {
+        writeVehicleFromPlainTruck(current.vehicle, value);
+        const route = current.vehicle.routeId !== null ? game.routes.find((r) => r.id === current.vehicle!.routeId) ?? null : null;
+        if (route) linkRouteOrders(game, route, value.orders ?? []);
+        current.legacyId = value.id ?? current.legacyId;
+        current.orders = null;
+        current.view = truckViewForPlain(game, current, value);
+        return;
+      }
+      const vehicle = importPlainTruck(game, value);
+      current.vehicle = vehicle;
+      current.legacyId = value.id ?? 1;
+      current.orders = null;
+      current.view = truckViewForPlain(game, current, value);
+    },
+  });
+}
+
+// The fleet vehicle for the live truck, or null when the game has no active truck.
+export function findTruckMirror(game: GameState): VehicleState | null {
+  const binding = truckBindings.get(game);
+  if (binding) {
+    if (!binding.vehicle) return null;
+    return game.vehicles.includes(binding.vehicle) ? binding.vehicle : null;
+  }
+  const truck = game.truck;
+  if (!truck) return null;
+  return (
+    game.vehicles.find(
+      (v) => v.transport === 'truck' && v.name === truck.name && v.typeId === truck.typeId,
+    ) ?? null
+  );
+}
+
+// Compatibility projection entry point: fleet state already owns the live
+// truck. This installs the truck view (importing a loaded legacy save once)
+// and returns the fleet truck vehicle. It never copies state.truck into
+// vehicles[].
+export function syncFleetFromTruck(game: GameState): VehicleState | null {
+  installTruckProjection(game);
+  const mirror = findTruckMirror(game);
+  if (mirror) {
+    const unit = mirror.units[0];
+    if (unit) {
+      unit.ageTicks = mirror.ticksActive;
+      unit.mileage = Math.max(unit.mileage, mirror.tripDistance);
+    }
+  }
+  return mirror;
 }
 
 // --- Saved fleet views (FLT-022, save v14) ---
