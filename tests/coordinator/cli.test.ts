@@ -133,9 +133,39 @@ describe('v5 coordinator admin CLI (C2)', () => {
     expect(verified.lock_diffs).toEqual([]);
     expect(verified.frozen).toEqual([]);
     expect(verified.duplicate_case_tracked).toEqual([]);
-    expect(verified.authoring.open_issue_count).toBe(67);
-    expect(verified.authoring.wide_open.length).toBe(7);
-    expect(verified.authoring.forbidden_globs_open.length).toBe(11);
+    // Authoring issue counts depend on the live tracked-file list (new files under a card
+    // glob add GLOB_ON_EXISTING_DIR), so assert invariants and known baseline sets.
+    expect(verified.authoring.open_issue_count).toBe(verified.authoring.open_issues.length);
+    expect(verified.authoring.open_issue_count).toBeGreaterThanOrEqual(67);
+    expect(
+      verified.authoring.open_issues.every(
+        (issue: { card_id: string }) => issue.card_id in baseline.tasks && baseline.tasks[issue.card_id] !== 'accepted',
+      ),
+    ).toBe(true);
+    expect(verified.authoring.wide_open.map((entry: { card_id: string }) => entry.card_id).sort()).toEqual([
+      'AUD-045',
+      'FLT-042',
+      'FLT-043',
+      'FLT-044',
+      'FND-055',
+      'QA-057',
+      'UI-047',
+    ]);
+    expect(verified.authoring.forbidden_globs_open.map((entry: { card_id: string }) => entry.card_id)).toEqual(
+      expect.arrayContaining([
+        'AUD-045',
+        'FLT-042',
+        'FLT-043',
+        'FLT-044',
+        'FND-055',
+        'QA-054',
+        'QA-055',
+        'QA-056',
+        'QA-057',
+        'RIV-017',
+        'UI-047',
+      ]),
+    );
     expect(verified.authoring.protected_scope_open.length).toBe(5);
     // --strict fails while open cards have authoring issues (reported, not auto-fixed).
     const strict = runCli([

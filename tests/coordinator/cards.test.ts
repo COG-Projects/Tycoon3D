@@ -21,7 +21,7 @@ import {
   verifyCardsLock,
   type CardDefinition,
 } from '../../packages/coordinator/cards';
-import { duplicateCasePaths, pathsOverlap, scopeDigest, sha256Hex } from '../../packages/coordinator/paths';
+import { duplicateCasePaths, isGlob, pathsOverlap, scopeDigest, sha256Hex } from '../../packages/coordinator/paths';
 import { loadCards } from '../../packages/board/cards';
 import { validateCardsOnly } from '../../packages/board/validate';
 import { tempDir } from './helpers';
@@ -157,8 +157,13 @@ describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
     const needsSweep = [...new Set(openIssues.filter((issue) => issue.code === 'NEEDS_SWEEP').map((issue) => issue.card_id))].sort();
     expect(needsSweep).toEqual(wide.map((entry) => entry.card_id).sort());
 
+    // The glob-card set also depends on the live tracked-file list: a card glob under a
+    // folder that gains its first tracked file is reported as GLOB_ON_EXISTING_DIR. Assert
+    // the known baseline glob cards are reported and every reported card has a glob scope.
     const globCards = [...new Set(openIssues.filter((issue) => ['TEST_GLOB', 'GLOB_ON_EXISTING_DIR', 'EXPLICIT_FILES_REQUIRED'].includes(issue.code)).map((issue) => issue.card_id))].sort();
-    expect(globCards).toEqual(['AUD-045', 'FLT-042', 'FLT-043', 'FLT-044', 'FND-055', 'QA-054', 'QA-055', 'QA-056', 'QA-057', 'RIV-017', 'UI-047']);
+    expect(globCards).toEqual(expect.arrayContaining(['AUD-045', 'FLT-042', 'FLT-043', 'FLT-044', 'FND-055', 'QA-054', 'QA-055', 'QA-056', 'QA-057', 'RIV-017', 'UI-047']));
+    const cardsById = new Map(cards.map((card) => [card.id, card]));
+    expect(globCards.every((id) => cardsById.get(id)!.writePaths.some((pattern) => isGlob(pattern)))).toBe(true);
     const protectedCards = [...new Set(openIssues.filter((issue) => issue.code === 'GATE_PATH_PROTECTED').map((issue) => issue.card_id))].sort();
     expect(protectedCards).toEqual(['QA-054', 'QA-055', 'QA-056', 'QA-057', 'UI-048']);
     const protectedPatterns = openIssues.filter((issue) => issue.card_id === 'QA-054' && issue.code === 'GATE_PATH_PROTECTED').map((issue) => issue.pattern);
