@@ -117,6 +117,9 @@ describe('v5 review leases, FIFO, takeover, approval binding (C2)', () => {
       manifestDigest: manifest,
     });
     expect(ok.verdict).toBe('approved');
+    // An approved claim leaves the unleased review queue until the approval is voided.
+    expect(env.c.status().reviews.queued).toBe(0);
+    expectCoordinatorError(() => env.c.claimReview(REVIEWER2), 'NOT_FOUND');
     let pr = env.c.getPr('AB-1');
     expect(pr.approved_head_sha).toBe(cb.headSha);
     expect(pr.approved_epoch).toBe(1);
@@ -129,6 +132,7 @@ describe('v5 review leases, FIFO, takeover, approval binding (C2)', () => {
     expect(pr.voided).toBe(1);
     expect(pr.approved_head_sha).toBeNull();
     expect(env.c.countEvents('approval.voided')).toBeGreaterThan(0);
+    expect(env.c.status().reviews.queued).toBe(1);
     expectCoordinatorError(() => env.c.requestEnqueue('AB-1', { ciGateGreen: true, ciHeadSha: cb.headSha }), 'PR_STATE');
 
     // Approve again against the new manifest. Scope changes are rejected while in_review,

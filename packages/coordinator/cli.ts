@@ -1046,6 +1046,8 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
   const sessionMs = intFlag('session-heartbeat-ms', 10);
   const maxReviews = intFlag('max-reviews', 1);
   const client = createClientFromFile(path.resolve(requireFlag(parsed, 'config')));
+  const status = await client.status();
+  const initialCursor = Number(status?.events_last_seq ?? 0);
   const controller = new AbortController();
   const stop = (): void => controller.abort();
   process.once('SIGINT', stop);
@@ -1053,6 +1055,7 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
   const loop = new ReviewerLoop({
     slotId: slot,
     client,
+    initialCursor: Number.isFinite(initialCursor) ? initialCursor : 0,
     review: async ({ review, packet, signal }) => {
       const tempDir = mkdtempSync(path.join(os.tmpdir(), 'v5-review-'));
       try {
