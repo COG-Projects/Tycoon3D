@@ -29,18 +29,25 @@
 //   from the depot, already in like-new condition, unknown unit, short cash, bad note or rules,
 //   malformed registry/depot/state and the legacy single-truck mirror all fail with no change.
 
+import { flightDistance } from '../air/flight';
 import { getOrientation, isOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import type { VehicleType } from '../../data/vehicles/types';
 import { LEDGER_NOTE_MAX, recordServiceExpense } from '../economy/ledger';
+import { findPath } from '../pathfinding';
+import { getRailGraph, type RailGraph } from '../rail/graph';
+import { findTrainPath } from '../rail/path';
+import { findWaterPath } from '../water/path';
 import type { ActionResult, GameState, LedgerEntry, TileCoord } from '../types';
 import type { VehicleRegistry } from '../unlocks/registry';
 import { FLEET_VEHICLE_REGISTRY } from './actions';
 import { DEPOT_KIND_FOR_TRANSPORT } from './draftTypes';
+import { LIVE_VEHICLE_REGISTRY, planeRange, shipDraft } from './liveMovement';
 import { findTruckMirror, syncFleetFromTruck } from './state';
 import { getEffectiveReliability } from './stats';
 import {
   isDepotKind,
+  isTransportKind,
   type Depot,
   type DepotKind,
   type TransportKind,
@@ -893,4 +900,537 @@ export function serviceVehicle(
   }
   if (plan.vehicle.alert === BREAKDOWN_ALERT) plan.vehicle.alert = null;
   return { ok: true, quote, entry, cost: quote.cost };
+}
+
+// --- Live service interval helpers ---
+
+// Weakest unit condition 0..1 at or below which a vehicle is past its service threshold.
+export const SERVICE_THRESHOLD = 0.5;
+
+export interface ServiceThresholdOptions {
+  // Lowest unit condition at or below which service is due. Default SERVICE_THRESHOLD.
+  threshold?: number;
+}
+
+export interface ServiceThresholdStatus {
+  vehicleId: number;
+  // Weakest unit condition 0..1, or null when the vehicle has no usable unit.
+  condition: number | null;
+  // Condition at or below which service is due.
+  threshold: number;
+  // True when the vehicle is in the fleet and its weakest unit is at or below the threshold.
+  due: boolean;
+  // IDs of units at or below the threshold, in unit order. Empty when service is not due.
+  dueUnitIds: number[];
+}
+
+function resolveServiceThreshold(options: ServiceThresholdOptions = {}): number {
+  const raw: unknown = isRecord(options) ? options.threshold : undefined;
+  if (raw === undefined) return SERVICE_THRESHOLD;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 1) {
+    throw new Error('Service threshold must be between 0 and 1.');
+  }
+  return raw;
+}
+
+// Report whether a vehicle is past its service threshold. The weakest unit decides and only
+// units at or below the threshold count as due. Sold vehicles and malformed units are never
+// due. Pure: nothing is changed.
+export function getServiceThresholdStatus(
+  vehicle: Pick<VehicleState, 'id' | 'units' | 'status'>,
+  options: ServiceThresholdOptions = {},
+): ServiceThresholdStatus {
+  const threshold = resolveServiceThreshold(options);
+  const vehicleId = isRecord(vehicle) && isPositiveInt(vehicle.id) ? vehicle.id : 0;
+  if (!isRecord(vehicle) || !Array.isArray(vehicle.units)) {
+    return { vehicleId, condition: null, threshold, due: false, dueUnitIds: [] };
+  }
+  let condition: number | null = null;
+  const dueUnits: number[] = [];
+  for (const unit of vehicle.units) {
+    if (!isRecord(unit) || !isFiniteNumber(unit.condition)) continue;
+    const value = round6(clamp01(unit.condition));
+    if (condition === null || value < condition) condition = value;
+    if (value <= threshold && isPositiveInt(unit.id)) dueUnits.push(unit.id);
+  }
+  const due = vehicle.status !== 'sold' && condition !== null && condition <= threshold;
+  return { vehicleId, condition, threshold, due, dueUnitIds: due ? dueUnits : [] };
+}
+
+// True when the vehicle is past its service threshold. Pure.
+export function isPastServiceThreshold(
+  vehicle: Pick<VehicleState, 'id' | 'units' | 'status'>,
+  options: ServiceThresholdOptions = {},
+): boolean {
+  return getServiceThresholdStatus(vehicle, options).due;
+}
+
+export interface ServiceResetUnit {
+  unitId: number;
+  typeId: string;
+  conditionBefore: number;
+  // Depot service restores every unit to like-new condition 1.
+  conditionAfter: 1;
+}
+
+export interface ServiceReset {
+  vehicleId: number;
+  // One entry per usable unit, in unit order.
+  units: ServiceResetUnit[];
+  // Weakest unit condition before the reset 0..1, or null when there is no usable unit.
+  minConditionBefore: number | null;
+  // Weakest unit condition after the reset: 1 with a usable unit, else null.
+  minConditionAfter: number | null;
+  // Alert before and after the reset. Only BREAKDOWN_ALERT is cleared; other alerts stay.
+  alertBefore: string | null;
+  alertAfter: string | null;
+  // True when the reset changes a unit condition or clears a breakdown alert.
+  changed: boolean;
+}
+
+// What a depot service reset changes on a vehicle: every unit goes back to condition 1 and a
+// breakdown alert is cleared. Pure: nothing is changed. Malformed vehicles and units are ignored.
+export function getServiceReset(
+  vehicle: Pick<VehicleState, 'id' | 'units' | 'alert'>,
+): ServiceReset {
+  const vehicleId = isRecord(vehicle) && isPositiveInt(vehicle.id) ? vehicle.id : 0;
+  const units: ServiceResetUnit[] = [];
+  if (isRecord(vehicle) && Array.isArray(vehicle.units)) {
+    for (const unit of vehicle.units) {
+      if (!isRecord(unit) || !isPositiveInt(unit.id) || !isNonEmptyString(unit.typeId)) continue;
+      if (!isFiniteNumber(unit.condition)) continue;
+      units.push({
+        unitId: unit.id,
+        typeId: unit.typeId,
+        conditionBefore: round6(clamp01(unit.condition)),
+        conditionAfter: 1,
+      });
+    }
+  }
+  const alertBefore = isRecord(vehicle) && typeof vehicle.alert === 'string' ? vehicle.alert : null;
+  const clearsAlert = alertBefore === BREAKDOWN_ALERT;
+  let minConditionBefore: number | null = null;
+  for (const unit of units) {
+    if (minConditionBefore === null || unit.conditionBefore < minConditionBefore) {
+      minConditionBefore = unit.conditionBefore;
+    }
+  }
+  return {
+    vehicleId,
+    units,
+    minConditionBefore,
+    minConditionAfter: units.length > 0 ? 1 : null,
+    alertBefore,
+    alertAfter: clearsAlert ? null : alertBefore,
+    changed: clearsAlert || units.some((unit) => unit.conditionBefore < 1),
+  };
+}
+
+// Apply the service reset to a vehicle in place: units below condition 1 are restored to 1 and
+// a breakdown alert is cleared. Cash and the ledger are not touched (serviceVehicle charges and
+// resets a parked vehicle). Returns the reset data.
+export function applyServiceReset(vehicle: VehicleState): ServiceReset {
+  const reset = getServiceReset(vehicle);
+  if (!isRecord(vehicle)) return reset;
+  if (Array.isArray(vehicle.units)) {
+    for (const unit of vehicle.units) {
+      if (!isRecord(unit) || !isPositiveInt(unit.id) || !isFiniteNumber(unit.condition)) continue;
+      if (clamp01(unit.condition) < 1) unit.condition = 1;
+    }
+  }
+  if (vehicle.alert === BREAKDOWN_ALERT) vehicle.alert = null;
+  return reset;
+}
+
+export type ServiceDepotMissingDetail = 'missing' | 'unreachable' | 'invalid';
+
+export interface NearestServiceDepotOptions {
+  // Extra depots with kinds for rail depots, boatyards and hangars. Legacy GameState.depots
+  // entries are always road depots. Live depot records in the state (railDepots, docks and
+  // airports) are read as well. When an ID repeats, the first depot wins.
+  fleetDepots?: readonly Depot[];
+}
+
+export interface ServiceDepotFound {
+  ok: true;
+  vehicleId: number;
+  transport: TransportKind;
+  depot: Depot;
+  // Tile the vehicle drives to: road entry in front of a road depot, adjacent track tile for a
+  // rail depot, water berth for a boatyard, tile in front of a hangar for planes.
+  entryTile: TileCoord;
+  // Shortest reachable route length in tiles. 0 when the vehicle is already at the depot.
+  // Planes use straight-line flight distance in tiles.
+  distance: number;
+}
+
+export interface ServiceDepotMissing {
+  ok: false;
+  vehicleId: number;
+  transport: TransportKind | null;
+  // Clear code for callers: no reachable depot of the right kind for this vehicle.
+  reason: 'no_depot';
+  // 'missing' = no depot of the kind exists; 'unreachable' = depots exist but none can be
+  // reached; 'invalid' = vehicle or state data is incomplete.
+  detail: ServiceDepotMissingDetail;
+  error: string;
+}
+
+export type ServiceDepotResult = ServiceDepotFound | ServiceDepotMissing;
+
+interface ServiceDepotCandidate {
+  depot: Depot;
+  entryTile: TileCoord;
+}
+
+function copyTileCoord(tile: TileCoord): TileCoord {
+  return { x: tile.x, y: tile.y };
+}
+
+function tileInBounds(tile: TileCoord, mapSize: number): boolean {
+  return (
+    Number.isInteger(mapSize) &&
+    mapSize > 0 &&
+    tile.x >= 0 &&
+    tile.y >= 0 &&
+    tile.x < mapSize &&
+    tile.y < mapSize
+  );
+}
+
+function serviceVehicleLabel(vehicle: unknown): string {
+  if (isRecord(vehicle)) {
+    if (isNonEmptyString(vehicle.name)) return vehicle.name;
+    if (isPositiveInt(vehicle.id)) return `vehicle ${vehicle.id}`;
+  }
+  return 'vehicle';
+}
+
+function readDepotTileList(value: unknown, anchor: TileCoord): TileCoord[] {
+  const tiles: TileCoord[] = [copyTileCoord(anchor)];
+  if (!Array.isArray(value)) return tiles;
+  for (const raw of value) {
+    if (!isUsableTile(raw)) continue;
+    const copy = copyTileCoord(raw);
+    if (!tiles.some((tile) => tileEquals(tile, copy))) tiles.push(copy);
+  }
+  return tiles;
+}
+
+// Depots the nearest-depot search can use: option extras first, then legacy road depots, then
+// the live rail, dock and airport records. Invalid entries are skipped.
+function collectServiceDepots(
+  state: GameState,
+  options: NearestServiceDepotOptions,
+): ServiceDepotCandidate[] {
+  const candidates: ServiceDepotCandidate[] = [];
+  const seenIds = new Set<number>();
+  const push = (depot: Depot, entry: TileCoord): void => {
+    if (seenIds.has(depot.id)) return;
+    seenIds.add(depot.id);
+    candidates.push({ depot, entryTile: copyTileCoord(entry) });
+  };
+  const extras = isRecord(options) ? options.fleetDepots : undefined;
+  if (Array.isArray(extras)) {
+    for (const raw of extras) {
+      if (!isUsableFleetDepot(raw)) continue;
+      const tile = copyTileCoord(raw.tile);
+      push(
+        {
+          id: raw.id,
+          kind: raw.kind,
+          tile,
+          orientation: raw.orientation,
+          tiles: collectDepotTiles(raw, tile),
+        },
+        entryTile(tile, raw.orientation),
+      );
+    }
+  }
+  if (Array.isArray(state.depots)) {
+    for (const raw of state.depots) {
+      if (
+        !isRecord(raw) ||
+        !isPositiveInt(raw.id) ||
+        !isUsableTile(raw.tile) ||
+        !isOrientation(raw.orientation)
+      ) {
+        continue;
+      }
+      const tile = copyTileCoord(raw.tile);
+      push(
+        {
+          id: raw.id,
+          kind: 'road_depot',
+          tile,
+          orientation: raw.orientation,
+          tiles: [copyTileCoord(tile)],
+        },
+        entryTile(tile, raw.orientation),
+      );
+    }
+  }
+  const railState = state.railDepots;
+  if (isRecord(railState) && Array.isArray(railState.depots)) {
+    for (const raw of railState.depots) {
+      if (!isRecord(raw) || !isPositiveInt(raw.id) || !isUsableTile(raw.tile)) continue;
+      const tile = copyTileCoord(raw.tile);
+      let entry = copyTileCoord(tile);
+      if (Array.isArray(raw.trackTiles)) {
+        for (const point of raw.trackTiles) {
+          if (!isUsableTile(point)) continue;
+          entry = copyTileCoord(point);
+          break;
+        }
+      }
+      push(
+        {
+          id: raw.id,
+          kind: 'rail_depot',
+          tile,
+          orientation: 0,
+          tiles: readDepotTileList(raw.tiles, tile),
+        },
+        entry,
+      );
+    }
+  }
+  const docksState = state.docks;
+  if (isRecord(docksState) && Array.isArray(docksState.docks)) {
+    for (const raw of docksState.docks) {
+      if (
+        !isRecord(raw) ||
+        raw.kind !== 'boatyard' ||
+        !isPositiveInt(raw.id) ||
+        !isUsableTile(raw.tile)
+      ) {
+        continue;
+      }
+      const tile = copyTileCoord(raw.tile);
+      const entry = isUsableTile(raw.entry) ? copyTileCoord(raw.entry) : copyTileCoord(tile);
+      push(
+        {
+          id: raw.id,
+          kind: 'boatyard',
+          tile,
+          orientation: 0,
+          tiles: readDepotTileList(raw.tiles, tile),
+        },
+        entry,
+      );
+    }
+  }
+  const airportsState = state.airports;
+  if (isRecord(airportsState) && Array.isArray(airportsState.airports)) {
+    for (const raw of airportsState.airports) {
+      if (
+        !isRecord(raw) ||
+        raw.kind !== 'hangar' ||
+        !isPositiveInt(raw.id) ||
+        !isUsableTile(raw.tile)
+      ) {
+        continue;
+      }
+      const tile = copyTileCoord(raw.tile);
+      const entry = tile.y > 0 ? { x: tile.x, y: tile.y - 1 } : copyTileCoord(tile);
+      push(
+        {
+          id: raw.id,
+          kind: 'hangar',
+          tile,
+          orientation: 0,
+          tiles: readDepotTileList(raw.tiles, tile),
+        },
+        entry,
+      );
+    }
+  }
+  return candidates;
+}
+
+function serviceLeadTypeId(vehicle: Pick<VehicleState, 'typeId' | 'units'>): string {
+  if (isNonEmptyString(vehicle.typeId)) return vehicle.typeId;
+  const first: unknown = Array.isArray(vehicle.units) ? vehicle.units[0] : undefined;
+  return isRecord(first) && isNonEmptyString(first.typeId) ? first.typeId : '';
+}
+
+function serviceTrainHillPower(vehicle: Pick<VehicleState, 'typeId' | 'units'>): number {
+  const first: unknown = Array.isArray(vehicle.units) ? vehicle.units[0] : undefined;
+  const locoId = isRecord(first) && isNonEmptyString(first.typeId) ? first.typeId : vehicle.typeId;
+  if (!isNonEmptyString(locoId)) return 1;
+  const type = LIVE_VEHICLE_REGISTRY.byId.get(locoId);
+  if (type && type.transport === 'train' && 'hill' in type && isFiniteNumber(type.hill)) {
+    return type.hill;
+  }
+  return 1;
+}
+
+function loadServiceRailGraph(
+  state: GameState,
+  cache: { graph?: RailGraph | null },
+): RailGraph | null {
+  if (cache.graph !== undefined) return cache.graph;
+  try {
+    cache.graph = getRailGraph(state);
+  } catch {
+    cache.graph = null;
+  }
+  return cache.graph;
+}
+
+// Reachable route length in tiles, or null when the vehicle cannot reach the depot. The caller
+// already handled a vehicle that sits at the depot (distance 0). Never throws.
+function measureServiceDepot(
+  state: GameState,
+  vehicle: Pick<VehicleState, 'typeId' | 'units'>,
+  transport: TransportKind,
+  tile: TileCoord,
+  candidate: ServiceDepotCandidate,
+  railCache: { graph?: RailGraph | null },
+): number | null {
+  const mapSize = state.mapSize;
+  const entry = candidate.entryTile;
+  if (!isPositiveInt(mapSize) || !tileInBounds(entry, mapSize)) return null;
+  if (transport === 'truck') {
+    if (!tileInBounds(tile, mapSize)) return null;
+    if (!Array.isArray(state.roads) || state.roads.length !== mapSize * mapSize) return null;
+    try {
+      if (!state.roads[tile.y * mapSize + tile.x] || !state.roads[entry.y * mapSize + entry.x]) {
+        return null;
+      }
+      const path = findPath(state.roads as boolean[], mapSize, tile, entry);
+      return path ? Math.max(0, path.length - 1) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (transport === 'train') {
+    if (!tileInBounds(tile, mapSize)) return null;
+    const graph = loadServiceRailGraph(state, railCache);
+    if (!graph) return null;
+    try {
+      if (!graph.hasRail(tile.x, tile.y) || !graph.hasRail(entry.x, entry.y)) return null;
+      const path = findTrainPath(graph, tile, entry, { hillPower: serviceTrainHillPower(vehicle) });
+      return path ? Math.max(0, path.path.length - 1) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (transport === 'boat') {
+    if (!tileInBounds(tile, mapSize)) return null;
+    if (!Array.isArray(state.heights) || state.heights.length !== mapSize * mapSize) return null;
+    try {
+      const draft = shipDraft(serviceLeadTypeId(vehicle));
+      const path = findWaterPath(state, tile, entry, { draft });
+      return path ? Math.max(0, path.path.length - 1) : null;
+    } catch {
+      return null;
+    }
+  }
+  // Plane: a direct flight leg that must stay inside the aircraft range.
+  if (!tileInBounds(tile, mapSize)) return null;
+  const range = planeRange(serviceLeadTypeId(vehicle));
+  const distance = flightDistance(tile, entry);
+  if (!Number.isFinite(distance)) return null;
+  if (range > 0 && distance > range) return null;
+  return distance;
+}
+
+// Find the nearest reachable depot of the kind that services the vehicle's transport: road
+// depot for trucks, rail depot for trains, boatyard for boats, hangar for planes. Reachability
+// follows the real transport network (road path, rail graph, water depth for the ship draft,
+// aircraft range for planes). Returns a clear no-depot result (ok false, reason 'no_depot',
+// error text) when no matching depot exists or none is reachable; it never throws for bad
+// vehicle or state data.
+export function findNearestServiceDepot(
+  state: GameState,
+  vehicle: Pick<VehicleState, 'id' | 'name' | 'transport' | 'typeId' | 'tile' | 'units'>,
+  options: NearestServiceDepotOptions = {},
+): ServiceDepotResult {
+  const label = serviceVehicleLabel(vehicle);
+  const transport = isRecord(vehicle) && isTransportKind(vehicle.transport) ? vehicle.transport : null;
+  const vehicleId = isRecord(vehicle) && isPositiveInt(vehicle.id) ? vehicle.id : 0;
+  if (transport === null) {
+    return {
+      ok: false,
+      vehicleId,
+      transport: null,
+      reason: 'no_depot',
+      detail: 'invalid',
+      error: `No reachable depot for ${label}: unknown transport kind.`,
+    };
+  }
+  const needed = DEPOT_KIND_FOR_TRANSPORT[transport];
+  if (!isRecord(state)) {
+    return {
+      ok: false,
+      vehicleId,
+      transport,
+      reason: 'no_depot',
+      detail: 'invalid',
+      error: `No reachable ${needed} for ${label}: game state is not available.`,
+    };
+  }
+  if (!isUsableTile(vehicle.tile)) {
+    return {
+      ok: false,
+      vehicleId,
+      transport,
+      reason: 'no_depot',
+      detail: 'invalid',
+      error: `No reachable ${needed} for ${label}: vehicle has no usable tile.`,
+    };
+  }
+  const candidates = collectServiceDepots(state, options).filter(
+    (candidate) => candidate.depot.kind === needed,
+  );
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      vehicleId,
+      transport,
+      reason: 'no_depot',
+      detail: 'missing',
+      error: `No reachable ${needed} for ${label}: no ${needed} exists.`,
+    };
+  }
+  const tile = copyTileCoord(vehicle.tile);
+  const railCache: { graph?: RailGraph | null } = {};
+  let best: { candidate: ServiceDepotCandidate; distance: number } | null = null;
+  for (const candidate of candidates) {
+    const { depot, entryTile: entry } = candidate;
+    const atDepot =
+      tileEquals(tile, depot.tile) ||
+      tileEquals(tile, entry) ||
+      depot.tiles.some((point) => tileEquals(point, tile));
+    const distance = atDepot
+      ? 0
+      : measureServiceDepot(state, vehicle, transport, tile, candidate, railCache);
+    if (distance === null) continue;
+    if (
+      best === null ||
+      distance < best.distance ||
+      (distance === best.distance && depot.id < best.candidate.depot.id)
+    ) {
+      best = { candidate, distance };
+    }
+  }
+  if (best === null) {
+    return {
+      ok: false,
+      vehicleId,
+      transport,
+      reason: 'no_depot',
+      detail: 'unreachable',
+      error: `No reachable ${needed} for ${label}.`,
+    };
+  }
+  return {
+    ok: true,
+    vehicleId,
+    transport,
+    depot: best.candidate.depot,
+    entryTile: best.candidate.entryTile,
+    distance: best.distance,
+  };
 }
