@@ -1,8 +1,8 @@
 # Workflow v5 — C7 notes (prompts, role docs, and reviewer tooling)
 
 Date: 2026-12-21. **Cutover in progress: transition workflow and `v5-main`
-ruleset are live; the v4 docs remain active until the live docs swap at step
-9; the v5 coordinator is not started yet.**
+ruleset are live; the live docs swap is done (AGENTS.md and role index now
+describe workflow v5); the v5 coordinator `serve` is running on PC1.**
 
 ## Done in the docs slice
 
@@ -265,12 +265,17 @@ baseline and pilot are 1 h each (instead of 2 h). Ready for the 1 h baseline.
 
 ## Gaps still open before the pilot
 
-1. **Live docs swap.** `AGENTS.md`, `docs/agent-protocol.md`,
-   `docs/GIT_WORKFLOW.md`, `docs/agents/roles/README.md`,
-   `docs/agents/ownership.md`, `docs/agents/missions.md` and
-   `docs/agents/prompts/first-message.md` still describe v4 and stay that way
-   until C7 cutover step 9. Do not delete the v4 role/prompt files before the
-   swap.
+1. **Live docs swap (done).** `AGENTS.md` and `docs/agents/roles/README.md`
+   now describe workflow v5 and point at the v5 role/prompt files. Landed
+   2026-12-22 in three manual PRs: gate-maintenance #292 (`3f021d0`, the
+   docs-contract test accepts v4 and v5 AGENTS.md) and #294 (`c788f2f`, the
+   docs-budgets cutover test appends the full AGENTS.md budget), plus this
+   tooling docs PR; the gate manifest was re-approved at digest
+   `924d6fc044306a40d41e44c468e6010186f658b32592601eabb2df7bd11d1815`. Legacy v4
+   files remain for reference until cleanup; `docs/agent-protocol.md`,
+   `docs/GIT_WORKFLOW.md`, `docs/agents/ownership.md`,
+   `docs/agents/missions.md` and `docs/agents/prompts/first-message.md` still
+   describe v4 and are updated in the v4 cleanup step.
 2. **Remaining C7 pilot steps:** 1-agent baseline (1 h), 2-PC 10-chat pilot
    (1 h), then the live docs swap and old v4 branch/runtime cleanup. Done
    2026-12-21: drain/freeze v4 + rollback JSON, fresh DB import, gate-manifest

@@ -1,8 +1,9 @@
 # Workflow v5 — 2-PC pilot runbook (C7)
 
 Date: 2026-12-21. **v5 transition workflow and the `v5-main` ruleset are live;
-classic protection is deleted. The v4 docs still stay in charge until the
-live docs swap at cutover step 9.** This file is the runbook for the pilot.
+classic protection is deleted. The live docs swap is done: AGENTS.md and the
+role index now describe workflow v5. Legacy v4 files remain for reference.**
+This file is the runbook for the pilot.
 
 ## 1. Pilot setup (user decision, 2026-12-21)
 
@@ -164,6 +165,24 @@ live docs swap at cutover step 9.** This file is the runbook for the pilot.
 
 **Pre-test status 2026-12-21: ready for the 1 h baseline (not started).**
 47 ready cards, all claimable; sync idle; 0 active claims; no chat started.
+
+**Recovery 2026-12-22:** test fix #288 merged (`3f9874f`). The two cards
+blocked by the old hardcoded tests (UI-052, FLT-049) were moved to `changes`,
+resubmitted on new main, re-reviewed and approved, auto-enqueued, and accepted
+(new heads f7f6c73 and db9f04b). ECO-013 (agent-b1) was also reviewed and
+accepted. Coordinator state after recovery: accepted 380, in_review 0, ready 36,
+blocked 12, 0 active claims, breaker closed, sync idle, awaiting_ci 0.
+Worktrees removed by submit; local branches retained.
+
+**Docs swap landing 2026-12-22:** the swap also changes protected gate tests,
+so it landed in three manual PRs. Gate-maintenance PRs #292 (`3f021d0`, the
+AGENTS.md contract test accepts the v4 and v5 section sets) and #294
+(`c788f2f`, the docs-budgets cutover test appends the full AGENTS.md budget
+instead of 500 bytes) were merged through the queue after CI green (drain
+window: 0 active cards), under the user's prep authority until Test 2. The
+gate manifest was re-approved on `origin/main` after each merge; final digest
+`924d6fc044306a40d41e44c468e6010186f658b32592601eabb2df7bd11d1815` (32 paths).
+This tooling PR lands `AGENTS.md`, the role index and these notes.
 
 - **Baseline (1 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
   Record accepted PRs, claims, submits, reviews, change rounds, ejections,
