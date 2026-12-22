@@ -161,8 +161,8 @@ describe('v5 chat worker automatic claim lease keeper', () => {
       },
     };
     try {
-      expect(stopClaimWatcher('agent-a1', 11, { stateDir })).toBe(true);
-      expect(existsSync(paths.stop_file)).toBe(true);
+      // A stop file that arrives before the keeper's first check ends it without a heartbeat.
+      writeFileSync(paths.stop_file, '{"requested_at":0}\n');
       const stopped = await runClaimWatch({
         client,
         slotId: 'agent-a1',
@@ -175,6 +175,14 @@ describe('v5 chat worker automatic claim lease keeper', () => {
       expect(calls).toBe(0);
       expect(existsSync(paths.stop_file)).toBe(false);
       expect(existsSync(paths.state_file)).toBe(false);
+
+      // stopClaimWatcher asks a running keeper (state file present) and leaves no stop file when it is gone.
+      expect(stopClaimWatcher('agent-a1', 13, { stateDir })).toBe(false);
+      expect(existsSync(claimWatchPaths('agent-a1', 13, stateDir).stop_file)).toBe(false);
+      const runningPaths = claimWatchPaths('agent-a1', 14, stateDir);
+      writeFileSync(runningPaths.state_file, '{"pid":1}\n');
+      expect(stopClaimWatcher('agent-a1', 14, { stateDir })).toBe(true);
+      expect(existsSync(runningPaths.stop_file)).toBe(true);
 
       const controller = new AbortController();
       controller.abort();
@@ -251,6 +259,10 @@ describe('v5 chat worker automatic claim lease keeper', () => {
       expect(spawns[0]!.options).toMatchObject({ detached: true, stdio: 'ignore', windowsHide: true });
       expect(unreffed).toBe(true);
 
+      // The keeper writes the state file when it starts; with it present, stop writes the stop file.
+      expect(stopClaimWatcher('agent-a1', 5, { stateDir })).toBe(false);
+      expect(existsSync(paths.stop_file)).toBe(false);
+      writeFileSync(paths.state_file, '{"pid":4242}\n');
       expect(stopClaimWatcher('agent-a1', 5, { stateDir })).toBe(true);
       expect(existsSync(paths.stop_file)).toBe(true);
 

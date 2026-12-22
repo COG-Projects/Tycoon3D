@@ -303,12 +303,22 @@ export function startClaimWatcher(options: StartClaimWatchOptions): ClaimWatchHa
   }
 }
 
-/** Ask the keeper for this claim to stop. Safe to call when no keeper runs. */
+/**
+ * Ask the keeper for this claim to stop. Returns true when the keeper was
+ * still running (its state file exists). If the keeper already exited (for
+ * example it saw the claim end first), no stop file is left behind.
+ */
 export function stopClaimWatcher(slotId: string, claimId: number, opts: { stateDir?: string; now?: () => number } = {}): boolean {
   try {
     const paths = claimWatchPaths(slotId, claimId, opts.stateDir);
     mkdirSync(path.dirname(paths.stop_file), { recursive: true });
     writeFileSync(paths.stop_file, `${JSON.stringify({ requested_at: (opts.now ?? Date.now)() })}\n`, 'utf8');
+    // The keeper removes both files on exit. If its state file is already gone
+    // it exited first; do not leave the stop file behind.
+    if (!existsSync(paths.state_file)) {
+      removeFile(paths.stop_file);
+      return false;
+    }
     return true;
   } catch {
     return false;
