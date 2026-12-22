@@ -302,12 +302,15 @@ Fix order and status (PLAN 11.4):
 |---|---|---|
 | Reviewer verdict CLI (`claim`, `heartbeat`, `approve`, `request-changes`); `reviewer wait` refreshes the slot heartbeat | Done | `packages/coordinator/cli.ts`, `tests/coordinator/c7-reviewer.test.ts`, `AGENTS.md`, v5 prompts/roles |
 | Docs and rules: v5 `ownership.md`, v5 docs active, CI verifies `bun run check`, QA-059 drift-guard notes, worktree root inside the repo, pinned-version line | Done | `docs/agents/**`, `AGENTS.md`, `docs/workflow-v5/**` |
-| 10 ready cards name non-allowlisted card-named test files (ECO-018, UI-038..UI-046) | Open: reviewer pool rewrites before claim | `docs/backlog/**` |
+| 10 ready cards named non-allowlisted card-named test files (ECO-018, UI-038..UI-046) | Done: pool splits → ECO-019, UI-054..UI-062; sync run 5 (PR #307, merge `fe8b86d`); drafts 39 synced | `docs/backlog/**` |
 | Gate-Change PR: archive v4 role files, update `docs-contract.test.ts` | Open: needs user approval | `tests/architecture/docs-contract.test.ts` |
 | Key isolation on PC1 (App key, coordinator DB, slot clients and `gh` login readable by chats) | Open: user decision (second Windows user or VM for chats, coordinator-only host, or recorded risk for the 1 h pilot) | User |
 | Rehearsal: 1 worker + 1 reviewer, deliberate flaw with green CI, changes → fix → approve → merge → accepted; 1 pool split + sync | Open | User starts chats |
 | Pilot record: served model name and checkpoint; different reviewer model if available | Open | Pilot record |
 
-Do not start the 10-chat pilot before the card-pool traps, the key isolation
-decision and the rehearsal are closed; the Gate-Change cleanup can wait if
-the user accepts that the v4 role files stay for the pilot.
+Do not start the 10-chat pilot before the key isolation decision and the
+rehearsal are closed; the Gate-Change cleanup can wait if the user accepts
+that the v4 role files stay for the pilot. Pool after sync run 5: ready 39
+(20 claimable now, 19 locked by ECO-014; max independent ready 22, 18
+conflict-free claimable now), blocked 26 (16 old + 10 replaced), changes 1
+(ECO-014). No ready card now names a new card-named test file.
