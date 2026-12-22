@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIVE_VEHICLE_REGISTRY } from '../../src/sim/fleet/liveMovement';
 import { planRivalNetwork } from '../../src/sim/rivals/planner';
@@ -97,12 +97,21 @@ function makeWorld(options: WorldOptions = {}): GameState {
 
 describe('RIV-014 rival planner vehicle rosters', () => {
   test('planner reads the live registry and has no reference plane or boat copies', () => {
-    const source = readFileSync(join(import.meta.dir, '../../src/sim/rivals/planner.ts'), 'utf8');
+    const rivalsDir = join(import.meta.dir, '../../src/sim/rivals');
+    const plannerDir = join(rivalsDir, 'planner');
+    const modules = readdirSync(plannerDir)
+      .filter((name) => name.endsWith('.ts'))
+      .sort()
+      .map((name) => readFileSync(join(plannerDir, name), 'utf8'));
+    const source = [
+      readFileSync(join(rivalsDir, 'planner.ts'), 'utf8'),
+      ...modules,
+    ].join('\n');
     expect(source).not.toContain('DEFAULT_PLANE_TYPES');
     expect(source).not.toContain('DEFAULT_BOAT_TYPES');
     expect(source).not.toContain('sky_hopper');
     expect(source).not.toContain('river_barge');
-    expect(source).toMatch(/import\s*\{[^}]*LIVE_VEHICLE_REGISTRY[^}]*\}\s*from\s*'\.\.\/fleet\/liveMovement'/);
+    expect(source).toMatch(/import\s*\{[^}]*LIVE_VEHICLE_REGISTRY[^}]*\}\s*from\s*'(?:\.\.\/)+fleet\/liveMovement'/);
     expect(source).toContain('LIVE_VEHICLE_REGISTRY.types');
   });
 
