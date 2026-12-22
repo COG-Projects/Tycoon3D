@@ -195,6 +195,20 @@ describe('v5 GitHub App outbox handlers (C5 part 2)', () => {
     expect((await gh.handlers.enqueue_pr.execute({ pr_node_id: 'x' }, CTX)).status).toBe('rejected');
   });
 
+  test('enqueue_pr: returns no expected_merge_sha when GitHub has not built the merge-group head yet', async () => {
+    const gh = new FakeGitHub();
+    const payload = { pull_request_id: 1, card_id: 'FND-001', epoch: 1, pr_node_id: 'PR_100', expected_head_oid: 'abc123', head_sha: 'abc123', attempt: 1 };
+    gh.graphqlHandler = (query) => {
+      if (query.includes('enqueuePullRequest')) {
+        return { data: { enqueuePullRequest: { mergeQueueEntry: { id: 'MQE_9', state: 'QUEUED' } } } };
+      }
+      return { data: { node: { id: 'PR_100', merged: false, headRefOid: 'abc123', isInMergeQueue: true, mergeQueueEntry: { id: 'MQE_9', state: 'QUEUED' } } } };
+    };
+    const expected = { status: 'done', result: { queue_entry_id: 'MQE_9', queue_entry_state: 'QUEUED', expected_merge_sha: null, merged: false } };
+    expect(await gh.handlers.enqueue_pr.execute(payload, CTX)).toEqual(expected);
+    expect(await gh.handlers.enqueue_pr.readBack(payload, CTX)).toEqual(expected);
+  });
+
   test('dequeue_pr: sends only the PR node id, adopts a removal event, and treats an absent entry as done', async () => {
     const gh = new FakeGitHub();
     const base = { pr_node_id: 'PR_100', pull_request_id: 1, card_id: 'FND-001', epoch: 1 };

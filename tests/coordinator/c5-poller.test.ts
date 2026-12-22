@@ -64,6 +64,7 @@ describe('v5 batched GraphQL queue poller and breaker wiring (C5 part 5)', () =>
       merged: false,
       queue_entry_id: 'MQE_9',
       queue_entry_state: 'AWAITING_CHECKS',
+      queue_entry_head_sha: 'x',
     });
     expect(observations[1]).toMatchObject({ pr_node_id: 'PR_2', in_queue: false, removal_reason: 'failed_checks', removed_before_commit: 'def' });
     expect(observations[2]).toMatchObject({ pr_node_id: 'PR_3', merged: true, merge_commit_sha: 'merge3' });

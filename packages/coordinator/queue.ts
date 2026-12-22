@@ -50,6 +50,8 @@ export interface QueueObservation {
   removed_before_commit: string | null;
   queue_entry_id: string | null;
   queue_entry_state: string | null;
+  /** Merge-group head commit observed while the PR is still in the queue. */
+  queue_entry_head_sha?: string | null;
 }
 
 /** One global batched GraphQL query for all queued/landing PRs (no per-card polls). */
@@ -90,6 +92,7 @@ export function parseQueuePollResult(result: GraphQLResult): QueueObservation[] 
       removed_before_commit: lower(removal?.beforeCommit?.oid) || null,
       queue_entry_id: node.mergeQueueEntry?.id ?? null,
       queue_entry_state: node.mergeQueueEntry?.state ?? null,
+      queue_entry_head_sha: lower(node.mergeQueueEntry?.headCommit?.oid) || null,
     });
   }
   return observations;
