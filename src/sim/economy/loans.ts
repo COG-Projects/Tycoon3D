@@ -16,7 +16,14 @@
 // GameState.nextId. v8 validation preserves extra fields and JSON saves keep them, so loans
 // round-trip through Simulation.loadState today. CompanyState.debt (a real v8 field) always
 // mirrors the outstanding principal. A later save-bump card can promote `loans` to GameState.
+//
+// Live loans (ECO-013): the finance panel calls activateLiveLoans(state) when it opens. The
+// core tick then charges interest on every live day rollover through accrueLiveLoanInterest.
+// States without the live flag (library-only tests and tools) keep manual accrual and do not
+// change on tick. Borrow limits follow the state's difficulty level (normal when absent);
+// explicit rules passed in options override the difficulty limits.
 
+import { DIFFICULTY_PROFILES, type DifficultyLevel } from '../../data/economy/difficulty';
 import type { GameState, LedgerEntry } from '../types';
 import {
   LEDGER_NOTE_MAX,
@@ -124,8 +131,9 @@ export interface LoanTotals {
   interestPaid: number;
 }
 
-// The loan book lives on the state as an optional extra field until the save schema owns it.
-type LoanHolder = GameState & { loans?: unknown };
+// The loan book, live flag and difficulty live on the state as optional extra root fields
+// until the save schema owns them (difficulty is the ECO-009 field).
+type LoanHolder = GameState & { loans?: unknown; liveLoans?: unknown; difficulty?: unknown };
 
 // --- Internal helpers ---
 
@@ -166,12 +174,38 @@ function loanArray(state: GameState): Loan[] {
   return raw as Loan[];
 }
 
-function resolveRules(options: LoanOptions = {}): LoanRules {
+// ECO-002 loan rules for the difficulty stored on the state. Unknown levels throw, the
+// same rule as getDifficulty; an absent level uses normal, matching the shared defaults.
+function rulesForDifficulty(state: unknown): LoanRules {
+  const holder = isRecord(state) ? (state as unknown as LoanHolder) : undefined;
+  const raw = holder?.difficulty;
+  if (raw === undefined) {
+    return { ...LOAN_RULES };
+  }
+  if (typeof raw !== 'string' || !Object.prototype.hasOwnProperty.call(DIFFICULTY_PROFILES, raw)) {
+    throw new Error(`Unknown difficulty: ${String(raw)}.`);
+  }
+  const limits = DIFFICULTY_PROFILES[raw as DifficultyLevel].loanLimits;
+  return {
+    minLoan: limits.minLoan,
+    maxLoan: limits.maxLoan,
+    maxDebt: limits.maxDebt,
+    maxActiveLoans: limits.maxActiveLoans,
+    dailyInterestRate: LOAN_RULES.dailyInterestRate,
+  };
+}
+
+// The loan rules a game state currently follows (its difficulty limits and the shared rate).
+export function getLoanRulesForState(state: GameState): LoanRules {
+  return { ...rulesForDifficulty(state) };
+}
+
+function resolveRules(state: unknown, options: LoanOptions = {}): LoanRules {
   const custom: unknown = options.rules;
   if (custom !== undefined && !isRecord(custom)) {
     throw new Error('Loan rules must be an object.');
   }
-  const raw = { ...LOAN_RULES, ...(isRecord(custom) ? custom : {}) } as Record<string, unknown>;
+  const raw = { ...rulesForDifficulty(state), ...(isRecord(custom) ? custom : {}) } as Record<string, unknown>;
   const { minLoan, maxLoan, maxDebt, maxActiveLoans, dailyInterestRate } = raw;
   if (!isPositiveInt(minLoan)) {
     throw new Error('Loan rules minLoan must be a positive whole number.');
@@ -196,9 +230,12 @@ function resolveRules(options: LoanOptions = {}): LoanRules {
   return { minLoan, maxLoan, maxDebt, maxActiveLoans, dailyInterestRate };
 }
 
-function resolveOptionRules(options: LoanOptions = {}): { ok: true; rules: LoanRules } | { ok: false; error: string } {
+function resolveOptionRules(
+  state: GameState,
+  options: LoanOptions = {},
+): { ok: true; rules: LoanRules } | { ok: false; error: string } {
   try {
-    return { ok: true, rules: resolveRules(options) };
+    return { ok: true, rules: resolveRules(state, options) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -310,7 +347,7 @@ export function checkBorrowLoan(
   request: BorrowLoanRequest,
   options: LoanOptions = {},
 ): LoanActionResult {
-  const resolved = resolveOptionRules(options);
+  const resolved = resolveOptionRules(state, options);
   if (!resolved.ok) return fail(resolved.error);
   const plan = planBorrow(state, request, resolved.rules);
   if (!plan.ok) return fail(plan.error);
@@ -324,7 +361,7 @@ export function borrowLoan(
   request: BorrowLoanRequest,
   options: LoanOptions = {},
 ): LoanActionResult {
-  const resolved = resolveOptionRules(options);
+  const resolved = resolveOptionRules(state, options);
   if (!resolved.ok) return fail(resolved.error);
   const rules = resolved.rules;
   const plan = planBorrow(state, request, rules);
@@ -489,6 +526,27 @@ export function accrueDailyInterest(state: GameState): LoanAccrualResult {
     result.entries.push(entry);
   }
   return result;
+}
+
+// --- Live loans ---
+
+// True after the live finance panel has taken ownership of this state's loan book.
+export function areLiveLoansActive(state: unknown): boolean {
+  return isRecord(state) && (state as unknown as LoanHolder).liveLoans === true;
+}
+
+// Mark a state as live for loan interest: the core tick then charges daily interest on every
+// day rollover. The finance panel calls this when it opens; library-only tests do not.
+export function activateLiveLoans(state: GameState): void {
+  if (!isRecord(state)) throw new Error('Game state must be an object.');
+  (state as unknown as LoanHolder).liveLoans = true;
+}
+
+// Called by the core tick on day rollover. States without the live flag stay unchanged, so
+// library-only callers that run accrueDailyInterest themselves keep the same behavior.
+export function accrueLiveLoanInterest(state: GameState): LoanAccrualResult {
+  if (!areLiveLoansActive(state)) return { charges: [], totalInterest: 0, entries: [] };
+  return accrueDailyInterest(state);
 }
 
 // --- Queries ---
