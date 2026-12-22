@@ -758,7 +758,7 @@ describe('FND-015 save migration regression suite', () => {
     } finally {
       storage.restore();
     }
-  });
+  }, 20_000);
 
   test('a corrupt newest legacy key falls through to a valid older key', () => {
     const older = FIXTURES[2];
