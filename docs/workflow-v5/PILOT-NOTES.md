@@ -214,8 +214,26 @@ PR-head `CI gate` is red. PR #295 closed; ECO-014 is `changes` with first
 refusal for `agent-a1`. Queue clear: in_review 0, open PRs 0, reviews queued
 0, `review.no_reviewer` alerts 0, sync idle, gate manifest ok, awaiting_ci 0.
 Pool: accepted 381, ready 35 (16 claimable now, 19 locked by ECO-014; max
-independent ready set 18, 14 claimable now), blocked 12, changes 1. Ready
-for the 1 h 2-PC / 10-chat pilot.
+independent ready set 18, 14 claimable now), blocked 12, changes 1. The pool
+top-up below then lifts the independent ready set to 22.
+
+**Pre-pilot pool top-up 2026-12-22 (PLAN 11.3 max independent ready ≥20):**
+the pre-pilot review left the pool below the PLAN 11.3 scope gate (max
+independent ready 18 < 20; 14 conflict-free claimable now). Reviewer pool
+work (`taskmaster-a1`) split four wide ready cards into 8 replacement drafts
+(drafts 22–29, approved): RD-033 → RD-034 (live train handler reservations) +
+RD-035 (live tick runtime release); RD-032 → RD-036 (road-rule truck path
+helper) + RD-037 (live truck movement wiring); FLT-048 → FLT-051 (render and
+audio callers) + FLT-052 (UI and main callers); FLT-039 → FLT-053 (pure
+service threshold and depot helpers) + FLT-054 (live day-rollover wiring).
+Sync run 4 (PR #303, merge `036eb3d05c3f059e22b3c2a72629559ce99eaff4`) merged
+through the queue after PR-head `CI gate`; drafts synced 8. Pool after sync:
+accepted 381, ready 39 (20 claimable now, 19 locked by ECO-014; max
+independent ready set 22 ≥ 20, 18 conflict-free claimable now + ECO-014 in
+`changes`), blocked 16 (12 old + 4 split originals), changes 1 (ECO-014),
+drafts synced 29, sync idle, gate manifest ok, breaker closed, doctor ok.
+After ECO-014 is accepted all 39 ready cards are claimable, 22
+conflict-free. Ready for the 1 h 2-PC / 10-chat pilot.
 
 - **Baseline (1 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
   Record accepted PRs, claims, submits, reviews, change rounds, ejections,
