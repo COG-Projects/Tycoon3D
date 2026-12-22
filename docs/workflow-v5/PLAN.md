@@ -1647,10 +1647,14 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
    the worker and reviewer docs; claim worktrees stay inside the repo
    (`<repo>/.worktrees`, gitignored, so `node_modules` resolves); AGENTS.md
    warns that pinned versions may be newer than model training data.
-3. **Card-pool traps (open).** 10 ready cards (ECO-018, UI-038..UI-046) name
-   new card-named test files that are not in the QA-059 allowlist, so their
-   PRs fail CI on test layout. Reviewer pool work must rewrite them
-   (descriptive test file name, behavior assertions) before they are claimed.
+3. **Card-pool traps (done).** 10 ready cards (ECO-018, UI-038..UI-046)
+   named new card-named test files that are not in the QA-059 allowlist, so
+   their PRs would fail CI on test layout. Pool splits replaced them with
+   ECO-019 and UI-054..UI-062 (same scope, descriptive test file names,
+   behavior-test notes); sync run 5 (PR #307, merge `fe8b86d`) created the 10
+   replacement cards. Pool after sync: ready 39 (20 claimable now, 19 locked
+   by ECO-014; max independent ready 22, 18 conflict-free claimable now),
+   blocked 26 (16 old + 10 replaced), changes 1 (ECO-014).
 4. **Key isolation (user decision).** PC1 chats run as the same Windows user
    that holds the App key, the coordinator DB, slot clients and the `gh`
    login. Decide before the 10-chat pilot: a second Windows user or VM for
@@ -1711,9 +1715,9 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
 - **Flake uncertainty:** known `FND-015` timeout and `FND-011` margin must be
   fixed; new flakes will appear under parallel load. Retry budget and circuit
   breaker cap the cost.
-- **Ready-pool contention:** 39 ready cards today (22 conflict-free after the
-  2026-12-22 top-up, 10 of them with QA-059 test-name traps); wide cards must
-  still be split by reviewers or the 10-chat pilot will idle slots.
+- **Ready-pool contention:** 39 ready cards today (22 independent, 18
+  conflict-free claimable now; 19 locked by ECO-014); wide cards must still
+  be split by reviewers or the 10-chat pilot will idle slots.
 - **OS isolation on PC1:** the pilot chats run as the same Windows user that
   holds the GitHub App key, the coordinator DB, slot clients and the `gh`
   login, so a prompt-injected chat could read them. Section 11.4 item 4:
@@ -2437,3 +2441,16 @@ pilot).
   files (ECO-018, UI-038..UI-046) need reviewer pool rewrites; Gate-Change PR
   to archive v4 role files needs user approval; PC1 key isolation decision;
   2-chat rehearsal; 10-chat pilot.
+- 2026-12-22 (card-pool QA-059 traps fixed; sync run 5): the 10 ready cards
+  that named non-allowlisted card-named test files (ECO-018, UI-038..UI-046)
+  were split by reviewer pool work with `taskmaster-a1` into ECO-019 and
+  UI-054..UI-062 (drafts 30–39, same scope, descriptive test files
+  `tests/economy/cyclePayments.test.ts` and `tests/ui/*.test.ts`,
+  behavior-test notes, CI wording). Sync run 5 (PR #307, merge `fe8b86d`)
+  merged through the queue; drafts synced 39. Pool: accepted 381, ready 39
+  (20 claimable now, 19 locked by ECO-014; max independent ready 22, 18
+  conflict-free), blocked 26 (16 old + 10 replaced), changes 1 (ECO-014),
+  sync idle, gate ok, breaker closed, 0 open PRs. No ready card now names a
+  new card-named test file. Open before the 10-chat pilot: ECO-014 rework,
+  Gate-Change PR (user approval), PC1 key isolation (user decision), 2-chat
+  rehearsal.
