@@ -1628,6 +1628,46 @@ per card; ejections per 100 landings; lease expiries and takeovers;
 AT_CAPACITY wait; wake latency; CI gate pass rate and flake count; queue wait;
 job-start wait; API usage.
 
+### 11.4 Pre-pilot readiness fixes (external review, 2026-12-22)
+
+A pre-pilot review of the v5 workflow (`PILOT-NOTES.md` section 6 tracks
+status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
+
+1. **Reviewer verdict commands (done).** The reviewer CLI had only `wait`,
+   `packet`, `run` and `pool`; reviews needed a script. Added
+   `reviewer claim`, `heartbeat`, `approve` (binds the packet tuple) and
+   `request-changes --note-file`; `reviewer wait` now refreshes the slot
+   session heartbeat (it did not, so a waiting reviewer showed offline).
+   `reviewer run --review-cmd` stays for scripted loops.
+2. **Docs and rules (done).** `docs/agents/ownership.md` rewritten for v5;
+   the "prepared for C7 / not active before cutover" banners removed; card
+   acceptance that says `bun run check passes` is verified by CI (workers run
+   focused tests and typecheck); QA-059 drift-guard rules (no new
+   `XXXX-000.test.ts` files, no new tests that read `src/**` as text) are in
+   the worker and reviewer docs; claim worktrees stay inside the repo
+   (`<repo>/.worktrees`, gitignored, so `node_modules` resolves); AGENTS.md
+   warns that pinned versions may be newer than model training data.
+3. **Card-pool traps (open).** 10 ready cards (ECO-018, UI-038..UI-046) name
+   new card-named test files that are not in the QA-059 allowlist, so their
+   PRs fail CI on test layout. Reviewer pool work must rewrite them
+   (descriptive test file name, behavior assertions) before they are claimed.
+4. **Key isolation (user decision).** PC1 chats run as the same Windows user
+   that holds the App key, the coordinator DB, slot clients and the `gh`
+   login. Decide before the 10-chat pilot: a second Windows user or VM for
+   PC1 chats, or a coordinator host with no chat agents; at minimum record
+   the accepted risk for the 1 h pilot.
+5. **Gate-Change cleanup (user approval).** v4 role and prompt files stay
+   until a `Gate-Change:` PR moves their `docs-contract.test.ts` checks to
+   the archive and accepts the v5 role files.
+6. **Rehearsal (open).** One worker chat and one reviewer chat on one card
+   with a deliberate flaw that keeps CI green (e.g. a new test that reads
+   `src/**` as text, or an out-of-scope file): reviewer requests changes,
+   worker fixes, re-review approves, coordinator enqueues, merge, accepted;
+   plus one pool split and sync.
+7. **Pilot record.** Record the served model name and checkpoint for the
+   baseline, the pilot and each reviewer slot; use a different reviewer
+   model when one is available (same-model review shares blind spots).
+
 ## 12. Open decisions and risks
 
 ### Open decisions (owner, deadline)
@@ -1642,6 +1682,7 @@ job-start wait; API usage.
 | Exact ruleset/queue fields and org rulesets | Read back in C1-03/17; never guess on the live repo; `allow_auto_merge` stays false (platform fact, C1-05 confirms) | Assistant | C1 |
 | Scope check on `merge_group` | PR-only base-checkout scope + coordinator queue-time + protected-path/manifest checks | Assistant | C1/C5 |
 | Gate-maintenance approval and gate manifest | User-approved gate-maintenance PR only; gate changes never cards; `v5 gate-approve` local CLI | User | Before C7 |
+| Chat OS isolation on PC1 (App key, coordinator DB, slot clients and `gh` login are readable by chats) | Separate Windows user or VM for PC1 chats, or a coordinator host with no chat agents; at minimum record the accepted risk for the 1 h pilot | User | Before the 10-chat pilot |
 | Paid upgrade (Team, ~$4/user/month; confirm price/limits at decision time) | Only if job waits persist after pacing and throughput stays below target after 5-PC pilot | User | Pilot review |
 
 ### Top risks
@@ -1670,8 +1711,13 @@ job-start wait; API usage.
 - **Flake uncertainty:** known `FND-015` timeout and `FND-011` margin must be
   fixed; new flakes will appear under parallel load. Retry budget and circuit
   breaker cap the cost.
-- **Ready-pool contention:** only 14 independent ready cards today; wide cards
-  must be split by taskmasters or the 5-PC pilot will idle slots.
+- **Ready-pool contention:** 39 ready cards today (22 conflict-free after the
+  2026-12-22 top-up, 10 of them with QA-059 test-name traps); wide cards must
+  still be split by reviewers or the 10-chat pilot will idle slots.
+- **OS isolation on PC1:** the pilot chats run as the same Windows user that
+  holds the GitHub App key, the coordinator DB, slot clients and the `gh`
+  login, so a prompt-injected chat could read them. Section 11.4 item 4:
+  decide or record the accepted risk before the 10-chat pilot.
 - **Taskmaster adoption:** sweep caps and explicit-scope rules work only if
   reviewers actually split cards; C3 reports wide cards but does not rewrite.
 - **Single host/backup:** coordinator downtime stops all work; RTO must be
@@ -2376,3 +2422,18 @@ pilot).
   ready, all claimable, 22 conflict-free. PC2 start pack updated to the new
   pool numbers. Next: ECO-014 rework by any worker (the first-refusal window
   ended), then the 1 h 2-PC / 10-chat pilot.
+- 2026-12-22 (pre-pilot readiness fixes; external review integrated): an
+  external review of the v5 workflow was checked against the repo and the
+  coordinator; the "fix before pilot" gaps were real, and the pool is larger
+  today (56 open cards, 14 card acceptance entries naming `src/main.ts`, 39
+  ready cards). PLAN 11.4 records the fix order; PILOT-NOTES section 6 tracks
+  status. Done (tooling PR, merged 2026-12-22): `reviewer
+  claim|heartbeat|approve|request-changes` CLI commands with live-coordinator
+  tests, `reviewer wait` refreshes the slot heartbeat (worker wait already
+  did), v5 `ownership.md`, v5 docs marked active, CI-verifies-`bun run check`
+  wording, QA-059 drift-guard notes for workers and reviewers, claim worktree
+  root inside the repo (`<repo>/.worktrees`), pinned-version line in
+  AGENTS.md. Open: 10 ready cards that name non-allowlisted card-named test
+  files (ECO-018, UI-038..UI-046) need reviewer pool rewrites; Gate-Change PR
+  to archive v4 role files needs user approval; PC1 key isolation decision;
+  2-chat rehearsal; 10-chat pilot.

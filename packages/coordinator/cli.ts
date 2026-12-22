@@ -16,7 +16,7 @@
 //   v5 breaker clear --db <path> [--by <actor>]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
 //   v5 worker wait|heartbeat|watch|claim|submit|release|reconcile|run --config <client.json> ... (see usage)
-//   v5 reviewer wait|packet|run|pool --config <client.json> ... (see usage)
+//   v5 reviewer wait|claim|heartbeat|packet|approve|request-changes|run|pool --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
 import { Database } from 'bun:sqlite';
@@ -1060,22 +1060,76 @@ async function adminReviewer(parsed: Parsed): Promise<number> {
     if (!Number.isInteger(cursor) || cursor < 0) throw new Error('--cursor must be a non-negative integer');
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) throw new Error('--timeout-ms must be 0..60000');
     const client = createClientFromFile(configPath);
+    // Keep the slot online for the whole wait so the coordinator can wake it with review.available.
+    await client.slotHeartbeat();
     const result = await client.waitEvents(cursor, timeoutMs);
     printJson({ ok: true, events: result?.events ?? [], cursor: result?.cursor ?? cursor, timed_out: Boolean(result?.timed_out) });
     return 0;
   }
+  if (parsed.sub === 'claim') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const cardId = flag(parsed, 'card');
+    const takeover = parsed.flags['takeover'] === true;
+    const client = createClientFromFile(configPath);
+    const review = await client.claimReview({
+      ...(cardId ? { card_id: cardId } : {}),
+      ...(takeover ? { takeover: true } : {}),
+    });
+    printJson({ ok: true, review });
+    return 0;
+  }
+  if (parsed.sub === 'heartbeat') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const reviewId = positiveIntFlag(parsed, 'review');
+    const client = createClientFromFile(configPath);
+    const review = await client.heartbeatReview(reviewId);
+    printJson({ ok: true, review });
+    return 0;
+  }
   if (parsed.sub === 'packet') {
     const configPath = path.resolve(requireFlag(parsed, 'config'));
-    const reviewId = Number(requireFlag(parsed, 'review'));
-    if (!Number.isInteger(reviewId) || reviewId < 1) throw new Error('--review must be a positive integer');
+    const reviewId = positiveIntFlag(parsed, 'review');
     const client = createClientFromFile(configPath);
     const packet = await client.getReviewPacket(reviewId);
     printJson({ ok: true, packet });
     return 0;
   }
+  if (parsed.sub === 'approve') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const reviewId = positiveIntFlag(parsed, 'review');
+    const client = createClientFromFile(configPath);
+    // Bind what the reviewer actually read: the packet binding tuple, not local guesses.
+    const packet = await client.getReviewPacket(reviewId);
+    const binding = packet?.binding ?? {};
+    const headSha = String(binding.head_sha ?? '');
+    const scopeDigest = String(binding.scope_digest ?? '');
+    const manifestDigest = String(binding.manifest_digest ?? '');
+    if (!headSha || !scopeDigest || !manifestDigest) {
+      throw new Error('review packet is missing the binding tuple (head_sha, scope_digest, manifest_digest)');
+    }
+    const review = await client.approveReview(reviewId, {
+      head_sha: headSha,
+      scope_digest: scopeDigest,
+      manifest_digest: manifestDigest,
+    });
+    printJson({ ok: true, review });
+    return 0;
+  }
+  if (parsed.sub === 'request-changes') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const reviewId = positiveIntFlag(parsed, 'review');
+    const noteFile = flag(parsed, 'note-file');
+    const inline = flag(parsed, 'note');
+    const note = (noteFile ? readFileSync(path.resolve(noteFile), 'utf8') : inline ?? '').trim();
+    if (!note) throw new Error('--note or --note-file with one consolidated gap list is required');
+    const client = createClientFromFile(configPath);
+    const review = await client.requestChangesReview(reviewId, { note });
+    printJson({ ok: true, review });
+    return 0;
+  }
   if (parsed.sub === 'pool') return await adminReviewerPool(parsed);
   if (parsed.sub !== 'run') {
-    throw new Error('usage: reviewer wait|packet|run|pool --config <client.json> ... (see usage below)');
+    throw new Error('usage: reviewer wait|claim|heartbeat|packet|approve|request-changes|run|pool --config <client.json> ... (see usage below)');
   }
   const pc = requireFlag(parsed, 'pc');
   const slot = requireFlag(parsed, 'slot');
@@ -1374,8 +1428,12 @@ async function main(): Promise<number> {
             '  worker reconcile --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> [--keep <claimId[:epoch]>,...]',
             '  worker run --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot> --work-cmd <command>',
             '        [--roster <file>] [--base-ref <branch>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--push-timeout-ms N] [--max-claims N]',
-            '  reviewer wait --config <client.json> [--cursor N] [--timeout-ms N]',
+            '  reviewer wait --config <client.json> [--cursor N] [--timeout-ms N] (refreshes the slot session heartbeat first)',
+            '  reviewer claim --config <client.json> [--card <ID>] [--takeover]',
+            '  reviewer heartbeat --config <client.json> --review <id>',
             '  reviewer packet --config <client.json> --review <id>',
+            '  reviewer approve --config <client.json> --review <id>',
+            '  reviewer request-changes --config <client.json> --review <id> (--note <text> | --note-file <file>)',
             '  reviewer run --config <client.json> --pc <pc> --slot <slot> --review-cmd <command>',
             '        [--repo <dir>] [--roster <file>] [--heartbeat-ms N] [--session-heartbeat-ms N] [--max-reviews N]',
             REVIEWER_POOL_USAGE,

@@ -1,12 +1,10 @@
-# First message / chat setup checklist (workflow v5, prepared for C7)
+# First message / chat setup checklist (workflow v5)
 
-**Not active before C7 cutover.** While v4 is live, use [first-message.md](first-message.md), [account-agent.md](account-agent.md) and [account-taskmaster.md](account-taskmaster.md).
-
-At or after cutover, paste one line as the first message of a new chat. Fill `<slot>` and `<pc>` from the roster.
+Paste one line as the first message of a new chat. Fill `<slot>` and `<pc>` from the roster.
 
 **Worker slot:** "You are `<slot>` (for example `agent-a1`), a v5 worker slot on `<pc>` (for example `pc1`). Read `AGENTS.md` and follow `docs/agents/prompts/account-worker.md`. Use only your local `client.json`. Wait for a coordinator card wake with `worker wait`, claim with `worker claim` into the fresh worktree (it starts a background lease keeper; use `worker heartbeat` only if `watch.enabled` is false), run focused tests, commit, and submit with `worker submit` (or `worker release` to abandon)."
 
-**Reviewer slot:** "You are `<slot>` (for example `taskmaster-a1`), a v5 reviewer slot on `<pc>` (for example `pc1`). Read `AGENTS.md` and follow `docs/agents/prompts/account-reviewer.md`. Use only your local `client.json`. Wait for `review.available`, take the oldest unleased review, read the coordinator review packet, approve or request changes through `reviewer run`, and do non-locking pool work with `reviewer pool ...` when no review waits."
+**Reviewer slot:** "You are `<slot>` (for example `taskmaster-a1`), a v5 reviewer slot on `<pc>` (for example `pc1`). Read `AGENTS.md` and follow `docs/agents/prompts/account-reviewer.md`. Use only your local `client.json`. Wait for `review.available` with `reviewer wait`, take the oldest unleased review with `reviewer claim`, read the coordinator review packet with `reviewer packet`, keep the lease fresh with `reviewer heartbeat` while you read, and apply one verdict with `reviewer approve` or `reviewer request-changes` (scripted loops use `reviewer run --review-cmd`). Do non-locking pool work with `reviewer pool ...` when no review waits."
 
 ## Roster (default, config-driven)
 
@@ -16,7 +14,7 @@ Pilot setup (user decision 2026-12-21): **2 PCs with 1 Freebuff client each = 10
 
 1. The coordinator runs on PC 1 (`serve` with TLS for LAN, backups and the App flags). Agent PCs hold no GitHub keys and no App key.
 2. Each slot gets its own token issued outside the repo (`slot-token add --role worker|reviewer`) and a `client.json` outside the repo: `protocol: "5.0"`, `base_url`, `slot_token`, optional `slot_id`, and `ca_file` for LAN self-signed HTTPS.
-3. Each PC has the project checkout, a worktree root for claims and the roster file. Chat workers use `worker wait`, `worker claim`, `worker heartbeat`, `worker submit`, `worker release` and `worker reconcile`; automated worker runs use `worker run --roster <file> --pc <pc> --slot <slot> --work-cmd "<command>"`. Reviewer commands use `reviewer run --roster <file> --pc <pc> --slot <slot> --review-cmd "<command>"`; `reviewer wait` and `reviewer packet --review <id>` inspect the queue and packet; `reviewer pool report|drafts|show|propose|approve|reject|withdraw|split|audit|sync` does pool work and syncs approved card drafts.
+3. Each PC has the project checkout, a worktree root for claims (`<repo>/.worktrees`, inside the repo and gitignored so `node_modules` resolves) and the roster file. Chat workers use `worker wait`, `worker claim`, `worker heartbeat`, `worker submit`, `worker release` and `worker reconcile`; automated worker runs use `worker run --roster <file> --pc <pc> --slot <slot> --work-cmd "<command>"`. Chat reviewers use `reviewer wait`, `reviewer claim`, `reviewer packet`, `reviewer heartbeat`, `reviewer approve` and `reviewer request-changes`; automated reviewer runs use `reviewer run --roster <file> --pc <pc> --slot <slot> --review-cmd "<command>"`; `reviewer pool report|drafts|show|propose|approve|reject|withdraw|split|audit|sync` does pool work and syncs approved card drafts.
 4. Do not start a v4 broker, board server or board commands for v5 work. Do not poll GitHub or use the GitHub UI.
 
 ## Checklists
