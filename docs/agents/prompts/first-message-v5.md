@@ -13,7 +13,7 @@ Pilot setup (user decision 2026-12-21): **2 PCs with 1 Freebuff client each = 10
 ## Setup
 
 1. The coordinator runs on PC 1 (`serve` with TLS for LAN, backups and the App flags). Agent PCs hold no GitHub keys and no App key.
-2. Each slot gets its own token issued outside the repo (`slot-token add --role worker|reviewer`) and a `client.json` outside the repo: `protocol: "5.0"`, `base_url`, `slot_token`, optional `slot_id`, and `ca_file` for LAN self-signed HTTPS.
+2. Each slot gets its own token issued outside the repo (`slot-token add --role worker|reviewer`) and a `client.json` outside the repo: `protocol: "5.0"`, `base_url`, `slot_token`, optional `slot_id`, and `ca_file` for LAN self-signed HTTPS. Client files: PC 1 `%USERPROFILE%\.tycoon3d\cutover\clients\<slot>.json`; PC 2 `%USERPROFILE%\.tycoon3d\clients\<slot>.json`; roster on both PCs `%USERPROFILE%\.tycoon3d\pilot-roster.json`.
 3. Each PC has the project checkout, a worktree root for claims (`<repo>/.worktrees`, inside the repo and gitignored so `node_modules` resolves) and the roster file. Chat workers use `worker wait`, `worker claim`, `worker heartbeat`, `worker submit`, `worker release` and `worker reconcile`; automated worker runs use `worker run --roster <file> --pc <pc> --slot <slot> --work-cmd "<command>"`. Chat reviewers use `reviewer wait`, `reviewer claim`, `reviewer packet`, `reviewer heartbeat`, `reviewer approve` and `reviewer request-changes`; automated reviewer runs use `reviewer run --roster <file> --pc <pc> --slot <slot> --review-cmd "<command>"`; `reviewer pool report|drafts|show|propose|approve|reject|withdraw|split|audit|sync` does pool work and syncs approved card drafts.
 4. Do not start a v4 broker, board server or board commands for v5 work. Do not poll GitHub or use the GitHub UI.
 
@@ -24,6 +24,6 @@ Pilot setup (user decision 2026-12-21): **2 PCs with 1 Freebuff client each = 10
 - [ ] My slot is a worker or reviewer in the roster and my role matches the prompt.
 - [ ] I know the current work: workers wait for `claimable`/`card.changes`; reviewers wait for `review.available` and take the oldest unleased review first.
 - [ ] Project skills are available in `.agents/skills/<name>/SKILL.md`; I load one when it fits and name it in the PR or review note.
-- [ ] Workers: one claim at a time; run `worker heartbeat --claim <id>` before long steps and every few minutes.
-- [ ] Before stopping: submit or release claims first (`worker reconcile` removes worktrees only and never releases a live claim), stop heartbeats, leave `http://127.0.0.1:5173/` running.
+- [ ] Workers: one claim at a time; `worker claim` starts the lease keeper; run `worker heartbeat --claim <id>` only if `watch.enabled` is false.
+- [ ] Before stopping: submit or release claims first (`worker reconcile` removes worktrees only and never releases a live claim), stop heartbeats.
 - [ ] Any config, protocol, TLS, auth, lease or session failure stops work; there is no local fallback.
