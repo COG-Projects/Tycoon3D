@@ -3,6 +3,7 @@ import { validateGameState } from '../../../src/save';
 import { SETTINGS } from '../../../src/data/settings';
 import { Simulation } from '../../../src/sim/simulation';
 import { addVehicle, createFleetState } from '../../../src/sim/fleet/state';
+import { BREAKDOWN_ALERT, getVehicleReliability } from '../../../src/sim/fleet/service';
 import {
   createMachineStore,
   tickVehicle,
@@ -744,6 +745,21 @@ function runToOrder(
   throw new Error(`Truck never reached order ${targetOrder}; trail ${trail.join(',')}`);
 }
 
+// Run ticks until the truck leaves its first order and drives to the next one; returns the order
+// trail so a test can see which order the live conditional rule picked.
+function runFirstAdvance(fixture: ReturnType<typeof liveFixture>): { trail: number[]; ticks: number } {
+  const { fleet, truck, world, options, machines } = fixture;
+  const trail: number[] = [];
+  for (let tick = 0; tick < 400; tick++) {
+    tickVehicle(truck, fleet, machines, world, options);
+    if (trail[trail.length - 1] !== truck.currentOrder) trail.push(truck.currentOrder);
+    if (trail.length >= 2 && truck.status === 'driving') {
+      return { trail, ticks: tick + 1 };
+    }
+  }
+  throw new Error(`Truck never advanced from its first order; trail ${trail.join(',')}`);
+}
+
 describe('FLT-030 live conditional orders', () => {
   test('attaches, reads, validates and clears a route program', () => {
     const p = program(3, [rule('r0', 0, [{ when: [{ field: 'cargo', cargoId: 'grain', op: 'has' }], target: 2 }])]);
@@ -990,6 +1006,89 @@ describe('FLT-030 live conditional orders', () => {
 });
 
 describe('FLT-034 conditional order conditions and authoring', () => {
+  test('live order advance uses real vehicle age, condition, reliability and needs-service', () => {
+    // Each check runs a one-branch program at order 0 that jumps to order 2 when the condition
+    // matches; otherwise the truck drives to the plain next order 1.
+    const advanceWith = (
+      condition: OrderCondition,
+      setup?: (fixture: ReturnType<typeof liveFixture>) => void,
+    ): number[] => {
+      const fixture = liveFixture(program(3, [rule('health', 0, [{ when: [condition], target: 2 }])]));
+      setup?.(fixture);
+      return runFirstAdvance(fixture).trail;
+    };
+
+    // Healthy small_truck: age 0, condition 1, reliability 0.9 (base 0.9 times condition 1),
+    // no service need. Every health condition fails and the truck takes the plain next order.
+    expect(advanceWith({ field: 'age', op: 'atLeast', value: 1000 })).toEqual([0, 1]);
+    expect(advanceWith({ field: 'condition', op: 'atMost', value: 0.5 })).toEqual([0, 1]);
+    expect(advanceWith({ field: 'reliability', op: 'lessThan', value: 0.6 })).toEqual([0, 1]);
+    expect(advanceWith({ field: 'needsService', value: true })).toEqual([0, 1]);
+
+    // Age is the oldest unit age in ticks and only matches from the threshold on.
+    const aged = (ageTicks: number) => (fixture: ReturnType<typeof liveFixture>) => {
+      fixture.truck.units[0].ageTicks = ageTicks;
+    };
+    expect(advanceWith({ field: 'age', op: 'atLeast', value: 1000 }, aged(1500))).toEqual([0, 2]);
+    expect(advanceWith({ field: 'age', op: 'atLeast', value: 1000 }, aged(999))).toEqual([0, 1]);
+
+    // Condition is the weakest unit condition: 0.4 matches atMost 0.5 and is still at or above
+    // the 0.3 needs-service threshold. Condition 0.6 does not match the condition rule.
+    const withCondition = (condition: number) => (fixture: ReturnType<typeof liveFixture>) => {
+      fixture.truck.units[0].condition = condition;
+    };
+    expect(advanceWith({ field: 'condition', op: 'atMost', value: 0.5 }, withCondition(0.4))).toEqual([0, 2]);
+    expect(advanceWith({ field: 'condition', op: 'atMost', value: 0.5 }, withCondition(0.6))).toEqual([0, 1]);
+    expect(advanceWith({ field: 'needsService', value: true }, withCondition(0.4))).toEqual([0, 1]);
+
+    // Reliability is getVehicleReliability (0.9 base times 0.6 condition = 0.54): it matches
+    // lessThan 0.6 while unit condition 0.6 stays above the condition rule's 0.5 limit.
+    expect(
+      advanceWith({ field: 'reliability', op: 'lessThan', value: 0.6 }, (fixture) => {
+        fixture.truck.units[0].condition = 0.6;
+        expect(getVehicleReliability(fixture.truck)).toBeCloseTo(0.54, 6);
+      }),
+    ).toEqual([0, 2]);
+
+    // Needs service below the 0.3 condition threshold, or with the breakdown alert while the
+    // units are still in good condition.
+    expect(advanceWith({ field: 'needsService', value: true }, withCondition(0.29))).toEqual([0, 2]);
+    expect(
+      advanceWith({ field: 'needsService', value: true }, (fixture) => {
+        fixture.truck.alert = BREAKDOWN_ALERT;
+      }),
+    ).toEqual([0, 2]);
+
+    // A vehicle with an unknown unit type falls back to full reliability and still evaluates
+    // the other health values.
+    expect(
+      advanceWith({ field: 'reliability', op: 'lessThan', value: 0.6 }, (fixture) => {
+        fixture.truck.units[0].typeId = 'unknown_type';
+      }),
+    ).toEqual([0, 1]);
+    expect(
+      advanceWith({ field: 'age', op: 'atLeast', value: 1000 }, (fixture) => {
+        fixture.truck.units[0].typeId = 'unknown_type';
+        fixture.truck.units[0].ageTicks = 1500;
+      }),
+    ).toEqual([0, 2]);
+
+    // One rule with all four health conditions reads real values together.
+    const allHealth: OrderCondition[] = [
+      { field: 'age', op: 'atLeast', value: 1000 },
+      { field: 'condition', op: 'atMost', value: 0.5 },
+      { field: 'reliability', op: 'lessThan', value: 0.5 },
+      { field: 'needsService', value: true },
+    ];
+    const combinedRule = () => program(3, [rule('all-health', 0, [{ when: allHealth, target: 2 }])]);
+    expect(runFirstAdvance(liveFixture(combinedRule())).trail).toEqual([0, 1]);
+    const worn = liveFixture(combinedRule());
+    worn.truck.units[0].ageTicks = 1500;
+    worn.truck.units[0].condition = 0.4;
+    worn.truck.alert = BREAKDOWN_ALERT;
+    expect(runFirstAdvance(worn).trail).toEqual([0, 2]);
+  });
+
   test('evaluates vehicle age, unit condition, reliability and needs-service conditions', () => {
     const ctx = context({ ageTicks: 1200, condition: 0.4, reliability: 0.7, needsService: true });
     const conditions: OrderCondition[] = [

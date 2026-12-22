@@ -1,12 +1,17 @@
 import { SETTINGS } from '../../data/settings';
 import { STAGE1_VEHICLE_TYPES } from '../../data/vehicles/stage1';
-import { BREAKDOWN_ALERT } from './service';
+import { BREAKDOWN_ALERT, getVehicleReliability } from './service';
 import { STAGE2_VEHICLE_TYPES } from '../../data/vehicles/stage2';
 import { findPath } from '../pathfinding';
 import { getEffectiveOrdersForVehicle, getRouteConditionalOrders, nextValidOrderIndex } from '../routes/plans';
-import { loadLevelPercent, resolveConditionalOrder } from './conditionalOrders';
+import {
+  loadLevelPercent,
+  resolveConditionalOrder,
+  vehicleConditionValues,
+} from './conditionalOrders';
 import type { ConditionalOrderContext, StopState } from './conditionalOrders';
 import {
+  LIVE_VEHICLE_REGISTRY,
   createBoatMovementHandler,
   createPlaneMovementHandler,
   createTrainMovementHandler,
@@ -1239,7 +1244,9 @@ function liveCashFromWorld(world: StateMachineWorld): number | null {
 
 // Conditional context at a stop: cargo and capacity come from the vehicle units, the stop state
 // comes from the stop (closed when missing or inactive) and the vehicle load level (full,
-// hasCargo, empty). 'blocked' is not derived live.
+// hasCargo, empty). 'blocked' is not derived live. FLT-034: age, condition, reliability and
+// needs-service come from the vehicle units and getVehicleReliability. A vehicle with no known
+// unit type falls back to reliability 1 so the other conditions still evaluate.
 function buildConditionalContext(
   vehicle: VehicleState,
   cash: number,
@@ -1259,7 +1266,13 @@ function buildConditionalContext(
   else if (percent >= 100) stopState = 'full';
   else if (percent > 0) stopState = 'hasCargo';
   else stopState = 'empty';
-  return { cargo, capacity, cash, stopState };
+  let reliability = 1;
+  try {
+    reliability = getVehicleReliability(vehicle, LIVE_VEHICLE_REGISTRY);
+  } catch {
+    reliability = 1;
+  }
+  return { cargo, capacity, cash, stopState, ...vehicleConditionValues(vehicle, reliability) };
 }
 
 function applyDefaultDwell(vehicle: VehicleState, order: RouteOrder): void {
