@@ -148,6 +148,17 @@ describe('v5 automatic enqueue driver (C7)', () => {
       green: false,
     });
     expect((await make([{ ...success, conclusion: 'failure' }]).readCheckGate(sha)).green).toBe(false);
+    // A newer green CI gate run supersedes an older failure on the same head SHA.
+    const retried = await make([
+      { ...success, id: 3, started_at: '2026-12-22T06:14:53Z', completed_at: '2026-12-22T06:14:55Z' },
+      { ...success, id: 2, conclusion: 'failure', started_at: '2026-12-22T06:00:13Z', completed_at: '2026-12-22T06:00:17Z' },
+    ]).readCheckGate(sha);
+    expect(retried).toEqual({ available: true, green: true, head_sha: sha });
+    const regressed = await make([
+      { ...success, id: 2, started_at: '2026-12-22T06:00:13Z', completed_at: '2026-12-22T06:00:17Z' },
+      { ...success, id: 3, conclusion: 'failure', started_at: '2026-12-22T06:14:53Z', completed_at: '2026-12-22T06:14:55Z' },
+    ]).readCheckGate(sha);
+    expect(regressed.green).toBe(false);
     expect(await make([], 500).readCheckGate(sha)).toMatchObject({ available: false, green: false });
     expect(await make([success]).readCheckGate('not-a-sha')).toMatchObject({ available: false, green: false });
   });

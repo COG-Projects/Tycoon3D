@@ -40,12 +40,23 @@ export function evaluateCheckGateRuns(
       String(run.head_sha ?? '').toLowerCase() === sha &&
       Number(run.app?.id) === ACTIONS_INTEGRATION_ID,
   );
-  const failed = matches.find(
-    (run) => run.status === 'completed' && !['success', 'neutral', 'skipped'].includes(String(run.conclusion)),
-  );
-  if (failed) return { state: 'failed', conclusion: String(failed.conclusion) };
-  if (matches.some((run) => run.status === 'completed' && run.conclusion === 'success')) return { state: 'green' };
-  return { state: 'pending' };
+  if (matches.length === 0) return { state: 'pending' };
+  // A newer CI gate run supersedes an older run on the same head SHA (for
+  // example after a re-run), so evaluate only the newest matching run.
+  const timeOf = (run: any): number => {
+    const raw = run.completed_at ?? run.started_at ?? run.created_at;
+    const parsed = typeof raw === 'string' ? Date.parse(raw) : NaN;
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  const latest = matches.reduce((best, run) => {
+    const delta = timeOf(run) - timeOf(best);
+    if (delta > 0) return run;
+    if (delta < 0) return best;
+    return Number(run.id ?? 0) > Number(best.id ?? 0) ? run : best;
+  });
+  if (latest.status !== 'completed') return { state: 'pending' };
+  if (['success', 'neutral', 'skipped'].includes(String(latest.conclusion))) return { state: 'green' };
+  return { state: 'failed', conclusion: String(latest.conclusion) };
 }
 
 export interface GitHubCheckGateReaderOptions {
