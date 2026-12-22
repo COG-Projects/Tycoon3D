@@ -2342,3 +2342,20 @@ pilot).
   keeper landed as PR #296 (`e057c60`) and #297 (`285372e`). Plan order is
   otherwise unchanged; next: ECO-014 review, then the 1 h 2-PC / 10-chat
   pilot.
+- 2026-12-22 (pre-pilot ECO-014 review; pilot ready): `taskmaster-a1` took
+  the queued review (review 38, FIFO, head `9e69be0`, epoch 3) and requested
+  changes (round 1): the new `tests/ui/contractsPanel.test.ts` reads `src/**`
+  as text (`read('../../src/main.ts')`, `read('../../src/ui/panels/contractsPanel.ts')`),
+  so `bun run check` and PR-head `CI gate` fail on the QA-059 source-text
+  reader drift guard (`tests/coordinator/test-drift-guards.test.ts`;
+  `SOURCE_TEXT_READER_ALLOWLIST` in `tests/coordinator/test-drift-allowlists.ts`
+  has no entry, and that tooling path is outside the card). The coordinator
+  closed PR #295 (17:29Z); ECO-014 is `changes`, lock held for `agent-a1`
+  first refusal (claim 29, epoch 3). Queue clear after the review: in_review
+  0, open PRs 0, reviews queued 0, `review.no_reviewer` alerts 0,
+  awaiting_ci 0, sync idle, breaker closed, gate manifest ok, doctor ok
+  (`issues: []`), 10 locks with no conflicts. Pool: accepted 381, ready 35
+  (16 claimable now, 19 locked by ECO-014; max independent ready set 18, 14
+  claimable now), blocked 12, changes 1. PC2 checkout must be updated to
+  `1a4221d` (or at least `285372e` for the lease keeper) before its chats
+  start. Next: the 1 h 2-PC / 10-chat pilot.

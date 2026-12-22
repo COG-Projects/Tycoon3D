@@ -206,6 +206,17 @@ card PR #299 `e9143d1`, accepted 16:50Z) adds `}, 20_000);` to the slow
 `saveGame validates a JSON copy...` test before the pilot clock. No code
 change and no assertion change; only the timeout argument.
 
+**Pre-pilot ECO-014 review 2026-12-22:** `taskmaster-a1` took the queued
+review (review 38, FIFO, head `9e69be0`) and requested changes (round 1):
+the new `tests/ui/contractsPanel.test.ts` reads `src/**` as text, so the
+QA-059 drift guard (`tests/coordinator/test-drift-guards.test.ts`) fails and
+PR-head `CI gate` is red. PR #295 closed; ECO-014 is `changes` with first
+refusal for `agent-a1`. Queue clear: in_review 0, open PRs 0, reviews queued
+0, `review.no_reviewer` alerts 0, sync idle, gate manifest ok, awaiting_ci 0.
+Pool: accepted 381, ready 35 (16 claimable now, 19 locked by ECO-014; max
+independent ready set 18, 14 claimable now), blocked 12, changes 1. Ready
+for the 1 h 2-PC / 10-chat pilot.
+
 - **Baseline (1 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
   Record accepted PRs, claims, submits, reviews, change rounds, ejections,
   retries, lease expiries, `AT_CAPACITY` waits, queue wait and sync windows.
