@@ -42,6 +42,7 @@ import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';
 import { RivalsPanel } from './ui/panels/rivals';
 import { buildLiveRivalsView } from './sim/rivals/leaderboard';
+import { wireContractsPanel, type ContractsPanelWiring } from './ui/panels/contractsPanel';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
@@ -173,6 +174,7 @@ let fleetWiring: FleetWiringController | null = null;
 let financePanel: FinancePanel | null = null;
 let rivalsPanel: RivalsPanel | null = null;
 let lastRivalsDay: number | null = null;
+let contractsWiring: ContractsPanelWiring | null = null;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
@@ -1283,6 +1285,10 @@ window.addEventListener('keydown', (event) => {
       if (saveUi?.isOpen || onboarding?.isOpen) break;
       hudShell?.toggle('finance');
       break;
+    case 'KeyT':
+      // ECO-014: the Contracts hotkey opens the live contracts panel.
+      contractsWiring?.handleHotkey(saveUi?.isOpen === true || onboarding?.isOpen === true);
+      break;
     case 'KeyI':
       if (liveView) liveView.toggleIsometric();
       else renderer.rig.toggleIsometric();
@@ -1361,6 +1367,7 @@ function handleLoad(): void {
   if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
   if (hudShell?.getActivePanel() === 'finance') hudShell.open('finance');
   if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');
+  contractsWiring?.refreshAfterLoad();
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -1856,6 +1863,15 @@ hudShell.registerPanel('rivals', (body) => {
     panel.unmount();
   };
 });
+// ECO-014: wireContractsPanel registers the Contracts panel in the shell, accepts offers on the
+// live state and keeps the open panel fresh. tests/ui/contractsPanel.test.ts covers it in the shell.
+contractsWiring = wireContractsPanel({
+  shell: hudShell,
+  getState: () => sim.state,
+  run: (label, fn) => {
+    errorBoundary.run(label, fn);
+  },
+});
 
 createBuildToolsForState();
 bindBuildToolUi();
@@ -1958,6 +1974,8 @@ function frame(now: number): void {
       lastRivalsDay = day;
       rivalsPanel.update(buildRivalsUpdateFor(sim.state));
     });
+    // ECO-014: keep the open Contracts panel live for delivery progress and deadlines.
+    contractsWiring?.refreshFrame(now);
     errorBoundary.run('frame.selection', () => {
       selection?.refreshIfChanged();
     });

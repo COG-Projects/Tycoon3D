@@ -62,6 +62,15 @@ export interface ContractResult {
   completed: ContractCompletion[];
 }
 
+// ECO-014: live contract state lives on the game state as an optional root field until a save
+// schema card promotes it. JSON saves keep extra root fields, so contracts round-trip through
+// saveGame/loadGame, and older saves load without the field.
+declare module '../types' {
+  interface GameState {
+    contracts?: ContractState;
+  }
+}
+
 export function createContractState(): ContractState {
   return { version: CONTRACT_STATE_VERSION, active: [], completed: [], failed: [] };
 }
@@ -282,13 +291,15 @@ export function expireContracts(state: ContractState, day: number): ContractResu
 export const advanceContracts = expireContracts;
 
 // Pay rewards and add unlocks for completed contracts. Mutates the game state through the
-// ledger and unlock helpers, the same way other economy actions do.
+// ledger and unlock helpers, the same way other economy actions do. A contract id that is
+// already in unlocks.completedContracts never pays a second ledger row.
 export function applyContractCompletions(
   gameState: GameState,
   completions: readonly ContractCompletion[],
 ): void {
   for (const completion of completions) {
-    if (completion.reward > 0) {
+    const alreadyCompleted = gameState.unlocks.completedContracts.includes(completion.contractId);
+    if (!alreadyCompleted && completion.reward > 0) {
       recordContractReward(gameState, {
         amount: completion.reward,
         note: `Contract reward: ${completion.contractId}`,
@@ -316,4 +327,112 @@ export function contractGoalLabel(goal: ContractGoal): string {
   if (goal === 'cargo') return 'Deliver cargo';
   if (goal === 'rail_units') return 'Rail units';
   return 'Sea deliveries';
+}
+
+// --- Live game wiring (ECO-014) ---
+
+// The part of a live game state the offer helpers read and update. GameState satisfies it:
+// day is the live game day and contracts is the optional ECO-014 root field.
+export interface ContractStateCarrier {
+  day: number;
+  contracts?: ContractState;
+}
+
+// Read the contract state off a game state without changing it. Missing or invalid values
+// become an empty contract state.
+export function getGameContractState(state: ContractStateCarrier): ContractState {
+  return normalizeContractState(state.contracts);
+}
+
+// Normalize and store the contract state on the game state, creating it on first use.
+export function ensureGameContractState(state: ContractStateCarrier): ContractState {
+  const next = normalizeContractState(state.contracts);
+  state.contracts = next;
+  return next;
+}
+
+// Accept an offer on the live game day. A failed contract can be retried; completed or active
+// contracts throw the same errors as acceptContract.
+export function acceptGameContract(
+  state: ContractStateCarrier,
+  contractId: string,
+  definitions: readonly ContractDefinition[] = CONTRACT_DEFINITIONS,
+): ContractEvent {
+  const current = ensureGameContractState(state);
+  const result = acceptContract(current, contractId, state.day, definitions);
+  state.contracts = result.state;
+  return result.event;
+}
+
+// One cargo sale at a live stop. Sales are added per cargo id before contracts advance.
+export interface LiveContractSale {
+  cargoId: string;
+  amount: number;
+}
+
+export interface LiveContractDelivery {
+  transport?: TransportKind | null;
+  sales: readonly LiveContractSale[];
+  day?: number;
+}
+
+// Advance every active contract from one live delivery stop service.
+// - Each cargo type sold counts its units toward matching cargo goals and train rail_units goals.
+// - A boat stop service that sells cargo counts one sea delivery for the visit, not one per cargo.
+// - Completed contracts pay one contract_reward ledger row and add the contract id through
+//   applyContractCompletions; a completed contract never completes or pays again.
+export function recordLiveContractDelivery(
+  state: GameState,
+  delivery: LiveContractDelivery,
+  definitions: readonly ContractDefinition[] = CONTRACT_DEFINITIONS,
+): ContractResult {
+  if (!isRecord(delivery)) throw new Error('Live contract delivery must be an object.');
+  const day = delivery.day ?? state.day;
+  let contracts = normalizeContractState(state.contracts);
+  const result: ContractResult = { state: contracts, events: [], completed: [] };
+  // No active contracts: leave the game state untouched (no empty contracts field write).
+  if (contracts.active.length === 0) return result;
+  state.contracts = contracts;
+
+  const byCargo = new Map<string, number>();
+  if (Array.isArray(delivery.sales)) {
+    for (const sale of delivery.sales) {
+      if (!isRecord(sale)) continue;
+      const cargoId = sale.cargoId;
+      const amount = sale.amount;
+      if (!isIdString(cargoId) || !/^[a-z][a-z0-9_]*$/.test(cargoId)) continue;
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) continue;
+      byCargo.set(cargoId, (byCargo.get(cargoId) ?? 0) + amount);
+    }
+  }
+
+  const applyStep = (deliveryEvent: ContractDelivery): void => {
+    const step = recordContractProgress(contracts, deliveryEvent, day, definitions);
+    contracts = step.state;
+    state.contracts = contracts;
+    result.state = contracts;
+    result.events.push(...step.events);
+    result.completed.push(...step.completed);
+    if (step.completed.length > 0) applyContractCompletions(state, step.completed);
+  };
+
+  for (const [cargoId, units] of byCargo) {
+    // deliveries: 0 keeps sea_deliveries goals out of the per-cargo pass.
+    applyStep({ cargoId, units, transport: delivery.transport ?? null, deliveries: 0 });
+  }
+  if (delivery.transport === 'boat' && byCargo.size > 0) {
+    applyStep({ cargoId: null, units: 0, transport: 'boat', deliveries: 1 });
+  }
+  return result;
+}
+
+// Expire active contracts whose deadline passed on the live game day. Failed contracts stay
+// in the failed list so the panel can offer a retry, and pay nothing.
+export function expireLiveContracts(state: GameState, day: number = state.day): ContractResult {
+  const current = normalizeContractState(state.contracts);
+  const result = expireContracts(current, day);
+  // No active contracts: keep the day-rollover path write-free when nothing can expire.
+  if (current.active.length === 0) return result;
+  state.contracts = result.state;
+  return result;
 }

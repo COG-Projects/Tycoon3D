@@ -12,6 +12,7 @@ import {
   runRecipe,
 } from '../cargo/recipes';
 import { accrueLiveLoanInterest } from '../economy/loans';
+import { expireLiveContracts, recordLiveContractDelivery } from '../economy/contracts';
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveRivals } from '../rivals/liveTick';
 import { tickLiveFleet } from '../fleet/liveTick';
@@ -127,6 +128,9 @@ export function tick(ctx: SimContext): void {
     // ECO-013: on live games, charge one day of active loan interest once per day rollover.
     // The accrual is idempotent per loan per day; states without live loans are untouched.
     accrueLiveLoanInterest(s);
+    // ECO-014: expire active contracts whose deadline passed. Failed contracts stay in the
+    // failed list with no reward so the player can retry them from the Contracts panel.
+    expireLiveContracts(s);
   }
 
   // Legacy stock cache: producers make output from nothing; processors turn input into
@@ -174,7 +178,27 @@ export function tick(ctx: SimContext): void {
   // The live truck runs its state machine through the fleet-backed truck view, so every
   // write lands directly in fleet state. Keep the lead unit counters in step (fleet-internal).
   const t = s.truck;
-  if (t) advanceTruck(ctx, t);
+  if (t) {
+    // ECO-014: the legacy single truck runs outside tickLiveFleet. A paid trip means cargo
+    // left the truck this tick, so record that sale for active contracts.
+    const cargoBefore = t.cargo ? { typeId: t.cargo.typeId, amount: t.cargo.amount } : null;
+    const tripsBefore = t.trips;
+    advanceTruck(ctx, t);
+    if (t.trips > tripsBefore && cargoBefore) {
+      const after = t.cargo;
+      const delivered =
+        after && after.typeId === cargoBefore.typeId
+          ? Math.max(0, cargoBefore.amount - after.amount)
+          : cargoBefore.amount;
+      if (delivered > 0) {
+        recordLiveContractDelivery(s, {
+          transport: 'truck',
+          sales: [{ cargoId: cargoBefore.typeId, amount: delivered }],
+          day: s.day,
+        });
+      }
+    }
+  }
   const mirror = findTruckMirror(s);
   if (mirror) {
     const unit = mirror.units[0];
