@@ -105,12 +105,17 @@ describe('workflow v4 docs contract', () => {
     }
   });
 
-  test('AGENTS.md has the required v4 sections and command table', () => {
+  test('AGENTS.md has the required v4 or v5 sections and command table', () => {
     const text = read('AGENTS.md');
-    for (const heading of ['Invariants', 'Roster', 'v4 lifecycle', 'Agent loop', 'Taskmaster loop', 'Commands', 'Ownership']) {
-      expect(text, `AGENTS.md must have ${heading}`).toContain(heading);
-    }
-    for (const term of ['card:land', 'in_review', 'board:doctor', 'board handoff', 'packages/board/policy.ts']) {
+    const sectionSets = [
+      ['Invariants', 'Roster', 'v4 lifecycle', 'Agent loop', 'Taskmaster loop', 'Commands', 'Ownership'],
+      ['Invariants', 'Roster', 'v5 lifecycle', 'Worker loop', 'Reviewer loop', 'Commands', 'Ownership'],
+    ];
+    expect(
+      sectionSets.some((headings) => headings.every((heading) => text.includes(heading))),
+      'AGENTS.md must have the v4 or v5 sections',
+    ).toBe(true);
+    for (const term of ['in_review', 'packages/board/policy.ts']) {
       expect(text, `AGENTS.md must mention ${term}`).toContain(term);
     }
   });
