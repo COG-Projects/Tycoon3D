@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "card_count": 437,
+  "card_count": 447,
   "cards": {
     "AUD-001": {
       "sha256": "56df48c23acfe8d13dbd41a5eaec63f2a6d4061e68daaabc5ad3eec60f140f9d",
@@ -341,6 +341,10 @@
     "ECO-018": {
       "sha256": "7adf1a3f61c3e03929a2c7902dd8771cb5c5f2be63fbf946bc6f2147cd5934aa",
       "scope_digest": "2973f3002967bbaaf34ec9ab2cc90b0fd4b901591ec9d33a73e2f54616d4092e"
+    },
+    "ECO-019": {
+      "sha256": "4ecfeeda574fc9a7933c4f388bc5764f4df75ed052d6ae5e7d4155d9cb7aca15",
+      "scope_digest": "bd630056397e2473d48896e736753229b511dbcff86bd667f0b4089c08c57fc9"
     },
     "FLT-001": {
       "sha256": "2174a83ff2fe1aac8d0735c5486da899005c24cac620ddf260bc7c05bf93ac19",
@@ -1501,6 +1505,42 @@
     "UI-053": {
       "sha256": "f21caa2c550c7ab41cc6d68e08ab937deaeb24c2fbb6704b1d20dc54b488f0c1",
       "scope_digest": "021071ee213e997143b98aef4b7b1da923509cbffaa2bb0b2c6cdf3bbfe5885f"
+    },
+    "UI-054": {
+      "sha256": "0a7b8f0e2b28854d8121f2e3054a01897f8be38dae44c40be4cbe07fe80c3393",
+      "scope_digest": "59cda936a651e3335e7cea749047a9478e7477b062937b279e14fb9637414510"
+    },
+    "UI-055": {
+      "sha256": "95ef92645b251723d167fece1d7dbfbcce687ab375716966e4b59a9e36b80eb9",
+      "scope_digest": "5b9bc0adb6042d5cf6320150641d77ef636ba16d99ff0807c5fd904b8c402d82"
+    },
+    "UI-056": {
+      "sha256": "b0549b15dc3648883c7eb24f4a482f0015c137b9fb2ebe20043c6684f9e93af0",
+      "scope_digest": "b2c52086ce52312e813aaf82d820d0205c50886c459e4a4f388bb4a5997283f1"
+    },
+    "UI-057": {
+      "sha256": "867844c33f184cfbc9609a29109fdae61d75494da310e0c5826e089eb7ac4ebc",
+      "scope_digest": "0681a4b19744503e24e787bb40f7e06b55190689235a1adfbe79d3553b099eae"
+    },
+    "UI-058": {
+      "sha256": "8d929cf667c60cbf2bf708e722bdea10aaf79ed7da8e6a7e01a3c22ed2370a25",
+      "scope_digest": "530caa6180868f581d2b68e1940c2a583876b6e38d5f24cd9ad1ef14b013ad73"
+    },
+    "UI-059": {
+      "sha256": "2e8602f7928eebe622a87a9df944e688b4b1520db30268fa1e7d61b2b665b391",
+      "scope_digest": "1a7ab6e1c4b0d488b4cb12b7a8ab5d39f38986a0d5c04e4c25359d8b082feb62"
+    },
+    "UI-060": {
+      "sha256": "097e2e43a8feb763b72619436a5e57fd29ff335dbe20ff70cc98a03e13bfdb17",
+      "scope_digest": "dca74419e434669e23ed2b10db4cbd07594aecba12440a159c48ca556d04ec1a"
+    },
+    "UI-061": {
+      "sha256": "ffeaf288b4d83a3895a7fd91b61e92ad71ca001be9237e28729f50a23a4bbc7f",
+      "scope_digest": "45ea5e7f296b0ed93084b88777f0f9c73da28b801cc39ca4df29408be98f40ac"
+    },
+    "UI-062": {
+      "sha256": "bceb6ed73f7c5499f88c36076147c9ed07a79d371579ab3a3a56edfdaaf1fbbb",
+      "scope_digest": "eda7084b1f86f87456ef551b3042902a3b8da8956aa782448d5956ec5c3e2eac"
     },
     "VEH-001": {
       "sha256": "4a79819af2a1c629752dda7cf1fa35dab1165280a3097330aac1f725ff7bc1a1",
