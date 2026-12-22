@@ -2,6 +2,7 @@ import './style.css';
 import './ui/panels/polish.css';
 import './ui/panels/tutorial.css';
 import { createErrorBoundary } from './app/errorBoundary';
+import { installTestHooks } from './app/testHooks';
 import { cameraListenerSource, registerPositionalCamera, wireAudio } from './app/wiring/audio';
 import { wireSim } from './app/wiring/sim';
 import { COSTS } from './data/costs';
@@ -1966,5 +1967,13 @@ function frame(now: number): void {
     requestAnimationFrame(frame);
   }
 }
+
+installTestHooks({
+  sim,
+  actions,
+  getSpeed: () => speed,
+  applyLoadedState: (state, message) => resetViewForState(state, message),
+  onSaved: () => hud.setLoadAvailable(hasSave()),
+});
 
 requestAnimationFrame(frame);
