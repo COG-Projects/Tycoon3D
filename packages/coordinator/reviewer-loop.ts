@@ -88,6 +88,8 @@ export interface ReviewerLoopOptions {
   sessionHeartbeatIntervalMs?: number;
   /** Long-poll timeout for `wait`. Default 25 s (server maximum 60 s). */
   waitTimeoutMs?: number;
+  /** Starting event cursor. Set to the status event tail so old events are not replayed. */
+  initialCursor?: number;
   onLog?: (line: string) => void;
 }
 
@@ -155,6 +157,7 @@ export class ReviewerLoop {
     this.heartbeatIntervalMs = Math.max(1, options.heartbeatIntervalMs ?? 60_000);
     this.sessionHeartbeatIntervalMs = Math.max(1, options.sessionHeartbeatIntervalMs ?? 30_000);
     this.waitTimeoutMs = Math.max(1, Math.min(60_000, options.waitTimeoutMs ?? 25_000));
+    this.cursor = Math.max(0, Math.floor(Number(options.initialCursor ?? 0)));
     this.log = options.onLog ?? (() => {});
   }
 

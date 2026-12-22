@@ -893,6 +893,42 @@ describe('v5 reviewer loop (C7)', () => {
     }
   });
 
+  test('reviewer loop starts at the status event tail and does not replay old events', async () => {
+    const cursors: number[] = [];
+    let claims = 0;
+    const controller = new AbortController();
+    const client = {
+      slotHeartbeat: async () => ({}),
+      waitEvents: async (cursor?: number) => {
+        cursors.push(Number(cursor ?? 0));
+        controller.abort();
+        return {
+          events: [{ seq: 1, target: `slot:${REVIEWER}`, type: 'review.available', payload: {}, created_at: 1 }],
+          cursor: Number(cursor ?? 0),
+        };
+      },
+      claimReview: async () => {
+        claims += 1;
+        throw Object.assign(new Error('none'), { code: 'NOT_FOUND' });
+      },
+      heartbeatReview: async () => ({}),
+      getReviewPacket: async () => ({}),
+      approveReview: async () => ({}),
+      requestChangesReview: async () => ({}),
+    };
+    const loop = new ReviewerLoop({
+      slotId: REVIEWER,
+      client: client as any,
+      initialCursor: 42,
+      waitTimeoutMs: 50,
+      review: async () => ({ verdict: 'approve' }),
+    });
+    const summary = await loop.run({ signal: controller.signal, maxReviews: 1 });
+    expect(cursors).toEqual([42]);
+    expect(claims).toBe(0);
+    expect(summary).toEqual({ reviews: 0, approved: 0, changes: 0 });
+  });
+
   test('verdict parser accepts approve and changes-with-note only', () => {
     expect(parseReviewerVerdict({ verdict: 'approve' })).toEqual({ verdict: 'approve' });
     expect(parseReviewerVerdict({ verdict: 'changes', note: '- fix' })).toEqual({ verdict: 'changes', note: '- fix' });

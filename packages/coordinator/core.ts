@@ -1082,6 +1082,7 @@ export class Coordinator {
         `SELECT c.* FROM claims c JOIN cards k ON k.id = c.card_id
          WHERE c.ended_at IS NULL AND k.status = 'in_review' AND c.lease_expires_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.card_id = c.card_id AND r.state = 'active')
+           AND NOT EXISTS (SELECT 1 FROM pull_requests p WHERE p.claim_id = c.id AND p.voided = 0 AND p.approved_head_sha = c.head_sha)
          ORDER BY c.review_rank ASC, c.submitted_at ASC, c.id ASC`,
       )
       .all() as any[];
@@ -3941,13 +3942,7 @@ export class Coordinator {
       if (row.state in outbox) outbox[row.state as keyof typeof outbox] = Number(row.n);
     }
     const manifestRows = this.db.query('SELECT COUNT(*) AS n FROM gate_manifest').get() as { n: number };
-    const unleased = this.db
-      .query(
-        `SELECT COUNT(*) AS n FROM claims c JOIN cards k ON k.id = c.card_id
-         WHERE c.ended_at IS NULL AND k.status = 'in_review'
-           AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.card_id = c.card_id AND r.state = 'active')`,
-      )
-      .get() as { n: number };
+    const unleased = { n: this.unleasedReviewClaimsLocked().length };
     const activeReviews = this.db.query("SELECT COUNT(*) AS n FROM reviews WHERE state = 'active'").get() as { n: number };
     const stillHeld = this.db.query('SELECT COUNT(*) AS n FROM claims WHERE ended_at IS NULL').get() as { n: number };
     const onlineReviewers = this.onlineReviewerCountLocked(this.now());
@@ -3956,6 +3951,9 @@ export class Coordinator {
     ).length;
     return {
       protocol: PROTOCOL_VERSION,
+      events_last_seq: Number(
+        (this.db.query('SELECT COALESCE(MAX(seq), 0) AS n FROM events').get() as { n: number }).n,
+      ),
       coordinator_epoch: this.epoch,
       instance_id: this.instanceId,
       sync_state: getMeta(this.db, 'sync_state'),
