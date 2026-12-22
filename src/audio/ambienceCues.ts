@@ -12,6 +12,7 @@ import type {
   MusicOscLike,
   MusicSourceLike,
 } from './musicLayers';
+import type { DecodedSample } from './sampleBank';
 
 // Background ambience beds for Tycoon 3D: night, town, industry and water.
 //
@@ -44,6 +45,33 @@ export const AMBIENCE_CUES = ['night', 'town', 'industry', 'water'] as const;
 export type AmbienceCueId = (typeof AMBIENCE_CUES)[number];
 export type AmbienceMix = Record<AmbienceCueId, number>;
 export type DayPhase = 'night' | 'dawn' | 'day' | 'dusk';
+
+// Minimal slice of the AUD-042 SampleBank the ambience needs. The bank owns
+// fetching and decoding; the ambience only reads ready loops and falls back
+// to its synth bed for any key that is missing.
+export interface AmbienceSampleBank {
+  has(key: string): boolean;
+  peek?(key: string): DecodedSample | null;
+  get?(key: string): DecodedSample | null;
+}
+
+// Decoded ambience loop for a cue, or null while loading, when the key is
+// missing or when decode failed. Only manifest keys marked loop are used.
+export function ambienceSampleFor(
+  bank: AmbienceSampleBank | null | undefined,
+  cue: AmbienceCueId,
+): DecodedSample | null {
+  try {
+    if (!bank || typeof bank.has !== 'function' || !bank.has(cue)) return null;
+    let sample: DecodedSample | null = null;
+    if (typeof bank.peek === 'function') sample = bank.peek(cue);
+    else if (typeof bank.get === 'function') sample = bank.get(cue);
+    if (!sample || sample.loop !== true || !sample.buffer) return null;
+    return sample;
+  } catch {
+    return null;
+  }
+}
 
 // Night bed strength in each part of the day.
 export const NIGHT_LEVELS: Record<DayPhase, number> = {
@@ -416,6 +444,9 @@ export interface AmbienceCuesOptions {
   noise?: unknown;
   muted?: boolean;
   hidden?: boolean;
+  // Shared AUD-042 sample bank. When a loop is ready for a cue, the sample
+  // bed plays instead of the synth bed; otherwise the synth bed stays.
+  sampleBank?: AmbienceSampleBank | null;
   onEvent?: (event: AmbienceEvent) => void;
 }
 
@@ -446,9 +477,20 @@ interface SourceHandle {
   stop(when: number): void;
 }
 
+type BedMode = 'none' | 'synth' | 'sample';
+
+function emptyCueSources(): Record<AmbienceCueId, SourceHandle[]> {
+  return { night: [], town: [], industry: [], water: [] };
+}
+
+function emptyBedModes(): Record<AmbienceCueId, BedMode> {
+  return { night: 'none', town: 'none', industry: 'none', water: 'none' };
+}
+
 export class AmbienceCues {
   private readonly ctx: MusicContextLike;
   private readonly noise: unknown;
+  private readonly sampleBank: AmbienceSampleBank | null;
   private readonly onEvent?: (event: AmbienceEvent) => void;
 
   // Shared output gate, created once and never replaced.
@@ -464,6 +506,8 @@ export class AmbienceCues {
     water: zeroRamp(),
   };
   private sources: SourceHandle[] = [];
+  private cueSources: Record<AmbienceCueId, SourceHandle[]> = emptyCueSources();
+  private bedModes: Record<AmbienceCueId, BedMode> = emptyBedModes();
 
   private targets: AmbienceMix = zeroMix();
   // Modulation state for the current run (AUD-029).
@@ -474,11 +518,13 @@ export class AmbienceCues {
   private waterNextSwellAt = 0;
   private waterNextSwellHigh = true;
   private waterScale = waveScaleForOpenness(0);
+  private waterGainScale = 1;
   private lastSeed = 1;
   private readonly eventPlanner = new AmbientEventPlanner();
   private readonly eventPlayer: AmbientEventPlayer;
   private industryBed: MusicGainLike | null = null;
   private industryOscs: MusicOscLike[] = [];
+  private industryGainScale = 1;
   private industryToneKey = toneKeyFor(DEFAULT_INDUSTRY_TONE);
   private industryPulseSeconds = DEFAULT_INDUSTRY_TONE.pulseSeconds;
   private industryNextPulseAt = 0;
@@ -491,6 +537,7 @@ export class AmbienceCues {
   constructor(options: AmbienceCuesOptions) {
     this.ctx = options.ctx;
     this.noise = options.noise ?? null;
+    this.sampleBank = options.sampleBank ?? null;
     this.onEvent = options.onEvent;
     this.muted = options.muted === true;
     this.hidden = options.hidden === true;
@@ -523,6 +570,11 @@ export class AmbienceCues {
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  // True while a cue plays a generated sample loop instead of its synth bed.
+  isSampleBed(cue: AmbienceCueId): boolean {
+    return this.bedModes[cue] === 'sample';
   }
 
   isMuted(): boolean {
@@ -569,6 +621,7 @@ export class AmbienceCues {
     this.setTargets(state.levels, now);
     if (this.running && this.stage) {
       const time = Math.max(now, this.startedAt);
+      this.syncBeds(time);
       this.tuneIndustry(state.nearestIndustry?.typeId ?? null, time);
       this.scheduleTownSwell(time);
       this.scheduleIndustryPulse(time);
@@ -655,21 +708,22 @@ export class AmbienceCues {
       this.gainRamps[cue] = { from: 0, to: 0, start: when, end: when };
     }
 
-    const sources: SourceHandle[] = [];
     this.townLayer = null;
     this.waterBed = null;
+    this.waterGainScale = 1;
     this.industryBed = null;
     this.industryOscs = [];
+    this.industryGainScale = 1;
     this.eventPlayer.stop(when);
-    if (this.noise) {
-      sources.push(this.noiseBed(gains.night, when, 'lowpass', NIGHT_LOWPASS_HZ, NIGHT_LOWPASS_Q, AMBIENCE_BED_LEVELS.night));
-      sources.push(this.townBeds(gains.town, when));
-      sources.push(this.waterBeds(gains.water, when));
-    }
-    this.industryOscs = this.industryBedVoices(gains.industry, when);
-    sources.push(...this.industryOscs);
     this.stage = gains;
-    this.sources = sources;
+    this.sources = [];
+    this.cueSources = emptyCueSources();
+    this.bedModes = emptyBedModes();
+    for (const cue of AMBIENCE_CUES) {
+      const handles = this.buildBed(cue, gains[cue], when);
+      this.cueSources[cue] = handles;
+      this.sources.push(...handles);
+    }
 
     this.rampGate(this.isAudible() ? 1 : 0, when, AMBIENCE_GATE_FADE_SECONDS, 'start');
     for (const cue of AMBIENCE_CUES) this.rampCue(cue, this.targets[cue], when, AMBIENCE_FADE_SECONDS);
@@ -695,11 +749,159 @@ export class AmbienceCues {
     this.eventPlayer.stop(stopAt);
     this.eventPlanner.stop();
     this.sources = [];
+    this.cueSources = emptyCueSources();
+    this.bedModes = emptyBedModes();
     this.stage = null;
     this.townLayer = null;
     this.waterBed = null;
+    this.waterGainScale = 1;
     this.industryBed = null;
     this.industryOscs = [];
+    this.industryGainScale = 1;
+  }
+
+  // Clear the per-cue modulation handles when a bed is removed.
+  private clearCueBedState(cue: AmbienceCueId): void {
+    this.bedModes[cue] = 'none';
+    if (cue === 'town') {
+      this.townLayer = null;
+    } else if (cue === 'water') {
+      this.waterBed = null;
+      this.waterGainScale = 1;
+    } else if (cue === 'industry') {
+      this.industryBed = null;
+      this.industryOscs = [];
+      this.industryGainScale = 1;
+    }
+  }
+
+  // Stop and forget the current bed for one cue without touching its cue gain.
+  private stopCueBed(cue: AmbienceCueId, time: number): void {
+    const handles = this.cueSources[cue];
+    if (handles.length > 0) {
+      for (const source of handles) {
+        try {
+          source.stop(time);
+        } catch {
+          // Already stopped or incomplete test double.
+        }
+      }
+      this.sources = this.sources.filter((source) => !handles.includes(source));
+    }
+    this.cueSources[cue] = [];
+    this.clearCueBedState(cue);
+  }
+
+  // Build the active bed for one cue. A ready sample loop replaces the synth
+  // bed; otherwise the existing synth rules apply unchanged.
+  private buildBed(cue: AmbienceCueId, cueGain: MusicGainLike, when: number): SourceHandle[] {
+    const sample = ambienceSampleFor(this.sampleBank, cue);
+    if (sample) {
+      try {
+        const source = this.sampleBed(cue, cueGain, when, sample);
+        this.bedModes[cue] = 'sample';
+        return [source];
+      } catch {
+        this.clearCueBedState(cue);
+      }
+    }
+    if (cue === 'industry') {
+      this.bedModes[cue] = 'synth';
+      this.industryGainScale = 1;
+      const oscs = this.industryBedVoices(cueGain, when);
+      this.industryOscs = oscs;
+      return oscs;
+    }
+    if (!this.noise) {
+      this.bedModes[cue] = 'none';
+      return [];
+    }
+    this.bedModes[cue] = 'synth';
+    if (cue === 'night') {
+      return [this.noiseBed(cueGain, when, 'lowpass', NIGHT_LOWPASS_HZ, NIGHT_LOWPASS_Q, AMBIENCE_BED_LEVELS.night)];
+    }
+    if (cue === 'town') {
+      return [this.townBeds(cueGain, when)];
+    }
+    this.waterGainScale = 1;
+    return [this.waterBeds(cueGain, when)];
+  }
+
+  // Swap a cue to its sample loop as soon as the shared bank has it ready.
+  private syncBeds(time: number): void {
+    if (!this.sampleBank || !this.stage) return;
+    for (const cue of AMBIENCE_CUES) {
+      const hasSample = ambienceSampleFor(this.sampleBank, cue) !== null;
+      const desired: BedMode = hasSample ? 'sample' : cue === 'industry' || this.noise ? 'synth' : 'none';
+      if (desired === this.bedModes[cue]) continue;
+      const cueGain = this.stage[cue];
+      if (!cueGain) continue;
+      this.stopCueBed(cue, time);
+      const handles = this.buildBed(cue, cueGain, time);
+      this.cueSources[cue] = handles;
+      this.sources.push(...handles);
+    }
+  }
+
+  // One seamless generated loop feeding the cue's bed gain, which then feeds
+  // the same cue gain and shared gate as the synth bed. The manifest gain and
+  // existing bed levels keep the sample at the same gentle loudness.
+  private sampleBed(
+    cue: AmbienceCueId,
+    cueGain: MusicGainLike,
+    when: number,
+    sample: DecodedSample,
+  ): SourceHandle {
+    const ctx = this.ctx;
+    const source = ctx.createBufferSource();
+    source.buffer = sample.buffer;
+    source.loop = true;
+    const loopSource = source as unknown as { loopStart?: number; loopEnd?: number };
+    loopSource.loopStart = 0;
+    const bufferDuration = sample.buffer?.duration;
+    const loopEnd =
+      typeof bufferDuration === 'number' && Number.isFinite(bufferDuration) && bufferDuration > 0
+        ? bufferDuration
+        : sample.duration;
+    if (typeof loopEnd === 'number' && Number.isFinite(loopEnd) && loopEnd > 0) {
+      loopSource.loopEnd = loopEnd;
+    }
+    const rawGain = sample.gain;
+    const gainScale = typeof rawGain === 'number' && Number.isFinite(rawGain) && rawGain > 0 ? rawGain : 1;
+    const bed = ctx.createGain();
+
+    if (cue === 'night') {
+      this.townLayer = null;
+      bed.gain.value = AMBIENCE_BED_LEVELS.night * gainScale;
+    } else if (cue === 'town') {
+      this.townLayer = null;
+      bed.gain.value = AMBIENCE_BED_LEVELS.town * gainScale;
+    } else if (cue === 'industry') {
+      const base = AMBIENCE_BED_LEVELS.industry * gainScale;
+      bed.gain.value = base;
+      bed.gain.setValueAtTime(base, when);
+      this.industryBed = bed;
+      this.industryOscs = [];
+      this.industryGainScale = gainScale;
+      this.industryToneKey = toneKeyFor(DEFAULT_INDUSTRY_TONE);
+      this.industryPulseSeconds = DEFAULT_INDUSTRY_TONE.pulseSeconds;
+      this.industryNextPulseAt = when + DEFAULT_INDUSTRY_TONE.pulseSeconds;
+    } else {
+      const scale = waveScaleForOpenness(0);
+      const low = WATER_WAVE_LEVELS.low * scale * gainScale;
+      bed.gain.value = low;
+      bed.gain.setValueAtTime(low, when);
+      this.waterBed = bed;
+      this.waterScale = scale;
+      this.waterGainScale = gainScale;
+      this.waterNextSwellAt = when + WATER_WAVE_SWELL_SECONDS / 2;
+      this.waterNextSwellHigh = true;
+    }
+
+    source.connect(bed);
+    bed.connect(cueGain);
+    source.start(when, 0);
+    return source;
   }
 
   private rampCue(cue: AmbienceCueId, target: number, time: number, duration: number): void {
@@ -844,7 +1046,7 @@ export class AmbienceCues {
 
     const bed = ctx.createGain();
     const scale = waveScaleForOpenness(0);
-    const low = WATER_WAVE_LEVELS.low * scale;
+    const low = WATER_WAVE_LEVELS.low * scale * this.waterGainScale;
     bed.gain.value = low;
     bed.gain.setValueAtTime(low, when);
     source.connect(waveFilter);
@@ -870,8 +1072,9 @@ export class AmbienceCues {
     filter.frequency.value = INDUSTRY_FILTER_HZ;
     filter.Q.value = INDUSTRY_FILTER_Q;
     const bed = ctx.createGain();
-    bed.gain.value = AMBIENCE_BED_LEVELS.industry;
-    bed.gain.setValueAtTime(AMBIENCE_BED_LEVELS.industry, when);
+    const base = AMBIENCE_BED_LEVELS.industry * this.industryGainScale;
+    bed.gain.value = base;
+    bed.gain.setValueAtTime(base, when);
     filter.connect(bed);
     bed.connect(cueGain);
 
@@ -909,7 +1112,7 @@ export class AmbienceCues {
     const param = this.industryBed?.gain;
     if (param) {
       param.cancelScheduledValues(time);
-      param.setValueAtTime(AMBIENCE_BED_LEVELS.industry, time);
+      param.setValueAtTime(AMBIENCE_BED_LEVELS.industry * this.industryGainScale, time);
     }
     this.industryNextPulseAt = time + tone.pulseSeconds;
   }
@@ -942,22 +1145,23 @@ export class AmbienceCues {
     const param = this.waterBed?.gain;
     if (!param) return;
     const scale = waveScaleForOpenness(openness);
+    const gainScale = this.waterGainScale;
     if (Math.abs(scale - this.waterScale) > 1e-4) {
       param.cancelScheduledValues(time);
-      param.setValueAtTime(WATER_WAVE_LEVELS.low * scale, time);
+      param.setValueAtTime(WATER_WAVE_LEVELS.low * scale * gainScale, time);
       this.waterScale = scale;
       this.waterNextSwellAt = time + WATER_WAVE_SWELL_SECONDS / 2;
       this.waterNextSwellHigh = true;
     }
     if (time > this.waterNextSwellAt + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
       param.cancelScheduledValues(time);
-      param.setValueAtTime(WATER_WAVE_LEVELS.low * scale, time);
+      param.setValueAtTime(WATER_WAVE_LEVELS.low * scale * gainScale, time);
       this.waterNextSwellAt = time + WATER_WAVE_SWELL_SECONDS / 2;
       this.waterNextSwellHigh = true;
     }
     while (this.waterNextSwellAt <= time + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
       param.linearRampToValueAtTime(
-        (this.waterNextSwellHigh ? WATER_WAVE_LEVELS.high : WATER_WAVE_LEVELS.low) * scale,
+        (this.waterNextSwellHigh ? WATER_WAVE_LEVELS.high : WATER_WAVE_LEVELS.low) * scale * gainScale,
         this.waterNextSwellAt,
       );
       this.waterNextSwellAt += WATER_WAVE_SWELL_SECONDS / 2;
@@ -970,7 +1174,9 @@ export class AmbienceCues {
   private scheduleIndustryPulse(time: number): void {
     const param = this.industryBed?.gain;
     if (!param) return;
-    const base = AMBIENCE_BED_LEVELS.industry;
+    const gainScale = this.industryGainScale;
+    const base = AMBIENCE_BED_LEVELS.industry * gainScale;
+    const peak = INDUSTRY_PULSE_PEAK_LEVEL * gainScale;
     if (time > this.industryNextPulseAt + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
       param.cancelScheduledValues(time);
       param.setValueAtTime(base, time);
@@ -979,7 +1185,7 @@ export class AmbienceCues {
     while (this.industryNextPulseAt <= time + AMBIENCE_SCHEDULE_LOOKAHEAD_SECONDS) {
       const pulse = this.industryNextPulseAt;
       param.setValueAtTime(base, pulse);
-      param.linearRampToValueAtTime(INDUSTRY_PULSE_PEAK_LEVEL, pulse + INDUSTRY_PULSE_ATTACK_SECONDS);
+      param.linearRampToValueAtTime(peak, pulse + INDUSTRY_PULSE_ATTACK_SECONDS);
       param.linearRampToValueAtTime(
         base,
         pulse + INDUSTRY_PULSE_ATTACK_SECONDS + INDUSTRY_PULSE_DECAY_SECONDS,
