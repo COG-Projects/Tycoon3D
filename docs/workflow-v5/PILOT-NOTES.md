@@ -220,8 +220,8 @@ top-up below then lifts the independent ready set to 22.
 **Pre-pilot pool top-up 2026-12-22 (PLAN 11.3 max independent ready ≥20):**
 the pre-pilot review left the pool below the PLAN 11.3 scope gate (max
 independent ready 18 < 20; 14 conflict-free claimable now). Reviewer pool
-work (`taskmaster-a1`) split four wide ready cards into 8 replacement drafts
-(drafts 22–29, approved): RD-033 → RD-034 (live train handler reservations) +
+work (`taskmaster-a1`) split four overlapping ready cards into 8 replacement
+drafts (drafts 22–29, approved): RD-033 → RD-034 (live train handler reservations) +
 RD-035 (live tick runtime release); RD-032 → RD-036 (road-rule truck path
 helper) + RD-037 (live truck movement wiring); FLT-048 → FLT-051 (render and
 audio callers) + FLT-052 (UI and main callers); FLT-039 → FLT-053 (pure

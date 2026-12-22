@@ -2361,8 +2361,8 @@ pilot).
   start. Next: the 1 h 2-PC / 10-chat pilot.
 - 2026-12-22 (pre-pilot pool top-up; pilot ready): the pool was below the
   PLAN 11.3 scope gate (max independent ready 18 < 20; 14 conflict-free
-  claimable now). Reviewer pool work with `taskmaster-a1` split four wide ready
-  cards into 8 replacement drafts (drafts 22–29, approved): RD-033 → RD-034
+  claimable now). Reviewer pool work with `taskmaster-a1` split four overlapping
+  ready cards into 8 replacement drafts (drafts 22–29, approved): RD-033 → RD-034
   (live train handler reservations) + RD-035 (live tick runtime release);
   RD-032 → RD-036 (road-rule truck path helper) + RD-037 (live truck movement
   wiring); FLT-048 → FLT-051 (render and audio callers) + FLT-052 (UI and main
@@ -2374,5 +2374,5 @@ pilot).
   (12 old + 4 split originals), changes 1 (ECO-014), sync idle, gate manifest
   ok, breaker closed, doctor ok, 0 open PRs. After ECO-014 is accepted: 39
   ready, all claimable, 22 conflict-free. PC2 start pack updated to the new
-  pool numbers. Next: ECO-014 rework (`agent-a1`, first refusal), then the 1 h
-  2-PC / 10-chat pilot.
+  pool numbers. Next: ECO-014 rework by any worker (the first-refusal window
+  ended), then the 1 h 2-PC / 10-chat pilot.
