@@ -331,14 +331,21 @@ export function contractGoalLabel(goal: ContractGoal): string {
 
 // --- Live game wiring (ECO-014) ---
 
+// The part of a live game state the offer helpers read and update. GameState satisfies it:
+// day is the live game day and contracts is the optional ECO-014 root field.
+export interface ContractStateCarrier {
+  day: number;
+  contracts?: ContractState;
+}
+
 // Read the contract state off a game state without changing it. Missing or invalid values
 // become an empty contract state.
-export function getGameContractState(state: GameState): ContractState {
+export function getGameContractState(state: ContractStateCarrier): ContractState {
   return normalizeContractState(state.contracts);
 }
 
 // Normalize and store the contract state on the game state, creating it on first use.
-export function ensureGameContractState(state: GameState): ContractState {
+export function ensureGameContractState(state: ContractStateCarrier): ContractState {
   const next = normalizeContractState(state.contracts);
   state.contracts = next;
   return next;
@@ -347,7 +354,7 @@ export function ensureGameContractState(state: GameState): ContractState {
 // Accept an offer on the live game day. A failed contract can be retried; completed or active
 // contracts throw the same errors as acceptContract.
 export function acceptGameContract(
-  state: GameState,
+  state: ContractStateCarrier,
   contractId: string,
   definitions: readonly ContractDefinition[] = CONTRACT_DEFINITIONS,
 ): ContractEvent {

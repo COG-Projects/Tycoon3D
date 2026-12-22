@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { createErrorBoundary } from '../../src/app/errorBoundary';
 import { CONTRACT_DEFINITIONS, type ContractDefinition } from '../../src/data/economy/contracts';
 import type { ContractState } from '../../src/sim/economy/contracts';
 import {
@@ -12,20 +13,49 @@ import {
   HUD_PANEL_IDS,
   HUD_PANEL_KEY_LABELS,
   HUD_PANEL_TITLES,
+  createHudShell,
   isHudPanelId,
 } from '../../src/ui/panels/hudShell';
 import {
+  CONTRACTS_PANEL_REFRESH_MS,
   ContractsPanel,
   SECONDS_PER_GAME_DAY,
+  buildContractsPanelUpdate,
   buildContractsPanelView,
   contractDeadlineSeconds,
   contractUnitLabel,
   formatContractDeadline,
   formatCount,
   formatUnlockName,
+  wireContractsPanel,
 } from '../../src/ui/panels/contractsPanel';
 
+// The only tracked file this test reads as text is index.html (static markup, not src code).
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+
+class FakeClassList {
+  constructor(private readonly el: { className: string }) {}
+  private tokens(): string[] {
+    return this.el.className.split(/\s+/).filter(Boolean);
+  }
+  add(...names: string[]): void {
+    this.el.className = [...new Set([...this.tokens(), ...names])].join(' ');
+  }
+  remove(...names: string[]): void {
+    this.el.className = this.tokens()
+      .filter((name) => !names.includes(name))
+      .join(' ');
+  }
+  toggle(name: string, force?: boolean): boolean {
+    const next = force === undefined ? !this.contains(name) : !!force;
+    if (next) this.add(name);
+    else this.remove(name);
+    return next;
+  }
+  contains(name: string): boolean {
+    return this.tokens().includes(name);
+  }
+}
 
 class FakeElement {
   readonly tagName: string;
@@ -33,13 +63,39 @@ class FakeElement {
   textContent = '';
   type = '';
   title = '';
+  disabled = false;
+  isContentEditable = false;
+  focusCount = 0;
   readonly dataset: Record<string, string> = {};
   readonly attributes: Record<string, string> = {};
+  /** Every HTML-string write is recorded so tests can prove text-only rendering. */
+  readonly htmlWrites: string[] = [];
   readonly children: FakeElement[] = [];
+  readonly classList = new FakeClassList(this);
   private readonly listeners = new Map<string, Array<(event: Event) => void>>();
 
   constructor(tagName: string) {
     this.tagName = tagName;
+  }
+
+  get innerHTML(): string {
+    return '';
+  }
+
+  set innerHTML(value: string) {
+    this.htmlWrites.push(String(value));
+  }
+
+  get outerHTML(): string {
+    return '';
+  }
+
+  set outerHTML(value: string) {
+    this.htmlWrites.push(String(value));
+  }
+
+  insertAdjacentHTML(_position: string, html: string): void {
+    this.htmlWrites.push(String(html));
   }
 
   append(...nodes: FakeElement[]): void {
@@ -57,31 +113,144 @@ class FakeElement {
     this.listeners.set(type, list);
   }
 
+  removeEventListener(type: string, listener: (event: Event) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      list.filter((entry) => entry !== listener),
+    );
+  }
+
   setAttribute(name: string, value: string): void {
-    this.attributes[name] = value;
+    this.attributes[name] = String(value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null;
   }
 
   click(): void {
-    for (const listener of this.listeners.get('click') ?? []) {
+    for (const listener of [...(this.listeners.get('click') ?? [])]) {
       listener({ target: this } as unknown as Event);
     }
   }
+
+  focus(): void {
+    this.focusCount += 1;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    if (!selector.includes('button')) return [];
+    const found: FakeElement[] = [];
+    const visit = (node: FakeElement): void => {
+      for (const child of node.children) {
+        if (child.tagName === 'BUTTON' && !child.disabled && !child.classList.contains('hidden')) {
+          found.push(child);
+        }
+        visit(child);
+      }
+    };
+    visit(this);
+    return found;
+  }
 }
 
+class FakeDocument {
+  private readonly byId = new Map<string, FakeElement>();
+  readonly panelButtons: FakeElement[] = [];
+  defaultView: FakeWindow | null = null;
+
+  add(id: string, tag = 'div', className = ''): FakeElement {
+    const el = new FakeElement(tag.toUpperCase());
+    el.className = className;
+    this.byId.set(id, el);
+    return el;
+  }
+
+  createElement(tag: string): FakeElement {
+    return new FakeElement(tag.toUpperCase());
+  }
+
+  getElementById(id: string): FakeElement | null {
+    return this.byId.get(id) ?? null;
+  }
+
+  getElementsByTagName(_tag: string): FakeElement[] {
+    return [];
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    return selector === '[data-panel]' ? this.panelButtons : [];
+  }
+}
+
+interface FakeKeyEvent {
+  type: string;
+  code: string;
+  key: string;
+  target: unknown;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+class FakeWindow {
+  listeners: Array<{ type: string; fn: (event: FakeKeyEvent) => void; capture?: boolean }> = [];
+
+  addEventListener(type: string, fn: (event: FakeKeyEvent) => void, capture?: boolean): void {
+    this.listeners.push({ type, fn, capture });
+  }
+
+  removeEventListener(type: string, fn: (event: FakeKeyEvent) => void, capture?: boolean): void {
+    this.listeners = this.listeners.filter(
+      (listener) => !(listener.type === type && listener.fn === fn && listener.capture === capture),
+    );
+  }
+
+  dispatchKey(code: string, options: { target?: unknown; key?: string } = {}): {
+    prevented: boolean;
+    stopped: boolean;
+  } {
+    let prevented = false;
+    let stopped = false;
+    const event: FakeKeyEvent = {
+      type: 'keydown',
+      code,
+      key: options.key ?? '',
+      target: options.target ?? null,
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+    };
+    for (const listener of [...this.listeners]) {
+      if (listener.type === 'keydown') listener.fn(event);
+    }
+    return { prevented, stopped };
+  }
+}
+
+let previousDocument: unknown;
+let previousWindow: unknown;
+
+beforeEach(() => {
+  previousDocument = (globalThis as { document?: unknown }).document;
+  previousWindow = (globalThis as { window?: unknown }).window;
+});
+
+afterEach(() => {
+  (globalThis as { document?: unknown }).document = previousDocument;
+  (globalThis as { window?: unknown }).window = previousWindow;
+});
+
 function withFakeDocument<T>(fn: (root: FakeElement) => T): T {
-  const fakeDocument = {
-    createElement: (tag: string) => new FakeElement(tag.toUpperCase()),
-  };
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: fakeDocument,
-  });
+  const fakeDocument = new FakeDocument();
+  (globalThis as { document?: unknown }).document = fakeDocument;
   try {
     return fn(new FakeElement('DIV'));
   } finally {
-    if (previous) Object.defineProperty(globalThis, 'document', previous);
-    else delete (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = previousDocument;
   }
 }
 
@@ -103,6 +272,12 @@ function allText(root: FakeElement): string {
   };
   visit(root);
   return parts.join(' | ');
+}
+
+function collectHtmlWrites(root: FakeElement): string[] {
+  const writes: string[] = [...root.htmlWrites];
+  for (const child of root.children) writes.push(...collectHtmlWrites(child));
+  return writes;
 }
 
 // Starter accepted on day 30 (deadline day 45, 1/3 delivered on day 34), rail_haul completed,
@@ -397,9 +572,118 @@ describe('ECO-014 Contracts panel rendering and callbacks', () => {
       expect(() => panel.mount(null as never)).toThrow(TypeError);
     });
   });
+
+  test('renders contract names and descriptions as plain text, never as HTML', () => {
+    withFakeDocument((root) => {
+      const markup = '<img src=x onerror="window.__contractsXss=1">';
+      const definitions: ContractDefinition[] = [
+        {
+          id: 'markup_active',
+          name: `Run ${markup}`,
+          description: `Active <script>alert("active")</script>`,
+          goal: 'cargo',
+          cargo: 'grain',
+          amount: 2,
+          deadlineDays: 5,
+          reward: 1_500,
+          unlock: 'fuel_tanker',
+        },
+        {
+          id: 'markup_offer',
+          name: `Offer ${markup}`,
+          description: `Offer <b>bold</b>`,
+          goal: 'sea_deliveries',
+          cargo: null,
+          amount: 4,
+          deadlineDays: 10,
+          reward: 3_000,
+          unlock: null,
+        },
+      ];
+      const panel = new ContractsPanel();
+      panel.update({
+        contracts: {
+          version: 1,
+          active: [{ id: 'markup_active', acceptedDay: 1, deadlineDay: 6, delivered: 1 }],
+          completed: [],
+          failed: ['markup_offer'],
+        },
+        day: 2,
+        definitions,
+      });
+      panel.mount(root);
+
+      const activeRow = findAll(root, 'contract-active')[0]!;
+      expect(activeRow.children[0]!.textContent).toBe(`Run ${markup} — 1/2 units`);
+      expect(activeRow.children[1]!.textContent).toContain('Reward: $1,500');
+      expect(activeRow.children[1]!.textContent).toContain('Unlocks: Fuel Tanker');
+      expect(activeRow.children).toHaveLength(2);
+
+      const offerRow = findAll(root, 'contract-offer')[0]!;
+      expect(offerRow.children[0]!.textContent).toBe(`Offer ${markup} — Sea deliveries: 4 deliveries`);
+      expect(offerRow.children[1]!.textContent).toContain('Offer <b>bold</b>');
+      const button = findAll(offerRow, 'contract-accept-btn')[0]!;
+      expect(button.textContent).toBe('Retry');
+      expect(button.attributes['aria-label']).toBe(`Retry contract: Offer ${markup}`);
+      expect(offerRow.children).toHaveLength(3);
+
+      // No element or attribute was created from the markup, and no HTML string reached the DOM.
+      expect(findAll(root, 'IMG')).toHaveLength(0);
+      expect(findAll(root, 'SCRIPT')).toHaveLength(0);
+      expect(findAll(root, 'B')).toHaveLength(0);
+      expect(collectHtmlWrites(root)).toEqual([]);
+      expect((globalThis as { __contractsXss?: unknown }).__contractsXss).toBeUndefined();
+    });
+  });
 });
 
-describe('ECO-014 Contracts panel HUD wiring', () => {
+interface HudSetup {
+  doc: FakeDocument;
+  win: FakeWindow;
+  host: FakeElement;
+  title: FakeElement;
+  body: FakeElement;
+  close: FakeElement;
+  buttons: Record<string, FakeElement>;
+}
+
+function setupHud(): HudSetup {
+  const doc = new FakeDocument();
+  const win = new FakeWindow();
+  doc.defaultView = win;
+  (globalThis as { document?: unknown }).document = doc;
+  (globalThis as { window?: unknown }).window = win;
+  const host = doc.add('hud-host', 'section', 'panel hidden');
+  const title = doc.add('hud-host-title', 'h2');
+  title.textContent = 'Panel';
+  const body = doc.add('hud-host-body', 'div');
+  const close = doc.add('hud-host-close', 'button');
+  const buttons: Record<string, FakeElement> = {};
+  for (const id of HUD_ALL_PANEL_IDS) {
+    const button = doc.add(`btn-${id}`, 'button', 'panel-button');
+    button.dataset.panel = id;
+    buttons[id] = button;
+    doc.panelButtons.push(button);
+  }
+  return { doc, win, host, title, body, close, buttons };
+}
+
+// Wire the real Contracts panel into a real HudShell, with the same hooks main.ts passes
+// (a guarded runner for click and frame errors, like errorBoundary.run).
+function mountLiveContracts(initial: { day: number; contracts?: ContractState }) {
+  const dom = setupHud();
+  const shell = createHudShell();
+  const boundary = createErrorBoundary({ notify: () => {}, log: () => {} });
+  const state = initial;
+  const wiring = wireContractsPanel({
+    shell,
+    state,
+    run: (label, fn) => boundary.run(label, fn),
+  });
+  return { ...dom, shell, boundary, state, wiring };
+}
+
+describe('ECO-014 Contracts panel in the live HUD shell', () => {
   test('keeps the original panel lists and adds contracts as an economy HUD panel', () => {
     expect(HUD_PANEL_IDS).toEqual(['fleet', 'routes', 'buy', 'alerts', 'view']);
     expect(HUD_EXTRA_PANEL_IDS).toEqual(['finance', 'rivals']);
@@ -419,6 +703,184 @@ describe('ECO-014 Contracts panel HUD wiring', () => {
     expect(HUD_PANEL_KEY_LABELS['alerts' as keyof typeof HUD_PANEL_KEY_LABELS]).toBe('N');
   });
 
+  test('button, hotkey and Escape open, close and reuse one live Contracts panel', () => {
+    const ctx = mountLiveContracts({ day: 34, contracts: sampleContracts() });
+    expect(ctx.shell.isOpen()).toBe(false);
+    expect(ctx.wiring.getPanel()).toBeNull();
+
+    // The shell wires the Contracts button (data-panel="contracts") to the registered panel.
+    expect(ctx.buttons.contracts.getAttribute('aria-controls')).toBe('hud-host');
+    ctx.buttons.contracts.click();
+    expect(ctx.shell.isOpen()).toBe(true);
+    expect(ctx.shell.getActivePanel()).toBe('contracts');
+    expect(ctx.host.dataset.panel).toBe('contracts');
+    expect(ctx.title.textContent).toBe('Contracts');
+    expect(ctx.buttons.contracts.getAttribute('aria-expanded')).toBe('true');
+    expect(ctx.buttons.contracts.classList.contains('active')).toBe(true);
+
+    const panel = ctx.wiring.getPanel();
+    expect(panel).not.toBeNull();
+    expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 34');
+    expect(findAll(ctx.body, 'contracts-summary')[0]!.textContent).toBe('1 active · 4 offers · 1 completed');
+    expect(findAll(ctx.body, 'contract-active')).toHaveLength(1);
+    expect(findAll(ctx.body, 'contract-offer')).toHaveLength(4);
+
+    // Escape closes the panel, clears the host body and returns focus to the button.
+    const escape = ctx.win.dispatchKey('Escape');
+    expect(escape.prevented).toBe(true);
+    expect(ctx.shell.isOpen()).toBe(false);
+    expect(ctx.body.children).toHaveLength(0);
+    expect(ctx.buttons.contracts.focusCount).toBe(1);
+    expect(ctx.buttons.contracts.getAttribute('aria-expanded')).toBe('false');
+
+    // The KeyT hotkey toggles the same panel; a blocked overlay (save, onboarding) ignores it.
+    expect(ctx.wiring.handleHotkey(false)).toBe(true);
+    expect(ctx.shell.getActivePanel()).toBe('contracts');
+    expect(ctx.wiring.getPanel()).toBe(panel);
+    expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 34');
+    expect(ctx.wiring.handleHotkey(true)).toBe(false);
+    expect(ctx.shell.getActivePanel()).toBe('contracts');
+    expect(ctx.wiring.handleHotkey(false)).toBe(false);
+    expect(ctx.shell.isOpen()).toBe(false);
+    expect(ctx.shell.getActivePanel()).toBeNull();
+  });
+
+  test('Accept and Retry buttons mutate the live game state and refresh the panel at once', () => {
+    const ctx = mountLiveContracts({ day: 34, contracts: sampleContracts() });
+    ctx.buttons.contracts.click();
+
+    // Accept a fresh offer: the contract starts on the current day and becomes active.
+    const fuelRow = findAll(ctx.body, 'contract-offer').find((row) => row.dataset.contractId === 'fuel_run')!;
+    const acceptFuel = findAll(fuelRow, 'contract-accept-btn')[0]!;
+    expect(acceptFuel.textContent).toBe('Accept');
+    acceptFuel.click();
+    expect(ctx.state.contracts?.active).toEqual([
+      { id: 'starter_contract', acceptedDay: 30, deadlineDay: 45, delivered: 1 },
+      { id: 'fuel_run', acceptedDay: 34, deadlineDay: 184, delivered: 0 },
+    ]);
+    expect(findAll(ctx.body, 'contract-active').map((row) => row.dataset.contractId)).toEqual([
+      'starter_contract',
+      'fuel_run',
+    ]);
+    expect(findAll(ctx.body, 'contract-offer').some((row) => row.dataset.contractId === 'fuel_run')).toBe(false);
+    expect(findAll(ctx.body, 'contracts-summary')[0]!.textContent).toBe('2 active · 3 offers · 1 completed');
+    expect(ctx.boundary.failures).toBe(0);
+
+    // Retry a failed contract: the same button accepts it again from the current day.
+    const seaRow = findAll(ctx.body, 'contract-offer').find((row) => row.dataset.contractId === 'sea_delivery')!;
+    expect(seaRow.dataset.status).toBe('failed');
+    const retrySea = findAll(seaRow, 'contract-accept-btn')[0]!;
+    expect(retrySea.textContent).toBe('Retry');
+    retrySea.click();
+    expect(ctx.state.contracts?.active.find((contract) => contract.id === 'sea_delivery')).toEqual({
+      id: 'sea_delivery',
+      acceptedDay: 34,
+      deadlineDay: 64,
+      delivered: 0,
+    });
+    expect(findAll(ctx.body, 'contract-offer').some((row) => row.dataset.contractId === 'sea_delivery')).toBe(false);
+    expect(findAll(ctx.body, 'contracts-summary')[0]!.textContent).toBe('3 active · 2 offers · 1 completed');
+
+    // A stale click on the removed Fuel Run button is guarded: the boundary reports the error,
+    // the click does not throw and the contract state stays as it was.
+    const before = JSON.stringify(ctx.state.contracts);
+    expect(() => acceptFuel.click()).not.toThrow();
+    expect(JSON.stringify(ctx.state.contracts)).toBe(before);
+    expect(ctx.boundary.failures).toBe(1);
+    expect(ctx.boundary.reports).toBe(1);
+    expect(findAll(ctx.body, 'contract-active')).toHaveLength(3);
+  });
+
+  test('frame refresh keeps the open panel live at the throttled cadence', () => {
+    const ctx = mountLiveContracts({
+      day: 30,
+      contracts: {
+        version: 1,
+        active: [{ id: 'starter_contract', acceptedDay: 30, deadlineDay: 45, delivered: 0 }],
+        completed: [],
+        failed: [],
+      },
+    });
+    // Before the panel opens there is nothing to refresh.
+    expect(ctx.wiring.refreshFrame(0)).toBe(false);
+    ctx.buttons.contracts.click();
+    expect(findAll(ctx.body, 'contract-active')[0]!.dataset.daysLeft).toBe('15');
+
+    // First frame tick updates the panel; a tick inside the interval is skipped.
+    expect(CONTRACTS_PANEL_REFRESH_MS).toBe(500);
+    expect(ctx.wiring.refreshFrame(1000)).toBe(true);
+    ctx.state.day = 31;
+    expect(ctx.wiring.refreshFrame(1200)).toBe(false);
+    expect(findAll(ctx.body, 'contract-active')[0]!.dataset.daysLeft).toBe('15');
+
+    // After the interval the day rollover shows: days left and 2-second-day seconds left.
+    expect(ctx.wiring.refreshFrame(1000 + CONTRACTS_PANEL_REFRESH_MS)).toBe(true);
+    expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 31');
+    const dayRow = findAll(ctx.body, 'contract-active')[0]!;
+    expect(dayRow.dataset.daysLeft).toBe('14');
+    expect(dayRow.dataset.secondsLeft).toBe('28');
+
+    // Live delivery progress during the simulation tick shows on the next refresh.
+    ctx.state.contracts = {
+      version: 1,
+      active: [{ id: 'starter_contract', acceptedDay: 30, deadlineDay: 45, delivered: 2 }],
+      completed: [],
+      failed: [],
+    };
+    expect(ctx.wiring.refreshFrame(1000 + 2 * CONTRACTS_PANEL_REFRESH_MS)).toBe(true);
+    expect(findAll(ctx.body, 'contract-active')[0]!.children[0]!.textContent).toBe('First Grain Run — 2/3 units');
+
+    // A closed panel is never refreshed and its body stays empty.
+    expect(ctx.wiring.handleHotkey(false)).toBe(false);
+    expect(ctx.wiring.refreshFrame(10_000)).toBe(false);
+    expect(ctx.body.children).toHaveLength(0);
+    expect(ctx.boundary.failures).toBe(0);
+  });
+
+  test('refreshAfterLoad re-renders only when the Contracts panel is active', () => {
+    const ctx = mountLiveContracts({ day: 10 });
+    expect(buildContractsPanelUpdate(ctx.state)).toEqual({
+      contracts: { version: 1, active: [], completed: [], failed: [] },
+      day: 10,
+    });
+
+    // Closed panel: a load does not open it.
+    ctx.wiring.refreshAfterLoad();
+    expect(ctx.shell.isOpen()).toBe(false);
+
+    ctx.buttons.contracts.click();
+    expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 10');
+    expect(findAll(ctx.body, 'contract-offer')).toHaveLength(CONTRACT_DEFINITIONS.length);
+
+    // A loaded save replaces the day and contracts; the active panel shows the loaded data.
+    ctx.state.day = 12;
+    ctx.state.contracts = {
+      version: 1,
+      active: [{ id: 'starter_contract', acceptedDay: 12, deadlineDay: 27, delivered: 1 }],
+      completed: ['rail_haul'],
+      failed: [],
+    };
+    ctx.wiring.refreshAfterLoad();
+    expect(ctx.shell.getActivePanel()).toBe('contracts');
+    expect(findAll(ctx.body, 'contracts-heading')[0]!.textContent).toBe('Contracts · Day 12');
+    const activeRow = findAll(ctx.body, 'contract-active')[0]!;
+    expect(activeRow.dataset.contractId).toBe('starter_contract');
+    expect(activeRow.dataset.delivered).toBe('1');
+    expect(activeRow.dataset.daysLeft).toBe('15');
+    expect(findAll(ctx.body, 'contract-done')).toHaveLength(1);
+  });
+
+  test('rejects a missing shell, state or invalid refresh interval', () => {
+    const shell = { registerPanel: () => undefined, getActivePanel: () => null, open: () => false, toggle: () => false };
+    expect(() => wireContractsPanel(null as never)).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell: null as never, state: { day: 0 } })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell, state: null as never })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell, state: { day: 0 }, refreshMs: -1 })).toThrow(TypeError);
+    expect(() => wireContractsPanel({ shell, state: { day: 0 }, refreshMs: Number.NaN })).toThrow(TypeError);
+  });
+});
+
+describe('ECO-014 Contracts button in index.html', () => {
   test('index.html adds a Contracts button without touching the five-button panel bar', () => {
     const html = read('../../index.html');
     expect(html).toContain('id="btn-contracts" data-panel="contracts" aria-pressed="false"');
@@ -436,31 +898,5 @@ describe('ECO-014 Contracts panel HUD wiring', () => {
     // Existing help and finance copy stay untouched.
     expect(html).toContain('F, L, V, N, O and G open panels.');
     expect(html).toContain('G: finance.');
-  });
-
-  test('main.ts registers the Contracts panel, hotkey, load refresh and frame refresh', () => {
-    const main = read('../../src/main.ts');
-    expect(main).toContain("import { ContractsPanel } from './ui/panels/contractsPanel';");
-    expect(main).toContain("import { acceptGameContract, getGameContractState } from './sim/economy/contracts';");
-    expect(main).toContain("hudShell.registerPanel('contracts', (body) => {");
-    expect(main).toContain('acceptGameContract(sim.state, contractId);');
-    expect(main).toContain("errorBoundary.run('contracts.accept', () => {");
-    expect(main).toContain('getGameContractState(state)');
-    expect(main).toContain("contractsPanel?.update(buildContractsPanelUpdate(sim.state));");
-    expect(main).toContain("case 'KeyT':");
-    expect(main).toContain("hudShell?.toggle('contracts');");
-    expect(main).toContain("if (hudShell?.getActivePanel() === 'contracts') hudShell.open('contracts');");
-    expect(main).toContain("errorBoundary.run('frame.contracts', () => {");
-    expect(main).toContain("if (hudShell?.getActivePanel() !== 'contracts' || !contractsPanel) return;");
-    expect(main).toContain('contractsPanel.update(buildContractsPanelUpdate(sim.state));');
-    expect(main).not.toMatch(/innerHTML/);
-  });
-
-  test('panel source stays DOM-safe with no innerHTML or HTML strings', () => {
-    const source = read('../../src/ui/panels/contractsPanel.ts');
-    expect(source).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
-    expect(source).not.toMatch(/eval\(|new Function/);
-    expect(source).toContain("readonly id = 'contracts';");
-    expect(source).toContain("document.createElement(tag)");
   });
 });

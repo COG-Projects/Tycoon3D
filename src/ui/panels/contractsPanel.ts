@@ -5,9 +5,11 @@ import {
 } from '../../data/economy/contracts';
 import { SETTINGS } from '../../data/settings';
 import {
+  acceptGameContract,
   contractGoalLabel,
   normalizeContractState,
   type ContractState,
+  type ContractStateCarrier,
 } from '../../sim/economy/contracts';
 import { formatMoney } from '../core/widgets';
 
@@ -396,4 +398,109 @@ export class ContractsPanel {
       root.append(completedSection);
     }
   }
+}
+
+// --- Live HUD wiring (ECO-014) ---
+
+/** Update the open panel from the live game state: contract state plus the current day. */
+export function buildContractsPanelUpdate(state: ContractStateCarrier): ContractsPanelUpdate {
+  return { contracts: normalizeContractState(state.contracts), day: Math.floor(state.day) };
+}
+
+/** Frame-loop refresh interval for the open Contracts panel (twice per second). */
+export const CONTRACTS_PANEL_REFRESH_MS = 500;
+
+/** HUD shell surface the Contracts wiring calls; HudShell satisfies it. */
+export interface ContractsPanelShell {
+  registerPanel(
+    panelId: 'contracts',
+    renderer: (body: HTMLElement) => void | (() => void),
+  ): unknown;
+  getActivePanel(): string | null;
+  open(panelId: string): boolean;
+  toggle(panelId: string): boolean;
+}
+
+export interface ContractsPanelWiringOptions {
+  shell: ContractsPanelShell;
+  /** Live game state; the simulation mutates it in place and the wiring reads it on each update. */
+  state: ContractStateCarrier;
+  /** Guarded runner for frame and click errors (main.ts passes errorBoundary.run). */
+  run?: (label: string, fn: () => void) => void;
+  /** Minimum time between frame refreshes while the panel is open; default 500 ms. */
+  refreshMs?: number;
+}
+
+export interface ContractsPanelWiring {
+  /** Show or hide the panel from the hotkey. Blocked overlays (save, onboarding) ignore it. */
+  handleHotkey(blocked: boolean): boolean;
+  /** Re-render the panel after a save load when it is the active panel. */
+  refreshAfterLoad(): void;
+  /** Frame-loop refresh: update the open panel at most every refreshMs. Returns true when it updated. */
+  refreshFrame(now: number): boolean;
+  /** The mounted panel instance, or null before the panel first opens. */
+  getPanel(): ContractsPanel | null;
+}
+
+/**
+ * Register the Contracts panel in the HUD shell and return the hooks main.ts calls.
+ * Accepting an offer mutates the live game state through acceptGameContract and refreshes the
+ * panel at once; the frame hook keeps progress and deadlines live while the panel is open.
+ */
+export function wireContractsPanel(options: ContractsPanelWiringOptions): ContractsPanelWiring {
+  if (!isRecord(options)) throw new TypeError('Contracts panel wiring needs an options object.');
+  const shell = options.shell as ContractsPanelShell | undefined;
+  if (!shell || typeof shell.registerPanel !== 'function') {
+    throw new TypeError('Contracts panel wiring needs a HUD shell.');
+  }
+  const state = options.state as ContractStateCarrier | undefined;
+  if (!state || typeof state !== 'object') {
+    throw new TypeError('Contracts panel wiring needs a game state.');
+  }
+  const run = typeof options.run === 'function' ? options.run : (_label: string, fn: () => void): void => fn();
+  const refreshMs = options.refreshMs ?? CONTRACTS_PANEL_REFRESH_MS;
+  if (typeof refreshMs !== 'number' || !Number.isFinite(refreshMs) || refreshMs < 0) {
+    throw new TypeError('Contracts panel refresh interval must be a non-negative number.');
+  }
+
+  let panel: ContractsPanel | null = null;
+  let lastRefresh = Number.NEGATIVE_INFINITY;
+
+  const accept = (contractId: string): void => {
+    run('contracts.accept', () => {
+      acceptGameContract(state, contractId);
+      panel?.update(buildContractsPanelUpdate(state));
+    });
+  };
+
+  shell.registerPanel('contracts', (body) => {
+    panel ??= new ContractsPanel({ onAccept: accept });
+    panel.update(buildContractsPanelUpdate(state));
+    panel.mount(body);
+    return () => {
+      panel?.unmount();
+    };
+  });
+
+  return {
+    handleHotkey(blocked: boolean): boolean {
+      if (blocked) return false;
+      return shell.toggle('contracts');
+    },
+    refreshAfterLoad(): void {
+      if (shell.getActivePanel() === 'contracts') shell.open('contracts');
+    },
+    refreshFrame(now: number): boolean {
+      if (shell.getActivePanel() !== 'contracts' || !panel) return false;
+      if (now - lastRefresh < refreshMs) return false;
+      lastRefresh = now;
+      run('frame.contracts', () => {
+        panel?.update(buildContractsPanelUpdate(state));
+      });
+      return true;
+    },
+    getPanel(): ContractsPanel | null {
+      return panel;
+    },
+  };
 }
