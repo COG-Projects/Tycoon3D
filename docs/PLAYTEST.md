@@ -1,181 +1,89 @@
-# Tycoon 3D — Playtest Guide
+# Tycoon 3D — 15-minute playtest script
 
-## 1. Purpose
+Use this script on a release candidate. You need no code knowledge: play the game in your normal browser and write short notes. The whole run takes about 15 minutes. The playtest is a human gate: scripts and tests never tick it and never fill in its result.
 
-Agents can prove that the simulation runs, saves, soaks and meets budgets. They cannot prove the game is fun. At each stage gate, the user plays for 20–30 minutes (longer at Stages 2 and 3) and answers three questions:
+## Before you start
 
-1. Did you want another truck, route or unlock?
-2. What confused you?
-3. What was fun?
+- Open the latest build in a fresh browser tab or window.
+- Write down the build date and commit SHA from `docs/status.md` (or ask the build owner).
+- Use a fresh save, not an old one.
+- Have a timer ready. Do not read the code or the backlog while you play.
+- Do not get help during the first 10 minutes; note where you hesitate.
 
-Answers become tasks. The Foreman adds cards for real problems and drops or rewrites cards that no longer matter.
+## The 15-minute script
 
-## 2. Session setup
+### 1. New game (0:00–1:00)
 
-- Use a fresh save unless the gate is about migration or long games.
-- Record the build or commit state, seed, map size, stage and scenario.
-- Use the browser the player normally uses. Note the browser and window size.
-- Keep the game at 1x for the first 10 minutes, then use 2x/4x as needed.
-- Do not coach the player during the first 10 minutes. Note where they hesitate.
-- Stop at the timebox even if the session is going well. Write notes immediately.
+From the main menu choose New game. Finish or skip the guide. Look at the top bar: note the money, the date and the speed controls. Does anything look missing or unclear?
 
-## 3. What to record
+### 2. First road (1:00–2:30)
 
-For every session, record:
+Pick the Road tool. Place a few road tiles between an industry (a farm, mine, factory or similar) and another building. Press Escape to cancel the road line or tool. Note whether the cost and the placement feedback are clear.
 
-- Time to first route.
-- Time to second truck.
-- Time until the first locked vehicle is visible and the first unlock is earned.
-- Trucks, routes, groups and cash at 10, 30 and 120 minutes.
-- Stuck trucks, broken paths, cash traps and confusing alerts.
-- Frame rate on the target map and fleet size.
-- The three questions above, with direct quotes where possible.
-- Bugs with steps, expected result and actual result.
+### 3. Stop (2:30–4:00)
 
-## 4. Stage 0 playtest — Foundation (20 minutes)
+Pick the Truck stop tool. Place one stop on a free tile next to the producer. Press R so its entry arrow joins the road you built. Place a second stop on a free tile next to a buyer that accepts the producer's cargo, and press R until its entry arrow joins the road too.
 
-**Focus:** old play is intact and the foundation does not break the game.
+### 4. Depot and truck (4:00–6:00)
 
-Script:
+Place a depot next to your road. Open the depot or dealership and buy your first truck. Note the price and what you expect the truck to do.
 
-1. Start a new game. Build a road from a factory to a market. Place a depot and two stops. Buy a truck. Add orders. Deliver cargo.
-2. Save. Reload. Confirm money, date, roads, industries, towns, depot, stops, truck, orders and cargo are preserved.
-3. Load a v5 save and a v6 save. Confirm both migrate and play.
-4. Check sound controls: mute, music volume, effects volume, save/load cues.
-5. Run a 100-truck save round-trip from the headless runner and confirm it loads in the browser.
+### 5. First delivery (6:00–9:00)
 
-Gate questions:
+Open the truck's orders. Use the "Add stop on map" button (or the Add order tool, key 7), then click the producer stop and the buyer stop. Raise the game speed (2x or 4x). Watch the truck load, drive, unload and get paid. Check that the money and the ledger numbers change.
 
-- Does the original single-truck loop still work?
-- Did any migration lose roads, towns, industries, orders or money?
-- Is the first route still understandable without reading the docs?
+### 6. Save and reload (9:00–10:00)
 
-## 5. Stage 1 playtest — Network MVP (30 minutes)
+Open Saves. Save to slot 1. Reload the page in your browser. From the main menu choose Load game and load slot 1. Confirm your roads, stops, depot, truck, orders and money are back.
 
-**Focus:** many trucks, several routes, visible unlocks, readable money.
+### 7. Controls and camera (10:00–11:30)
 
-Script:
+Pan the map by dragging with the middle mouse button, or with the WASD or arrow keys. Zoom with the mouse wheel. Rotate the camera by dragging with the right mouse button. Pause and change speed. Press Escape to cancel a tool. Try Tab to see whether keyboard focus is visible.
 
-1. Start fresh. Build the first route and buy the second truck.
-2. Open the dealership. Confirm locked cards show exact year, milestone and contract needs.
-3. Build a second and third route. Use shared orders or a route group.
-4. Buy 15–20 trucks across several routes. Use the fleet manager and route P&L.
-5. Unlock at least two new vehicles. Buy one and use it on a route that fits its class.
-6. Check flow overlay, cargo fills, truck labels, camera follow and sound cues.
-7. Take a loan if needed. Check the ledger and payback numbers.
-8. Let the game run for 5 game years at 4x with 50 trucks on 128×128. Watch frame rate and stuck trucks.
+### 8. Audio and settings (11:30–13:00)
 
-Gate questions:
+Open Settings. Mute sound, move the music and effects sliders, and listen for a menu, save or load cue. Change one setting (for example Zoom speed in the Camera section, or Invert zoom) and reload to confirm it persists. Note anything you cannot find.
 
-- Did you want another truck, route or unlock?
-- Was it clear why a route made or lost money?
-- Did any truck get stuck or any route become a cash trap?
-- Were the first 10 minutes clear without help?
+### 9. Close-out: What felt confusing? (13:00–15:00)
 
-## 6. Stage 2 playtest — Living Network (2 hours)
+Stop playing at 15:00. Answer this one question in your own words:
 
-**Focus:** 50–100 trucks, towns, mail, bridges, terminals, 256×256, scenarios.
+**What felt confusing?**
 
-Script:
+Add any other note you want (what was fun, what you would fix first), then fill in the feedback block below.
 
-1. Start on a 256×256 map. Check map generation and seed.
-2. Build 5+ routes and 50–100 trucks. Use groups, templates and auto-replace.
-3. Serve towns with food, goods, fuel and mail. Watch town growth, demand and local rating.
-4. Use at least one bridge, one tunnel, one one-way road and one multi-bay terminal.
-5. Try terraforming. Confirm ghost costs and grade limits are clear.
-6. Move 12+ cargo types through 18+ industries. Check recipes, by-products and industry events.
-7. Open the minimap, map modes, finance graphs and network stats.
-8. Play the tutorial and one of the three scenarios.
-9. Run 150 trucks on 256×256 and check the 60 fps target.
-10. Check music, positional audio and cargo/pickup/delivery layers.
+## What to write down
 
-Gate questions:
+- The browser and window size you used.
+- The build date and commit SHA from `docs/status.md`.
+- Your answer to "What felt confusing?" with direct quotes where possible.
+- Any bug with steps, what you expected and what happened.
+- Anything that was fun or that you would fix first (optional).
 
-- Did the network feel alive, or did it feel like more of the same?
-- Could you find and fix a bottleneck quickly?
-- Did towns, mail and contracts give you a reason to expand?
-- Do you want passenger vans? (Explicit decision required.)
-
-## 7. Stage 3 playtest — Rivals and Long Game (2–3 hours)
-
-**Focus:** fair rivals, contracts, market share, long-game decisions.
-
-Script:
-
-1. Start a scenario with rivals. Check the leaderboard and company comparison.
-2. Compete for at least two contracts. Watch market share change.
-3. Let the game run through an economic cycle. Check demand, prices and awards.
-4. Build to 100+ trucks. Try to beat a rival, lose ground, and recover.
-5. Try a late-era electric or heavy truck.
-6. Use conditional orders and depot service.
-7. Try sandbox and at least one other scenario.
-8. Run the 20-year AI soak and inspect rival profits and costs.
-
-Gate questions:
-
-- Did rivals feel fair, or did they cheat?
-- Did losing feel recoverable?
-- Did contracts and awards give clear goals?
-- Did the long game stay interesting after 2 hours?
-
-## 8. Stage 4 playtest — Release Candidate (30–45 minutes)
-
-**Focus:** polish, saves, accessibility, performance and release readiness.
-
-Script:
-
-1. Start from the main menu. Check seed preview and map picker, then create a new save slot, play, save, quit, reload.
-2. Export a save, clear storage, import the save, and confirm it loads.
-3. Change settings, keybinds and accessibility options. Confirm they persist.
-4. Run 300 trucks on 256×256. Check frame rate and fleet list/replace actions.
-5. Load v5, v6 and v7 saves. Confirm migrations.
-6. Complete the onboarding flow as a new player.
-7. Run the browser matrix and accessibility checks.
-8. Triage P0/P1 bugs and confirm none remain.
-
-Gate questions:
-
-- Would you recommend this build to a friend?
-- What is the first thing you would fix after release?
-- Is anything in the first 10 minutes still confusing?
-
-## 9. Feedback format
-
-Write each finding as:
+## Feedback format
 
 ```text
 Observation:
 Expected:
 Severity: P0 / P1 / P2 / P3
-Stage/lane:
-Suggested task:
+Step in the 15-minute script:
+Suggested fix:
 ```
 
-The Foreman turns P0/P1 findings into cards before the gate can pass. P2/P3 findings can become cards or stay in the playtest notes.
-
-## 10. Gate sign-off template
+## Session record
 
 ```text
-Gate: Stage N
-Date:
-Build:
+Date (UTC):
+Build (commit SHA and docs/status.md date):
+Browser and window size:
 Player:
-Duration:
-Seed / map / scenario:
-Trucks / routes / cash at end:
-Frame rate:
-Questions:
-  1. Wanted another truck, route or unlock?
-  2. What confused you?
-  3. What was fun?
-P0/P1 bugs:
-Decision needed:
-Gate result: pass / fail / pass with follow-ups
+Duration (target 15 minutes):
+What felt confusing?:
+Fun / would fix first:
+P0/P1 bugs found:
+Human gate result (PENDING / PASS):
 ```
 
-## 11. Notes for agents
+## Human gate
 
-- Do not mark a gate passed without the human playtest result.
-- Headless soaks and benchmarks are evidence, not a substitute for the playtest.
-- Record the exact seed and build so findings can be reproduced.
-- Keep the playtest notes in the gate report (`docs/gates/stage-N.md`) and link any new cards.
+After the playtest, a person records the result by hand in the `Human gates` section of `docs/status.md` and `docs/release-checklist.md`. Scripts and tests never auto-fill or auto-check these gates.

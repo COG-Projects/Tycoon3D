@@ -404,6 +404,42 @@ export function runBenchmark(options: BenchmarkOptions = {}): BenchmarkRun {
   return { ...evaluateBenchmark(measurements), sim };
 }
 
+export interface BenchmarkStatusSource {
+  readonly trucks: number;
+  readonly mapSize: number;
+  readonly hardware: { readonly label: string };
+  readonly tick: { readonly samples: number; readonly p50Ms: number; readonly p95Ms: number };
+  readonly frame: { readonly samples: number; readonly p50Ms: number; readonly p95Ms: number };
+  readonly budgets: {
+    readonly simTickP95Ms: number;
+    readonly frameP95Ms: number;
+    readonly drawCalls: number;
+    readonly triangles: number;
+  };
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly fps: number;
+  readonly effectiveFps: number;
+  readonly targetFps: number;
+  readonly ok: boolean;
+  readonly failures: readonly string[];
+}
+
+// QA-063 compact status-report lines: the benchmark numbers a release status report needs.
+export function formatBenchmarkStatusLines(result: BenchmarkStatusSource): string[] {
+  const lines = [
+    `Scene: ${result.trucks} trucks on ${result.mapSize}x${result.mapSize}; hardware: ${result.hardware.label}`,
+    `Sim tick (n=${result.tick.samples}, budget p95 <= ${result.budgets.simTickP95Ms} ms): p50 ${result.tick.p50Ms.toFixed(4)} ms, p95 ${result.tick.p95Ms.toFixed(4)} ms`,
+    `Render frame CPU scene sync (n=${result.frame.samples}, budget p95 <= ${result.budgets.frameP95Ms.toFixed(2)} ms, ${result.targetFps} fps target): p50 ${result.frame.p50Ms.toFixed(4)} ms, p95 ${result.frame.p95Ms.toFixed(4)} ms`,
+    `Frame rate: ${result.fps.toFixed(1)} fps avg, ${result.effectiveFps.toFixed(1)} fps at p95 (headless CPU scene sync, stub GPU; not GPU rasterization)`,
+    `Draw calls: ${result.drawCalls} / ${result.budgets.drawCalls} budget`,
+    `Triangles: ${result.triangles} / ${result.budgets.triangles} budget`,
+    `Result: ${result.ok ? 'PASS' : 'FAIL'}`,
+  ];
+  for (const failure of result.failures) lines.push(`  - ${failure}`);
+  return lines;
+}
+
 export function formatBenchmarkReport(result: BenchmarkResult): string {
   const lines = [
     'Tycoon 3D 300-truck release benchmark',

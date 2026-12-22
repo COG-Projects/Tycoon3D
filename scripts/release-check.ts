@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 // QA-010 release checklist runner for Tycoon 3D.
 //
-// Verifies the release checklist and the evidence for saves, browsers, accessibility and
-// performance, then runs the full `bun run check` gate (typecheck, build, board verify and
-// tests). Exits 0 only when every check passes and non-zero when any check fails.
+// Verifies the release checklist and the evidence for saves, browsers, accessibility,
+// performance and the release status report, then runs the full `bun run check` gate
+// (typecheck, build, board verify and tests). Exits 0 only when every check passes and
+// non-zero when any check fails. Human gate boxes are recorded by a person only: this
+// checker reads evidence and never ticks, edits or auto-checks human boxes.
 //
 // Usage:
 //   bun scripts/release-check.ts                 full release check
@@ -19,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const RELEASE_CHECKLIST_PATH = 'docs/release-checklist.md';
+export const STATUS_REPORT_PATH = 'docs/status.md';
 
 export interface EvidenceRule {
   readonly label: string;
@@ -26,7 +29,8 @@ export interface EvidenceRule {
   readonly mustContain?: readonly string[];
 }
 
-// Checklist sections and sign-off that the release checklist must keep.
+// Checklist sections and markers that the release checklist must keep. Human gates are
+// recorded by a person only, so the evidence rules never require them to be ticked.
 export const CHECKLIST_REQUIRED_TOKENS: readonly string[] = Object.freeze([
   '## Build and tests',
   '## Board verify',
@@ -35,7 +39,10 @@ export const CHECKLIST_REQUIRED_TOKENS: readonly string[] = Object.freeze([
   '## Accessibility',
   '## Performance',
   '## Release sign-off',
+  '## Human gates',
   'Signed off:',
+  'scripts/status-report.ts',
+  'never auto-checked',
 ]);
 
 export const CHECKLIST_RULES: readonly EvidenceRule[] = Object.freeze([
@@ -73,6 +80,29 @@ export const ACCESSIBILITY_RULES: readonly EvidenceRule[] = Object.freeze([
 export const PERFORMANCE_RULES: readonly EvidenceRule[] = Object.freeze([
   { label: 'benchmark script', path: 'scripts/benchmark.ts', mustContain: ['DEFAULT_BENCHMARK_BUDGETS'] },
   { label: 'benchmark tests', path: 'tests/perf/QA-006.test.ts' },
+]);
+
+export const STATUS_RULES: readonly EvidenceRule[] = Object.freeze([
+  {
+    label: 'status report generator',
+    path: 'scripts/status-report.ts',
+    mustContain: ['STATUS_REPORT_PATH', 'formatBenchmarkStatusLines', 'HUMAN_GATES', 'never auto-fill'],
+  },
+  {
+    label: 'release status report',
+    path: STATUS_REPORT_PATH,
+    mustContain: ['## Automated checks', '## Benchmark', '## Human gates', 'Commit SHA:'],
+  },
+  {
+    label: '15-minute playtest script',
+    path: 'docs/PLAYTEST.md',
+    mustContain: ['15-minute', 'What felt confusing?'],
+  },
+  {
+    label: 'browser performance spec',
+    path: 'tests/e2e/perf.spec.ts',
+    mustContain: ['IS_PLAYWRIGHT_RUN', 'requestAnimationFrame', 'software'],
+  },
 ]);
 
 export const DEFAULT_RELEASE_COMMAND: readonly string[] = Object.freeze(['bun', 'run', 'check']);
@@ -193,6 +223,7 @@ export function runReleaseCheck(options: ReleaseCheckOptions = {}): ReleaseCheck
     { name: 'browsers', rules: BROWSER_RULES },
     { name: 'accessibility', rules: ACCESSIBILITY_RULES },
     { name: 'performance', rules: PERFORMANCE_RULES },
+    { name: 'status', rules: STATUS_RULES },
   ];
   for (const group of evidenceGroups) {
     const outcome = checkEvidenceRules(group.rules, cwd, options);
