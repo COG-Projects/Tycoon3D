@@ -2079,7 +2079,18 @@ export class Coordinator {
         !pr.voided &&
         pr.approved_epoch === claim.epoch;
       const expected = String(pr.expected_merge_sha ?? '').toLowerCase();
-      if (!headOk || !mergeSha) {
+      const beforeCommit = String(obs.removed_before_commit ?? '').toLowerCase();
+      const groupHead = beforeCommit || String(pr.group_head_sha ?? '').toLowerCase();
+      // GitHub's merge-queue squash commit on main equals the merge-group head,
+      // not the PR head. The removal timeline reports that group head as
+      // beforeCommit. Keep the strict comparison against the stored expectation,
+      // but allow the old PR-head fallback only when the removal event proves
+      // that the group head itself landed as the merge commit.
+      const legacyHeadFallback =
+        Boolean(expected) && expected === approved && Boolean(groupHead) && groupHead === mergeSha;
+      const expectedOk = !expected || expected === mergeSha || legacyHeadFallback;
+      const groupOk = !groupHead || groupHead === mergeSha;
+      if (!headOk || !mergeSha || !expectedOk || !groupOk) {
         this.queueProofMismatchLocked(
           pr,
           card,
@@ -2087,8 +2098,8 @@ export class Coordinator {
           {
             merge_commit_sha: mergeSha || null,
             approved_head_sha: approved || null,
-            expected_merge_sha: expected || null,
-            reason: 'merged PR does not match the approved binding',
+            expected_merge_sha: expected || groupHead || null,
+            reason: 'merge commit does not match the approved binding and merge-group head',
           },
           nowV,
         );
@@ -2096,19 +2107,18 @@ export class Coordinator {
       }
       if (!expected) {
         // Merge found before its record exists (crash after merge): adopt the merge commit as proof once.
-        this.db.query('UPDATE pull_requests SET expected_merge_sha = ?, updated_at = ? WHERE id = ?').run(mergeSha, nowV, pr.id);
+        this.db
+          .query('UPDATE pull_requests SET expected_merge_sha = ?, group_head_sha = COALESCE(group_head_sha, ?), updated_at = ? WHERE id = ?')
+          .run(mergeSha, groupHead || mergeSha, nowV, pr.id);
         pr.expected_merge_sha = mergeSha;
         this.emitEventLocked('board', 'queue.merge_readback', { card_id: card.id, pull_request_id: pr.id, merge_commit_sha: mergeSha });
         this.auditLocked('coordinator', 'queue.merge_readback', card.id, { pull_request_id: pr.id, merge_commit_sha: mergeSha });
       } else if (expected !== mergeSha) {
-        this.queueProofMismatchLocked(
-          pr,
-          card,
-          claim,
-          { merge_commit_sha: mergeSha, expected_merge_sha: expected, approved_head_sha: approved, reason: 'merge commit does not equal the expected merge sha' },
-          nowV,
-        );
-        return 'skipped';
+        // Legacy fallback row: replace the PR-head expectation with the proven group head.
+        this.db
+          .query('UPDATE pull_requests SET expected_merge_sha = ?, group_head_sha = COALESCE(group_head_sha, ?), updated_at = ? WHERE id = ?')
+          .run(mergeSha, groupHead, nowV, pr.id);
+        pr.expected_merge_sha = mergeSha;
       }
       this.acceptMergeLocked(pr, card, claim, mergeSha, nowV);
       return 'merged';
@@ -2134,7 +2144,17 @@ export class Coordinator {
       return 'changes';
     }
 
-    if (obs.in_queue) return 'none';
+    if (obs.in_queue) {
+      const groupHead = String(obs.queue_entry_head_sha ?? '').toLowerCase();
+      if (groupHead && groupHead !== String(pr.group_head_sha ?? '').toLowerCase()) {
+        // Record the merge-group head while the PR waits in the queue so the
+        // later merge proof compares against the commit GitHub will land.
+        this.db
+          .query('UPDATE pull_requests SET group_head_sha = ?, expected_merge_sha = ?, updated_at = ? WHERE id = ?')
+          .run(groupHead, groupHead, nowV, pr.id);
+      }
+      return 'none';
+    }
     if (!pr.queue_entry_state || pr.queue_entry_state === 'merged') return 'skipped';
 
     // Ejected from the merge queue (not in queue, not merged): classify the reason.

@@ -471,7 +471,9 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
               result: {
                 queue_entry_id: entry.id ?? null,
                 queue_entry_state: entry.state ?? 'QUEUED',
-                expected_merge_sha: lower(entry.headCommit?.oid) || expected,
+                // GitHub often has no merge-group head when the entry is first
+                // queued; the queue poller records it once the group is built.
+                expected_merge_sha: lower(entry.headCommit?.oid) || null,
                 merged: false,
               },
             };
@@ -498,7 +500,7 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
             result: {
               queue_entry_id: entry.id ?? null,
               queue_entry_state: entry.state ?? 'QUEUED',
-              expected_merge_sha: lower(entry.headCommit?.oid) || expected,
+              expected_merge_sha: lower(entry.headCommit?.oid) || null,
               merged: false,
             },
           };

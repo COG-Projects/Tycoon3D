@@ -18,7 +18,7 @@ import {
 } from './helpers';
 import { BREAKER_WINDOW_MS, QUEUE_RETRY_COOLDOWN_MS, INFRA_BACKOFF_MS, type QueueObservation } from '../../packages/coordinator/queue';
 
-function ejection(env: Env, cardId: string, opts: { reason?: string; before?: string | null; head?: string | null; merged?: boolean; mergeSha?: string | null; inQueue?: boolean } = {}): QueueObservation {
+function ejection(env: Env, cardId: string, opts: { reason?: string; before?: string | null; head?: string | null; merged?: boolean; mergeSha?: string | null; inQueue?: boolean; queueHead?: string | null } = {}): QueueObservation {
   const pr = env.c.getPr(cardId);
   const cb = cardBundle(cardId);
   return {
@@ -31,6 +31,7 @@ function ejection(env: Env, cardId: string, opts: { reason?: string; before?: st
     removed_before_commit: opts.before ?? pr.expected_merge_sha ?? null,
     queue_entry_id: null,
     queue_entry_state: null,
+    queue_entry_head_sha: opts.queueHead ?? null,
   };
 }
 
@@ -252,6 +253,48 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     const badHead = ejection(env, 'Q-MM', { merged: true, mergeSha: env.c.getPr('Q-MM').expected_merge_sha, head: 'f'.repeat(40) });
     env.c.applyQueueObservations([badHead]);
     expect(env.c.cardView('Q-MM').status).toBe('queued');
+    env.close();
+  });
+
+  test('merge proof tracks the merge-group head observed while queued and accepts a squash commit that equals it', async () => {
+    const env = await setupQueued('Q-GH');
+    const group = 'a'.repeat(40);
+    // Real enqueue can return before GitHub builds the group head.
+    env.c.db.query("UPDATE pull_requests SET expected_merge_sha = NULL, group_head_sha = NULL WHERE card_id = 'Q-GH'").run();
+    const queued = ejection(env, 'Q-GH', { inQueue: true, queueHead: group });
+    env.c.applyQueueObservations([queued]);
+    let pr = env.c.getPr('Q-GH');
+    expect(pr.group_head_sha).toBe(group);
+    expect(pr.expected_merge_sha).toBe(group);
+    expect(env.c.cardView('Q-GH').status).toBe('queued');
+
+    const merged = ejection(env, 'Q-GH', { merged: true, mergeSha: group, before: group });
+    expect(env.c.applyQueueObservations([merged])).toMatchObject({ applied: 1, merged: 1 });
+    pr = env.c.getPr('Q-GH');
+    expect(pr.state).toBe('merged');
+    expect(pr.merge_commit_sha).toBe(group);
+    expect(env.c.cardView('Q-GH').status).toBe('landing');
+    const accept = env.c.listOutbox().find((row) => row.action === 'accept_card')!;
+    expect(accept.payload.expected_merge_sha).toBe(group);
+    env.close();
+  });
+
+  test('merge proof accepts the old PR-head fallback only when the removal event shows the group head landed', async () => {
+    const env = await setupQueued('Q-LEG');
+    const cb = cardBundle('Q-LEG');
+    env.c.db.query('UPDATE pull_requests SET expected_merge_sha = ? WHERE card_id = ?').run(cb.headSha, 'Q-LEG');
+    const group = 'b'.repeat(40);
+    // A different group head than the merge commit is still a mismatch.
+    const wrongGroup = ejection(env, 'Q-LEG', { merged: true, mergeSha: group, before: 'c'.repeat(40) });
+    expect(env.c.applyQueueObservations([wrongGroup])).toMatchObject({ applied: 0, merged: 0, skipped: 1 });
+    expect(env.c.cardView('Q-LEG').status).toBe('queued');
+    // With the removal event proving the group head, the stale PR-head fallback is replaced.
+    const merged = ejection(env, 'Q-LEG', { merged: true, mergeSha: group, before: group });
+    expect(env.c.applyQueueObservations([merged])).toMatchObject({ applied: 1, merged: 1 });
+    const pr = env.c.getPr('Q-LEG');
+    expect(pr.expected_merge_sha).toBe(group);
+    expect(pr.state).toBe('merged');
+    expect(env.c.cardView('Q-LEG').status).toBe('landing');
     env.close();
   });
 
