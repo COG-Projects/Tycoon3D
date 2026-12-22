@@ -184,6 +184,27 @@ gate manifest was re-approved on `origin/main` after each merge; final digest
 `924d6fc044306a40d41e44c468e6010186f658b32592601eabb2df7bd11d1815` (32 paths).
 This tooling PR lands `AGENTS.md`, the role index and these notes.
 
+**Baseline record 2026-12-22 (1 h, one worker chat `agent-a1` on PC1):** the
+clock started at the first claim 13:13:28Z and the 60-min window ended
+14:13:28Z (chat ran 13:13:44–14:00:30Z). Claims 3: claim 27 (13:13:28Z,
+expired 13:23:29Z), claim 28 (13:35:32Z, expired 13:54:06Z), claim 29
+(13:58:06Z, submitted 13:59:10Z, PR #295 opened 13:59:14Z at head
+`9e69be032b283afec36ca7f8341886d326f8bae0`). Totals: 3 claims, 2 lease
+expiries, 1 submit, 0 accepted PRs, 0 reviews, 0 change rounds, 0 ejections,
+0 retries, 0 `AT_CAPACITY` waits, 0 queue waits, 0 sync windows. The only
+card was ECO-014, left `in_review`; `review.no_reviewer` fired at 14:04:11Z
+(after the window). Lesson: the chat called `worker heartbeat` only once
+mid-run, so the claim lease expired twice; PR #296/#297 add the automatic
+lease keeper.
+
+**Pre-pilot flake fix 2026-12-22 (pulled forward):** PLAN.md section 5.6 and
+the Phase 0 pre-C5 gate speed card list require an explicit timeout of at
+least 20 s on `tests/save/FND-015.test.ts:726`; QA-019..QA-023 did not
+include it. Card `QA-064` (reviewer pool draft 21, sync PR #298 `300c27e`,
+card PR #299 `e9143d1`, accepted 16:50Z) adds `}, 20_000);` to the slow
+`saveGame validates a JSON copy...` test before the pilot clock. No code
+change and no assertion change; only the timeout argument.
+
 - **Baseline (1 h):** one v5 worker chat only (`agent-a1` on PC1, 1 chat).
   Record accepted PRs, claims, submits, reviews, change rounds, ejections,
   retries, lease expiries, `AT_CAPACITY` waits, queue wait and sync windows.

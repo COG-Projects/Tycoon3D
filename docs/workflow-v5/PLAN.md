@@ -2330,3 +2330,13 @@ pilot).
   QA-051), sync idle, max independent ready set 24 (2-PC target ≥20). Ready
   to start the 1 h baseline, then the 1 h 2-PC/10-chat pilot. Not done yet:
   baseline, pilot, live docs swap, org rules UI check, v4 cleanup.
+- 2026-12-22 (pre-pilot FND-015 pull-forward; baseline recorded): the Phase 0
+  / pre-C5 gate speed item for `tests/save/FND-015.test.ts:726` (explicit
+  ≥20 s timeout, not covered by QA-019..QA-023) moved forward as card QA-064
+  before the pilot: reviewer pool draft 21, sync PR #298 (`300c27e`), card PR
+  #299 (`e9143d1`, accepted 16:50Z). The 1 h baseline (one worker chat
+  `agent-a1` on PC1, 13:13:28Z–14:13:28Z) is recorded in `PILOT-NOTES.md`
+  section 4; baseline card ECO-014 (PR #295) is still `in_review`. The
+  automatic claim lease keeper landed as PR #296 (`e057c60`) and #297
+  (`285372e`). Plan order is otherwise unchanged; next: ECO-014 review, then
+  the 1 h 2-PC / 10-chat pilot.
