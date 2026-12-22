@@ -2334,9 +2334,11 @@ pilot).
   / pre-C5 gate speed item for `tests/save/FND-015.test.ts:726` (explicit
   ≥20 s timeout, not covered by QA-019..QA-023) moved forward as card QA-064
   before the pilot: reviewer pool draft 21, sync PR #298 (`300c27e`), card PR
-  #299 (`e9143d1`, accepted 16:50Z). The 1 h baseline (one worker chat
-  `agent-a1` on PC1, 13:13:28Z–14:13:28Z) is recorded in `PILOT-NOTES.md`
-  section 4; baseline card ECO-014 (PR #295) is still `in_review`. The
-  automatic claim lease keeper landed as PR #296 (`e057c60`) and #297
-  (`285372e`). Plan order is otherwise unchanged; next: ECO-014 review, then
-  the 1 h 2-PC / 10-chat pilot.
+  #299 (`e9143d1`, accepted 16:50Z). Review 37 was claimed explicitly by
+  card id, so the older unleased ECO-014 review (PR #295) still waits and is
+  next. The 1 h baseline (one worker chat `agent-a1` on PC1,
+  13:13:28Z–14:13:28Z) is recorded in `PILOT-NOTES.md` section 4; baseline
+  card ECO-014 (PR #295) is still `in_review`. The automatic claim lease
+  keeper landed as PR #296 (`e057c60`) and #297 (`285372e`). Plan order is
+  otherwise unchanged; next: ECO-014 review, then the 1 h 2-PC / 10-chat
+  pilot.
