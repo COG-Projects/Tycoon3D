@@ -44,7 +44,7 @@ Each chat uses one slot token and one `client.json` outside the repo: `protocol:
 2. Wait for a card: `bun packages/coordinator/cli.ts worker wait --config <client.json> --cursor <last> --timeout-ms 25000`. Prefer your own `changes` card inside the 5-minute first-refusal window; otherwise take the conflict-free card the coordinator announces (unlock-first order).
 3. Claim: `worker claim --config <client.json> --card <ID> --repo <repo> --worktrees <root> --pc <pc> --slot <slot>`. It creates a fresh worktree and prints `claim_id`, `epoch`, `branch`, `base_branch`, `worktree`, `base_sha`, `scope`, `lease_expires_at` and the `V5_*` env map.
 4. Work only in the worktree and only inside the card scope. Run focused tests (and typecheck when relevant). Never run the full suite or `bun run check`. Load `.agents/skills/<name>/SKILL.md` when it fits.
-5. Keep the lease fresh: `worker heartbeat --config <client.json> --claim <claim_id>` before long steps and every few minutes.
+5. Keep the lease fresh: `worker claim` starts a background lease keeper (see `watch` in its output). If `watch.enabled` is false, run `worker heartbeat --config <client.json> --claim <claim_id>` before long steps and every few minutes.
 6. Commit in the worktree, then submit: `worker submit --config <client.json> --repo <repo> --worktrees <root> --pc <pc> --slot <slot> --card <ID> --claim <claim_id> --epoch <epoch> --title "<title>" --body-file <file>`. The card becomes `in_review`.
 7. If a review or queue ejection moves the card to `changes`, read the event and consolidated gaps, claim the new epoch into a fresh worktree, fix, commit and submit again. The old approval is void.
 8. On a submit error the claim and worktree stay in place. Fix the gap and run `worker submit` again; use `worker release` for a lost lease or abandoned work. Stop heartbeats when the chat ends.
@@ -65,6 +65,7 @@ Each chat uses one slot token and one `client.json` outside the repo: `protocol:
 | `bun packages/coordinator/cli.ts worker wait --config <client.json> --cursor <n> --timeout-ms <ms>` | Wait for a card wake |
 | `... worker claim --config <client.json> --card <ID> --repo <repo> --worktrees <root> --pc <pc> --slot <slot>` | Claim a card and create a worktree |
 | `... worker heartbeat --config <client.json> [--claim <id>]` | Refresh slot session and claim lease |
+| `... worker watch --config <client.json> --claim <id> --slot <slot>` | Lease keeper (started by `worker claim`; stops on submit, release or lease end) |
 | `... worker submit --config <client.json> --repo <repo> --worktrees <root> --pc <pc> --slot <slot> --card <ID> --claim <id> --epoch <n> --title "<t>" --body-file <f>` | Submit for review |
 | `... worker release --config <client.json> --repo <repo> --worktrees <root> --pc <pc> --slot <slot> --claim <id>` | Release a claim and remove the worktree |
 | `... worker reconcile --repo <repo> --worktrees <root> --pc <pc> --slot <slot>` | Remove leftover claim worktrees only |

@@ -15,7 +15,7 @@
 //   v5 import --db <path> --dir <backlog> [--state <state.json>] [--lock <lock>] [--git-dir <dir>] [--dry-run]
 //   v5 breaker clear --db <path> [--by <actor>]
 //   v5 cards lock|verify|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>]
-//   v5 worker wait|heartbeat|claim|submit|release|reconcile|run --config <client.json> ... (see usage)
+//   v5 worker wait|heartbeat|watch|claim|submit|release|reconcile|run --config <client.json> ... (see usage)
 //   v5 reviewer wait|packet|run|pool --config <client.json> ... (see usage)
 // Run with: bun packages/coordinator/cli.ts <command> [flags]
 
@@ -42,6 +42,13 @@ import { parseRosterConfig, roleOfSlot, validateRosterConfig } from './roster';
 import { WorkerWorktrees } from './worker';
 import { WorkerLoop, resolveClaimBase } from './worker-loop';
 import { ChatWorker, heartbeatWorker } from './worker-chat';
+import {
+  CLAIM_WATCH_MIN_MS,
+  runClaimWatch,
+  startClaimWatcher,
+  stopClaimWatcher,
+  type ClaimWatchHandle,
+} from './claim-watch';
 import { ReviewerLoop, parseReviewerVerdict } from './reviewer-loop';
 import { ensureSchema, getMeta, openDatabase, setMeta, tx } from './db';
 import { QueuePoller } from './poller';
@@ -812,6 +819,34 @@ async function adminWorker(parsed: Parsed): Promise<number> {
     printJson({ ok: true, ...result });
     return 0;
   }
+  if (parsed.sub === 'watch') {
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
+    const claimId = requiredIntFlag(parsed, 'claim');
+    const slotId = requireFlag(parsed, 'slot');
+    const intervalMs = integerFlag(parsed, 'interval-ms', CLAIM_WATCH_MIN_MS);
+    const maxMs = integerFlag(parsed, 'max-ms', CLAIM_WATCH_MIN_MS);
+    const client = createClientFromFile(configPath);
+    const controller = new AbortController();
+    const stop = (): void => controller.abort();
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    try {
+      const summary = await runClaimWatch({
+        client,
+        slotId,
+        claimId,
+        signal: controller.signal,
+        ...(intervalMs !== undefined ? { intervalMs } : {}),
+        ...(maxMs !== undefined ? { maxMs } : {}),
+        onLog: (line) => console.error(redactSecrets(line)),
+      });
+      printJson({ ok: true, ...summary });
+      return 0;
+    } finally {
+      process.removeListener('SIGINT', stop);
+      process.removeListener('SIGTERM', stop);
+    }
+  }
   const repoDir = path.resolve(requireFlag(parsed, 'repo'));
   const root = path.resolve(requireFlag(parsed, 'worktrees'));
   const pc = requireFlag(parsed, 'pc');
@@ -838,11 +873,31 @@ async function adminWorker(parsed: Parsed): Promise<number> {
   }
   if (parsed.sub === 'claim') {
     const cardId = requireFlag(parsed, 'card');
+    const configPath = path.resolve(requireFlag(parsed, 'config'));
     validateWorkerRoster(parsed, slot, pc);
     const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir);
     const baseRef = flag(parsed, 'base-ref');
     const context = await helper.claim(cardId, baseRef ? { baseRef } : {});
-    printJson({ ok: true, ...context });
+    const watchIntervalMs = integerFlag(parsed, 'watch-interval-ms', CLAIM_WATCH_MIN_MS);
+    const watchMaxMs = integerFlag(parsed, 'watch-max-ms', CLAIM_WATCH_MIN_MS);
+    const watch: ClaimWatchHandle =
+      parsed.flags['no-watch'] === true
+        ? { enabled: false, pid: null, interval_ms: null, max_ms: null, expires_at: null, state_file: null, reason: 'no_watch' }
+        : startClaimWatcher({
+            configPath,
+            slotId: slot,
+            claimId: context.claim_id,
+            cliPath: fileURLToPath(import.meta.url),
+            ...(watchIntervalMs !== undefined ? { intervalMs: watchIntervalMs } : {}),
+            ...(watchMaxMs !== undefined ? { maxMs: watchMaxMs } : {}),
+          });
+    if (!watch.enabled) {
+      const why = watch.error ?? watch.reason ?? 'disabled';
+      console.error(
+        `lease keeper not started (${why}); keep the lease fresh with worker heartbeat --config <client.json> --claim ${context.claim_id} every few minutes`,
+      );
+    }
+    printJson({ ok: true, ...context, watch });
     return 0;
   }
   if (parsed.sub === 'submit') {
@@ -873,6 +928,7 @@ async function adminWorker(parsed: Parsed): Promise<number> {
       ...(baseRef !== undefined ? { baseRef } : {}),
       ...(baseSha !== undefined ? { baseSha } : {}),
     });
+    stopClaimWatcher(slot, claimId);
     printJson({ ok: true, ...result });
     return 0;
   }
@@ -881,11 +937,12 @@ async function adminWorker(parsed: Parsed): Promise<number> {
     validateWorkerRoster(parsed, slot, pc);
     const helper = chatWorkerFromFlags(parsed, slot, worktrees, repoDir);
     const result = await helper.release(claimId);
+    stopClaimWatcher(slot, claimId);
     printJson({ ok: true, ...result });
     return 0;
   }
   if (parsed.sub !== 'run') {
-    throw new Error('usage: worker wait|heartbeat|claim|submit|release|reconcile|run --config <client.json> ... (see usage below)');
+    throw new Error('usage: worker wait|heartbeat|watch|claim|submit|release|reconcile|run --config <client.json> ... (see usage below)');
   }
   validateWorkerRoster(parsed, slot, pc);
   const workCmd = requireFlag(parsed, 'work-cmd');
@@ -1305,8 +1362,10 @@ async function main(): Promise<number> {
             '  breaker clear --db <path> [--by <actor>]',
             '  worker wait --config <client.json> [--cursor N] [--timeout-ms N] (refreshes the slot session heartbeat first)',
             '  worker heartbeat --config <client.json> [--claim <id>]',
+            '  worker watch --config <client.json> --claim <id> --slot <slot> [--interval-ms N] [--max-ms N]',
+            '        (background lease keeper; worker claim starts it, worker submit/release stops it)',
             '  worker claim --config <client.json> --card <ID> --repo <dir> --worktrees <root> --pc <pc> --slot <slot>',
-            '        [--roster <file>] [--base-ref <branch>]',
+            '        [--roster <file>] [--base-ref <branch>] [--no-watch] [--watch-interval-ms N] [--watch-max-ms N]',
             '  worker submit --config <client.json> --repo <dir> --worktrees <root> --pc <pc> --slot <slot>',
             '        --card <ID> --claim <id> --epoch <N> [--title <text>] [--body <text> | --body-file <file>]',
             '        [--base-ref <branch>] [--base-sha <sha>] [--roster <file>] [--push-timeout-ms N] [--wait-timeout-ms N]',

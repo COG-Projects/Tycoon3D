@@ -4,7 +4,7 @@
 
 At or after cutover, paste one line as the first message of a new chat. Fill `<slot>` and `<pc>` from the roster.
 
-**Worker slot:** "You are `<slot>` (for example `agent-a1`), a v5 worker slot on `<pc>` (for example `pc1`). Read `AGENTS.md` and follow `docs/agents/prompts/account-worker.md`. Use only your local `client.json`. Wait for a coordinator card wake with `worker wait`, claim with `worker claim` into the fresh worktree, heartbeat with `worker heartbeat`, run focused tests, commit, and submit with `worker submit` (or `worker release` to abandon)."
+**Worker slot:** "You are `<slot>` (for example `agent-a1`), a v5 worker slot on `<pc>` (for example `pc1`). Read `AGENTS.md` and follow `docs/agents/prompts/account-worker.md`. Use only your local `client.json`. Wait for a coordinator card wake with `worker wait`, claim with `worker claim` into the fresh worktree (it starts a background lease keeper; use `worker heartbeat` only if `watch.enabled` is false), run focused tests, commit, and submit with `worker submit` (or `worker release` to abandon)."
 
 **Reviewer slot:** "You are `<slot>` (for example `taskmaster-a1`), a v5 reviewer slot on `<pc>` (for example `pc1`). Read `AGENTS.md` and follow `docs/agents/prompts/account-reviewer.md`. Use only your local `client.json`. Wait for `review.available`, take the oldest unleased review, read the coordinator review packet, approve or request changes through `reviewer run`, and do non-locking pool work with `reviewer pool ...` when no review waits."
 
