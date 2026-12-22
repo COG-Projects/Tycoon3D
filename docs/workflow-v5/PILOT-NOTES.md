@@ -240,13 +240,13 @@ conflict-free. Ready for the 1 h 2-PC / 10-chat pilot.
   retries, lease expiries, `AT_CAPACITY` waits, queue wait and sync windows.
   Start the clock when the single worker starts its first claim; stop after
   60 min.
-- **Pilot (1 h):** after the baseline ends and its card/queue is empty,
-  start the other 9 chats: on PC1 `taskmaster-a1` +
-  `agent-a2..a4`; on PC2 `taskmaster-b1` + `agent-b1..b4` (1 Freebuff client
-  per PC, 5 chats each). Workers use `worker wait` / `claim` / `heartbeat` /
-  `submit` / `release`; reviewers use `reviewer wait` / `claim` /
-  `packet` / `heartbeat` / `approve` / `request-changes` and `reviewer pool ...`
-  when no review waits.
+- **Pilot (1 h):** the user skipped the 2-chat rehearsal and starts all 10
+  chats: on PC1 `taskmaster-a1` + `agent-a1..a4`; on PC2 `taskmaster-b1` +
+  `agent-b1..b4` (1 Freebuff client per PC, 5 chats each; the earlier
+  baseline was one worker chat only and is history). Workers use `worker
+  wait` / `claim` / `heartbeat` / `submit` / `release`; reviewers use
+  `reviewer wait` / `claim` / `packet` / `heartbeat` / `approve` /
+  `request-changes` and `reviewer pool ...` when no review waits.
 - **Record honestly:** 2 PCs, 10 chats total; exact numerators and
   denominators for runs, ejections, retries, duplicates; sync PR cycles
   (propose → approve → sync → merge → new ready card); auto-enqueue latency
@@ -277,8 +277,7 @@ conflict-free. Ready for the 1 h 2-PC / 10-chat pilot.
   `tests/architecture/**`, `packages/board/policy.ts`) are never card scope;
   gate changes are user-approved gate-maintenance PRs (`Gate-Change:`), never
   auto-enqueued.
-- `docs/ideas/**` stays untracked and out of card scope until the transition
-  workflow PR adds it to `TOOLING_PATHS` and merges.
+- `docs/ideas/**` stays untracked; it is tooling, never card scope.
 - Gate-manifest drift, rate pause, breaker, sync-window block, repeated infra
   failures and merge-proof mismatch are stop-and-investigate alerts.
 - Claim worktrees stay inside the repo: `--worktrees <repo>/.worktrees`
@@ -320,5 +319,8 @@ ready 39 (20 claimable now, 19 locked by ECO-014; max independent ready 22,
 worker), blocked 26 (16 old + 10 replaced), changes 1 (ECO-014). No ready
 card names a new card-named test file. Start: PC2 pulls main (start pack zip
 updated), the user starts the 10 chats with the `first-message-v5.md` lines,
-and the 1 h clock starts at the first claim. Gate-Change cleanup waits until
+and the 1 h clock starts at the first claim. Clients: PC1
+`%USERPROFILE%\.tycoon3d\cutover\clients\<slot>.json`; PC2
+`%USERPROFILE%\.tycoon3d\clients\<slot>.json`; roster on both PCs
+`%USERPROFILE%\.tycoon3d\pilot-roster.json`. Gate-Change cleanup waits until
 after the pilot.
