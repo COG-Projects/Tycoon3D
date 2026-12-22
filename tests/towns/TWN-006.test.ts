@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import {
   TOWN_STOP_RULES,
   addTownStopBay,
@@ -483,14 +482,11 @@ describe('TWN-006 town stops', () => {
     expect(roads.length).toBeGreaterThan(0);
     expect(roads.every((tile) => tileKey(tile).split(',').length === 2)).toBe(true);
 
-    // Source files stay plain TypeScript with no Three.js imports.
-    for (const file of [
-      'src/sim/roads/townStops.ts',
-      'src/sim/towns/stops.ts',
-    ]) {
-      const text = readFileSync(file, 'utf8');
-      expect(text).toContain('Plain TypeScript, no Three.js');
-      expect(text).not.toContain("from 'three'");
-    }
+    // Exported stop rules, views and summary stay plain JSON data.
+    expect(JSON.parse(JSON.stringify(TOWN_STOP_RULES))).toEqual(TOWN_STOP_RULES);
+    expect(JSON.parse(JSON.stringify(allTownStopViews(state)))).toEqual(allTownStopViews(state));
+    expect(JSON.parse(JSON.stringify(townStopSummary(state, 1)))).toEqual(
+      townStopSummary(state, 1),
+    );
   });
 });

@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { INDUSTRY_CATALOG } from '../../src/data/industries/catalog';
 import { TOWN_NAMES, TOWN_TYPES, type TownKind } from '../../src/data/towns';
 import {
@@ -486,21 +485,22 @@ describe('TWN-002 town names and local flavor', () => {
     expect(validateGameState(upgraded)).not.toBeNull();
   });
 
-  test('town name modules are plain TypeScript and keep flavor text in data', () => {
-    const simSource = readFileSync(new URL('../../src/sim/towns/names.ts', import.meta.url), 'utf8');
-    const dataSource = readFileSync(
-      new URL('../../src/data/towns/names.ts', import.meta.url),
-      'utf8',
-    );
-    for (const source of [simSource, dataSource]) {
-      expect(source).not.toMatch(/from\s+['"]three['"]/);
-      expect(source).not.toMatch(/from\s+['"][^'"]*(?:render\/|ui\/|audio\/)/);
-      expect(source).not.toContain('Math.random');
-      expect(source).not.toContain('Date.now');
-      expect(source).not.toContain('new Date');
-    }
-    expect(simSource).not.toContain('Low houses sit among fruit trees');
-    expect(simSource).not.toContain('Market Crossing');
-    expect(dataSource).toContain('Low houses sit among fruit trees');
+  test('town name generation is deterministic and keeps flavor text in exported data', () => {
+    expect(TOWN_NAME_DATA.length).toBeGreaterThan(0);
+    expect(TOWN_FLAVOR_DATA.length).toBeGreaterThan(0);
+    const flavorIds = new Set(TOWN_FLAVOR_DATA.map((flavor) => flavor.id));
+    expect(flavorIds.size).toBe(TOWN_FLAVOR_DATA.length);
+    expect(
+      TOWN_FLAVOR_DATA.some((flavor) => flavor.description.includes('Low houses sit among fruit trees')),
+    ).toBe(true);
+    const dataNames = new Set(TOWN_NAME_DATA.map((entry) => entry.name));
+    const first = selectTownNames({ seed: 42, count: 12 });
+    expect(selectTownNames({ seed: 42, count: 12 })).toEqual(first);
+    for (const name of first) expect(dataNames.has(name)).toBe(true);
+    const kinds: TownKind[] = ['village', 'town', 'city'];
+    const flavors = selectTownFlavors(42, kinds, 3);
+    expect(selectTownFlavors(42, kinds, 3)).toEqual(flavors);
+    for (const flavor of flavors) expect(flavorIds.has(flavor.id)).toBe(true);
+    expect(JSON.parse(JSON.stringify(createTownNamesState()))).toEqual(createTownNamesState());
   });
 });

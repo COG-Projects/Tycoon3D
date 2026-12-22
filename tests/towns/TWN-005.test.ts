@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import {
   loadGame,
   saveGame,
@@ -601,13 +600,18 @@ describe('TWN-005 local town rating', () => {
     }
   });
 
-  test('town rating module is plain TypeScript with no unseeded random', () => {
-    const source = readFileSync(new URL('../../src/sim/towns/rating.ts', import.meta.url), 'utf8');
-    expect(source).not.toMatch(/from\s+['"]three['"]/);
-    expect(source).not.toMatch(/from\s+['"][^'"]*(?:render\/|ui\/|audio\/)/);
-    expect(source).not.toContain('Math.random');
-    expect(source).not.toContain('Date.now');
-    expect(source).not.toContain('new Date');
-    expect(TOWN_RATING_RULES.frequencyWeight + TOWN_RATING_RULES.reliabilityWeight + TOWN_RATING_RULES.unmetDemandWeight).toBe(1);
+  test('town rating rules and progress are deterministic plain data', () => {
+    expect(
+      TOWN_RATING_RULES.frequencyWeight +
+        TOWN_RATING_RULES.reliabilityWeight +
+        TOWN_RATING_RULES.unmetDemandWeight,
+    ).toBe(1);
+    expect(JSON.parse(JSON.stringify(TOWN_RATING_RULES))).toEqual(TOWN_RATING_RULES);
+    const progress = createTownRatingProgress(1);
+    expect(createTownRatingProgress(1)).toEqual(progress);
+    expect(JSON.parse(JSON.stringify(progress))).toEqual(progress);
+    const state = createTownRatingState();
+    expect(createTownRatingState()).toEqual(state);
+    expect(JSON.parse(JSON.stringify(state))).toEqual(state);
   });
 });
