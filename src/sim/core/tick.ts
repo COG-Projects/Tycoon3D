@@ -14,7 +14,7 @@ import {
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveRivals } from '../rivals/liveTick';
 import { tickLiveFleet } from '../fleet/liveTick';
-import { findTruckMirror, syncFleetFromTruck } from '../fleet/state';
+import { findTruckMirror } from '../fleet/state';
 import { isStationActive } from './queries';
 import type { SimContext } from './state';
 import type { GameState } from '../types';
@@ -167,10 +167,18 @@ export function tick(ctx: SimContext): void {
     }
   }
 
-  // The legacy single truck runs its full state machine, then its fleet mirror is updated.
+  // The live truck runs its state machine through the fleet-backed truck view, so every
+  // write lands directly in fleet state. Keep the lead unit counters in step (fleet-internal).
   const t = s.truck;
   if (t) advanceTruck(ctx, t);
-  const mirror = syncFleetFromTruck(s);
+  const mirror = findTruckMirror(s);
+  if (mirror) {
+    const unit = mirror.units[0];
+    if (unit) {
+      unit.ageTicks = mirror.ticksActive;
+      unit.mileage = Math.max(unit.mileage, mirror.tripDistance);
+    }
+  }
 
   // Every other fleet vehicle runs the live fleet tick: order state machine with real
   // movement handlers, stop service, hub transfers, refits, wear and reliability.

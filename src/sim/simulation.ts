@@ -3,7 +3,7 @@ import * as queries from './core/queries';
 import { createNewGameState, createSimContext, loadSimState, type SimContext } from './core/state';
 import * as systems from './core/systems';
 import { tick as tickCore } from './core/tick';
-import { getFleetFromGameState, syncFleetFromTruck } from './fleet/state';
+import { getFleetFromGameState, installTruckProjection } from './fleet/state';
 import type { FleetState } from './fleet/types';
 import type { LiveFleet } from './fleet/liveFleet';
 import { createLiveFleetRuntime, type LiveFleetRuntime } from './fleet/liveTick';
@@ -66,6 +66,7 @@ export class Simulation implements LiveFleet {
   }
 
   set state(value: GameState) {
+    installTruckProjection(value);
     this.ctx.state = value;
   }
   get liveFleetRuntime(): LiveFleetRuntime { return this.ctx.fleet ?? (this.ctx.fleet = createLiveFleetRuntime(this.ctx.state)); }
@@ -98,20 +99,16 @@ export class Simulation implements LiveFleet {
 
   loadState(state: GameState): void {
     loadSimState(this.ctx, state);
-    syncFleetFromTruck(this.ctx.state);
   }
 
   // Fleet view of the live game state. Vehicles, routes, groups and unlocks are shared with
   // state; stops come from the legacy truck stops. Matches the v9 save shape.
   get fleet(): FleetState {
-    syncFleetFromTruck(this.ctx.state);
     return getFleetFromGameState(this.ctx.state);
   }
 
   private runAndSync(run: () => ActionResult): ActionResult {
-    const result = run();
-    if (result.ok) syncFleetFromTruck(this.ctx.state);
-    return result;
+    return run();
   }
 
   get size(): number {
@@ -301,7 +298,6 @@ export class Simulation implements LiveFleet {
 
   clearOrders(): void {
     systems.clearOrders(this.ctx);
-    syncFleetFromTruck(this.ctx.state);
   }
 
   getTruckPose(): TruckPose | null {
