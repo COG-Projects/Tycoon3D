@@ -8,7 +8,14 @@ import { MusicEngine } from './music';
 import { MIX_PRESET_NAMES, MIX_PRESETS, type MixPresetName } from './mixPresets';
 import { TRACKS, TRACK_IDS, resolveTrackId, type MusicTrackId } from './musicTracks';
 import { createNoiseBuffer } from './synth';
-import type { TransportCueHost, TransportCuePlay } from './transportVoices';
+import {
+  TRANSPORT_VOICE_BOUNDS,
+  type EngineLoopKind,
+  type TransportCueHost,
+  type TransportCuePlay,
+  type TransportLoopPlay,
+} from './transportVoices';
+import { SAMPLE_CUE_TRIM, type DecodedSample, type SampleBank } from './sampleBank';
 
 // The one entry call: installAudio(sim) after the simulation is made.
 // It adds the Sound controls, listens for input, watches toasts, and runs a small
@@ -17,6 +24,7 @@ import type { TransportCueHost, TransportCuePlay } from './transportVoices';
 let installed = false;
 let installedDirector: Director | null = null;
 let installedEngine: AudioEngine | null = null;
+let installedTransportHost: TransportAudioHost | null = null;
 
 // Live wiring made by the last installAudio call, for tests and diagnostics.
 export function getInstalledAudioDirector(): Director | null {
@@ -27,37 +35,229 @@ export function getInstalledAudioEngine(): AudioEngine | null {
   return installedEngine;
 }
 
-// Small Web Audio host for transport cues. Oscillators run at the cue's own
-// frequencies, a gain node shapes the tail, and a stereo panner follows the
-// pan from the live camera. It outputs on the gated bus given by installAudio.
-class TransportAudioHost implements TransportCueHost {
+export function getInstalledTransportAudioHost(): TransportAudioHost | null {
+  return installedTransportHost;
+}
+
+const TRANSPORT_LOOP_FADE_SECONDS = 0.12;
+const TRANSPORT_LOOP_SMOOTH_SECONDS = 0.06;
+
+export interface TransportAudioHostState {
+  readonly activeLoops: number;
+  readonly loopIds: readonly EngineLoopKind[];
+  readonly sampleCuesPlayed: number;
+  readonly fallbackCuesPlayed: number;
+}
+
+interface TransportLoopVoice {
+  readonly loopId: EngineLoopKind;
+  readonly source: AudioBufferSourceNode;
+  readonly gain: GainNode;
+  readonly panner: StereoPannerNode | null;
+  readonly baseGain: number;
+}
+
+function finiteTime(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function clampSigned(value: unknown, min: number, max: number): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  return Math.max(min, Math.min(max, n));
+}
+
+function setParamTarget(
+  param: AudioParam | undefined,
+  value: number,
+  now: number,
+  timeConstant: number,
+): void {
+  if (!param) return;
+  const target = param as AudioParam & {
+    setTargetAtTime?: (value: number, startTime: number, constant: number) => unknown;
+    cancelScheduledValues?: (startTime: number) => unknown;
+  };
+  if (typeof target.setTargetAtTime === 'function') {
+    try {
+      target.cancelScheduledValues?.(now);
+    } catch {
+      // Ignore cancellation on partial graphs.
+    }
+    target.setTargetAtTime(value, now, timeConstant);
+  } else {
+    param.value = value;
+  }
+}
+
+// Web Audio host for transport cues and engine loops. Cue samples play through
+// a gain and stereo panner with the old oscillator cue as fallback. Engine
+// loops play generated samples as long-running looping buffer sources, keyed by
+// vehicle, and fade out when they stop being requested or the audio graph resets.
+// The host outputs on the gated bus given by installAudio, so mix, mute and
+// hidden-tab rules stay in the existing engine graph.
+export class TransportAudioHost implements TransportCueHost {
+  private readonly loops = new Map<string, TransportLoopVoice>();
+  private readonly maxLoops: number;
+  private sampleCues = 0;
+  private fallbackCues = 0;
+
   constructor(
     private readonly ctx: AudioContext,
     private readonly destination: AudioNode,
-  ) {}
+    private readonly sampleBank: SampleBank | null = null,
+    options: { maxLoops?: number } = {},
+  ) {
+    const requested = options.maxLoops;
+    this.maxLoops =
+      typeof requested === 'number' && Number.isFinite(requested)
+        ? Math.max(1, Math.min(32, Math.floor(requested)))
+        : TRANSPORT_VOICE_BOUNDS.maxEngineLoops;
+  }
+
+  getDebugState(): TransportAudioHostState {
+    return {
+      activeLoops: this.loops.size,
+      loopIds: [...this.loops.values()].map((voice) => voice.loopId),
+      sampleCuesPlayed: this.sampleCues,
+      fallbackCuesPlayed: this.fallbackCues,
+    };
+  }
 
   playCue(play: TransportCuePlay): void {
     const ctx = this.ctx;
     if (!ctx || play.gain <= 0) return;
-    const now = typeof ctx.currentTime === 'number' && Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
+    const now = finiteTime(ctx.currentTime);
     const duration = Math.max(0.08, Math.min(2.5, play.durationSeconds));
+    const sample = this.sampleForCue(play.cueId);
+    if (sample && typeof ctx.createBufferSource === 'function') {
+      try {
+        this.playSampleCue(play, sample, now, duration);
+        this.sampleCues += 1;
+        return;
+      } catch {
+        // Fall back to the oscillator cue when the graph or sample fails.
+      }
+    }
+    this.fallbackCues += 1;
+    this.playOscillatorCue(play, now, duration);
+  }
+
+  // Replace the active engine loop set for this frame. Existing voices are
+  // reused across frames; stopped voices fade out and remain capped while
+  // active. `maxLoops` also caps raw caller input, not only the voice bank.
+  setLoops(loops: readonly TransportLoopPlay[]): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = finiteTime(ctx.currentTime);
+    const desired = new Map<string, TransportLoopPlay>();
+    const seen = new Set<string>();
+    if (Array.isArray(loops)) {
+      for (const play of loops) {
+        if (!play || typeof play !== 'object') continue;
+        if (!Number.isFinite(play.gain) || play.gain <= 0) continue;
+        const key = `${play.family}:${String(play.vehicleId)}`;
+        if (seen.has(key)) continue;
+        const existing = this.loops.get(key);
+        const reusable = existing !== undefined && existing.loopId === play.loopId;
+        // A new voice with no decoded sample cannot start; skip it without
+        // consuming one of the loop slots so usable vehicles still fill the cap.
+        if (!reusable && !this.sampleForLoop(play.loopId)) continue;
+        if (desired.size >= this.maxLoops) break;
+        seen.add(key);
+        desired.set(key, play);
+      }
+    }
+
+    for (const [key, voice] of [...this.loops]) {
+      const next = desired.get(key);
+      if (!next || next.loopId !== voice.loopId) {
+        this.fadeOutLoop(voice, now);
+        this.loops.delete(key);
+      }
+    }
+
+    for (const [key, play] of desired) {
+      let voice = this.loops.get(key);
+      if (!voice) {
+        voice = this.createLoopVoice(play, now) ?? undefined;
+        if (!voice) continue;
+        this.loops.set(key, voice);
+      }
+      this.updateLoopVoice(voice, play, now);
+    }
+  }
+
+  dispose(): void {
+    const now = finiteTime(this.ctx.currentTime);
+    for (const voice of this.loops.values()) this.fadeOutLoop(voice, now);
+    this.loops.clear();
+  }
+
+  private sampleForCue(cueId: string): DecodedSample | null {
+    if (!this.sampleBank || !this.sampleBank.has(cueId)) return null;
+    return this.sampleBank.get(cueId) ?? null;
+  }
+
+  private sampleForLoop(loopId: EngineLoopKind): DecodedSample | null {
+    if (!this.sampleBank || !this.sampleBank.has(loopId)) return null;
+    return this.sampleBank.peek(loopId) ?? this.sampleBank.get(loopId);
+  }
+
+  private playSampleCue(
+    play: TransportCuePlay,
+    sample: DecodedSample,
+    now: number,
+    duration: number,
+  ): void {
+    const ctx = this.ctx;
+    const gain = ctx.createGain();
+    const level = Math.max(0.0002, Math.min(1, play.gain) * sample.gain * SAMPLE_CUE_TRIM);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(level, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(clampSigned(play.pan, -1, 1), now);
+      panner.connect(this.destination);
+      gain.connect(panner);
+    } else {
+      gain.connect(this.destination);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = sample.buffer;
+    source.loop = false;
+    const rate = source.playbackRate as (AudioParam & { setValueAtTime?: (v: number, t: number) => unknown }) | undefined;
+    if (rate) {
+      if (typeof rate.setValueAtTime === 'function') rate.setValueAtTime(1, now);
+      else rate.value = 1;
+    }
+    source.connect(gain);
+    source.start(now);
+    if (typeof source.stop === 'function') {
+      try {
+        source.stop(now + duration + 0.02);
+      } catch {
+        // Ignore a stop failure on partial graphs.
+      }
+    }
+  }
+
+  private playOscillatorCue(play: TransportCuePlay, now: number, duration: number): void {
+    const ctx = this.ctx;
     try {
       const gain = ctx.createGain();
       const level = Math.max(0.0002, Math.min(1, play.gain) * 0.12);
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.linearRampToValueAtTime(level, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-      let output: AudioNode = gain;
       if (typeof ctx.createStereoPanner === 'function') {
         const panner = ctx.createStereoPanner();
         panner.pan.setValueAtTime(Math.max(-1, Math.min(1, play.pan)), now);
         panner.connect(this.destination);
-        output = gain;
         gain.connect(panner);
       } else {
         gain.connect(this.destination);
       }
-      void output;
       for (const freq of play.freqs.slice(0, 3)) {
         const osc = ctx.createOscillator();
         osc.type = 'triangle';
@@ -70,10 +270,83 @@ class TransportAudioHost implements TransportCueHost {
       // A partial audio graph in tests stays silent without stopping the game.
     }
   }
+
+  private createLoopVoice(play: TransportLoopPlay, now: number): TransportLoopVoice | null {
+    const ctx = this.ctx;
+    const sample = this.sampleForLoop(play.loopId);
+    if (!sample) return null;
+    if (typeof ctx.createBufferSource !== 'function' || typeof ctx.createGain !== 'function') return null;
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = sample.buffer;
+      source.loop = true;
+      if (source.playbackRate) {
+        const rate = clampSigned(play.rate, 0.5, 2);
+        const param = source.playbackRate as AudioParam & { setValueAtTime?: (v: number, t: number) => unknown };
+        if (typeof param.setValueAtTime === 'function') param.setValueAtTime(rate, now);
+        else param.value = rate;
+      }
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      let panner: StereoPannerNode | null = null;
+      if (typeof ctx.createStereoPanner === 'function') {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = clampSigned(play.pan, -1, 1);
+        gain.connect(panner);
+        panner.connect(this.destination);
+      } else {
+        gain.connect(this.destination);
+      }
+      source.connect(gain);
+      source.start(now);
+      return {
+        loopId: play.loopId,
+        source,
+        gain,
+        panner,
+        baseGain: sample.gain * SAMPLE_CUE_TRIM,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private updateLoopVoice(voice: TransportLoopVoice, play: TransportLoopPlay, now: number): void {
+    const targetGain = clampSigned(play.gain, 0, 1) * voice.baseGain;
+    setParamTarget(voice.gain.gain, targetGain, now, TRANSPORT_LOOP_SMOOTH_SECONDS);
+    if (voice.panner) {
+      setParamTarget(voice.panner.pan, clampSigned(play.pan, -1, 1), now, TRANSPORT_LOOP_SMOOTH_SECONDS);
+    }
+    if (voice.source.playbackRate) {
+      setParamTarget(
+        voice.source.playbackRate,
+        clampSigned(play.rate, 0.5, 2),
+        now,
+        TRANSPORT_LOOP_SMOOTH_SECONDS,
+      );
+    }
+  }
+
+  private fadeOutLoop(voice: TransportLoopVoice, now: number): void {
+    // Use a short constant so the gain is below -35 dB when the source stops.
+    setParamTarget(voice.gain.gain, 0, now, TRANSPORT_LOOP_FADE_SECONDS / 4);
+    if (typeof voice.source.stop === 'function') {
+      try {
+        voice.source.stop(now + TRANSPORT_LOOP_FADE_SECONDS);
+      } catch {
+        // Already stopped.
+      }
+    }
+  }
 }
 
-export function createTransportAudioHost(ctx: AudioContext, destination: AudioNode): TransportCueHost {
-  return new TransportAudioHost(ctx, destination);
+export function createTransportAudioHost(
+  ctx: AudioContext,
+  destination: AudioNode,
+  sampleBank?: SampleBank | null,
+  options: { maxLoops?: number } = {},
+): TransportAudioHost {
+  return new TransportAudioHost(ctx, destination, sampleBank ?? null, options);
 }
 
 const TOOL_KEYS = new Set([
@@ -143,7 +416,13 @@ export function installAudio(sim: Simulation): void {
       typeof (ctx as AudioContext).createGain === 'function'
     ) {
       try {
-        director.setTransportHost(createTransportAudioHost(ctx as AudioContext, transportBus));
+        const host = createTransportAudioHost(
+          ctx as AudioContext,
+          transportBus,
+          engine.getSampleBank(),
+        );
+        installedTransportHost = host;
+        director.setTransportHost(host);
       } catch {
         // Keep the engine.play fallback when the host cannot be built.
       }
