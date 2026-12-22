@@ -500,7 +500,8 @@ describe('v5 chat worker CLI (C7)', () => {
             pcs: [{ id: 'pc1', account: 'a', host: '127.0.0.1', coordinator: true, workers: ['agent-a1'], reviewers: ['taskmaster-a1'], max_open: 5 }],
           }),
         );
-        const baseArgs = ['--config', configFile, '--repo', env.repoDir, '--worktrees', root, '--pc', 'pc1', '--slot', 'agent-a1'];
+        // The automatic lease keeper is tested in claim-watch.test.ts; keep this flow deterministic.
+        const baseArgs = ['--config', configFile, '--repo', env.repoDir, '--worktrees', root, '--pc', 'pc1', '--slot', 'agent-a1', '--no-watch'];
 
         // wait: refreshes the slot session heartbeat, then gets the claimable card at once.
         const waitRes = await runCliAsync(['worker', 'wait', '--config', configFile, '--cursor', '0', '--timeout-ms', '200'], 30_000);
