@@ -11,9 +11,14 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CLAIM_HEARTBEAT_MS } from './contract';
 
-/** How often the keeper refreshes the slot session and the claim lease. */
-export const CLAIM_WATCH_INTERVAL_MS = 30_000;
+/**
+ * How often the keeper refreshes the slot session and the claim lease: half
+ * the 60 s contract heartbeat (PLAN 5.3), so the 60 s slot session online
+ * window never lapses between beats.
+ */
+export const CLAIM_WATCH_INTERVAL_MS = CLAIM_HEARTBEAT_MS / 2;
 /** Default maximum lifetime of one keeper (the claim lease is 10 minutes). */
 export const CLAIM_WATCH_MAX_MS = 60 * 60 * 1000;
 /** Smallest accepted interval or lifetime (tests use short values). */
@@ -156,6 +161,11 @@ function codeOf(error: unknown): string {
   return typeof code === 'string' && code.length > 0 ? code : 'ERROR';
 }
 
+function normalizeTiming(value: number | undefined, fallback: number): number {
+  const ms = Math.trunc(value ?? fallback);
+  return Number.isFinite(ms) ? Math.max(CLAIM_WATCH_MIN_MS, ms) : Math.max(CLAIM_WATCH_MIN_MS, fallback);
+}
+
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
@@ -182,8 +192,8 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 export async function runClaimWatch(options: RunClaimWatchOptions): Promise<ClaimWatchSummary> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? defaultSleep;
-  const intervalMs = Math.max(CLAIM_WATCH_MIN_MS, Math.trunc(options.intervalMs ?? CLAIM_WATCH_INTERVAL_MS));
-  const maxMs = Math.max(CLAIM_WATCH_MIN_MS, Math.trunc(options.maxMs ?? CLAIM_WATCH_MAX_MS));
+  const intervalMs = normalizeTiming(options.intervalMs, CLAIM_WATCH_INTERVAL_MS);
+  const maxMs = normalizeTiming(options.maxMs, CLAIM_WATCH_MAX_MS);
   const claimId = options.claimId;
   const log = options.onLog ?? (() => {});
   const paths = claimWatchPaths(options.slotId, claimId, options.stateDir);
@@ -256,8 +266,8 @@ export async function runClaimWatch(options: RunClaimWatchOptions): Promise<Clai
  */
 export function startClaimWatcher(options: StartClaimWatchOptions): ClaimWatchHandle {
   const now = options.now ?? Date.now;
-  const intervalMs = Math.max(CLAIM_WATCH_MIN_MS, Math.trunc(options.intervalMs ?? CLAIM_WATCH_INTERVAL_MS));
-  const maxMs = Math.max(CLAIM_WATCH_MIN_MS, Math.trunc(options.maxMs ?? CLAIM_WATCH_MAX_MS));
+  const intervalMs = normalizeTiming(options.intervalMs, CLAIM_WATCH_INTERVAL_MS);
+  const maxMs = normalizeTiming(options.maxMs, CLAIM_WATCH_MAX_MS);
   const startedAt = now();
   const paths = claimWatchPaths(options.slotId, options.claimId, options.stateDir);
   const base = {

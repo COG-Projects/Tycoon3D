@@ -59,7 +59,7 @@ releases its locks, and ends the claim (`claim.state = 'redefine'`).
 | Constant | Value | Meaning |
 |---|---|---|
 | `CLAIM_LEASE_MS` | 10 min | Claim lease, only in `claimed` / `submitting`; ends atomically at submit |
-| `CLAIM_HEARTBEAT_MS` | 60 s | Claim heartbeat interval (client) |
+| `CLAIM_HEARTBEAT_MS` | 60 s | Claim heartbeat interval (client); the chat lease keeper (`worker watch`) beats every 30 s (half this) so the 60 s slot session stays online |
 | `CLAIM_WARN_MS` | 2 min | Client warning before expiry |
 | `PUSH_HARD_ABORT_MS` | 60 s | In-flight push with no completion is aborted on lease sweep |
 | `REVIEW_LEASE_MS` | 15 min | Review lease, slides with heartbeat |

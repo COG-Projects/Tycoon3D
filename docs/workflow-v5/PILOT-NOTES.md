@@ -204,6 +204,15 @@ This tooling PR lands `AGENTS.md`, the role index and these notes.
 - **Stop:** chats finish or release claims first, then stop the coordinator
   (Ctrl+C writes a final backup). Do not run `worker reconcile` while a claim
   is live.
+- **Lease keeper (PR #296):** `worker claim` starts a detached lease keeper
+  that refreshes the slot session and claim lease every 30 s for up to 60 min
+  (`--watch-max-ms <ms>` changes the limit) and stops on submit, release or
+  lease end. `--no-watch` turns it off; the worker then runs `worker heartbeat`
+  by hand. If a chat dies without submitting or releasing, its keeper holds
+  the claim for up to 60 min: free it from any terminal with
+  `worker release --config <that slot's client.json> --repo <repo> --worktrees <root> --pc <pc> --slot <slot> --claim <id>`
+  (this also stops the keeper). Keep one card under 60 min per claim, or pass a
+  larger `--watch-max-ms`.
 
 ## 5. Rules that stay true during the pilot
 
