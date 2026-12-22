@@ -4,12 +4,16 @@ import { SETTINGS } from '../../src/data/settings';
 import {
   LOAN_RULES,
   accrueDailyInterest,
+  accrueLiveLoanInterest,
+  activateLiveLoans,
+  areLiveLoansActive,
   borrowLoan,
   checkBorrowLoan,
   checkRepayLoan,
   getActiveLoans,
   getDailyInterest,
   getLoan,
+  getLoanRulesForState,
   getLoanTotals,
   getLoans,
   getTotalDebt,
@@ -20,6 +24,7 @@ import {
   type LoanRules,
   type RepayLoanRequest,
 } from '../../src/sim/economy/loans';
+import { applyDifficulty } from '../../src/sim/economy/difficulty';
 import { ledgerTotals, reconcileCash, validateLedger } from '../../src/sim/economy/ledger';
 import { Simulation } from '../../src/sim/simulation';
 import type { GameState } from '../../src/sim/types';
@@ -1017,6 +1022,132 @@ describe('ECO-002 loans and daily interest', () => {
     expect(repayLoan(state, { loanId: b.id, amount: 1_000 }).ok).toBe(true);
     expect(getLoan(state, b.id)).toMatchObject({ balance: 1_000, status: 'active' });
     expect(getLoan(state, a.id)).toBe(getLoans(state)[0]);
+    expect(validateLoans(state)).toEqual([]);
+    expect(validateGameState(plain(sim))).not.toBeNull();
+  });
+
+  test('borrow and repay limits follow the difficulty stored on the game state', () => {
+    // Normal is the default and matches the shared rules.
+    const normal = freshSim();
+    expect(getLoanRulesForState(normal.state)).toEqual(LOAN_RULES);
+    expect(borrowLoan(normal.state, { amount: 10_000 }).ok).toBe(true);
+    expect(borrowLoan(normal.state, { amount: 10_000 }).ok).toBe(true);
+    expect(borrowLoan(normal.state, { amount: 500 })).toEqual({
+      ok: false,
+      error: 'Total debt cannot pass $20000.',
+    });
+
+    // Hard: $5,000 per loan, $8,000 total debt and 2 active loans.
+    const hard = freshSim();
+    expect(applyDifficulty(hard.state, 'hard').ok).toBe(true);
+    expect(getLoanRulesForState(hard.state)).toEqual({
+      minLoan: 500,
+      maxLoan: 5_000,
+      maxDebt: 8_000,
+      maxActiveLoans: 2,
+      dailyInterestRate: LOAN_RULES.dailyInterestRate,
+    });
+    expect(checkBorrowLoan(hard.state, { amount: 5_001 })).toEqual({
+      ok: false,
+      error: 'Loan amount can be at most $5000.',
+    });
+    expect(borrowLoan(hard.state, { amount: 5_000 }).ok).toBe(true);
+    expect(borrowLoan(hard.state, { amount: 4_000 })).toEqual({
+      ok: false,
+      error: 'Total debt cannot pass $8000.',
+    });
+    expect(borrowLoan(hard.state, { amount: 3_000 }).ok).toBe(true);
+    expect(hard.state.company.debt).toBe(8_000);
+    expect(borrowLoan(hard.state, { amount: 500 })).toEqual({
+      ok: false,
+      error: 'You can have at most 2 active loans.',
+    });
+    expect(hard.state.money).toBe(25_000 + 8_000);
+    expect(validateLoans(hard.state)).toEqual([]);
+
+    // Easy: $20,000 per loan, $50,000 total debt and 5 active loans.
+    const easy = freshSim();
+    expect(applyDifficulty(easy.state, 'easy').ok).toBe(true);
+    expect(getLoanRulesForState(easy.state)).toEqual({
+      minLoan: 500,
+      maxLoan: 20_000,
+      maxDebt: 50_000,
+      maxActiveLoans: 5,
+      dailyInterestRate: LOAN_RULES.dailyInterestRate,
+    });
+    expect(borrowLoan(easy.state, { amount: 20_000 }).ok).toBe(true);
+    expect(borrowLoan(easy.state, { amount: 20_000 }).ok).toBe(true);
+    expect(borrowLoan(easy.state, { amount: 10_000 }).ok).toBe(true);
+    expect(easy.state.company.debt).toBe(50_000);
+    expect(borrowLoan(easy.state, { amount: 500 })).toEqual({
+      ok: false,
+      error: 'Total debt cannot pass $50000.',
+    });
+
+    // Explicit rules still override the difficulty limits.
+    const custom = freshSim();
+    expect(applyDifficulty(custom.state, 'hard').ok).toBe(true);
+    expect(
+      borrowLoan(custom.state, { amount: 6_000 }, { rules: { maxLoan: 10_000 } }).ok,
+    ).toBe(true);
+
+    // An unknown difficulty is rejected without changing the state.
+    const broken = freshSim();
+    const brokenRaw = plain(broken) as PlainState & { difficulty?: unknown };
+    brokenRaw.difficulty = 'nightmare';
+    const before = JSON.stringify(brokenRaw);
+    expect(borrowLoan(brokenRaw, { amount: 1_000 })).toEqual({
+      ok: false,
+      error: 'Unknown difficulty: nightmare.',
+    });
+    expect(checkBorrowLoan(brokenRaw, { amount: 1_000 })).toEqual({
+      ok: false,
+      error: 'Unknown difficulty: nightmare.',
+    });
+    expect(JSON.stringify(brokenRaw)).toBe(before);
+  });
+
+  test('live loan interest posts once per loan per day from the tick and never twice', () => {
+    const sim = freshSim();
+    const state = sim.state;
+    const big = borrowOk(state, 10_000);
+    expect(areLiveLoansActive(state)).toBe(false);
+
+    // Library-only states do not accrue on tick: existing callers keep manual accrual.
+    tickDay(sim);
+    expect(state.day).toBe(1);
+    expect(state.ledger.filter((entry) => entry.category === 'loan_interest')).toEqual([]);
+    expect(big.lastInterestDay).toBe(0);
+
+    // Opening the live loan path turns on daily tick accrual and settles the missed day.
+    activateLiveLoans(state);
+    expect(areLiveLoansActive(state)).toBe(true);
+    const settle = accrueLiveLoanInterest(state);
+    expect(settle.charges).toEqual([{ loanId: big.id, days: 1, amount: 10 }]);
+    expect(state.ledger.filter((entry) => entry.category === 'loan_interest').length).toBe(1);
+
+    // The next day rollover posts one interest row for each active loan.
+    const small = borrowOk(state, 500);
+    tickDay(sim);
+    expect(state.day).toBe(2);
+    const dayTwoEntries = state.ledger.filter(
+      (entry) => entry.category === 'loan_interest' && entry.day === 2,
+    );
+    expect(dayTwoEntries.map((entry) => entry.refId)).toEqual([big.id, small.id]);
+    expect(dayTwoEntries.map((entry) => entry.amount)).toEqual([-10, -1]);
+    expect(big.lastInterestDay).toBe(2);
+    expect(small.lastInterestDay).toBe(2);
+
+    // Repeated calls on the same day never post a second row.
+    const ledgerCount = state.ledger.length;
+    expect(accrueLiveLoanInterest(state)).toEqual({ charges: [], totalInterest: 0, entries: [] });
+    expect(accrueDailyInterest(state)).toEqual({ charges: [], totalInterest: 0, entries: [] });
+    expect(state.ledger.length).toBe(ledgerCount);
+    expect(big.interestPaid).toBe(20);
+    expect(small.interestPaid).toBe(1);
+    expect(state.money).toBe(OPENING + 10_500 - 21);
+    expect(state.company.debt).toBe(10_500);
+    expect(reconcileCash(state.ledger, OPENING, state.money).balanced).toBe(true);
     expect(validateLoans(state)).toEqual([]);
     expect(validateGameState(plain(sim))).not.toBeNull();
   });

@@ -11,6 +11,7 @@ import {
   progressPerTick,
   runRecipe,
 } from '../cargo/recipes';
+import { accrueLiveLoanInterest } from '../economy/loans';
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveRivals } from '../rivals/liveTick';
 import { tickLiveFleet } from '../fleet/liveTick';
@@ -123,6 +124,9 @@ export function tick(ctx: SimContext): void {
     // RIV-016: on the live day rollover once, advance rival companies, market state and
     // scenario goals. The runtime is idempotent per game day and safe for old saves.
     tickLiveRivals(s);
+    // ECO-013: on live games, charge one day of active loan interest once per day rollover.
+    // The accrual is idempotent per loan per day; states without live loans are untouched.
+    accrueLiveLoanInterest(s);
   }
 
   // Legacy stock cache: producers make output from nothing; processors turn input into

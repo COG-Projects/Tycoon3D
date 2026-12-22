@@ -1,6 +1,19 @@
 import { DEFAULT_LEDGER_NOTES } from '../../sim/economy/ledger';
 import { companyValueBreakdown } from '../../sim/economy/companyValue';
-import { getLoanTotals, getTotalDebt } from '../../sim/economy/loans';
+import {
+  LOAN_RULES,
+  accrueDailyInterest,
+  activateLiveLoans,
+  borrowLoan,
+  getActiveLoans,
+  getDailyInterest,
+  getLoanRulesForState,
+  getLoanTotals,
+  getTotalDebt,
+  repayLoan,
+  type LoanActionResult,
+  type LoanRules,
+} from '../../sim/economy/loans';
 import {
   buildGameReports,
   reportsToGraph,
@@ -18,6 +31,8 @@ import { DEALERSHIP_VEHICLE_REGISTRY } from './dealership';
 // company value breakdown. The panel shows cash, debt, income, expenses, profit and the
 // company value inputs (cash, resale, infrastructure, contracts, debt, total). Graphs are
 // built from the report graph series and downsample long ranges so labels stay readable.
+// ECO-013 adds live borrow and repay controls: preset and max borrow buttons and per-loan
+// repay buttons that obey cash, the difficulty limits and the shared loan rules.
 
 const DEFAULT_MAX_CHART_POINTS = 24;
 
@@ -94,6 +109,23 @@ export interface FinanceDayRow {
   readonly vehicles: number;
 }
 
+export interface FinanceLoanRow {
+  readonly id: number;
+  readonly balance: number;
+  readonly dailyRate: number;
+  readonly dailyInterest: number;
+  readonly takenDay: number;
+  readonly interestPaid: number;
+}
+
+export interface FinanceLoanRulesView {
+  readonly minLoan: number;
+  readonly maxLoan: number;
+  readonly maxDebt: number;
+  readonly maxActiveLoans: number;
+  readonly dailyInterestRate: number;
+}
+
 export interface FinancePanelView {
   readonly summary: FinanceSummaryView;
   readonly valueInputs: readonly FinanceValueInputRow[];
@@ -104,6 +136,9 @@ export interface FinancePanelView {
   readonly toDay: number;
   readonly reports: CompanyReports;
   readonly graph: ReportGraphSeries;
+  readonly loans: readonly FinanceLoanRow[];
+  readonly loanRules: FinanceLoanRulesView;
+  readonly loanCapacity: number;
 }
 
 function formatSigned(value: number): string {
@@ -261,6 +296,27 @@ export function buildFinancePanelView(input: FinancePanelInput): FinancePanelVie
     debt,
   });
   const loanTotals = getLoanTotals(state);
+  let loanRules: LoanRules;
+  try {
+    loanRules = getLoanRulesForState(state);
+  } catch {
+    // Unknown stored difficulty: show the shared defaults; borrow actions still report it.
+    loanRules = { ...LOAN_RULES };
+  }
+  const loanRows: FinanceLoanRow[] = [];
+  for (const loan of getActiveLoans(state)) {
+    loanRows.push(
+      Object.freeze({
+        id: loan.id,
+        balance: loan.balance,
+        dailyRate: loan.dailyRate,
+        dailyInterest: getDailyInterest(loan.balance, loan.dailyRate),
+        takenDay: loan.takenDay,
+        interestPaid: loan.interestPaid,
+      }),
+    );
+  }
+  const loanCapacity = Math.max(0, loanRules.maxDebt - loanDebt);
 
   const summary: FinanceSummaryView = Object.freeze({
     cash,
@@ -309,6 +365,9 @@ export function buildFinancePanelView(input: FinancePanelInput): FinancePanelVie
     toDay: reports.toDay,
     reports,
     graph,
+    loans: Object.freeze(loanRows),
+    loanRules: Object.freeze({ ...loanRules }),
+    loanCapacity,
   });
 }
 
@@ -325,6 +384,7 @@ export class FinancePanel {
   private root: HTMLElement | null = null;
   private input: FinancePanelInput | null = null;
   private view: FinancePanelView | null = null;
+  private notice: { kind: 'info' | 'error'; text: string } | null = null;
 
   mount(root: HTMLElement): void {
     if (!root || typeof root.addEventListener !== 'function') {
@@ -341,6 +401,12 @@ export class FinancePanel {
 
   update(input: FinancePanelInput): void {
     this.input = input;
+    if (input && input.state) {
+      // ECO-013: the panel is the live owner of the loan book. Opening it turns on daily
+      // interest in the core tick and settles any full days since the last interest day.
+      activateLiveLoans(input.state);
+      accrueDailyInterest(input.state);
+    }
     this.view = buildFinancePanelView(input);
     this.render();
   }
@@ -351,6 +417,44 @@ export class FinancePanel {
 
   getView(): FinancePanelView | null {
     return this.view;
+  }
+
+  // Borrow through the shared loan rules (difficulty limits apply) and refresh the panel.
+  borrow(amount: number): LoanActionResult {
+    const input = this.input;
+    if (!input) {
+      this.notice = { kind: 'error', text: 'Finance data is not ready yet.' };
+      return { ok: false, error: 'Finance data is not ready yet.' };
+    }
+    const result = borrowLoan(input.state, { amount });
+    this.notice = result.ok
+      ? { kind: 'info', text: `Borrowed ${formatMoney(amount)}.` }
+      : { kind: 'error', text: `Borrow failed: ${result.error ?? 'not allowed.'}` };
+    this.update(input);
+    return result;
+  }
+
+  // Repay one loan through the shared repayment checks and refresh the panel.
+  repay(loanId: number, amount: number): LoanActionResult {
+    const input = this.input;
+    if (!input) {
+      this.notice = { kind: 'error', text: 'Finance data is not ready yet.' };
+      return { ok: false, error: 'Finance data is not ready yet.' };
+    }
+    const result = repayLoan(input.state, { loanId, amount });
+    if (result.ok) {
+      const paidOff = result.loan?.status === 'paid';
+      this.notice = {
+        kind: 'info',
+        text: paidOff
+          ? `Loan #${loanId} paid off.`
+          : `Repaid ${formatMoney(amount)} on loan #${loanId}.`,
+      };
+    } else {
+      this.notice = { kind: 'error', text: `Repayment failed: ${result.error ?? 'not allowed.'}` };
+    }
+    this.update(input);
+    return result;
   }
 
   private render(): void {
@@ -422,6 +526,7 @@ export class FinancePanel {
       `Interest paid ${formatMoney(view.summary.loanInterestPaid)} · ` +
       `Fleet vehicles: ${view.reports.fleetSnapshot.vehicleCount}`;
     panel.append(loans);
+    panel.append(this.renderLoanControls(view));
 
     const charts = el('section', 'finance-charts');
     const chartsTitle = el('h3', 'finance-section-title');
@@ -434,6 +539,150 @@ export class FinancePanel {
     panel.append(this.renderDays(view));
 
     root.append(panel);
+  }
+
+  private renderLoanControls(view: FinancePanelView): HTMLElement {
+    const section = el('section', 'finance-loan-controls');
+    const title = el('h3', 'finance-section-title');
+    title.textContent = 'Borrow and repay';
+    section.append(title);
+    const rules = view.loanRules;
+    const ruleLine = el('p', 'finance-loan-rules');
+    ruleLine.textContent =
+      `Loan limits: ${formatMoney(rules.minLoan)} to ${formatMoney(rules.maxLoan)} per loan · ` +
+      `${rules.maxActiveLoans} active loans max · ${formatMoney(rules.maxDebt)} debt max · ` +
+      `${(rules.dailyInterestRate * 100).toFixed(2)}% per day · ` +
+      `Borrow capacity ${formatMoney(view.loanCapacity)}`;
+    section.append(ruleLine);
+
+    if (this.notice) {
+      const notice = el('p', `finance-loan-message ${this.notice.kind}`);
+      notice.dataset.kind = this.notice.kind;
+      notice.textContent = this.notice.text;
+      section.append(notice);
+    }
+
+    const makeButton = (
+      className: string,
+      text: string,
+      enabled: boolean,
+      reason: string,
+    ): HTMLButtonElement => {
+      const button = el('button', className);
+      button.type = 'button';
+      button.textContent = text;
+      button.disabled = !enabled;
+      button.title = enabled ? text : `${text}: ${reason}`;
+      button.setAttribute('aria-label', button.title);
+      return button;
+    };
+
+    const activeCount = view.loans.length;
+    const maxedLoans = activeCount >= rules.maxActiveLoans;
+    const noCapacity = view.loanCapacity < rules.minLoan;
+    const borrowBlock = el('div', 'finance-borrow');
+    const borrowTitle = el('h4', 'finance-loan-subtitle');
+    borrowTitle.textContent = 'Borrow';
+    borrowBlock.append(borrowTitle);
+    const borrowHint = el('p', 'finance-borrow-hint');
+    if (maxedLoans) {
+      borrowHint.textContent = `Cannot borrow: at most ${rules.maxActiveLoans} active loans.`;
+    } else if (noCapacity) {
+      borrowHint.textContent =
+        `Cannot borrow: debt limit ${formatMoney(rules.maxDebt)} leaves less than the minimum loan ` +
+        `${formatMoney(rules.minLoan)}.`;
+    } else {
+      borrowHint.textContent =
+        `Cash ${formatMoney(view.summary.cash)} · Borrow capacity ${formatMoney(view.loanCapacity)}.`;
+    }
+    borrowBlock.append(borrowHint);
+    const borrowActions = el('div', 'finance-borrow-actions');
+    const borrowAmounts: number[] = [];
+    const addBorrow = (amount: number): void => {
+      if (!Number.isInteger(amount) || amount < rules.minLoan || amount > rules.maxLoan) return;
+      if (borrowAmounts.includes(amount)) return;
+      borrowAmounts.push(amount);
+    };
+    addBorrow(rules.minLoan);
+    addBorrow(1_000);
+    addBorrow(5_000);
+    addBorrow(10_000);
+    addBorrow(rules.maxLoan);
+    const maxBorrow = Math.min(rules.maxLoan, Math.floor(view.loanCapacity));
+    const showMaxBorrow = maxBorrow >= rules.minLoan && !borrowAmounts.includes(maxBorrow);
+    if (showMaxBorrow) borrowAmounts.push(maxBorrow);
+    borrowAmounts.sort((a, b) => a - b);
+    const borrowReason = maxedLoans
+      ? `at most ${rules.maxActiveLoans} active loans.`
+      : `debt limit ${formatMoney(rules.maxDebt)} reached.`;
+    for (const amount of borrowAmounts) {
+      const label =
+        showMaxBorrow && amount === maxBorrow
+          ? `Borrow max ${formatMoney(amount)}`
+          : `Borrow ${formatMoney(amount)}`;
+      const enabled = !maxedLoans && amount <= view.loanCapacity;
+      const button = makeButton('finance-borrow-btn', label, enabled, borrowReason);
+      button.dataset.action = 'borrow';
+      button.dataset.amount = String(amount);
+      button.addEventListener('click', () => {
+        this.borrow(amount);
+      });
+      borrowActions.append(button);
+    }
+    borrowBlock.append(borrowActions);
+    section.append(borrowBlock);
+
+    const repayBlock = el('div', 'finance-repay');
+    const repayTitle = el('h4', 'finance-loan-subtitle');
+    repayTitle.textContent = 'Active loans';
+    repayBlock.append(repayTitle);
+    if (view.loans.length === 0) {
+      const empty = el('p', 'finance-no-loans');
+      empty.textContent = 'No active loans.';
+      repayBlock.append(empty);
+    } else {
+      for (const loan of view.loans) {
+        const row = el('div', 'finance-loan-row');
+        row.dataset.loanId = String(loan.id);
+        const info = el('span', 'finance-loan-info');
+        info.textContent =
+          `Loan #${loan.id}: balance ${formatMoney(loan.balance)} · ` +
+          `${(loan.dailyRate * 100).toFixed(2)}% per day (${formatMoney(loan.dailyInterest)} per day) · ` +
+          `interest paid ${formatMoney(loan.interestPaid)} · taken day ${loan.takenDay}`;
+        row.append(info);
+        const repayActions = el('div', 'finance-repay-actions');
+        const repayAmounts: number[] = [];
+        const addRepay = (amount: number): void => {
+          const whole = Math.floor(amount);
+          if (whole < 1 || whole > loan.balance) return;
+          if (repayAmounts.includes(whole)) return;
+          repayAmounts.push(whole);
+        };
+        addRepay(100);
+        addRepay(500);
+        addRepay(loan.balance);
+        addRepay(Math.min(loan.balance, Math.floor(view.summary.cash)));
+        repayAmounts.sort((a, b) => a - b);
+        for (const amount of repayAmounts) {
+          const isFull = amount === loan.balance;
+          const label = isFull ? `Repay full ${formatMoney(amount)}` : `Repay ${formatMoney(amount)}`;
+          const enabled = view.summary.cash >= amount;
+          const button = makeButton('finance-repay-btn', label, enabled, 'not enough cash.');
+          button.dataset.action = 'repay';
+          button.dataset.loanId = String(loan.id);
+          button.dataset.amount = String(amount);
+          button.dataset.full = isFull ? '1' : '0';
+          button.addEventListener('click', () => {
+            this.repay(loan.id, amount);
+          });
+          repayActions.append(button);
+        }
+        row.append(repayActions);
+        repayBlock.append(row);
+      }
+    }
+    section.append(repayBlock);
+    return section;
   }
 
   private renderChart(chart: FinanceChartView): HTMLElement {
