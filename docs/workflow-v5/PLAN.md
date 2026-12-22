@@ -2359,3 +2359,20 @@ pilot).
   claimable now), blocked 12, changes 1. PC2 checkout must be updated to
   `1a4221d` (or at least `285372e` for the lease keeper) before its chats
   start. Next: the 1 h 2-PC / 10-chat pilot.
+- 2026-12-22 (pre-pilot pool top-up; pilot ready): the pool was below the
+  PLAN 11.3 scope gate (max independent ready 18 < 20; 14 conflict-free
+  claimable now). Reviewer pool work with `taskmaster-a1` split four wide ready
+  cards into 8 replacement drafts (drafts 22–29, approved): RD-033 → RD-034
+  (live train handler reservations) + RD-035 (live tick runtime release);
+  RD-032 → RD-036 (road-rule truck path helper) + RD-037 (live truck movement
+  wiring); FLT-048 → FLT-051 (render and audio callers) + FLT-052 (UI and main
+  callers); FLT-039 → FLT-053 (pure service threshold and depot helpers) +
+  FLT-054 (live day-rollover wiring). Sync run 4 (PR #303, merge `036eb3d`)
+  merged through the queue after PR-head `CI gate`; drafts synced 29. Pool
+  after sync: accepted 381, ready 39 (20 claimable now, 19 locked by ECO-014;
+  max independent ready set 22, 18 conflict-free claimable now), blocked 16
+  (12 old + 4 split originals), changes 1 (ECO-014), sync idle, gate manifest
+  ok, breaker closed, doctor ok, 0 open PRs. After ECO-014 is accepted: 39
+  ready, all claimable, 22 conflict-free. PC2 start pack updated to the new
+  pool numbers. Next: ECO-014 rework (`agent-a1`, first refusal), then the 1 h
+  2-PC / 10-chat pilot.
