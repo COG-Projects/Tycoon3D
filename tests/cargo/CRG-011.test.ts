@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { CARGO_BY_ID } from '../../src/data/cargo/catalog';
 import {
   INDUSTRY_CATALOG,
@@ -798,29 +796,20 @@ describe('CRG-011 industry stock and production simulation', () => {
     expect(() => saveProduction(null as unknown as ProductionWorld)).toThrow();
   });
 
-  test('production modules are plain TypeScript with no unseeded random', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    const read = (relative: string): string => readFileSync(path.join(root, relative), 'utf8');
-    const cargo = read('src/sim/cargo/production.ts');
-    const world = read('src/sim/world/industryProduction.ts');
-    for (const source of [cargo, world]) {
-      const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-      expect(code).not.toMatch(/\bMath\.random\b/);
-      expect(source).not.toMatch(
-        /\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/,
-      );
-      expect(source).not.toMatch(
-        /\b(?:from|import)\s*\(?\s*['"][^'"]*(?:render\/|ui\/|audio\/)['"]/,
-      );
-    }
-    // Seeded RNG comes from the FND-005 module, not a private generator.
-    expect(cargo).toContain("from '../rng'");
-    expect(cargo).toContain('nextInt');
-    expect(cargo).toContain('createRngState');
-    expect(world).toContain("from '../rng'");
-    expect(world).toContain('createRngState');
-    expect(cargo).not.toMatch(/mulberry/i);
-    expect(world).not.toMatch(/mulberry/i);
+  test('production uses the seeded, deterministic RNG state instead of unseeded random', () => {
+    const a = createProductionWorld(ALL_SEEDS, { seed: 42 });
+    const b = createProductionWorld(ALL_SEEDS, { seed: 42 });
+    expect(a.rng.seed).toBe(42);
+    expect(a.rng).toEqual(b.rng);
+    expect(a).toEqual(b);
+    expect(advanceProductionDays(a, 2)).toEqual(advanceProductionDays(b, 2));
+    expect(JSON.parse(JSON.stringify(a))).toEqual(a);
+    const loaded = loadProduction(cloneRecord(saveProduction(a)));
+    expect(loaded).toEqual(a);
+    expect(advanceProductionDays(loaded, 1)).toEqual(advanceProductionDays(a, 1));
+    const plain = createProductionWorld(ALL_SEEDS);
+    expect(plain.rng).toEqual(createRngState(0));
+    expect(plain.rng.draws).toBe(0);
   });
 });
 

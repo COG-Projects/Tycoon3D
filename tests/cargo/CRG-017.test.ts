@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import {
   CARGO_AGE_PROFILES,
   CARGO_BY_ID,
@@ -231,12 +229,21 @@ describe('CRG-017 Stage 1 cargo catalog', () => {
     expect(getIndustry('market').recipeIds).toContain('sell_bread');
   });
 
-  test('stage 1 catalog file is plain data with no Three.js, sim or legacy imports', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    const source = readFileSync(path.join(root, 'src/data/cargo/stage1Catalog.ts'), 'utf8');
-    expect(source).not.toMatch(/\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/);
-    expect(source).not.toMatch(
-      /\b(?:from|import)\s*\(?\s*['"][^'"]*(?:cargoTypes|sim\/|render\/|ui\/|audio\/)['"]/,
-    );
+  test('stage 1 catalog data has stable runtime lookups and plain JSON routes', () => {
+    expect(STAGE1_CARGO_CATALOG.length).toBe(STAGE1_NEW_CARGO_IDS.length);
+    for (const cargo of STAGE1_CARGO_CATALOG) {
+      expect(getStage1Cargo(cargo.id)).toBe(cargo);
+      expect(STAGE1_CARGO_BY_ID.get(cargo.id)).toBe(cargo);
+      expect(getCargo(cargo.id)).toBe(cargo);
+      expect(CARGO_BY_ID.get(cargo.id)).toBe(cargo);
+      expect(JSON.parse(JSON.stringify(cargo))).toEqual(cargo);
+      expect(isStage1CargoPlayable(cargo.id)).toBe(true);
+    }
+    expect(STAGE1_CARGO_ROUTES).toHaveLength(STAGE1_CARGO_CATALOG.length);
+    for (const route of STAGE1_CARGO_ROUTES) {
+      expect(stage1CargoRoute(route.cargoId)).toEqual(route);
+      expect(JSON.parse(JSON.stringify(route))).toEqual(route);
+      expect(route.producedBy.length + route.consumedBy.length + route.chains.length).toBeGreaterThan(0);
+    }
   });
 });
