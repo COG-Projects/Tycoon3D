@@ -34,6 +34,40 @@ const SFX_TRIM = 0.85;
 const AMBIENCE_TRIM = 0.85;
 const ENGINE_GAIN = 0.018;
 
+// Generated truck engine loop pair (AUD-043). The idle and loaded recordings
+// crossfade with load, pitch with speed and feed the normal SFX bus, so the
+// mix desk, mute and hidden-tab gates act on them like every other effect.
+export const TRUCK_ENGINE_SAMPLE_KEYS = Object.freeze({
+  idle: 'truck-diesel-idle',
+  loaded: 'truck-diesel-loaded',
+});
+export const TRUCK_ENGINE_RATE_MIN = 0.8;
+export const TRUCK_ENGINE_RATE_MAX = 1.25;
+export const TRUCK_ENGINE_FADE_SECONDS = 0.12;
+const TRUCK_ENGINE_SAMPLE_TRIM = 0.16;
+const TRUCK_ENGINE_SMOOTH_SECONDS = 0.06;
+
+// Map a normalized vehicle speed (0..1) to the sample playback rate.
+export function truckEngineSampleRate(speed: number): number {
+  const normalized = typeof speed === 'number' && Number.isFinite(speed) ? clamp01(speed) : 1;
+  return clampSamplePitch(
+    TRUCK_ENGINE_RATE_MIN + (TRUCK_ENGINE_RATE_MAX - TRUCK_ENGINE_RATE_MIN) * normalized,
+  );
+}
+
+export interface TruckEngineLoopState {
+  readonly mode: 'sample' | 'synth';
+  readonly active: boolean;
+  readonly load: number;
+  readonly speed: number;
+  readonly rate: number;
+  readonly sampleReady: boolean;
+  readonly loopActive: boolean;
+  readonly idleGain: number;
+  readonly loadedGain: number;
+  readonly oscillatorGain: number;
+}
+
 // Informational cues that lower the music briefly while they play. Stinger
 // ducking belongs to MusicEngine, so no cue played with a stinger (coin,
 // fullLoaded, buyTruck) is listed here: a cue never ducks twice.
@@ -136,6 +170,16 @@ interface SamplePlayPlan {
   readonly duration: number;
 }
 
+interface TruckSampleLoop {
+  readonly idle: AudioBufferSourceNode;
+  readonly loaded: AudioBufferSourceNode;
+  readonly idleGain: GainNode;
+  readonly loadedGain: GainNode;
+  readonly masterGain: GainNode;
+  readonly idleBaseGain: number;
+  readonly loadedBaseGain: number;
+}
+
 // The audio core: context, buses, limiter, reverb, voice limits and settings.
 // The context is only made after the first click or key press (browser autoplay rule).
 export class AudioEngine {
@@ -163,12 +207,18 @@ export class AudioEngine {
   private reverbInNode: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
-  // Soft engine loop, heard only while the truck drives.
+  // Soft engine loop, heard only while the truck drives. The oscillators stay
+  // as the legacy fallback until the generated loop samples are decoded.
   private engineOut: GainNode | null = null;
   private engineOscA: OscillatorNode | null = null;
   private engineOscB: OscillatorNode | null = null;
   private engineActive = false;
   private engineLoaded = false;
+  private engineSpeed = 1;
+  private engineLoad = 0;
+  private engineToneTarget = 0;
+  private truckLoop: TruckSampleLoop | null = null;
+  private truckSampleUnavailable = false;
 
   // Release-scale voice caps and cooldowns (AUD-008). All one-shot cues share
   // this limiter; denied cues never create synth nodes.
@@ -201,6 +251,10 @@ export class AudioEngine {
 
   isMuted(): boolean {
     return this.settings.muted;
+  }
+
+  isHidden(): boolean {
+    return this.hidden;
   }
 
   getMusicDestination(): AudioNode | null {
@@ -294,6 +348,7 @@ export class AudioEngine {
   private enable(): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || this.settings.muted || this.hidden) return;
+    this.refreshEngineLoop(ctx.currentTime);
     this.onEnable?.();
   }
 
@@ -419,26 +474,219 @@ export class AudioEngine {
     this.engineOscA = oscA;
     this.engineOscB = oscB;
 
-    // Generated WAV cues load in the background once the context exists. The
-    // load never blocks the first gesture and never throws; the synth path
-    // stays active for any cue until its decoded sample is ready.
-    void this.sampleBank.load(ctx);
+    // Generated WAV cues and engine loops load in the background once the
+    // context exists. The load never blocks the first gesture and never throws;
+    // the synth path stays active until the decoded samples are ready.
+    void this.sampleBank
+      .load(ctx)
+      .then(() => {
+        if (this.ctx === ctx) this.refreshEngineLoop(ctx.currentTime);
+      })
+      .catch(() => {});
+    this.refreshEngineLoop(ctx.currentTime);
 
     this.onContextCreated?.(ctx);
   }
 
-  // Start or stop the soft truck engine loop.
-  setEngine(active: boolean, loaded: boolean): void {
+  // Start or stop the truck engine loop. `loaded` keeps the legacy boolean
+  // contract; optional normalized speed (0..1) and load (0..1) drive sample
+  // playback rate and the idle/loaded crossfade. Two-argument calls behave as
+  // before: full speed, fully loaded when `loaded` is true.
+  setEngine(active: boolean, loaded: boolean, speed = 1, load = loaded ? 1 : 0): void {
     const ctx = this.ctx;
     if (!ctx || !this.engineOut || !this.engineOscA || !this.engineOscB) return;
-    if (active === this.engineActive && loaded === this.engineLoaded) return;
+    const nextSpeed = clamp01(typeof speed === 'number' && Number.isFinite(speed) ? speed : 1);
+    const nextLoad = clamp01(typeof load === 'number' && Number.isFinite(load) ? load : loaded ? 1 : 0);
+    if (
+      active === this.engineActive &&
+      loaded === this.engineLoaded &&
+      nextSpeed === this.engineSpeed &&
+      nextLoad === this.engineLoad
+    ) {
+      // The sample bank can become ready after the engine turns on.
+      if (active && !this.truckLoop && this.canUseTruckEngineSamples() && !this.settings.muted && !this.hidden) {
+        this.refreshEngineLoop(ctx.currentTime);
+      }
+      return;
+    }
     this.engineActive = active;
     this.engineLoaded = loaded;
-    const now = ctx.currentTime;
-    this.engineOut.gain.setTargetAtTime(active ? ENGINE_GAIN : 0, now, active ? 0.18 : 0.1);
-    const mult = loaded ? 1.06 : 1;
+    this.engineSpeed = nextSpeed;
+    this.engineLoad = nextLoad;
+    this.refreshEngineLoop(ctx.currentTime);
+  }
+
+  // Snapshot of the truck engine loop for diagnostics and tests.
+  getEngineLoopState(): TruckEngineLoopState {
+    const sampleReady = this.canUseTruckEngineSamples();
+    const loop = this.truckLoop;
+    const load = clamp01(this.engineLoad);
+    return {
+      mode: sampleReady ? 'sample' : 'synth',
+      active: this.engineActive,
+      load,
+      speed: this.engineSpeed,
+      rate: truckEngineSampleRate(this.engineSpeed),
+      sampleReady,
+      loopActive: loop !== null,
+      idleGain: loop ? loop.idleBaseGain * (1 - load) : 0,
+      loadedGain: loop ? loop.loadedBaseGain * load : 0,
+      oscillatorGain: this.engineToneTarget,
+    };
+  }
+
+  private canUseTruckEngineSamples(): boolean {
+    return (
+      this.sampleBank.has(TRUCK_ENGINE_SAMPLE_KEYS.idle) &&
+      this.sampleBank.has(TRUCK_ENGINE_SAMPLE_KEYS.loaded)
+    );
+  }
+
+  private refreshEngineLoop(now: number): void {
+    this.syncTruckSampleLoop(now);
+    this.applyLegacyEngine(now);
+  }
+
+  // Legacy oscillator pair: audible only while the truck is active and the
+  // sample pair is not carrying the loop.
+  private applyLegacyEngine(now: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.engineOut || !this.engineOscA || !this.engineOscB) return;
+    const useSamplePath =
+      this.truckLoop !== null ||
+      (this.canUseTruckEngineSamples() && !this.truckSampleUnavailable);
+    const target = this.engineActive && !useSamplePath ? ENGINE_GAIN : 0;
+    this.engineToneTarget = target;
+    this.engineOut.gain.setTargetAtTime(target, now, target > 0 ? 0.18 : 0.1);
+    const speedPitch = 0.85 + 0.15 * clamp01(this.engineSpeed);
+    const mult = (this.engineLoaded ? 1.06 : 1) * speedPitch;
     this.engineOscA.frequency.setTargetAtTime(55 * mult, now, 0.2);
     this.engineOscB.frequency.setTargetAtTime(82.5 * mult, now, 0.2);
+  }
+
+  private syncTruckSampleLoop(now: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.sfxBusNode) return;
+    const shouldPlay =
+      this.engineActive &&
+      !this.settings.muted &&
+      !this.hidden &&
+      this.canUseTruckEngineSamples();
+    if (shouldPlay) {
+      if (!this.truckLoop) {
+        try {
+          this.truckLoop = this.createTruckSampleLoop(ctx, now, this.sfxBusNode);
+          this.truckSampleUnavailable = false;
+        } catch {
+          this.truckLoop = null;
+          this.truckSampleUnavailable = true;
+        }
+      }
+      if (this.truckLoop) this.updateTruckSampleLoop(this.truckLoop, now);
+      return;
+    }
+    if (this.truckLoop) {
+      this.fadeOutTruckSampleLoop(this.truckLoop, now);
+      this.truckLoop = null;
+    }
+  }
+
+  private createTruckSampleLoop(
+    ctx: AudioContext,
+    now: number,
+    destination: AudioNode,
+  ): TruckSampleLoop {
+    const idleSample = this.sampleBank.peek(TRUCK_ENGINE_SAMPLE_KEYS.idle);
+    const loadedSample = this.sampleBank.peek(TRUCK_ENGINE_SAMPLE_KEYS.loaded);
+    if (!idleSample || !loadedSample) throw new Error('Truck engine samples are not ready.');
+    if (typeof ctx.createBufferSource !== 'function' || typeof ctx.createGain !== 'function') {
+      throw new Error('Buffer loop playback is not available.');
+    }
+    const idle = ctx.createBufferSource();
+    idle.buffer = idleSample.buffer;
+    idle.loop = true;
+    idle.playbackRate.value = truckEngineSampleRate(this.engineSpeed);
+    const loaded = ctx.createBufferSource();
+    loaded.buffer = loadedSample.buffer;
+    loaded.loop = true;
+    loaded.playbackRate.value = truckEngineSampleRate(this.engineSpeed);
+    const idleGain = ctx.createGain();
+    const loadedGain = ctx.createGain();
+    const masterGain = ctx.createGain();
+    idleGain.gain.value = 0;
+    loadedGain.gain.value = 0;
+    masterGain.gain.value = 0;
+    idle.connect(idleGain);
+    loaded.connect(loadedGain);
+    idleGain.connect(masterGain);
+    loadedGain.connect(masterGain);
+    masterGain.connect(destination);
+    idle.start(now);
+    loaded.start(now);
+    return {
+      idle,
+      loaded,
+      idleGain,
+      loadedGain,
+      masterGain,
+      idleBaseGain: idleSample.gain * TRUCK_ENGINE_SAMPLE_TRIM,
+      loadedBaseGain: loadedSample.gain * TRUCK_ENGINE_SAMPLE_TRIM,
+    };
+  }
+
+  private updateTruckSampleLoop(loop: TruckSampleLoop, now: number): void {
+    const load = clamp01(this.engineLoad);
+    const rate = truckEngineSampleRate(this.engineSpeed);
+    this.setParamTarget(loop.idle.playbackRate, rate, now, TRUCK_ENGINE_SMOOTH_SECONDS);
+    this.setParamTarget(loop.loaded.playbackRate, rate, now, TRUCK_ENGINE_SMOOTH_SECONDS);
+    this.setParamTarget(
+      loop.idleGain.gain,
+      loop.idleBaseGain * (1 - load),
+      now,
+      TRUCK_ENGINE_SMOOTH_SECONDS,
+    );
+    this.setParamTarget(
+      loop.loadedGain.gain,
+      loop.loadedBaseGain * load,
+      now,
+      TRUCK_ENGINE_SMOOTH_SECONDS,
+    );
+    this.setParamTarget(loop.masterGain.gain, 1, now, TRUCK_ENGINE_SMOOTH_SECONDS);
+  }
+
+  private fadeOutTruckSampleLoop(loop: TruckSampleLoop, now: number): void {
+    // Use a short constant so the gain is below -35 dB when the source stops.
+    const fadeConstant = TRUCK_ENGINE_FADE_SECONDS / 4;
+    this.setParamTarget(loop.masterGain.gain, 0, now, fadeConstant);
+    this.setParamTarget(loop.idleGain.gain, 0, now, fadeConstant);
+    this.setParamTarget(loop.loadedGain.gain, 0, now, fadeConstant);
+    const stopAt = now + TRUCK_ENGINE_FADE_SECONDS;
+    for (const source of [loop.idle, loop.loaded]) {
+      if (typeof source.stop === 'function') {
+        try {
+          source.stop(stopAt);
+        } catch {
+          // Already stopped.
+        }
+      }
+    }
+  }
+
+  private setParamTarget(param: AudioParam, value: number, now: number, timeConstant: number): void {
+    const target = param as AudioParam & {
+      setTargetAtTime?: (value: number, startTime: number, constant: number) => unknown;
+      cancelScheduledValues?: (startTime: number) => unknown;
+    };
+    if (typeof target.setTargetAtTime === 'function') {
+      try {
+        target.cancelScheduledValues?.(now);
+      } catch {
+        // Ignore cancellation on partial graphs.
+      }
+      target.setTargetAtTime(value, now, timeConstant);
+    } else {
+      param.value = value;
+    }
   }
 
   // Live voice limiter stats for diagnostics and soak tests.
@@ -577,6 +825,7 @@ export class AudioEngine {
     this.onSettingsChange?.(this.getSettings());
     const ctx = this.ctx;
     if (!ctx) return;
+    this.refreshEngineLoop(ctx.currentTime);
     if (muted) {
       this.onDisable?.();
     } else if (ctx.state === 'suspended') {
@@ -616,6 +865,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     this.desk?.setHidden(hidden, ctx.currentTime);
+    this.refreshEngineLoop(ctx.currentTime);
     if (hidden) {
       this.onDisable?.();
       void ctx.suspend().catch(() => {});
@@ -632,6 +882,15 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx || !this.desk) return;
     this.desk.tick(ctx.currentTime);
+    if (
+      this.engineActive &&
+      !this.truckLoop &&
+      this.canUseTruckEngineSamples() &&
+      !this.settings.muted &&
+      !this.hidden
+    ) {
+      this.refreshEngineLoop(ctx.currentTime);
+    }
   }
 
   // All user gain changes go through the MixDesk; the bus trims stay fixed.

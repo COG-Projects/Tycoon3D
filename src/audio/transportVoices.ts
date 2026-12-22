@@ -637,6 +637,38 @@ export function toTransportCuePlay(
   });
 }
 
+// Engine loop voice payload for the live audio host. It carries the same
+// sample key as the manifest (`train-clack`, `ship-low-engine`, `aircraft-prop`,
+// `aircraft-jet`) plus the per-frame pan and distance-scaled gain.
+export interface TransportLoopPlay {
+  readonly vehicleId: number | string;
+  readonly loopId: EngineLoopKind;
+  readonly family: TransportFamily;
+  readonly gain: number;
+  readonly pan: number;
+  readonly rate: number;
+  readonly moving: boolean;
+}
+
+export function toTransportLoopPlay(
+  voice: EngineLoopVoice,
+  mix: TransportCueMix = { pan: 0, gain: 1 },
+): TransportLoopPlay {
+  const pan = Math.max(-1, Math.min(1, Number.isFinite(mix.pan) ? mix.pan : 0));
+  const distanceGain = Math.max(0, Math.min(1, Number.isFinite(mix.gain) ? mix.gain : 1));
+  return Object.freeze({
+    vehicleId: voice.vehicleId,
+    loopId: voice.profile.kind,
+    family: voice.profile.family,
+    gain: Math.max(0, Math.min(1, voice.gain * distanceGain)),
+    pan,
+    rate: 1,
+    moving: voice.moving,
+  });
+}
+
 export interface TransportCueHost {
   playCue(play: TransportCuePlay): void;
+  // Active transport engine loops for this frame. An empty list fades them out.
+  setLoops?(loops: readonly TransportLoopPlay[]): void;
 }

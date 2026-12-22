@@ -1,5 +1,5 @@
 import { SETTINGS } from '../data/settings';
-import { getTruckType } from '../data/truckTypes';
+import { getTruckType, TRUCK_TYPES } from '../data/truckTypes';
 import { dateFromDay } from '../sim/date';
 import type { Simulation } from '../sim/simulation';
 import { unitTypeCapacity } from '../sim/fleet/liveMovement';
@@ -34,12 +34,15 @@ import {
 import {
   TransportVoiceBank,
   toTransportCuePlay,
+  toTransportLoopPlay,
   transportCueSound,
   transportFamily,
   type EngineLoopVoice,
   type ScheduledTransportCue,
   type TransportCueHost,
+  type TransportCueMix,
   type TransportCuePlay,
+  type TransportLoopPlay,
   type TransportSimEvent,
 } from './transportVoices';
 import {
@@ -47,6 +50,8 @@ import {
   readVehicleSources,
   spatialFor,
   type ListenerPose,
+  type PositionedSource,
+  type VehicleSourceState,
 } from './positional';
 import { getRegisteredPositionalCamera } from './positionalMix';
 import type { SoundName } from './synth';
@@ -96,6 +101,10 @@ interface Snapshot {
 
 const MOVING_STATUSES = new Set(['driving', 'moving', 'sailing', 'flying', 'departing']);
 
+function clampUnit(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+}
+
 // Short hold so a normal stop at a station does not flicker the music layers.
 const MUSIC_STATE_HOLD_MS = 500;
 
@@ -124,6 +133,7 @@ export class Director {
   private transportHost: TransportCueHost | null = null;
   private transportPlayLog: TransportCuePlay[] = [];
   private transportLoops: EngineLoopVoice[] = [];
+  private transportLoopPlays: TransportLoopPlay[] = [];
   private prevVehicleStatuses = new Map<number, string>();
 
   // Fleet cargo tracking (AUD-038): one tracker and one snapshot per live vehicle.
@@ -168,17 +178,23 @@ export class Director {
   // Attach or clear the live transport audio host (installAudio creates it
   // with the AudioContext; tests may inject one too).
   setTransportHost(host: TransportCueHost | null): void {
+    if (this.transportHost && this.transportHost !== host) {
+      this.transportHost.setLoops?.([]);
+    }
     this.transportHost = host;
+    host?.setLoops?.(this.transportLoopPlays);
   }
 
   // Snapshot of the transport voice bank output for tests and diagnostics.
   getTransportVoiceState(): {
     loops: readonly EngineLoopVoice[];
+    loopPlays: readonly TransportLoopPlay[];
     plays: readonly TransportCuePlay[];
     activeCues: number;
   } {
     return {
       loops: [...this.transportLoops],
+      loopPlays: [...this.transportLoopPlays],
       plays: [...this.transportPlayLog],
       activeCues: this.transportVoices.getActiveCueCount(),
     };
@@ -425,7 +441,9 @@ export class Director {
     this.transportVoices = new TransportVoiceBank({ startTime: this.simSeconds() });
     this.prevVehicleStatuses.clear();
     this.transportLoops = [];
+    this.transportLoopPlays = [];
     this.transportPlayLog = [];
+    this.transportHost?.setLoops?.([]);
     for (const vehicle of this.vehicleList()) {
       const id = this.num(vehicle.id);
       if (id === null) continue;
@@ -607,8 +625,13 @@ export class Director {
       this.music.setState(this.musicState);
     }
 
-    // Soft engine loop only while driving and not paused.
-    this.engine.setEngine(snap.truck && snap.status === 'driving' && !paused, snap.cargoAmount > 0);
+    // Soft engine loop only while driving and not paused. Speed and load feed
+    // the generated sample loop; legacy fakes ignore the extra arguments.
+    const truckLoaded = snap.cargoAmount > 0;
+    const truckLoad = snap.capacity > 0 ? clampUnit(snap.cargoAmount / snap.capacity) : truckLoaded ? 1 : 0;
+    const truckDriving = !!(snap.truck && snap.status === 'driving' && !paused);
+    const truckSpeed = truckDriving ? this.truckSpeedFactor(this.sim.state?.truck?.typeId) : 0;
+    this.engine.setEngine(truckDriving, truckLoaded, truckSpeed, truckLoad);
 
     // Transport voices follow live vehicle state every frame (AUD-027).
     this.updateTransportFrame(paused);
@@ -1269,32 +1292,75 @@ export class Director {
       if (!seen.has(id)) this.prevVehicleStatuses.delete(id);
     }
     this.transportLoops = this.transportVoices.engineLoopsForSnapshot(snapshots);
+    const listener = this.readListener();
+    const sources = listener ? readVehicleSources(this.sim.state) : [];
+    const loopPlays: TransportLoopPlay[] = [];
+    // Keep the voice-bank snapshot including idle units, but only moving
+    // vehicles play sample loops. A stopped train, ship or aircraft fades out
+    // instead of holding an idle loop voice.
+    for (const voice of this.transportLoops) {
+      if (!voice.moving) continue;
+      const mix = this.spatialMixForVehicle(
+        voice.vehicleId,
+        voice.profile.family,
+        listener,
+        sources,
+      );
+      loopPlays.push(toTransportLoopPlay(voice, mix));
+    }
+    this.transportLoopPlays = loopPlays;
+    this.transportHost?.setLoops?.(loopPlays);
+  }
+
+  private readListener(): ListenerPose | null {
+    try {
+      const provider = getRegisteredPositionalCamera();
+      return provider ? provider() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private spatialMixForVehicle(
+    vehicleId: number | string,
+    family: 'train' | 'ship' | 'aircraft',
+    listener: ListenerPose | null,
+    sources: readonly PositionedSource[],
+  ): TransportCueMix {
+    if (!listener) return { pan: 0, gain: 1 };
+    let source = sources.find(
+      (entry) =>
+        entry.id === `vehicle:${String(vehicleId)}` || entry.id === `truck:${String(vehicleId)}`,
+    );
+    if (!source) {
+      // readVehicleSources is capped; look up this one vehicle when it fell past the cap.
+      const wanted = String(vehicleId);
+      const match = this.vehicleList().filter((vehicle) => String(this.num(vehicle.id) ?? vehicle.id) === wanted);
+      if (match.length > 0) {
+        const filtered = readVehicleSources({
+          ...(this.sim.state as unknown as VehicleSourceState),
+          truck: null,
+          vehicles: match as unknown as VehicleSourceState['vehicles'],
+        });
+        source =
+          filtered.find((entry) => entry.id === `vehicle:${wanted}`) ??
+          filtered.find((entry) => entry.id === `truck:${wanted}`);
+      }
+    }
+    if (!source) return { pan: 0, gain: 1 };
+    const kind = kindForTransport(
+      family === 'train' ? 'train' : family === 'ship' ? 'boat' : 'plane',
+    );
+    const spatial = spatialFor(listener, source, kind);
+    return { pan: spatial.pan, gain: spatial.audible ? spatial.gain : 0 };
   }
 
   private emitTransportCues(scheduled: readonly ScheduledTransportCue[]): void {
     if (scheduled.length === 0) return;
-    let listener: ListenerPose | null = null;
-    try {
-      const provider = getRegisteredPositionalCamera();
-      listener = provider ? provider() : null;
-    } catch {
-      listener = null;
-    }
+    const listener = this.readListener();
     const sources = listener ? readVehicleSources(this.sim.state) : [];
     for (const cue of scheduled) {
-      let mix: { pan: number; gain: number } = { pan: 0, gain: 1 };
-      if (listener) {
-        const source =
-          sources.find((entry) => entry.id === `vehicle:${String(cue.vehicleId)}`) ??
-          sources.find((entry) => entry.id === `truck:${String(cue.vehicleId)}`);
-        if (source) {
-          const kind = kindForTransport(
-            cue.family === 'train' ? 'train' : cue.family === 'ship' ? 'boat' : 'plane',
-          );
-          const spatial = spatialFor(listener, source, kind);
-          mix = { pan: spatial.pan, gain: spatial.audible ? spatial.gain : 0 };
-        }
-      }
+      const mix = this.spatialMixForVehicle(cue.vehicleId, cue.family, listener, sources);
       const play = toTransportCuePlay(cue, mix);
       this.transportPlayLog.push(play);
       if (this.transportPlayLog.length > 32) this.transportPlayLog.shift();
@@ -1413,6 +1479,19 @@ export class Director {
       return Number.isFinite(capacity) ? Math.max(0, Math.floor(capacity)) : 0;
     } catch {
       return 0;
+    }
+  }
+
+  // Normalized truck top speed (0..1) for engine sample playback rate.
+  private truckSpeedFactor(typeId: unknown): number {
+    if (typeof typeId !== 'string' || typeId.length === 0) return 1;
+    try {
+      const speed = getTruckType(typeId).speedTilesPerSec;
+      const max = TRUCK_TYPES.reduce((top, type) => Math.max(top, type.speedTilesPerSec), 0);
+      if (!Number.isFinite(speed) || speed <= 0) return 1;
+      return max > 0 ? clampUnit(speed / max) : 1;
+    } catch {
+      return 1;
     }
   }
 
