@@ -280,3 +280,34 @@ conflict-free. Ready for the 1 h 2-PC / 10-chat pilot.
   workflow PR adds it to `TOOLING_PATHS` and merges.
 - Gate-manifest drift, rate pause, breaker, sync-window block, repeated infra
   failures and merge-proof mismatch are stop-and-investigate alerts.
+- Claim worktrees stay inside the repo: `--worktrees <repo>/.worktrees`
+  (gitignored; keeps `node_modules` resolution for tests and typecheck).
+- Test layout guards (QA-059): no new card-named test files
+  (`XXXX-000.test.ts`) and no new tests that read `src/**` as text unless the
+  reviewed allowlist diff is in the same change; workers never edit the
+  allowlist.
+- Reviewer verdicts use `reviewer claim|packet|heartbeat|approve|request-changes`
+  (CLI, no script needed); `reviewer run --review-cmd` stays for scripted
+  loops; `reviewer wait` refreshes the slot heartbeat.
+
+## 6. Pilot readiness fixes before the 10-chat pilot (external review, 2026-12-22)
+
+An external review of the v5 workflow was checked against the repo and the
+coordinator. All five "fix before pilot" findings were true; the numbers are
+larger today (56 open cards, 14 open card acceptance entries naming
+`src/main.ts`, 26 of 39 ready cards listing `bun run check` in acceptance).
+Fix order and status (PLAN 11.4):
+
+| Fix | Status | Where |
+|---|---|---|
+| Reviewer verdict CLI (`claim`, `heartbeat`, `approve`, `request-changes`); `reviewer wait` refreshes the slot heartbeat | Done | `packages/coordinator/cli.ts`, `tests/coordinator/c7-reviewer.test.ts`, `AGENTS.md`, v5 prompts/roles |
+| Docs and rules: v5 `ownership.md`, v5 docs active, CI verifies `bun run check`, QA-059 drift-guard notes, worktree root inside the repo, pinned-version line | Done | `docs/agents/**`, `AGENTS.md`, `docs/workflow-v5/**` |
+| 10 ready cards name non-allowlisted card-named test files (ECO-018, UI-038..UI-046) | Open: reviewer pool rewrites before claim | `docs/backlog/**` |
+| Gate-Change PR: archive v4 role files, update `docs-contract.test.ts` | Open: needs user approval | `tests/architecture/docs-contract.test.ts` |
+| Key isolation on PC1 (App key, coordinator DB, slot clients and `gh` login readable by chats) | Open: user decision (second Windows user or VM for chats, coordinator-only host, or recorded risk for the 1 h pilot) | User |
+| Rehearsal: 1 worker + 1 reviewer, deliberate flaw with green CI, changes → fix → approve → merge → accepted; 1 pool split + sync | Open | User starts chats |
+| Pilot record: served model name and checkpoint; different reviewer model if available | Open | Pilot record |
+
+Do not start the 10-chat pilot before the card-pool traps, the key isolation
+decision and the rehearsal are closed; the Gate-Change cleanup can wait if
+the user accepts that the v4 role files stay for the pilot.

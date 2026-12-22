@@ -1094,6 +1094,85 @@ describe('v5 reviewer CLI (C7)', () => {
   },
     60_000,
   );
+
+  test(
+    'claim, heartbeat, request-changes and approve commands work against a live coordinator; wait refreshes the slot heartbeat',
+    async () => {
+      const env = makeEnv({ reviewReader: fakeReader() });
+      const host = startHardenedServer(env.c, { host: '127.0.0.1', port: 0 });
+      const cfgDir = tempDir('v5-c7-cli-verdict-');
+      try {
+        const tokens = seedSlots(env.c);
+        seedManifest(env.c);
+        const configFile = path.join(cfgDir, 'client.json');
+        writeFileSync(configFile, JSON.stringify({ protocol: '5.0', base_url: host.url, slot_token: tokens.reviewer }));
+        const heartbeatCount = (): number =>
+          Number(
+            (
+              env.c.db
+                .query("SELECT COUNT(*) AS n FROM api_usage WHERE method = 'POST' AND path = '/v5/slots/heartbeat'")
+                .get() as { n: number }
+            ).n,
+          );
+
+        // wait: refreshes the slot session heartbeat before it parks.
+        const beforeWait = heartbeatCount();
+        const waitRes = await runCliAsync(
+          ['reviewer', 'wait', '--config', configFile, '--cursor', String(latestSeq(env.c)), '--timeout-ms', '50'],
+          30_000,
+        );
+        expect(waitRes.code).toBe(0);
+        expect(heartbeatCount()).toBeGreaterThan(beforeWait);
+
+        // claim by card id, heartbeat the lease, then request changes with one gap list.
+        await driveToInReview(env, 'RV-CLI-A', { worker: WORKER });
+        const claimRes = await runCliAsync(['reviewer', 'claim', '--config', configFile, '--card', 'RV-CLI-A'], 30_000);
+        expect(claimRes.code).toBe(0);
+        const claimed = JSON.parse(claimRes.stdout);
+        expect(claimed.review.card_id).toBe('RV-CLI-A');
+        const reviewA = Number(claimed.review.review_id);
+
+        const hbRes = await runCliAsync(['reviewer', 'heartbeat', '--config', configFile, '--review', String(reviewA)], 30_000);
+        expect(hbRes.code).toBe(0);
+        expect(JSON.parse(hbRes.stdout)).toMatchObject({ ok: true });
+
+        const noNote = await runCliAsync(
+          ['reviewer', 'request-changes', '--config', configFile, '--review', String(reviewA)],
+          30_000,
+        );
+        expect(noNote.code).toBe(1);
+        expect(noNote.stderr).toContain('consolidated gap list');
+
+        const noteFile = path.join(cfgDir, 'gaps.md');
+        writeFileSync(noteFile, '- gap one\n- gap two\n');
+        const changesRes = await runCliAsync(
+          ['reviewer', 'request-changes', '--config', configFile, '--review', String(reviewA), '--note-file', noteFile],
+          30_000,
+        );
+        expect(changesRes.code).toBe(0);
+        const changed = JSON.parse(changesRes.stdout);
+        expect(changed.review).toMatchObject({ card_id: 'RV-CLI-A', status: 'changes', review_round: 1 });
+        expect(env.c.cardView('RV-CLI-A').status).toBe('changes');
+        expect((env.c.db.query('SELECT note FROM reviews WHERE id = ?').get(reviewA) as { note: string }).note).toContain('gap one');
+
+        // approve: binds the packet tuple (head, scope digest, manifest digest) for a second review.
+        await driveToInReview(env, 'RV-CLI-B', { worker: WORKER });
+        const claimB = await runCliAsync(['reviewer', 'claim', '--config', configFile, '--card', 'RV-CLI-B'], 30_000);
+        expect(claimB.code).toBe(0);
+        const reviewB = Number(JSON.parse(claimB.stdout).review.review_id);
+        const approveRes = await runCliAsync(['reviewer', 'approve', '--config', configFile, '--review', String(reviewB)], 30_000);
+        expect(approveRes.code).toBe(0);
+        expect(JSON.parse(approveRes.stdout)).toMatchObject({ ok: true });
+        const pr = env.c.getPr('RV-CLI-B');
+        expect(pr.approved_head_sha).toBe(cardBundle('RV-CLI-B').headSha);
+        expect(pr.approved_by).toBe(REVIEWER);
+      } finally {
+        host.stop();
+        env.close();
+      }
+    },
+    60_000,
+  );
 });
 
 function runCliAsync(args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
