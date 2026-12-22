@@ -9,12 +9,15 @@
 
 import {
   AmbienceCues,
+  type AmbienceCueId,
   type AmbienceCuesOptions,
   type AmbienceMix,
+  type AmbienceSampleBank,
   type AmbienceState,
   type AmbienceWorld,
   readAmbience,
 } from './ambienceCues';
+import * as installAudioModule from './installAudio';
 import { zoomFadeFactor, ZOOM_FADE_SECONDS } from './positional';
 import type { MusicGainLike, MusicParamLike } from './musicLayers';
 
@@ -45,7 +48,31 @@ export interface AmbienceBedsOptions {
   readonly hidden?: boolean;
   readonly paused?: boolean;
   readonly camera?: (() => AmbienceCameraPose | null) | null;
+  // Shared AUD-042 sample bank. When omitted, the bank of the installed
+  // AudioEngine is used so samples load once and play through the same cache.
+  // Pass null to force the synthesized beds.
+  readonly sampleBank?: AmbienceSampleBank | null;
   readonly onEvent?: AmbienceCuesOptions['onEvent'];
+}
+
+// Reuse the AUD-042 bank owned by the installed AudioEngine. The engine starts
+// its load when the AudioContext is created, before the live wiring builds
+// these beds, so the ambience joins the same cache and never fetches twice.
+function resolveSampleBank(explicit: AmbienceSampleBank | null | undefined): AmbienceSampleBank | null {
+  if (explicit !== undefined) return explicit;
+  try {
+    const module = installAudioModule as unknown as {
+      getInstalledAudioEngine?: () => unknown;
+    };
+    if (typeof module.getInstalledAudioEngine !== 'function') return null;
+    const engine = module.getInstalledAudioEngine() as { getSampleBank?: () => unknown } | null;
+    if (!engine || typeof engine.getSampleBank !== 'function') return null;
+    const bank = engine.getSampleBank();
+    if (!bank || typeof (bank as { has?: unknown }).has !== 'function') return null;
+    return bank as AmbienceSampleBank;
+  } catch {
+    return null;
+  }
 }
 
 // World-tile coordinates for a camera pose. TILE_SIZE is 1 and tile (0,0) sits
@@ -104,6 +131,7 @@ export class AmbienceBeds {
     this.ctx = options.ctx;
     this.cameraProvider = options.camera ?? null;
     this.paused = options.paused === true;
+    const sampleBank = resolveSampleBank(options.sampleBank);
     const zoomGain = options.ctx.createGain();
     if (zoomGain.gain) zoomGain.gain.value = 1;
     zoomGain.connect(options.destination);
@@ -118,6 +146,7 @@ export class AmbienceBeds {
       noise: options.noise,
       muted: options.muted,
       hidden: options.hidden,
+      sampleBank,
       onEvent: options.onEvent,
     });
   }
@@ -222,6 +251,9 @@ export class AmbienceBeds {
   }
   isRunning(): boolean {
     return this.cues.isRunning();
+  }
+  isSampleBed(cue: AmbienceCueId): boolean {
+    return this.cues.isSampleBed(cue);
   }
   isMuted(): boolean {
     return this.cues.isMuted();
