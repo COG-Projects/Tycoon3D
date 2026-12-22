@@ -100,16 +100,16 @@ describe('v5 conflict report (C3)', () => {
 
   test('wide cards, forbidden globs, and protected scopes are reported, not rewritten', () => {
     const r = report();
-    // Counts depend on the live tracked-file list (new test files add to glob coverage),
-    // so assert the wide-card order, threshold and descending count order, not exact counts.
-    expect(r.wide_open.map((entry) => entry.card_id)).toEqual([
-      'FLT-043',
-      'FND-055',
-      'UI-047',
-      'QA-057',
-      'FLT-042',
+    // Counts and close ties depend on the live tracked-file list (new test files add to
+    // glob coverage), so assert the wide-card set, threshold and descending count order.
+    expect(r.wide_open.map((entry) => entry.card_id).sort()).toEqual([
       'AUD-045',
+      'FLT-042',
+      'FLT-043',
       'FLT-044',
+      'FND-055',
+      'QA-057',
+      'UI-047',
     ]);
     expect(r.wide_open.every((entry) => entry.covered_files > 20)).toBe(true);
     expect(
