@@ -140,6 +140,7 @@ export class FleetWiringController {
   private selectedVehicleId: number | null = null;
   private selectedRouteId: number | null = null;
   private selectedGroupId: number | null = null;
+  private activeFleetViewName: string | null = null;
   private readonly dismissedAlerts = new Set<string>();
 
   constructor(host: FleetWiringHost) {
@@ -159,6 +160,9 @@ export class FleetWiringController {
         this.refitSelectedVehicle(vehicleId, targetTypeId),
       onModeChange: (mode) => {
         this.fleetMode = mode;
+      },
+      onApplyView: (view) => {
+        this.activeFleetViewName = view?.name ?? null;
       },
     });
     this.routePanel = new RoutePanel(this.routeActions());
@@ -199,6 +203,8 @@ export class FleetWiringController {
       selectedId: this.selectedVehicleId,
       service: selected ? this.servicePreviewFor(selected) : null,
       refit: selected ? this.refitPreviewFor(selected) : null,
+      activeView: this.activeFleetViewName,
+      gameState: this.sim.state,
     });
   }
 
@@ -220,6 +226,7 @@ export class FleetWiringController {
     this.selectedVehicleId = null;
     this.selectedRouteId = null;
     this.selectedGroupId = null;
+    this.activeFleetViewName = null;
     this.dismissedAlerts.clear();
   }
 

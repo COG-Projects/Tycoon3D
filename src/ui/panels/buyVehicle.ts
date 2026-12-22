@@ -1,5 +1,6 @@
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
+import type { VehicleType } from '../../data/vehicles/types';
 import { dateFromDay } from '../../sim/date';
 import { listAirports } from '../../sim/air/airports';
 import { buyVehicle } from '../../sim/fleet/actions';
@@ -19,6 +20,13 @@ import {
   type DealershipBuyOutcome,
   type DealershipBuyRequest,
 } from './dealership';
+import {
+  filterDealershipVehicles,
+  type DealershipComparison,
+  type DealershipFilterCriteria,
+  type DealershipFilterDimension,
+  type DealershipFilterOption,
+} from './dealershipFilters';
 
 // UI-020 live vehicle purchase with model choice.
 // The panel (UI-006 dealership) chooses a model or train consist; the game then buys that
@@ -70,6 +78,19 @@ export interface BuyVehicleCallbacks {
 
 export function gameYear(state: GameState): number {
   return dateFromDay(state.day, SETTINGS.startYear).year;
+}
+
+// Dealership types of one transport filtered with dealershipFilters for the current game
+// year and unlock progress of the state.
+export function filterBuyableVehicleTypes(
+  state: GameState,
+  transport: TransportKind,
+  criteria: DealershipFilterCriteria = {},
+  registry: VehicleRegistry = DEALERSHIP_VEHICLE_REGISTRY,
+): VehicleType[] {
+  const types = registry.types.filter((type) => type.transport === transport);
+  const unlockState = state.unlocks ?? ({} as GameState['unlocks']);
+  return filterDealershipVehicles(types, unlockState, gameYear(state), criteria);
 }
 
 function copyTile(tile: TileCoord): TileCoord {
@@ -393,6 +414,36 @@ export class BuyVehicleController {
 
   clearSelection(): void {
     this.selection = null;
+  }
+
+  // Dealership filters and comparison (VEH-012) forwarded to the mounted panel.
+  setFilter(criteria: unknown): DealershipFilterCriteria {
+    return this.panel.setFilter(criteria);
+  }
+
+  clearFilter(): void {
+    this.panel.clearFilter();
+  }
+
+  getFilter(): DealershipFilterCriteria {
+    return this.panel.getFilter();
+  }
+
+  getFilteredTypes(registry: VehicleRegistry = DEALERSHIP_VEHICLE_REGISTRY): VehicleType[] {
+    if (!this.latestState) return [];
+    return filterBuyableVehicleTypes(this.latestState, this.panel.getTab(), this.panel.getFilter(), registry);
+  }
+
+  getFilterOptions(dimension: DealershipFilterDimension): DealershipFilterOption[] {
+    return this.panel.getFilterOptions(dimension);
+  }
+
+  setCompare(leftId: string | null, rightId: string | null): boolean {
+    return this.panel.setCompare(leftId, rightId);
+  }
+
+  getComparison(): DealershipComparison | null {
+    return this.panel.getComparison();
   }
 
   private choose(request: DealershipBuyRequest): DealershipBuyOutcome {

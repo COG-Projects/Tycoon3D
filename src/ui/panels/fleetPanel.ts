@@ -1,7 +1,20 @@
 import { TRANSPORT_KINDS, type FleetState, type TransportKind } from '../../sim/fleet/types';
 import type { Route } from '../../sim/routes/types';
 import type { VehicleRegistry } from '../../sim/unlocks/registry';
+import {
+  SAVED_FLEET_VIEW_NAME_MAX,
+  createDefaultSavedFleetView,
+  normalizeSavedFleetView,
+  saveFleetView,
+  type SavedFleetView,
+} from '../../sim/fleet/state';
+import type { GameState } from '../../sim/types';
 import { FLEET_TRANSPORT_ICONS, buildFleetListView, type FleetRowView } from './fleetList';
+import {
+  describeSavedFleetView,
+  filterVehiclesBySavedFleetView,
+  listSavedFleetViews,
+} from './fleetViews';
 
 // UI-004 fleet manager panel. Plain TypeScript and DOM APIs only, no Three.js.
 //
@@ -124,6 +137,9 @@ export interface FleetPanelView {
   // Service and refit previews for the selected vehicle, or null when not supplied.
   readonly service: FleetServiceView | null;
   readonly refit: FleetRefitView | null;
+  // Saved fleet views (FLT-022) offered by the panel and the view currently applied.
+  readonly savedViews: readonly SavedFleetView[];
+  readonly activeView: SavedFleetView | null;
 }
 
 export interface FleetPanelInput {
@@ -133,6 +149,20 @@ export interface FleetPanelInput {
   readonly selectedId?: number | null;
   readonly service?: FleetServiceView | null;
   readonly refit?: FleetRefitView | null;
+  // Saved fleet views to show; when gameState is given, views are read from and saved to
+  // gameState.fleetViews with the FLT-022 helpers instead.
+  readonly savedViews?: readonly SavedFleetView[] | null;
+  readonly activeView?: string | null;
+  readonly gameState?: GameState;
+}
+
+export type SavedFleetViewFilters = Partial<Omit<SavedFleetView, 'name'>>;
+
+export interface FleetPanelSaveViewResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly view?: SavedFleetView;
+  readonly replaced?: boolean;
 }
 
 function copyServicePreview(value: FleetServiceView | null | undefined): FleetServiceView | null {
@@ -191,6 +221,40 @@ function copyRow(row: FleetRowView): FleetRowView {
   };
 }
 
+function copySavedView(view: SavedFleetView): SavedFleetView {
+  return {
+    name: view.name,
+    transport: view.transport,
+    vehicleClass: view.vehicleClass,
+    status: view.status,
+    alert: view.alert,
+    routeId: view.routeId,
+    groupId: view.groupId,
+    profit: view.profit,
+  };
+}
+
+function copySavedViews(views: readonly SavedFleetView[] | null | undefined): SavedFleetView[] {
+  if (!Array.isArray(views)) return [];
+  return views.map(copySavedView);
+}
+
+// Input views are normalised like FLT-022 UI input and copies are kept, never the caller objects.
+function copySavedViewsInput(raw: unknown): SavedFleetView[] {
+  if (!Array.isArray(raw)) return [];
+  const views: SavedFleetView[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const view = normalizeSavedFleetView(entry);
+    if (!view) continue;
+    const key = view.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    views.push(view);
+  }
+  return views;
+}
+
 function validateFleetInput(input: unknown): FleetPanelInput {
   if (
     !isRecord(input) ||
@@ -211,6 +275,19 @@ function validateFleetInput(input: unknown): FleetPanelInput {
   ) {
     throw new TypeError('Selected vehicle id must be a number or null.');
   }
+  if (input.savedViews !== undefined && input.savedViews !== null && !Array.isArray(input.savedViews)) {
+    throw new TypeError('Fleet panel saved views must be a list or null.');
+  }
+  if (input.gameState !== undefined && !isRecord(input.gameState)) {
+    throw new TypeError('Fleet panel game state must be an object.');
+  }
+  if (
+    input.activeView !== undefined &&
+    input.activeView !== null &&
+    typeof input.activeView !== 'string'
+  ) {
+    throw new TypeError('Fleet panel active view name must be a string or null.');
+  }
   return input as unknown as FleetPanelInput;
 }
 
@@ -220,7 +297,25 @@ export function buildFleetManagerView(input: FleetPanelInput): FleetPanelView {
   const mode: FleetPanelMode = valid.mode ?? 'all';
   const selectedId = valid.selectedId ?? null;
 
-  const allView = buildFleetListView({ fleet: valid.fleet, registry: valid.registry });
+  const savedViews =
+    valid.gameState !== undefined
+      ? copySavedViews(listSavedFleetViews(valid.gameState))
+      : valid.savedViews !== undefined
+        ? copySavedViewsInput(valid.savedViews)
+        : [];
+  const activeName = typeof valid.activeView === 'string' ? valid.activeView.trim().toLowerCase() : '';
+  const activeView =
+    activeName === ''
+      ? null
+      : (savedViews.find((view) => view.name.toLowerCase() === activeName) ?? null);
+  const vehicles = activeView
+    ? filterVehiclesBySavedFleetView(valid.fleet.vehicles, activeView, { registry: valid.registry })
+    : valid.fleet.vehicles;
+
+  const allView = buildFleetListView({
+    fleet: { ...valid.fleet, vehicles },
+    registry: valid.registry,
+  });
   const allRows = allView.rows.map(copyRow);
 
   const vehicleCounts = new Map<TransportKind, number>();
@@ -297,6 +392,8 @@ export function buildFleetManagerView(input: FleetPanelInput): FleetPanelView {
     compatibleRoutes,
     service: copyServicePreview(valid.service),
     refit: copyRefitPreview(valid.refit),
+    savedViews: savedViews.map(copySavedView),
+    activeView: activeView === null ? null : copySavedView(activeView),
   };
 }
 
@@ -322,6 +419,8 @@ export interface FleetPanelActions {
   onRefitVehicle?: (vehicleId: number, targetTypeId: string) => FleetPanelOutcome;
   // Mode tab changed (All, Trucks, Trains, Planes, Boats).
   onModeChange?: (mode: FleetPanelMode) => void;
+  // Applied saved fleet view changed, or null when the view was cleared.
+  onApplyView?: (view: SavedFleetView | null) => void;
 }
 
 export interface FleetPanelMessage {
@@ -355,6 +454,10 @@ export class FleetPanel {
   private refitTargetId: string | null = null;
   private view: FleetPanelView | null = null;
   private message: FleetPanelMessage | null = null;
+  private gameState: GameState | null = null;
+  private savedViews: SavedFleetView[] = [];
+  private activeViewName: string | null = null;
+  private pendingViewName = '';
 
   constructor(actions: FleetPanelActions = {}) {
     this.actions = { ...actions };
@@ -374,12 +477,14 @@ export class FleetPanel {
       if (typeof this.root.removeEventListener === 'function') {
         this.root.removeEventListener('click', this.onClick);
         this.root.removeEventListener('change', this.onChange);
+        this.root.removeEventListener('input', this.onInput);
       }
       this.root.replaceChildren();
     }
     this.root = root;
     root.addEventListener('click', this.onClick);
     root.addEventListener('change', this.onChange);
+    root.addEventListener('input', this.onInput);
     this.render();
   }
 
@@ -388,6 +493,7 @@ export class FleetPanel {
       if (typeof this.root.removeEventListener === 'function') {
         this.root.removeEventListener('click', this.onClick);
         this.root.removeEventListener('change', this.onChange);
+        this.root.removeEventListener('input', this.onInput);
       }
       this.root.replaceChildren();
     }
@@ -404,9 +510,20 @@ export class FleetPanel {
     if (valid.selectedId !== undefined) this.selectedId = valid.selectedId;
     if (valid.service !== undefined) this.servicePreview = copyServicePreview(valid.service);
     if (valid.refit !== undefined) this.refitPreview = copyRefitPreview(valid.refit);
+    if (valid.gameState !== undefined) {
+      this.gameState = valid.gameState;
+      this.savedViews = copySavedViews(listSavedFleetViews(valid.gameState));
+    } else if (valid.savedViews !== undefined) {
+      this.gameState = null;
+      this.savedViews = copySavedViewsInput(valid.savedViews);
+    }
+    if (valid.activeView !== undefined) this.activeViewName = valid.activeView;
+    if (this.activeViewName !== null && this.findSavedView(this.activeViewName) === null) {
+      this.activeViewName = null;
+    }
     this.message = null;
     this.render();
-    // Drop a selection that is not in the fleet or the active mode.
+    // Drop a selection that is not in the fleet, active view or active mode.
     if (this.view && this.selectedId !== null && this.view.selectedId === null) {
       this.selectedId = null;
     }
@@ -426,6 +543,122 @@ export class FleetPanel {
 
   getSelectedId(): number | null {
     return this.selectedId;
+  }
+
+  getSavedViews(): SavedFleetView[] {
+    return copySavedViews(this.savedViews);
+  }
+
+  getActiveView(): SavedFleetView | null {
+    const found = this.activeViewName === null ? null : this.findSavedView(this.activeViewName);
+    return found ? copySavedView(found) : null;
+  }
+
+  // Apply a saved fleet view by name (case-insensitive). Null or an empty string clears it.
+  applySavedView(name: unknown): boolean {
+    if (name === null || name === undefined || name === '') {
+      this.activeViewName = null;
+      this.message = null;
+      this.render();
+      this.dropHiddenSelection();
+      this.notifyApplyView(null);
+      return true;
+    }
+    const found = this.findSavedView(name);
+    if (!found) {
+      this.fail([`Unknown saved fleet view: ${describe(name)}.`]);
+      return false;
+    }
+    this.activeViewName = found.name;
+    this.message = null;
+    this.render();
+    this.dropHiddenSelection();
+    this.notifyApplyView(found);
+    return true;
+  }
+
+  // Save a new fleet view (or replace one with the same name) and apply it by default.
+  saveView(
+    name: unknown,
+    filters: SavedFleetViewFilters = {},
+    options: { apply?: boolean } = {},
+  ): FleetPanelSaveViewResult {
+    const rawName = typeof name === 'string' ? name.trim() : '';
+    if (rawName.length === 0 || rawName.length > SAVED_FLEET_VIEW_NAME_MAX) {
+      const error = `Saved fleet view name must be 1 to ${SAVED_FLEET_VIEW_NAME_MAX} characters.`;
+      this.fail([error]);
+      return { ok: false, error };
+    }
+    if (!isRecord(filters)) {
+      const error = 'Saved fleet view filters must be an object.';
+      this.fail([error]);
+      return { ok: false, error };
+    }
+    const candidate: SavedFleetView = {
+      ...createDefaultSavedFleetView(rawName),
+      ...(filters as Partial<SavedFleetView>),
+      name: rawName,
+    };
+    let saved: { ok: boolean; error?: string; view?: SavedFleetView; replaced?: boolean };
+    if (this.gameState) {
+      saved = saveFleetView(this.gameState, candidate);
+      if (saved.ok && saved.view) {
+        this.savedViews = copySavedViews(listSavedFleetViews(this.gameState));
+      }
+    } else {
+      // No game state connected: validate and store the view with the same FLT-022 helper.
+      const scratch = { fleetViews: copySavedViews(this.savedViews) } as unknown as GameState;
+      saved = saveFleetView(scratch, candidate);
+      if (saved.ok) {
+        this.savedViews = copySavedViews(Array.isArray(scratch.fleetViews) ? scratch.fleetViews : []);
+      }
+    }
+    if (!saved.ok || !saved.view) {
+      const error = saved.error ?? 'Saved fleet view is not valid.';
+      this.fail([error]);
+      return { ok: false, error };
+    }
+    const view = copySavedView(saved.view);
+    if (options.apply !== false) this.activeViewName = view.name;
+    this.pendingViewName = '';
+    this.message = null;
+    this.render();
+    this.dropHiddenSelection();
+    if (options.apply !== false) this.notifyApplyView(view);
+    return { ok: true, view, replaced: saved.replaced === true };
+  }
+
+  // Save the current filters as a new view: the active view's filters, or the active mode tab.
+  saveCurrentView(name: unknown): FleetPanelSaveViewResult {
+    const active = this.getActiveView();
+    if (active) {
+      const { name: _ignored, ...filters } = active;
+      return this.saveView(name, filters);
+    }
+    return this.saveView(name, this.mode === 'all' ? {} : { transport: this.mode });
+  }
+
+  private findSavedView(name: unknown): SavedFleetView | null {
+    if (typeof name !== 'string') return null;
+    const key = name.trim().toLowerCase();
+    if (key === '') return null;
+    return this.savedViews.find((view) => view.name.toLowerCase() === key) ?? null;
+  }
+
+  private dropHiddenSelection(): void {
+    if (this.view && this.selectedId !== null && this.view.selectedId === null) {
+      this.selectedId = null;
+    }
+  }
+
+  private notifyApplyView(view: SavedFleetView | null): void {
+    const callback = this.actions.onApplyView;
+    if (typeof callback !== 'function') return;
+    try {
+      callback(view ? copySavedView(view) : null);
+    } catch {
+      // A notification callback error does not break the panel.
+    }
   }
 
   // Switch mode tab: All, Trucks, Trains, Planes or Boats.
@@ -709,6 +942,9 @@ export class FleetPanel {
       else if (action === 'service') this.serviceSelected();
       else if (action === 'refit') this.refitSelected();
       else if (action === 'close-actions') this.clearSelection();
+      else if (action === 'apply-view') this.applySavedView(button.dataset.view ?? null);
+      else if (action === 'clear-view') this.applySavedView(null);
+      else if (action === 'save-view') this.saveCurrentView(this.pendingViewName);
       return;
     }
     const row = target.closest<HTMLElement>('.fleet-panel-row');
@@ -721,6 +957,10 @@ export class FleetPanel {
     const target = event.target as (HTMLElement & { value?: string }) | null;
     if (!target || typeof target.dataset !== 'object' || target.dataset === null) return;
     const value = typeof target.value === 'string' ? target.value : '';
+    if (target.dataset.role === 'view-name') {
+      this.pendingViewName = value;
+      return;
+    }
     if (target.dataset.role === 'route') {
       this.assignRoute(value === '' ? null : Number(value));
       return;
@@ -731,6 +971,14 @@ export class FleetPanel {
         this.refitTargetId = value;
         this.render();
       }
+    }
+  };
+
+  private readonly onInput = (event: Event): void => {
+    const target = event.target as (HTMLElement & { value?: string }) | null;
+    if (!target || typeof target.dataset !== 'object' || target.dataset === null) return;
+    if (target.dataset.role === 'view-name' && typeof target.value === 'string') {
+      this.pendingViewName = target.value;
     }
   };
 
@@ -751,6 +999,8 @@ export class FleetPanel {
       selectedId: this.selectedId,
       service: this.servicePreview,
       refit: this.refitPreview,
+      savedViews: this.savedViews,
+      activeView: this.activeViewName,
     });
     this.view = view;
 
@@ -795,6 +1045,7 @@ export class FleetPanel {
       tabs.append(button);
     }
     panel.append(tabs);
+    panel.append(this.renderSavedViews(view));
 
     if (this.message) {
       const message = el('p', `fleet-panel-message ${this.message.kind}`);
@@ -821,6 +1072,49 @@ export class FleetPanel {
     }
 
     root.append(panel);
+  }
+
+  // Saved fleet view buttons, a clear button when a view is active, and a save-view field.
+  private renderSavedViews(view: FleetPanelView): HTMLElement {
+    const bar = el('div', 'fleet-panel-views');
+    const label = el('span', 'fleet-panel-views-label');
+    label.textContent = 'Saved views';
+    bar.append(label);
+    const vehicles = this.fleet ? this.fleet.vehicles : [];
+    for (const saved of view.savedViews) {
+      const count = filterVehiclesBySavedFleetView(vehicles, saved, { registry: this.registry }).length;
+      const active =
+        view.activeView !== null && view.activeView.name.toLowerCase() === saved.name.toLowerCase();
+      const button = el('button', `fleet-panel-view${active ? ' active' : ''}`);
+      button.type = 'button';
+      button.dataset.action = 'apply-view';
+      button.dataset.view = saved.name;
+      button.textContent = `${saved.name} (${count})`;
+      button.title = describeSavedFleetView(saved);
+      if (typeof button.setAttribute === 'function') button.setAttribute('aria-pressed', String(active));
+      bar.append(button);
+    }
+    if (view.activeView !== null) {
+      const clear = el('button', 'fleet-panel-view-clear');
+      clear.type = 'button';
+      clear.dataset.action = 'clear-view';
+      clear.textContent = 'Clear view';
+      clear.title = `Stop applying ${view.activeView.name}`;
+      bar.append(clear);
+    }
+    const input = el('input', 'fleet-panel-view-name');
+    input.type = 'text';
+    input.dataset.role = 'view-name';
+    input.value = this.pendingViewName;
+    input.title = 'Name for the saved fleet view';
+    if (typeof input.setAttribute === 'function') input.setAttribute('aria-label', 'Saved fleet view name');
+    const save = el('button', 'fleet-panel-save-view');
+    save.type = 'button';
+    save.dataset.action = 'save-view';
+    save.textContent = 'Save view';
+    save.title = 'Save the current fleet filters as a saved view';
+    bar.append(input, save);
+    return bar;
   }
 
   private renderRow(row: FleetRowView, selected: boolean): HTMLElement {

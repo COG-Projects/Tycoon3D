@@ -5,3 +5,4 @@
 
 export * from './dealershipCards/model';
 export * from './dealershipCards/panel';
+export * from './dealershipFilters';
