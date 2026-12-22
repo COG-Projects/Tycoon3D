@@ -42,6 +42,8 @@ import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
 import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';
 import { RivalsPanel } from './ui/panels/rivals';
 import { buildLiveRivalsView } from './sim/rivals/leaderboard';
+import { ContractsPanel } from './ui/panels/contractsPanel';
+import { acceptGameContract, getGameContractState } from './sim/economy/contracts';
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
@@ -173,6 +175,7 @@ let fleetWiring: FleetWiringController | null = null;
 let financePanel: FinancePanel | null = null;
 let rivalsPanel: RivalsPanel | null = null;
 let lastRivalsDay: number | null = null;
+let contractsPanel: ContractsPanel | null = null;
 let orderWiring: OrderWiringController | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
@@ -1283,6 +1286,11 @@ window.addEventListener('keydown', (event) => {
       if (saveUi?.isOpen || onboarding?.isOpen) break;
       hudShell?.toggle('finance');
       break;
+    case 'KeyT':
+      // ECO-014: the Contracts hotkey opens the live contracts panel.
+      if (saveUi?.isOpen || onboarding?.isOpen) break;
+      hudShell?.toggle('contracts');
+      break;
     case 'KeyI':
       if (liveView) liveView.toggleIsometric();
       else renderer.rig.toggleIsometric();
@@ -1361,6 +1369,7 @@ function handleLoad(): void {
   if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
   if (hudShell?.getActivePanel() === 'finance') hudShell.open('finance');
   if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');
+  if (hudShell?.getActivePanel() === 'contracts') hudShell.open('contracts');
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -1856,6 +1865,27 @@ hudShell.registerPanel('rivals', (body) => {
     panel.unmount();
   };
 });
+function buildContractsPanelUpdate(state: GameState) {
+  return { contracts: getGameContractState(state), day: Math.floor(state.day) };
+}
+hudShell.registerPanel('contracts', (body) => {
+  const panel =
+    contractsPanel ??
+    new ContractsPanel({
+      onAccept: (contractId: string) => {
+        errorBoundary.run('contracts.accept', () => {
+          acceptGameContract(sim.state, contractId);
+          contractsPanel?.update(buildContractsPanelUpdate(sim.state));
+        });
+      },
+    });
+  contractsPanel = panel;
+  panel.update(buildContractsPanelUpdate(sim.state));
+  panel.mount(body);
+  return () => {
+    panel.unmount();
+  };
+});
 
 createBuildToolsForState();
 bindBuildToolUi();
@@ -1885,6 +1915,7 @@ let lastTime = performance.now();
 let accumulator = 0;
 let lastTutorialUpdate = 0;
 let lastFinanceUpdate = 0;
+let lastContractsUpdate = 0;
 
 function updateTutorialPanel(): void {
   if (!tutorialPanel) return;
@@ -1957,6 +1988,13 @@ function frame(now: number): void {
       if (day === lastRivalsDay) return;
       lastRivalsDay = day;
       rivalsPanel.update(buildRivalsUpdateFor(sim.state));
+    });
+    errorBoundary.run('frame.contracts', () => {
+      // ECO-014: keep the open Contracts panel live for delivery progress and deadlines.
+      if (hudShell?.getActivePanel() !== 'contracts' || !contractsPanel) return;
+      if (now - lastContractsUpdate < 500) return;
+      lastContractsUpdate = now;
+      contractsPanel.update(buildContractsPanelUpdate(sim.state));
     });
     errorBoundary.run('frame.selection', () => {
       selection?.refreshIfChanged();

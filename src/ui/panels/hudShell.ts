@@ -12,7 +12,9 @@ import './hudShell.css';
 // shell's built-in hotkey loop stays on the original five panels.
 export const HUD_PANEL_IDS = ['fleet', 'routes', 'buy', 'alerts', 'view'] as const;
 export const HUD_EXTRA_PANEL_IDS = ['finance', 'rivals'] as const;
-export const HUD_ALL_PANEL_IDS = [...HUD_PANEL_IDS, ...HUD_EXTRA_PANEL_IDS] as const;
+// ECO-014: the Contracts panel uses the same HUD host without changing the original panel lists.
+export const HUD_ECONOMY_PANEL_IDS = ['contracts'] as const;
+export const HUD_ALL_PANEL_IDS = [...HUD_PANEL_IDS, ...HUD_EXTRA_PANEL_IDS, ...HUD_ECONOMY_PANEL_IDS] as const;
 export type HudPanelId = (typeof HUD_ALL_PANEL_IDS)[number];
 
 export const HUD_PANEL_TITLES: Readonly<Record<HudPanelId, string>> = {
@@ -23,6 +25,7 @@ export const HUD_PANEL_TITLES: Readonly<Record<HudPanelId, string>> = {
   view: 'Overview',
   finance: 'Finance',
   rivals: 'Rivals',
+  contracts: 'Contracts',
 };
 
 export const HUD_PANEL_HOTKEYS: Readonly<Record<HudPanelId, string>> = {
@@ -33,6 +36,7 @@ export const HUD_PANEL_HOTKEYS: Readonly<Record<HudPanelId, string>> = {
   view: 'KeyO',
   finance: 'KeyG',
   rivals: 'KeyR',
+  contracts: 'KeyT',
 };
 
 export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
@@ -43,6 +47,7 @@ export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
   view: 'O',
   finance: 'G',
   rivals: 'R',
+  contracts: 'T',
 };
 
 export function isHudPanelId(value: unknown): value is HudPanelId {
