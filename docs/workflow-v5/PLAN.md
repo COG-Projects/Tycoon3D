@@ -1657,19 +1657,18 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
    replacement cards. Pool after sync: ready 39 (20 claimable now, 19 locked
    by ECO-014; max independent ready 22, 18 conflict-free claimable now),
    blocked 26 (16 old + 10 replaced), changes 1 (ECO-014).
-4. **Key isolation (user decision).** PC1 chats run as the same Windows user
-   that holds the App key, the coordinator DB, slot clients and the `gh`
-   login. Decide before the 10-chat pilot: a second Windows user or VM for
-   PC1 chats, or a coordinator host with no chat agents; at minimum record
-   the accepted risk for the 1 h pilot.
+4. **Key isolation (user decision 2026-12-22: skipped).** PC1 chats run as
+   the same Windows user that holds the App key, the coordinator DB, slot
+   clients and the `gh` login. The user skipped isolation and accepted the
+   risk for the 2-PC / 10-chat pilot; a second Windows user or VM for PC1
+   chats, or a coordinator host with no chat agents, stays the fix after the
+   pilot.
 5. **Gate-Change cleanup (user approval).** v4 role and prompt files stay
    until a `Gate-Change:` PR moves their `docs-contract.test.ts` checks to
    the archive and accepts the v5 role files.
-6. **Rehearsal (open).** One worker chat and one reviewer chat on one card
-   with a deliberate flaw that keeps CI green (e.g. a new test that reads
-   `src/**` as text, or an out-of-scope file): reviewer requests changes,
-   worker fixes, re-review approves, coordinator enqueues, merge, accepted;
-   plus one pool split and sync.
+6. **Rehearsal (user decision 2026-12-22: skipped).** The user goes straight
+   to the 2-PC / 10-chat pilot. The first card reviews cover the same path
+   (changes → fix → approve → enqueue → merge → accepted).
 7. **Pilot record.** Record the served model name and checkpoint for the
    baseline, the pilot and each reviewer slot; use a different reviewer
    model when one is available (same-model review shares blind spots).
@@ -1688,7 +1687,7 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
 | Exact ruleset/queue fields and org rulesets | Read back in C1-03/17; never guess on the live repo; `allow_auto_merge` stays false (platform fact, C1-05 confirms) | Assistant | C1 |
 | Scope check on `merge_group` | PR-only base-checkout scope + coordinator queue-time + protected-path/manifest checks | Assistant | C1/C5 |
 | Gate-maintenance approval and gate manifest | User-approved gate-maintenance PR only; gate changes never cards; `v5 gate-approve` local CLI | User | Before C7 |
-| Chat OS isolation on PC1 (App key, coordinator DB, slot clients and `gh` login are readable by chats) | Separate Windows user or VM for PC1 chats, or a coordinator host with no chat agents; at minimum record the accepted risk for the 1 h pilot | User | Before the 10-chat pilot |
+| Chat OS isolation on PC1 (App key, coordinator DB, slot clients and `gh` login are readable by chats) | **Decided 2026-12-22 (user):** skip isolation and accept the risk for the 2-PC / 10-chat pilot; revisit a separate Windows user/VM or coordinator-only host after the pilot | User | Accepted for pilot |
 | Paid upgrade (Team, ~$4/user/month; confirm price/limits at decision time) | Only if job waits persist after pacing and throughput stays below target after 5-PC pilot | User | Pilot review |
 
 ### Top risks
@@ -1722,8 +1721,8 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
   be split by reviewers or the 10-chat pilot will idle slots.
 - **OS isolation on PC1:** the pilot chats run as the same Windows user that
   holds the GitHub App key, the coordinator DB, slot clients and the `gh`
-  login, so a prompt-injected chat could read them. Section 11.4 item 4:
-  decide or record the accepted risk before the 10-chat pilot.
+  login, so a prompt-injected chat could read them. User accepted this risk
+  for the 2-PC / 10-chat pilot (2026-12-22); revisit after the pilot.
 - **Taskmaster adoption:** sweep caps and explicit-scope rules work only if
   reviewers actually split cards; C3 reports wide cards but does not rewrite.
 - **Single host/backup:** coordinator downtime stops all work; RTO must be
@@ -2456,3 +2455,23 @@ pilot).
   new card-named test file. Open before the 10-chat pilot: ECO-014 rework,
   Gate-Change PR (user approval), PC1 key isolation (user decision), 2-chat
   rehearsal.
+- 2026-12-22 (pilot ready: 2-PC / 10-chat pilot): the user skipped key
+  isolation and the 2-chat rehearsal and goes straight to the 2-PC /
+  10-chat pilot. Recorded in PLAN 11.4 items 4 and 6 and the section 12
+  table/risk. Gate-Change cleanup (v4 role files, `docs-contract.test.ts`)
+  stays open for after the pilot. Final pre-pilot state on main `f4876ad`
+  plus this docs PR: canonical checkout clean, 0 open PRs, coordinator
+  `serve` (PID 23804, started 2026-12-22 06:25Z, server code current, epoch
+  7), gate manifest ok (digest `924d6fc0…`, 32 paths), breaker closed, rate
+  limit normal, sync idle, awaiting_ci 0, outbox pending/in_flight 0 (1 old
+  failed row as history), backups fresh (`E:/Freebuff Project Backups/...`
+  latest 22:18 local), all 10 slot clients present under
+  `~/.tycoon3d/cutover/clients`, `reviewer wait` and `worker wait` smoke OK
+  (worker wait announces ECO-014, `card.claimable`, no first refusal). Pool:
+  accepted 381, ready 39 (20 claimable now, 19 locked by ECO-014; max
+  independent 22, 18 conflict-free), blocked 26, changes 1 (ECO-014),
+  drafts synced 39, reviews 0/0, wip 1. PC2 (`192.168.178.114`) is in the
+  ARP table; ping is blocked (ICMP), so the PC2 check is `reviewer pool
+  report` from its own client. Start: user starts the 10 chats (5 per PC)
+  with the first-message-v5 prompt lines; PC2 pulls main first (start pack
+  zip updated). Pilot clock: 1 h from the first claim.
