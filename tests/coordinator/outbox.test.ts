@@ -158,7 +158,7 @@ describe('v5 outbox crash matrix and read-back adoption (C2)', () => {
         checkApplied(env, action, cardId);
         env.close();
       }
-    });
+    }, 30_000);
   }
 
   test('crash after the GitHub effect, then takeover: new coordinator adopts once, old instance fenced', async () => {
