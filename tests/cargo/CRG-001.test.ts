@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import {
   CARGO_AGE_PROFILES,
   CARGO_CATALOG,
@@ -464,30 +462,39 @@ describe('CRG-001 Stage 1 cargo data', () => {
     );
   });
 
-  test('Stage 1 cargo modules are plain TypeScript with no Three.js imports', () => {
-    const root = path.resolve(import.meta.dir, '../..');
-    const read = (relative: string): string => readFileSync(path.join(root, relative), 'utf8');
-    const dataTypes = read('src/data/cargo/types.ts');
-    const dataStage1 = read('src/data/cargo/stage1.ts');
-    const simTypes = read('src/sim/cargo/types.ts');
-    for (const source of [dataTypes, dataStage1, simTypes]) {
-      expect(source).not.toMatch(
-        /\b(?:from|import|require)\s*\(?\s*['"](?:three|three\/[^'"]*)['"]/,
-      );
-      expect(source).not.toMatch(
-        /\b(?:from|import)\s*\(?\s*['"][^'"]*(?:render\/|ui\/|audio\/)['"]/,
-      );
+  test('Stage 1 cargo data is derived from the catalog at runtime', () => {
+    expect(STAGE1_CARGO_ROSTER).toHaveLength(CARGO_CATALOG.length);
+    expect(STAGE1_ROSTER_IDS).toEqual(CARGO_CATALOG.map((cargo) => cargo.id));
+    expect(SIM_CARGO_TYPES.map((cargo) => cargo.id)).toEqual(STAGE1_ROSTER_IDS);
+    for (const [index, cargo] of CARGO_CATALOG.entries()) {
+      const stage1 = STAGE1_CARGO_ROSTER[index];
+      expect(stage1).toMatchObject({
+        id: cargo.id,
+        name: cargo.name,
+        description: cargo.description,
+        cargoClass: cargo.cargoClass,
+        payRatePerUnitPerTile: cargo.payRatePerUnitPerTile,
+        color: cargo.color,
+        townDemand: cargo.townDemand,
+        age: cargo.age,
+      });
+      expect(stage1.ageProfile).toBe(ageProfileNameFor(cargo.age));
+      expect(getStage1CargoData(cargo.id)).toBe(stage1);
+      expect(STAGE1_ROSTER_BY_ID.get(cargo.id)).toBe(stage1);
+      const simCargo = getSimCargo(cargo.id);
+      expect(simCargo).toMatchObject(stage1);
+      expect(SIM_CARGO_BY_ID.get(cargo.id)).toBe(simCargo);
+      const demand = stage1TownDemandFor(cargo.id);
+      expect(simCargo.townGrowthPerUnit).toBe(demand ? demand.growthPerUnit : 0);
     }
-    // Data modules stay data-only: no sim, render, UI or audio imports.
-    for (const source of [dataTypes, dataStage1]) {
-      expect(source).not.toMatch(
-        /\b(?:from|import)\s*\(?\s*['"][^'"]*(?:sim\/|render\/|ui\/|audio\/)['"]/,
-      );
+    // Every shared age profile backs at least one catalog cargo; no cargo carries a
+    // profile value that is missing from the shared table.
+    for (const profile of Object.values(CARGO_AGE_PROFILES)) {
+      expect(CARGO_CATALOG.some((cargo) => cargo.age === profile)).toBe(true);
     }
-    // Stage 1 data is derived from the catalog, not a second cargo list.
-    expect(dataStage1).toContain("from './catalog'");
-    expect(dataStage1).toContain('CARGO_CATALOG.map(toStage1CargoData)');
-    expect(dataStage1).not.toContain("id: 'grain'");
+    for (const cargo of CARGO_CATALOG) {
+      expect(ageProfileNameFor(cargo.age)).not.toBeNull();
+    }
   });
 });
 

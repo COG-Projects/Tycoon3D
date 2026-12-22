@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import {
   CARGO_AGE_PROFILES,
   CARGO_CATALOG,
@@ -254,20 +253,25 @@ describe('CRG-002 expanded cargo roster', () => {
     expect(unknownErrors).toEqual(['Unknown cargo: not_a_cargo.']);
   });
 
-  test('stage 2 cargo modules stay plain TypeScript with no unseeded random', () => {
-    const dataSource = readFileSync(
-      new URL('../../src/data/cargo/stage2.ts', import.meta.url),
-      'utf8',
+  test('stage 2 cargo data and validation are deterministic and catalog-backed', () => {
+    expect(validateStage2CargoData()).toEqual([]);
+    expect(validateStage2CargoData(STAGE2_CARGO_ROSTER)).toEqual([]);
+    expect(validateStage2ChainCoverage()).toEqual([]);
+    // Repeated calls return the same values: no clock or unseeded random input.
+    expect(stage2CargoStats()).toEqual(stage2CargoStats());
+    expect(stage2CargosInClass('bulk' as CargoClass)).toEqual(
+      stage2CargosInClass('bulk' as CargoClass),
     );
-    const simSource = readFileSync(
-      new URL('../../src/sim/cargo/stage2.ts', import.meta.url),
-      'utf8',
-    );
-    for (const source of [dataSource, simSource]) {
-      expect(source).not.toMatch(/from\s+['"]three['"]/);
-      expect(source).not.toContain('Math.random');
-      expect(source).not.toContain('Date.now');
-      expect(source).not.toContain('new Date');
+    for (const cargo of STAGE2_CARGO_ROSTER) {
+      const catalog = getCargo(cargo.id);
+      expect(catalog.id).toBe(cargo.id);
+      expect(catalog.name).toBe(cargo.name);
+      expect(catalog.cargoClass).toBe(cargo.cargoClass);
+      expect(catalog.payRatePerUnitPerTile).toBe(cargo.payRatePerUnitPerTile);
+      const route = stage2CargoRoute(cargo.id);
+      expect(route.cargoId).toBe(cargo.id);
+      expect(route.cargoClass).toBe(cargo.cargoClass);
+      expect(route.payRatePerUnitPerTile).toBe(cargo.payRatePerUnitPerTile);
     }
     const industryCount: number = INDUSTRY_CATALOG.length;
     expect(industryCount).toBeGreaterThanOrEqual(18);

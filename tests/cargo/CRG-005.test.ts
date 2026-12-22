@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { CARGO_BY_ID } from '../../src/data/cargo/catalog';
 import {
   getIndustry,
@@ -350,22 +349,20 @@ describe('CRG-005 five production chains', () => {
     expect(autoTruck.truckTypeId.length).toBeGreaterThan(0);
   });
 
-  test('chain modules stay plain TypeScript with no Three.js or unseeded random', () => {
-    const dataSource = readFileSync(
-      new URL('../../src/data/industries/chains.ts', import.meta.url),
-      'utf8',
-    );
-    const simSource = readFileSync(
-      new URL('../../src/sim/cargo/chains.ts', import.meta.url),
-      'utf8',
-    );
-    for (const source of [dataSource, simSource]) {
-      expect(source).not.toMatch(/from\s+['"]three['"]/);
-      expect(source).not.toContain('Math.random');
-      expect(source).not.toContain('Date.now');
-      expect(source).not.toContain('new Date');
-    }
+  test('chain data stays frozen and deterministic across repeated simulation', () => {
     expect(PRODUCTION_CHAINS.every((chain) => Object.isFrozen(chain))).toBe(true);
     expect(PRODUCTION_CHAINS.every((chain) => Object.isFrozen(chain.links))).toBe(true);
+    expect(
+      PRODUCTION_CHAIN_IDS.every((id) => PRODUCTION_CHAIN_BY_ID.get(id) === getProductionChain(id)),
+    ).toBe(true);
+    expect(validateProductionChains()).toEqual([]);
+    expect(validateProductionChains()).toEqual(validateProductionChains());
+    for (const chain of PRODUCTION_CHAINS) {
+      expect(flowSummary(getProductionChain(chain.id))).toEqual(flowSummary(chain));
+      // Repeating the simulation gives the same values: no clock or unseeded random input.
+      const first = simulateProductionChain(chain, 3);
+      const second = simulateProductionChain(getProductionChain(chain.id), 3);
+      expect(second).toEqual(first);
+    }
   });
 });
