@@ -41,7 +41,7 @@ and refreshes its start pack. Pilot 2 runbook and start gate:
 | PC1 `main` | Fast-forwarded to `origin/main` by the coordinator at startup and after each outbox dispatch with completed work (`fastForwardCanonical`); pilot 2 start state in section 15 |
 | Live protection | Ruleset `v5-main` (id `30155374`, active): required `CI gate`, merge queue (squash, 1–5 entries, 2 builds, 30 min), `bypass_actors: []`, `allow_auto_merge: false`; classic protection deleted on `main` and `workflow/v4` (2026-12-21) |
 | Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md`; C4 results in `docs/workflow-v5/C4-RESULTS.md` |
-| Workflow | Live; pilot 1 complete (2026-12-23); pilot 2 ready: transition workflow and `v5-main` ruleset active; v5 docs active; coordinator `serve` on PC 1 (`pc1-coord`) restarted on the pilot-2 fixes and the sync-lock fix (epoch 10); canonical `main` == `origin/main` (`db451fa`); section 15 and PILOT-NOTES section 8 hold the exact start state. `v5-spike` holds C1 scratch only. |
+| Workflow | Live; pilot 1 complete (2026-12-23); pilot 2 ready: transition workflow and `v5-main` ruleset active; v5 docs active; coordinator `serve` on PC 1 (`pc1-coord`) restarted on the pilot-2 fixes and the sync-lock fix (epoch 10); canonical `main` == `origin/main` (start snapshot `db451fa`, then #350); section 15 and PILOT-NOTES section 8 hold the exact start state. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
 
@@ -1719,8 +1719,9 @@ all cards; the reviewer heartbeat test runs a 600 ms review script), #349
 pilot-1 legacy scope expansions left FLT-047 and UI-062 with DB
 `scope_digest` values unlike their card files; #348 makes the lock
 file-authoritative without DB edits. Pool: 466 cards — accepted 400, ready 28
-(19 claimable now, 9 wait on deps), blocked 36, changes 2 (RD-037 PR #344,
-UI-059 PR #342; locks released, 0 locks held), wip 2/20; max independent
+(19 claimable now, 9 wait on deps), blocked 36, changes 2 (RD-037 PR #344 and
+UI-059 PR #342, both closed by request-changes; locks released, 0 locks
+held), wip 2/20; max independent
 claimable ready 14 (≥10, 14 worker-claimable); drafts 58 synced (0 proposed,
 0 approved, 19 rejected); QA-051 ready. Reviews 0 active / 0 queued; AUD-044
 and AUD-047 accepted (#343). Coordinator epoch 10 on the #348 code, canonical
@@ -2559,13 +2560,14 @@ pilot).
   outbox pending 0 / in_flight 0 / done 188 / failed 9 (historical) /
   cancelled 1, reviews active 0 / queued 0 / online 0, `doctor` issues empty.
   Latest backup 2026-12-23 03:43Z (8.1 MB). Cards 466: accepted 400, ready 28,
-  blocked 36, changes 2, wip 2/20; locks 0. Active claims 2: RD-037
-  (`agent-b1`, PR #344, `tests/ui/UI-022.test.ts:685` depot order:
-  `waitingForRoute` not `driving`; cause road tiles on height-0 water →
-  RD-036 graph marks `ok:false`, `planLeg` returns noRoute) and UI-059
-  (`agent-a3`, PR #342, QA-008 `@container` in `src/style.css`); both claims
-  in state `changes`, locks released, workers can claim them (5 min first
-  refusal for the prior slot). Ready 28 = 19 claimable now + 9 waiting on deps
+  blocked 36, changes 2, wip 2/20; locks 0.   Active claims 2: RD-037
+  (`agent-b1`, PR #344 closed by request-changes,
+  `tests/ui/UI-022.test.ts:685` depot order: `waitingForRoute` not `driving`;
+  cause road tiles on height-0 water → RD-036 graph marks `ok:false`,
+  `planLeg` returns noRoute) and UI-059 (`agent-a3`, PR #342 closed by
+  request-changes, QA-008 `@container` in `src/style.css`); both claims in
+  state `changes`, locks released, workers can claim them (5 min first
+  refusal for the prior slot) and the next submit opens a new PR. Ready 28 = 19 claimable now + 9 waiting on deps
   (UI-064, UI-066, UI-068, UI-070, UI-073, ECO-021, ECO-023, FLT-055,
   FLT-057). Max independent claimable ready 14: ECO-019, ECO-020, ECO-022,
   FLT-046, FLT-056, FND-056, QA-051, UI-063, UI-065, UI-067, UI-069, UI-071,
