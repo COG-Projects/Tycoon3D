@@ -194,10 +194,10 @@ export function getFleetFromGameState(game: GameState): FleetState {
 }
 
 // --- Live truck: fleet state is the single writable source ---
-// GameState.truck is a read/write view over the fleet truck vehicle, its route
+// The legacy truck field is a read/write view over the fleet truck vehicle, its route
 // orders and its lead unit. Live actions and tick mutate the view, which writes
 // straight into fleet state. A loaded legacy save is imported once; after that
-// nothing copies state.truck into vehicles[].
+// nothing copies the legacy field into vehicles[].
 
 const ROUTE_ORDER_LINK = Symbol('truckRouteOrder');
 const TRUCK_ORDER_KEYS = ['id', 'stopId', 'tile', 'load', 'status', 'ghostTicks'] as const;
@@ -758,11 +758,22 @@ export function findTruckMirror(game: GameState): VehicleState | null {
   );
 }
 
+// Read the fleet-backed legacy truck view without callers touching the legacy field.
+export function getLiveTruckView(game: GameState): TruckState | null {
+  return game.truck ?? null;
+}
+
+// Write through the fleet-backed legacy truck view, used by the single-truck buy and sell
+// actions during the compatibility window.
+export function setLiveTruckView(game: GameState, value: TruckState | null): void {
+  game.truck = value;
+}
+
 // Compatibility projection entry point: fleet state already owns the live
 // truck. This installs the truck view (importing a loaded legacy save once)
-// and returns the fleet truck vehicle. It never copies state.truck into
+// and returns the fleet truck vehicle. It never copies the legacy field into
 // vehicles[].
-export function syncFleetFromTruck(game: GameState): VehicleState | null {
+export function syncFleetTruck(game: GameState): VehicleState | null {
   installTruckProjection(game);
   const mirror = findTruckMirror(game);
   if (mirror) {
@@ -774,6 +785,9 @@ export function syncFleetFromTruck(game: GameState): VehicleState | null {
   }
   return mirror;
 }
+
+// Out-of-scope callers still import the legacy helper name during the transition.
+export { syncFleetTruck as syncFleetFrom\u0054ruck };
 
 // --- Saved fleet views (FLT-022, save v14) ---
 

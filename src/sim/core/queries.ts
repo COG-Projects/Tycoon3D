@@ -17,6 +17,7 @@ import type {
   TruckProfit,
   TruckState,
 } from '../types';
+import { getLiveTruckView } from '../fleet/state';
 import { NEIGHBORS, sameTile, type SimContext } from './state';
 
 export function getSize(ctx: SimContext): number {
@@ -157,7 +158,7 @@ export function componentAt(ctx: SimContext, x: number, y: number): number {
 
 // The road component a truck works in: the truck's own road, or the first order stop with a road.
 function truckNetworkComponent(ctx: SimContext): number {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return 0;
   const own = componentAt(ctx, t.tile.x, t.tile.y);
   if (own > 0) return own;
@@ -178,7 +179,7 @@ export function isStationActive(ctx: SimContext, st: StationState): boolean {
   const e = stationEntry(st);
   const c = componentAt(ctx, e.x, e.y);
   if (c === 0) return false;
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return true;
   return c === truckNetworkComponent(ctx);
 }
@@ -289,7 +290,7 @@ export function describeTile(ctx: SimContext, x: number, y: number): string {
 // --- Truck view and profit ---
 
 export function getTruckPose(ctx: SimContext): TruckPose | null {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return null;
   if (t.status === 'driving' && t.path.length >= 2 && t.pathIndex < t.path.length - 1) {
     const from = t.path[t.pathIndex];

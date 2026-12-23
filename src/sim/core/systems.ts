@@ -10,6 +10,7 @@ import { recordRuntimeDelivery, runtimeAcceptsCargo } from '../cargo/runtime';
 import { getSimCargo } from '../cargo/types';
 import { recordLedgerEntry } from '../economy/ledger';
 import { syncLiveDeliveryMilestones } from '../fleet/liveTick';
+import { getLiveTruckView, setLiveTruckView } from '../fleet/state';
 import { recordTownActionInArea, stationAuthorityGate } from '../towns/authority';
 import { findPath } from '../pathfinding';
 import {
@@ -465,7 +466,7 @@ export function advanceTruck(ctx: SimContext, t: TruckState): void {
 // Bump the graph version and update the truck: stop if its path broke, replan if it was waiting.
 function handleGraphChange(ctx: SimContext): void {
   ctx.graphVersion++;
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return;
   if (t.currentOrder < 0) {
     if (t.status === 'idle' && t.orders.some((o) => o.status !== 'invalid')) {
@@ -695,7 +696,7 @@ export function buildStation(
   ctx.state.stations.push(station);
 
   // A rebuilt stop in the same place takes over ghost orders.
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (t) {
     for (const o of t.orders) {
       if (o.status === 'ghost' && o.tile.x === x && o.tile.y === y) {
@@ -744,7 +745,7 @@ export function bulldoze(ctx: SimContext, x: number, y: number): ActionResult {
       }
     }
     ctx.state.stations = ctx.state.stations.filter((st) => st.id !== station.id);
-    const t = ctx.state.truck;
+    const t = getLiveTruckView(ctx.state);
     if (t) {
       for (const o of t.orders) {
         if (o.stopId === station.id && o.status === 'active') {
@@ -774,7 +775,7 @@ export function checkBuyTruck(
     return { ok: false, error: 'Invalid tile coordinates.' };
   }
   if (!inBounds(ctx, x, y)) return { ok: false, error: 'Outside the map.' };
-  if (ctx.state.truck) return { ok: false, error: 'You already have a truck. One truck for now.' };
+  if (getLiveTruckView(ctx.state)) return { ok: false, error: 'You already have a truck. One truck for now.' };
   const type = getTruckType(typeId);
   if (ctx.state.money < type.purchaseCost) {
     return { ok: false, error: 'Not enough money for a truck.' };
@@ -802,7 +803,7 @@ export function buyTruck(
   const depot = depotAt(ctx, x, y);
   const spawn = depot ? depotEntry(depot) : { x, y };
   ctx.state.money -= type.purchaseCost;
-  ctx.state.truck = {
+  setLiveTruckView(ctx.state, {
     id: 1,
     name: 'Truck 1',
     typeId: type.id,
@@ -824,7 +825,7 @@ export function buyTruck(
     trips: 0,
     incomeTotal: 0,
     runningCostTotal: 0,
-  };
+  });
   handleGraphChange(ctx);
   return { ok: true };
 }
@@ -835,7 +836,7 @@ export function addOrderAt(ctx: SimContext, x: number, y: number): ActionResult 
   if (!Number.isInteger(x) || !Number.isInteger(y) || !inBounds(ctx, x, y)) {
     return { ok: false, error: 'Invalid tile coordinates.' };
   }
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return { ok: false, error: 'Buy a truck first.' };
   const st = stationForOrderClick(ctx, x, y);
   if (!st) return { ok: false, error: 'Click a truck stop or its road entry tile to add an order.' };
@@ -856,7 +857,7 @@ export function addOrderAt(ctx: SimContext, x: number, y: number): ActionResult 
 }
 
 export function removeOrder(ctx: SimContext, index: number): ActionResult {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return { ok: false, error: 'Buy a truck first.' };
   if (!Number.isInteger(index) || index < 0 || index >= t.orders.length) {
     return { ok: false, error: 'No such order.' };
@@ -877,7 +878,7 @@ export function removeOrder(ctx: SimContext, index: number): ActionResult {
 }
 
 export function moveOrder(ctx: SimContext, index: number, dir: -1 | 1): ActionResult {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return { ok: false, error: 'Buy a truck first.' };
   const j = index + dir;
   if (!Number.isInteger(index) || index < 0 || index >= t.orders.length || j < 0 || j >= t.orders.length) {
@@ -892,7 +893,7 @@ export function moveOrder(ctx: SimContext, index: number, dir: -1 | 1): ActionRe
 }
 
 export function setOrderLoad(ctx: SimContext, index: number, load: LoadCondition): ActionResult {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return { ok: false, error: 'Buy a truck first.' };
   const order = t.orders[index];
   if (!order) return { ok: false, error: 'No such order.' };
@@ -942,14 +943,14 @@ export function setOrderLoad(ctx: SimContext, index: number, load: LoadCondition
 }
 
 export function toggleOrderLoad(ctx: SimContext, index: number): ActionResult {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   const order = t?.orders[index];
   if (!t || !order) return { ok: false, error: 'No such order.' };
   return setOrderLoad(ctx, index, order.load === 'full' ? 'load' : 'full');
 }
 
 export function clearOrders(ctx: SimContext): void {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t) return;
   t.orders = [];
   stopTruck(t, null);

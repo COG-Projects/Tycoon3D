@@ -43,7 +43,7 @@ import type { VehicleRegistry } from '../unlocks/registry';
 import { FLEET_VEHICLE_REGISTRY } from './actions';
 import { DEPOT_KIND_FOR_TRANSPORT } from './draftTypes';
 import { LIVE_VEHICLE_REGISTRY, planeRange, shipDraft } from './liveMovement';
-import { findTruckMirror, syncFleetFromTruck } from './state';
+import { findTruckMirror, getLiveTruckView, syncFleetTruck } from './state';
 import { getEffectiveReliability } from './stats';
 import {
   isDepotKind,
@@ -741,7 +741,7 @@ function planService(
   options: ServiceOptions,
 ): ServicePlanResult {
   // Repair the legacy truck mirror first so checks and actions see the same fleet.
-  syncFleetFromTruck(game);
+  syncFleetTruck(game);
   const raw: unknown = request;
   if (!isRecord(raw)) return fail('Service request must be an object.');
   if (!isPositiveInt(raw.vehicleId)) return fail('Vehicle ID must be a positive integer.');
@@ -767,7 +767,7 @@ function planService(
   if (!depotCheck.ok) return depotCheck;
   const depot = depotCheck.depot;
 
-  if (game.truck !== null) {
+  if (getLiveTruckView(game) !== null) {
     const mirror = findTruckMirror(game);
     if (mirror !== null && mirror.id === vehicle.id) {
       return fail('The legacy truck cannot be serviced; sell it and buy a fleet truck.');
