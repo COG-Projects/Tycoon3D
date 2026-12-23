@@ -5,9 +5,11 @@ second pilot is ready.** Workflow v5 is live; the `v5-main` ruleset and
 transition workflow are active; `AGENTS.md` and the role docs describe
 workflow v5. Pilot 1 ran on 2 PCs / 10 chats: 17 accepted, 47 claims, 33
 submits, 31 reviews, 23 queue entries, 6 ejections. The seven pilot-1
-issues are fixed in the `workflow/pilot2-fixes` tooling PR (section 11.5).
-Pilot 2 uses the same 2-PC / 10-chat layout for 1 h. Records: section 11.5,
-section 15 and `docs/workflow-v5/PILOT-NOTES.md` sections 7 and 8.
+issues are fixed on `main` (PR #345, section 11.5). The pre-start pool top-up
+and the sync-lock fix are merged too (PRs #348, #349): 19 new pool cards are
+live and the pilot 2 start state is recorded (section 15). Pilot 2 uses the
+same 2-PC / 10-chat layout for 1 h. Records: section 11.5, section 15 and
+`docs/workflow-v5/PILOT-NOTES.md` sections 7 and 8.
 
 Last updated: 2026-12-23 (pilot 1 record, pilot-2 fixes, pool top-up and
 pilot-2 start state).
@@ -39,7 +41,7 @@ and refreshes its start pack. Pilot 2 runbook and start gate:
 | PC1 `main` | Fast-forwarded to `origin/main` by the coordinator at startup and after each outbox dispatch with completed work (`fastForwardCanonical`); pilot 2 start state in section 15 |
 | Live protection | Ruleset `v5-main` (id `30155374`, active): required `CI gate`, merge queue (squash, 1–5 entries, 2 builds, 30 min), `bypass_actors: []`, `allow_auto_merge: false`; classic protection deleted on `main` and `workflow/v4` (2026-12-21) |
 | Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md`; C4 results in `docs/workflow-v5/C4-RESULTS.md` |
-| Workflow | Live; pilot 1 complete (2026-12-23); pilot 2 ready: transition workflow and `v5-main` ruleset active; v5 docs active; coordinator `serve` on PC 1 (`pc1-coord`) restarted on the pilot-2 fixes; section 15 and PILOT-NOTES section 8 hold the start state. `v5-spike` holds C1 scratch only. |
+| Workflow | Live; pilot 1 complete (2026-12-23); pilot 2 ready: transition workflow and `v5-main` ruleset active; v5 docs active; coordinator `serve` on PC 1 (`pc1-coord`) restarted on the pilot-2 fixes and the sync-lock fix (epoch 10); canonical `main` == `origin/main` (`db451fa`); section 15 and PILOT-NOTES section 8 hold the exact start state. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
 
@@ -1709,6 +1711,23 @@ and 8, `CONTRACT.md` 6.3/6.5/6.7/6.8/6.10–6.12):
 7. Stale canonical checkout: `fastForwardCanonical` on `main` only, at
    `serve` startup and after a dispatch with `done > 0`.
 
+**Pilot 2 start state (2026-12-23, after prep).** Tooling PRs merged on
+`main`: #345 (seven fixes), #348 (the pool sync lock now derives existing-card
+digests from the `docs/backlog` card files when the canonical checkout covers
+all cards; the reviewer heartbeat test runs a 600 ms review script), #349
+(pool sync run 8, 19 cards). Sync run 7 failed the golden lock test because
+pilot-1 legacy scope expansions left FLT-047 and UI-062 with DB
+`scope_digest` values unlike their card files; #348 makes the lock
+file-authoritative without DB edits. Pool: 466 cards — accepted 400, ready 28
+(19 claimable now, 9 wait on deps), blocked 36, changes 2 (RD-037 PR #344,
+UI-059 PR #342; locks released, 0 locks held), wip 2/20; max independent
+claimable ready 14 (≥10, 14 worker-claimable); drafts 58 synced (0 proposed,
+0 approved, 19 rejected); QA-051 ready. Reviews 0 active / 0 queued; AUD-044
+and AUD-047 accepted (#343). Coordinator epoch 10 on the #348 code, canonical
+`main` == `origin/main` (`db451fa`); gate `924d6fc0…` ok, breaker closed, rate
+limit normal, sync idle, outbox 0 pending/in_flight, `doctor` issues empty,
+backups fresh, 10 slot clients present.
+
 Pilot 2: same 2-PC / 10-chat roster and 1 h length; start gate and runbook in
 `PILOT-NOTES.md` section 8; exact start state in section 15.
 
@@ -2529,5 +2548,36 @@ pilot).
   additions; canonical `fastForwardCanonical` at `serve` startup and after
   done outbox dispatches. Pre-start live cleanup (reconcile AUD-044, drain 3
   reviews, rewrite FLT-047/FLT-051/UI-062 and split wide ready cards, sync,
-  verify pool ≥10 independent) and the exact pilot 2 start state follow in
-  the next entry.
+  verify pool ≥10 independent) followed; exact state in the next entry.
+- 2026-12-23 (pilot 2 start state ready, ~03:50Z): `main` = `db451fa` (PR
+  #349 Board cards sync run 8); before it #348 (sync lock from `docs/backlog`
+  card files, reviewer heartbeat test 600 ms), #345 (seven fixes), #343
+  (AUD-047, merged 03:07:40Z). Coordinator `pc1-coord` restarted from the
+  canonical checkout on the #348 code at epoch 10; canonical `main` ==
+  `origin/main`; health OK: gate manifest `924d6fc0…` ok (32 paths), breaker
+  closed, rate limit normal, sync idle, enqueue awaiting_ci 0, sweep none,
+  outbox pending 0 / in_flight 0 / done 188 / failed 9 (historical) /
+  cancelled 1, reviews active 0 / queued 0 / online 0, `doctor` issues empty.
+  Latest backup 2026-12-23 03:43Z (8.1 MB). Cards 466: accepted 400, ready 28,
+  blocked 36, changes 2, wip 2/20; locks 0. Active claims 2: RD-037
+  (`agent-b1`, PR #344, `tests/ui/UI-022.test.ts:685` depot order:
+  `waitingForRoute` not `driving`; cause road tiles on height-0 water →
+  RD-036 graph marks `ok:false`, `planLeg` returns noRoute) and UI-059
+  (`agent-a3`, PR #342, QA-008 `@container` in `src/style.css`); both claims
+  in state `changes`, locks released, workers can claim them (5 min first
+  refusal for the prior slot). Ready 28 = 19 claimable now + 9 waiting on deps
+  (UI-064, UI-066, UI-068, UI-070, UI-073, ECO-021, ECO-023, FLT-055,
+  FLT-057). Max independent claimable ready 14: ECO-019, ECO-020, ECO-022,
+  FLT-046, FLT-056, FND-056, QA-051, UI-063, UI-065, UI-067, UI-069, UI-071,
+  UI-072, UI-074 (≥10, all worker-claimable). Pool rewrite: 11 split originals
+  stay blocked (UI-054/055/056/057/058/062, FLT-047/051/052, ECO-015/017); 19
+  new cards synced in run 8 (`db451fa`): UI-063..074, FLT-055..057,
+  ECO-020..023; 8 module cards carry `integration: true` (UI-063, UI-065,
+  UI-067, UI-069, UI-071, UI-072, ECO-020, ECO-022); drafts 58 synced (0
+  proposed, 0 approved, 19 rejected). AUD-044 accepted (#317) → QA-051
+  promoted to ready (`redefinition_required = 0`); AUD-047 accepted (#343).
+  10 slot clients present under `~/.tycoon3d/cutover/clients`
+  (`taskmaster-a1/b1`, `agent-a1..a4`, `agent-b1..b4` + coordinator cert);
+  PC2 (`192.168.178.114`) pulls `main` and refreshes its start pack before
+  start. Start: user starts the 10 chats (5 per PC) with the
+  `first-message-v5.md` prompt lines; pilot clock 1 h from the first claim.
