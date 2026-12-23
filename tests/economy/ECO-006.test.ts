@@ -569,6 +569,12 @@ describe('ECO-006 contracts and delivery goals', () => {
     expect(noContracts.events).toEqual([]);
     expect(state.contracts).toBeUndefined();
 
+    // A rejected acceptance leaves a fresh state untouched instead of creating contracts.
+    const fresh = gameState();
+    fresh.day = 0;
+    expect(() => acceptGameContract(fresh, 'missing')).toThrow('Unknown contract');
+    expect(fresh.contracts).toBeUndefined();
+
     const accepted = acceptGameContract(state, 'starter_contract');
     expect(accepted).toEqual({ type: 'contract_accepted', contractId: 'starter_contract', day: 0, deadlineDay: 15 });
     expect(state.contracts?.active).toEqual([

@@ -352,13 +352,14 @@ export function ensureGameContractState(state: ContractStateCarrier): ContractSt
 }
 
 // Accept an offer on the live game day. A failed contract can be retried; completed or active
-// contracts throw the same errors as acceptContract.
+// contracts throw the same errors as acceptContract. A rejected acceptance leaves the game
+// state untouched, so a failed click never creates or normalizes state.contracts.
 export function acceptGameContract(
   state: ContractStateCarrier,
   contractId: string,
   definitions: readonly ContractDefinition[] = CONTRACT_DEFINITIONS,
 ): ContractEvent {
-  const current = ensureGameContractState(state);
+  const current = normalizeContractState(state.contracts);
   const result = acceptContract(current, contractId, state.day, definitions);
   state.contracts = result.state;
   return result.event;
