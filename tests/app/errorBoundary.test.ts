@@ -124,10 +124,11 @@ describe('live-loop error boundary', () => {
 
   test('main.ts guards the frame sub-steps and HUD handlers with the boundary', () => {
     const source = read('../../src/main.ts');
-    expect(source).toContain("from './app/errorBoundary'");
-    expect(source).toContain('createErrorBoundary({');
-    expect(source).toContain("errorBoundary.run('frame.tick'");
-    expect(source).toContain('actions.tick();');
+    expect(source).toContain('createLiveErrorBoundary({');
+    expect(source).not.toContain('createErrorBoundary({');
+    expect(source).toContain('stepSimTick(actions, errorBoundary);');
+    expect(source).not.toContain("errorBoundary.run('frame.tick'");
+    expect(source).not.toContain('actions.tick();');
     expect(source).toContain("errorBoundary.run('frame.render'");
     expect(source).toContain("errorBoundary.run('frame.hud'");
     expect(source).toContain("errorBoundary.run('hud.onSave'");
@@ -136,6 +137,13 @@ describe('live-loop error boundary', () => {
     expect(source.lastIndexOf('requestAnimationFrame(frame)')).toBeGreaterThan(
       source.indexOf("errorBoundary.run('frame.hud'"),
     );
+    const simWiring = read('../../src/app/wiring/sim.ts');
+    expect(simWiring).toContain("from '../errorBoundary'");
+    expect(simWiring).toContain('export function createLiveErrorBoundary(');
+    expect(simWiring).toContain('createErrorBoundary(options)');
+    expect(simWiring).toContain('export function stepSimTick(');
+    expect(simWiring).toContain("boundary.run('frame.tick', () => {");
+    expect(simWiring).toContain('actions.tick();');
   });
 
   test('error boundary module is plain TypeScript without DOM, WebGL or Three.js', () => {

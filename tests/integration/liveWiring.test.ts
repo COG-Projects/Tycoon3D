@@ -186,6 +186,8 @@ describe('QA-049 live-wiring guards', () => {
       if (i > 0) expect(positions[i]!).toBeGreaterThan(positions[i - 1]!);
     }
     expect(main).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(main).toMatch(/import\s*\{[^}]*wireLiveCamera[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(main).toContain('wireLiveCamera(renderer.rig, () => liveView);');
     expect(main).toContain("import { wireHudEvents } from './ui/appWiring';");
     expect(main).toContain(
       "update: errorBoundary.guard('hud.events.update', (target: Simulation) => hud.update(target))",
