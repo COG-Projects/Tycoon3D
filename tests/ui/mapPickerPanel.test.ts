@@ -8,6 +8,7 @@ import {
   FIVE_PLUS_SANDBOX_IDS,
   FIVE_PLUS_SANDBOX_SCENARIOS,
 } from '../../src/data/scenarios/five';
+import { startLiveScenario } from '../../src/sim/scenarios/live';
 import {
   NEW_GAME_DIFFICULTY_CHOICES,
   NEW_GAME_PICKER_DEFAULTS,
@@ -919,5 +920,64 @@ describe('UI-072 New Game picker panel', () => {
     panel.randomizeSeed();
     expect(panel.getOptions().seed).toBe(2024);
     expect(() => new NewGamePickerPanel().mount(null as never)).toThrow('root element');
+  });
+
+  test('chosen options feed the live scenario start with matching numbers', () => {
+    const { el, panel } = makePanel({}, 777);
+    panel.selectScenario('coastal-trade');
+    panel.selectMapSize(256);
+    panel.selectDifficulty('hard');
+    panel.setSeed(12345);
+    const options = panel.getOptions();
+    expect(options).toEqual({
+      scenarioId: 'coastal-trade',
+      difficulty: 'hard',
+      mapSize: 256,
+      seed: 12345,
+    });
+    expect(byAction(el, 'start-game').disabled).toBe(false);
+
+    const setup = startLiveScenario(options);
+    expect(setup.scenarioId).toBe('coastal-trade');
+    expect(setup.mapSize).toBe(256);
+    expect(setup.seed).toBe(12345);
+    expect(setup.state.mapSize).toBe(256);
+    expect(setup.difficultyProfile.level).toBe('hard');
+    expect(setup.difficultyProfile.startingMoney).toBe(
+      getNewGameDifficultyChoice('hard').startingMoney,
+    );
+    expect(setup.startMoney).toBe(getNewGameScenarioChoice('coastal-trade').startMoney);
+    expect(setup.goals.map((goal) => goal.target)).toEqual(
+      getNewGameScenarioChoice('coastal-trade').goals.map((goal) => goal.target),
+    );
+
+    // The same picker choice gives the same live start numbers.
+    const again = startLiveScenario(panel.getOptions());
+    expect(again.seed).toBe(setup.seed);
+    expect(again.mapSize).toBe(setup.mapSize);
+    expect(again.goals.map((goal) => goal.target)).toEqual(
+      setup.goals.map((goal) => goal.target),
+    );
+
+    // Every scenario preset offered by the picker is accepted by the live start.
+    for (const choice of NEW_GAME_SCENARIO_CHOICES) {
+      const started = startLiveScenario({
+        scenarioId: choice.scenarioId,
+        difficulty: 'easy',
+        mapSize: choice.mapSize,
+        seed: choice.seed,
+      });
+      expect(started.scenarioId).toBe(choice.scenarioId);
+      expect(started.mapSize).toBe(choice.mapSize);
+      expect(started.seed).toBe(choice.seed);
+      expect(started.state.mapSize).toBe(choice.mapSize);
+      expect(started.difficultyProfile.level).toBe('easy');
+      expect(started.difficultyProfile.startingMoney).toBe(
+        getNewGameDifficultyChoice('easy').startingMoney,
+      );
+      expect(started.goals.map((goal) => goal.target)).toEqual(
+        choice.goals.map((goal) => goal.target),
+      );
+    }
   });
 });
