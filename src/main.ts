@@ -46,6 +46,8 @@ import { wireContractsPanel, type ContractsPanelWiring } from './ui/panels/contr
 import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
 import { FleetWiringController } from './ui/panels/fleetWiring';
+import { createFleetAlertsPanel, type FleetAlertsPanel } from './ui/panels/fleetAlerts';
+import { buildFleetAlerts, type AlertFix, type FleetAlertGroup } from './sim/fleet/alerts';
 import type { AirportKind } from './sim/air/airports';
 import {
   AIRPORT_BUILD_INFO,
@@ -171,6 +173,7 @@ let settingsController: SettingsController | null = null;
 let hudShell: HudShell | null = null;
 let buyVehicle: BuyVehicleController | null = null;
 let fleetWiring: FleetWiringController | null = null;
+let fleetAlertsPanel: FleetAlertsPanel | null = null;
 let financePanel: FinancePanel | null = null;
 let rivalsPanel: RivalsPanel | null = null;
 let lastRivalsDay: number | null = null;
@@ -1801,6 +1804,48 @@ function registerShellPanels(shell: HudShell): void {
   }
 }
 
+// UI-060: grouped fleet alerts view and recovery actions for the live Alerts panel.
+function buildLiveFleetAlertsReport() {
+  const input = fleetWiring?.alertInput();
+  const source = input?.fleet ?? { vehicles: sim.state.vehicles, routes: sim.state.routes ?? [] };
+  return buildFleetAlerts(source);
+}
+
+function refreshLiveFleetAlerts(): void {
+  if (!fleetAlertsPanel) return;
+  fleetAlertsPanel.update(buildLiveFleetAlertsReport());
+}
+
+function focusLiveAlertGroup(groupId: string): void {
+  const group = fleetAlertsPanel?.getView()?.groups.find((entry) => entry.id === groupId);
+  const vehicleId = group?.vehicleIds[0];
+  if (vehicleId === undefined) return;
+  const outcome = fleetWiring?.focusVehicle(vehicleId);
+  if (outcome && outcome.ok === false) {
+    hud.toast(outcome.error ?? 'Cannot focus the vehicle.', 'error');
+  }
+}
+
+function handleLiveAlertFix(fix: AlertFix, group: FleetAlertGroup): void {
+  const vehicleId = group.vehicleIds[0];
+  if (fix.action === 'change_order_rule' && vehicleId !== undefined && group.routeId !== null) {
+    const outcome = fleetWiring?.openOrders(vehicleId, group.routeId);
+    if (outcome && outcome.ok === false) hud.toast(outcome.error ?? 'Cannot open orders.', 'error');
+    return;
+  }
+  if (fix.action === 'assign_route' || fix.action === 'change_order_rule') {
+    if (vehicleId !== undefined) fleetWiring?.focusVehicle(vehicleId);
+    hud.toast(`${fix.label}: open the Fleet or Routes panel for ${group.title}.`, 'info');
+    return;
+  }
+  if (fix.action === 'send_to_depot' || fix.action === 'sell' || fix.action === 'add_wagon') {
+    if (vehicleId !== undefined) fleetWiring?.focusVehicle(vehicleId);
+    hud.toast(`${fix.label}: use the Fleet panel.`, 'info');
+    return;
+  }
+  hud.toast(`${fix.label} needs a manual step.`, 'info');
+}
+
 hudShell = new HudShell({
   isBlocked: () => menu.isOpen || settingsController?.isOpen === true ||
     saveUi?.isOpen === true || onboarding?.isOpen === true,
@@ -1838,7 +1883,56 @@ hudShell.registerPanel('routes', (body) => {
   fleetWiring?.mountRoutes(body);
 });
 hudShell.registerPanel('alerts', (body) => {
+  const groupedRoot = document.createElement('div');
+  groupedRoot.className = 'fleet-alerts-live';
+  const legacyRoot = document.createElement('div');
+  legacyRoot.className = 'alert-center-live';
+  if (!fleetAlertsPanel) {
+    fleetAlertsPanel = createFleetAlertsPanel({
+      onSelectGroup: (groupId) => {
+        focusLiveAlertGroup(groupId);
+      },
+      onRecoverVehicle: (vehicleId, action) => {
+        if (!fleetWiring) {
+          hud.toast('Fleet recovery is not ready.', 'error');
+          return;
+        }
+        const outcome = fleetWiring.recoverVehicle(vehicleId, action);
+        if (outcome.ok === false) hud.toast(outcome.error ?? 'Recovery failed.', 'error');
+        refreshLiveFleetAlerts();
+      },
+      onRecoverGroup: (vehicleIds, action) => {
+        if (!fleetWiring) {
+          hud.toast('Fleet recovery is not ready.', 'error');
+          return;
+        }
+        let failure = '';
+        for (const vehicleId of vehicleIds) {
+          const outcome = fleetWiring.recoverVehicle(vehicleId, action);
+          if (outcome.ok === false) failure = outcome.error ?? 'Recovery failed.';
+        }
+        if (failure) hud.toast(failure, 'error');
+        refreshLiveFleetAlerts();
+      },
+      onFix: (fix, group) => {
+        handleLiveAlertFix(fix, group);
+      },
+    });
+  }
+  // Keep the existing live alert center working: mount it once through its usual entry point,
+  // then move it into its own wrapper below the grouped view so both stay live.
   fleetWiring?.mountAlerts(body);
+  if (fleetWiring) {
+    fleetWiring.alertPanel.unmount();
+    fleetWiring.mountAlerts(legacyRoot);
+  }
+  body.append(groupedRoot, legacyRoot);
+  fleetAlertsPanel.mount(groupedRoot);
+  refreshLiveFleetAlerts();
+  return () => {
+    fleetAlertsPanel?.unmount();
+    fleetWiring?.alertPanel.unmount();
+  };
 });
 hudShell.registerPanel('finance', (body) => {
   const panel = financePanel ?? createFinancePanel();
@@ -1901,6 +1995,7 @@ let lastTime = performance.now();
 let accumulator = 0;
 let lastTutorialUpdate = 0;
 let lastFinanceUpdate = 0;
+let lastFleetAlertsUpdate = 0;
 
 function updateTutorialPanel(): void {
   if (!tutorialPanel) return;
@@ -1973,6 +2068,13 @@ function frame(now: number): void {
       if (day === lastRivalsDay) return;
       lastRivalsDay = day;
       rivalsPanel.update(buildRivalsUpdateFor(sim.state));
+    });
+    errorBoundary.run('frame.fleetAlerts', () => {
+      // UI-060: keep the grouped Alerts panel live at two updates per second.
+      if (hudShell?.getActivePanel() !== 'alerts' || !fleetAlertsPanel) return;
+      if (now - lastFleetAlertsUpdate < 500) return;
+      lastFleetAlertsUpdate = now;
+      refreshLiveFleetAlerts();
     });
     // ECO-014: keep the open Contracts panel live for delivery progress and deadlines.
     contractsWiring?.refreshFrame(now);

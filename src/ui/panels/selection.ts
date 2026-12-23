@@ -1,6 +1,8 @@
 import type { Simulation } from '../../sim/simulation';
+import { townNewsFeed, type TownNewsFeed } from '../../sim/towns/news';
 import type { TileCoord } from '../../sim/types';
 import { IndustryInfoPanel } from './industryInfo';
+import { TownNewsPanel } from './news';
 import {
   TownInfoPanel,
   type TownInfoActionResult,
@@ -71,8 +73,13 @@ export function resolveSelectionAt(
   return null;
 }
 
+function emptyTownNewsFeed(): TownNewsFeed {
+  return { items: [], total: 0, counts: { growth: 0, shortage: 0, rating: 0 }, latestId: null };
+}
+
 export class SelectionController {
   readonly townPanel: TownInfoPanel;
+  readonly townNewsPanel: TownNewsPanel;
   readonly industryPanel: IndustryInfoPanel;
   readonly vehiclePanel: VehicleInfoPanel;
 
@@ -80,6 +87,7 @@ export class SelectionController {
   private readonly sim: Simulation;
   private root: HTMLElement | null = null;
   private townHost: HTMLElement | null = null;
+  private townNewsHost: HTMLElement | null = null;
   private industryHost: HTMLElement | null = null;
   private vehicleHost: HTMLElement | null = null;
   private current: SelectionTarget | null = null;
@@ -104,6 +112,11 @@ export class SelectionController {
       };
     }
     this.townPanel = new TownInfoPanel(townPanelActions);
+    this.townNewsPanel = new TownNewsPanel({
+      onSelectTown: (townId) => {
+        this.selectTown(townId);
+      },
+    });
     this.industryPanel = new IndustryInfoPanel();
     this.vehiclePanel = new VehicleInfoPanel();
   }
@@ -120,10 +133,12 @@ export class SelectionController {
 
   detach(): void {
     this.townPanel.unmount();
+    this.townNewsPanel.unmount();
     this.industryPanel.unmount();
     this.vehiclePanel.unmount();
     this.root = null;
     this.townHost = null;
+    this.townNewsHost = null;
     this.industryHost = null;
     this.vehicleHost = null;
   }
@@ -146,16 +161,20 @@ export class SelectionController {
     root.replaceChildren();
     const townHost = doc.createElement('div');
     townHost.className = 'selection-info-town';
+    const townNewsHost = doc.createElement('div');
+    townNewsHost.className = 'selection-info-town-news';
     const industryHost = doc.createElement('div');
     industryHost.className = 'selection-info-industry';
     const vehicleHost = doc.createElement('div');
     vehicleHost.className = 'selection-info-vehicle';
-    root.append(townHost, industryHost, vehicleHost);
+    root.append(townHost, townNewsHost, industryHost, vehicleHost);
     this.root = root;
     this.townHost = townHost;
+    this.townNewsHost = townNewsHost;
     this.industryHost = industryHost;
     this.vehicleHost = vehicleHost;
     this.townPanel.mount(townHost);
+    this.townNewsPanel.mount(townNewsHost);
     this.industryPanel.mount(industryHost);
     this.vehiclePanel.mount(vehicleHost);
   }
@@ -267,10 +286,23 @@ export class SelectionController {
     const state = this.sim.state;
     this.lastRefreshKey = `${state.day}:${state.tickInDay}`;
     const current = this.current;
-    this.townPanel.update({ state, townId: current?.kind === 'town' ? current.id : null });
+    const townId = current?.kind === 'town' ? current.id : null;
+    this.townPanel.update({ state, townId });
+    if (townId !== null) {
+      try {
+        // Read the feed from a shallow state copy: townNewsFeed creates the default news state
+        // when missing, and selection must never write to simulation state.
+        this.townNewsPanel.update(townNewsFeed({ ...state }, { townId }));
+      } catch {
+        this.townNewsPanel.update(emptyTownNewsFeed());
+      }
+    } else {
+      this.townNewsPanel.update(emptyTownNewsFeed());
+    }
     this.industryPanel.update({ state, industryId: current?.kind === 'industry' ? current.id : null });
     this.vehiclePanel.update({ state, vehicleId: current?.kind === 'vehicle' ? current.id : null });
     this.setHidden(this.townHost, current?.kind !== 'town');
+    this.setHidden(this.townNewsHost, current?.kind !== 'town');
     this.setHidden(this.industryHost, current?.kind !== 'industry');
     this.setHidden(this.vehicleHost, current?.kind !== 'vehicle');
     this.setHidden(root, current === null);

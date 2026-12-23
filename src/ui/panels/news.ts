@@ -70,7 +70,7 @@ export class TownNewsPanel {
   }
 
   mount(root: HTMLElement): void {
-    if (!root || typeof root.addEventListener !== 'function') {
+    if (!root || typeof root.replaceChildren !== 'function') {
       throw new TypeError('Town news panel needs a root element.');
     }
     if (this.root === root) {
@@ -79,7 +79,7 @@ export class TownNewsPanel {
     }
     if (this.root) this.detach();
     this.root = root;
-    root.addEventListener('click', this.onClick);
+    if (typeof root.addEventListener === 'function') root.addEventListener('click', this.onClick);
     this.lastSignature = '';
     this.render(true);
   }
@@ -91,7 +91,9 @@ export class TownNewsPanel {
 
   private detach(): void {
     if (!this.root) return;
-    this.root.removeEventListener('click', this.onClick);
+    if (typeof this.root.removeEventListener === 'function') {
+      this.root.removeEventListener('click', this.onClick);
+    }
     this.root.replaceChildren();
   }
 
