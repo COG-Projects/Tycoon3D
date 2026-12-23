@@ -447,9 +447,10 @@ unchanged (section 4); the rules in section 5 stay true.
   (`924d6fc0…`), breaker closed, rate limit normal, sync idle, outbox
   pending/in_flight 0, backups fresh, `doctor` issues empty.
 - 0 active reviews, 0 unleased reviews; 0 locks held by `changes`; AUD-044
-  and AUD-047 accepted. Two cards are in `changes` at start with PRs open
-  (RD-037 #344, UI-059 #342) and claims in state `changes`; workers can claim
-  them (5 min first refusal for the prior slot).
+  and AUD-047 accepted. Two cards are in `changes` at start whose earlier PRs
+  were closed by request-changes (RD-037, PR #344; UI-059, PR #342), with
+  claims in state `changes`; workers can claim them (5 min first refusal for
+  the prior slot) and the next submit opens a new PR.
 - Pool: 466 cards — accepted 400, ready 28, blocked 36, changes 2, wip 2/20;
   11 split originals stay blocked (UI-054/055/056/057/058/062,
   FLT-047/051/052, ECO-015/017) and 19 cards synced in run 8 (UI-063..074,
@@ -493,7 +494,8 @@ normal; sync idle; outbox 0 pending / 0 in_flight (9 historical failed,
 `doctor` issues empty); latest backup 03:43Z; reviews 0 active / 0 queued /
 0 online; 466 cards (400 accepted, 28 ready, 36 blocked, 2 changes); 0 locks
 held; max independent claimable ready 14; drafts 58 synced (0 proposed, 0
-approved). The 2 `changes` cards: RD-037 (PR #344, test
-`tests/ui/UI-022.test.ts:685` depot order: water road tile gives noRoute) and
-UI-059 (PR #342, QA-008 `@container` in `src/style.css`).
+approved). The 2 `changes` cards: RD-037 (PR #344 closed by
+request-changes; test `tests/ui/UI-022.test.ts:685` depot order: water road
+tile gives noRoute) and UI-059 (PR #342 closed by request-changes; QA-008
+`@container` in `src/style.css`).
 **Pilot 2 result:** pending.
