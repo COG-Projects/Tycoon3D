@@ -29,6 +29,14 @@ import type {
   ConditionalOrderProgram,
 } from '../../sim/fleet/conditionalOrders';
 import { setRouteConditionalOrders } from '../../sim/routes/plans';
+import {
+  applyTemplateToGroupOrders,
+  applyTemplateToRoutePlan,
+  copyRouteTemplate,
+  editTemplateInList,
+  saveRouteTemplate,
+} from '../../sim/routes/templates';
+import type { RouteTemplate } from '../../sim/routes/templates';
 import type { OrderLoadRule, Route, RouteGroup, RouteOrder } from '../../sim/routes/types';
 import type { Simulation } from '../../sim/simulation';
 import { collectFleetDepots } from './buyVehicle';
@@ -72,6 +80,12 @@ export interface OrderWiringHost {
 }
 
 export type OrderWiringSource = 'route' | 'vehicle';
+
+export interface TemplateActionResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly templateId?: number;
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -124,6 +138,7 @@ export class OrderWiringController {
   private activePanel: 'fleet' | 'routes' | null = null;
   private routeId: number | null = null;
   private source: OrderWiringSource | null = null;
+  private templates: RouteTemplate[] = [];
   private lastRouteSelection: number | null = null;
   private lastVehicleSelection: number | null = null;
 
@@ -169,6 +184,159 @@ export class OrderWiringController {
 
   activePanelId(): 'fleet' | 'routes' | null {
     return this.activePanel;
+  }
+
+  // --- UI-061 route templates ---
+
+  // Copies of the saved route templates, newest last.
+  getTemplates(): RouteTemplate[] {
+    return this.templates.map(copyRouteTemplate);
+  }
+
+  // Save a route's own orders as a reusable template. The template gets the next free id and a
+  // default name from the route when none is given.
+  saveRouteAsTemplate(routeId: number, name?: string): TemplateActionResult {
+    const route = this.findRoute(routeId);
+    if (!route) return { ok: false, error: `Unknown route: ${routeId}.` };
+    const id = this.templates.reduce((max, template) => Math.max(max, template.id), 0) + 1;
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    const baseName = trimmed.length > 0 ? trimmed : `${route.name} template`;
+    // A sharing route follows its group's shared orders; save those effective orders, not the
+    // stale copy on route.orders.
+    const sharedRoute: Route | null = this.sharedGroup(route)
+      ? { ...route, orders: getEffectiveOrders(route, this.sim.fleet.groups) }
+      : null;
+    const result = saveRouteTemplate(sharedRoute ?? route, { id, name: baseName.slice(0, 80) });
+    if (!result.ok) {
+      return { ok: false, error: firstError(result.errors, 'Save template failed.') };
+    }
+    this.templates.push(result.template);
+    this.notify(`Saved route template ${result.template.name}.`, 'info');
+    this.render();
+    return { ok: true, templateId: result.template.id };
+  }
+
+  saveCurrentRouteAsTemplate(name?: string): TemplateActionResult {
+    if (this.routeId === null) return { ok: false, error: 'No route is open.' };
+    return this.saveRouteAsTemplate(this.routeId, name);
+  }
+
+  applyTemplateToCurrentRoute(templateId: number): TemplateActionResult {
+    if (this.routeId === null) return { ok: false, error: 'No route is open.' };
+    return this.applyTemplateToRoute(templateId, this.routeId);
+  }
+
+  // Replace a route's own orders with fresh copies of a template's orders. Routes that use
+  // shared group orders are refused so the group order list stays the single source of truth.
+  applyTemplateToRoute(templateId: number, routeId: number): TemplateActionResult {
+    const template = this.findTemplate(templateId);
+    if (!template) return { ok: false, error: `Unknown route template: ${templateId}.` };
+    const route = this.findRoute(routeId);
+    if (!route) return { ok: false, error: `Unknown route: ${routeId}.` };
+    if (this.sharedGroup(route)) {
+      return {
+        ok: false,
+        error: 'This route uses shared group orders. Apply the template to the group instead.',
+      };
+    }
+    // Check legacy truck rules before allocating ids so a refused apply changes nothing.
+    const previewOrders: RouteOrder[] = template.orders.map((order, index) => ({
+      id: index + 1,
+      stopId: order.stopId,
+      tile: { x: order.tile.x, y: order.tile.y },
+      load: order.load,
+      status: 'active',
+      ghostTicks: 0,
+      waitTicks: order.waitTicks,
+      cargoId: order.cargoId,
+    }));
+    const previewTruck = this.legacyTruckOrdersFor(route, previewOrders);
+    if (typeof previewTruck === 'string') return { ok: false, error: previewTruck };
+    const result = applyTemplateToRoutePlan(template, route, {
+      allocateId: () => this.sim.state.nextId++,
+    });
+    if (!result.ok) {
+      return { ok: false, error: firstError(result.errors, 'Apply template failed.') };
+    }
+    const committed = this.applyRouteOrders(route, copyRouteOrders(result.route.orders), false);
+    if (!committed.ok) return { ok: false, error: committed.error };
+    if (this.host.onEdited) this.host.onEdited(route.id);
+    this.render();
+    this.notify(`Applied template ${template.name} to ${route.name}.`, 'info');
+    return { ok: true, templateId: template.id };
+  }
+
+  // Apply a template as an existing group's shared orders. Every member route follows the new
+  // shared orders and member vehicles keep a valid order index.
+  applyTemplateToGroup(templateId: number, groupId: number): TemplateActionResult {
+    const template = this.findTemplate(templateId);
+    if (!template) return { ok: false, error: `Unknown route template: ${templateId}.` };
+    const groups = Array.isArray(this.sim.fleet.groups) ? this.sim.fleet.groups : [];
+    const group = groups.find((entry) => entry.id === groupId);
+    if (!group) return { ok: false, error: `Unknown route group: ${groupId}.` };
+    const previousShared = group.sharedOrders === null ? null : copyRouteOrders(group.sharedOrders);
+    const result = applyTemplateToGroupOrders(template, group, {
+      allocateId: () => this.sim.state.nextId++,
+    });
+    if (!result.ok) {
+      return { ok: false, error: firstError(result.errors, 'Apply template failed.') };
+    }
+    const nextOrders = result.group.sharedOrders;
+    if (nextOrders === null) return { ok: false, error: 'Group shared orders are missing.' };
+    const beforeByVehicle = new Map<number, RouteOrder[]>();
+    for (const vehicle of this.sim.fleet.vehicles) {
+      if (vehicle.routeId === null) continue;
+      const route = this.findRoute(vehicle.routeId);
+      if (!route) continue;
+      const vehicleGroupId = (vehicle as { groupId?: number | null }).groupId ?? null;
+      const member =
+        group.routeIds.includes(route.id) ||
+        group.vehicleIds.includes(vehicle.id) ||
+        vehicleGroupId === group.id;
+      if (!member) continue;
+      beforeByVehicle.set(vehicle.id, copyRouteOrders(previousShared ?? route.orders));
+    }
+    group.sharedOrders = copyRouteOrders(nextOrders);
+    for (const [vehicleId, previousOrders] of beforeByVehicle) {
+      const vehicle = this.sim.fleet.vehicles.find((entry) => entry.id === vehicleId);
+      if (!vehicle || vehicle.routeId === null) continue;
+      const route = this.findRoute(vehicle.routeId);
+      if (!route) continue;
+      const vehicleGroupId = (vehicle as { groupId?: number | null }).groupId ?? null;
+      const plannedOrders =
+        vehicleGroupId === group.id ? nextOrders : getEffectiveOrders(route, groups);
+      const nextIndex = reconcileOrderIndex(previousOrders, plannedOrders, vehicle.currentOrder);
+      if (vehicle.currentOrder !== nextIndex) vehicle.currentOrder = nextIndex;
+    }
+    const editedRouteId =
+      this.routeId !== null && group.routeIds.includes(this.routeId)
+        ? this.routeId
+        : (group.routeIds[0] ?? null);
+    if (editedRouteId !== null && this.host.onEdited) this.host.onEdited(editedRouteId);
+    this.render();
+    this.notify(`Applied template ${template.name} to group ${group.name}.`, 'info');
+    return { ok: true, templateId: template.id };
+  }
+
+  editTemplate(templateId: number, patch: unknown): TemplateActionResult {
+    const result = editTemplateInList(this.templates, templateId, patch);
+    if (!result.ok) {
+      return { ok: false, error: firstError(result.errors, 'Edit template failed.') };
+    }
+    const index = this.templates.findIndex((template) => template.id === templateId);
+    if (index !== -1) this.templates[index] = result.template;
+    this.notify(`Edited route template ${result.template.name}.`, 'info');
+    this.render();
+    return { ok: true, templateId };
+  }
+
+  deleteTemplate(templateId: number): TemplateActionResult {
+    const index = this.templates.findIndex((template) => template.id === templateId);
+    if (index === -1) return { ok: false, error: `Unknown route template: ${templateId}.` };
+    const [removed] = this.templates.splice(index, 1);
+    this.notify(`Deleted route template ${removed?.name ?? templateId}.`, 'info');
+    this.render();
+    return { ok: true, templateId };
   }
 
   getCurrentRouteId(): number | null {
@@ -319,11 +487,62 @@ export class OrderWiringController {
     if (!route) {
       this.editor.unmount();
       this.renderHint(root);
+      this.renderTemplateSection(root);
       return;
     }
     this.editor.mount(root);
     this.editor.update(this.editorInput(route));
     this.renderConditionalSummary(root);
+    this.renderTemplateSection(root);
+  }
+
+  // UI-061: list saved route templates in the order panel with apply and save actions.
+  private renderTemplateSection(root: HTMLElement): void {
+    const doc = root.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc || typeof doc.createElement !== 'function') return;
+    const section = doc.createElement('div');
+    section.className = 'order-templates';
+    const title = doc.createElement('h4');
+    title.className = 'order-templates-title';
+    title.textContent = `Route templates (${this.templates.length})`;
+    section.append(title);
+    if (this.templates.length === 0) {
+      const empty = doc.createElement('p');
+      empty.className = 'order-templates-empty';
+      empty.textContent = 'No saved route templates.';
+      section.append(empty);
+    } else {
+      for (const template of this.templates) {
+        const row = doc.createElement('div');
+        row.className = 'order-template';
+        row.dataset.templateId = String(template.id);
+        const name = doc.createElement('span');
+        name.className = 'order-template-name';
+        name.textContent = template.name;
+        const apply = doc.createElement('button');
+        apply.type = 'button';
+        apply.className = 'order-template-apply';
+        apply.textContent = 'Apply';
+        apply.title = `Apply template ${template.name} to this route`;
+        apply.addEventListener('click', () => {
+          const outcome = this.applyTemplateToCurrentRoute(template.id);
+          if (!outcome.ok && outcome.error) this.notify(outcome.error, 'error');
+        });
+        row.append(name, apply);
+        section.append(row);
+      }
+    }
+    const save = doc.createElement('button');
+    save.type = 'button';
+    save.className = 'order-template-save';
+    save.textContent = 'Save current route as template';
+    save.disabled = this.routeId === null;
+    save.addEventListener('click', () => {
+      const outcome = this.saveCurrentRouteAsTemplate();
+      if (!outcome.ok && outcome.error) this.notify(outcome.error, 'error');
+    });
+    section.append(save);
+    root.append(section);
   }
 
   // FLT-030: show the conditional rules the live order flow resolves for this route.
@@ -408,6 +627,11 @@ export class OrderWiringController {
   private findRoute(routeId: number): Route | null {
     const routes = this.sim.fleet.routes;
     return Array.isArray(routes) ? (routes.find((route) => route.id === routeId) ?? null) : null;
+  }
+
+  private findTemplate(templateId: number): RouteTemplate | null {
+    if (!Number.isInteger(templateId) || templateId <= 0) return null;
+    return this.templates.find((template) => template.id === templateId) ?? null;
   }
 
   private findVehicle(vehicleId: number): VehicleState | null {
@@ -549,8 +773,19 @@ export class OrderWiringController {
 
   private commitPlanEdit(route: Route, result: PlanEditResult, fallback: string): OrderEditorOutcome {
     if (!result.ok) return { ok: false, error: firstError(result.errors, fallback) };
+    return this.applyRouteOrders(route, copyRouteOrders(result.plan.orders));
+  }
+
+  // Validate and commit a replacement order list for one route's own plan: legacy truck mirror,
+  // conditional rules, vehicle order indexes and the host edit callback. The legacy truck mirror
+  // must change first: reading the live fleet syncs the mirror route from state.truck.orders,
+  // so both lists change before any fleet access.
+  private applyRouteOrders(
+    route: Route,
+    nextOrders: RouteOrder[],
+    notifyHost = true,
+  ): { ok: true } | { ok: false; error: string } {
     const previousOrders = copyRouteOrders(route.orders);
-    const nextOrders = copyRouteOrders(result.plan.orders);
     const check = validateRoutePlan({ ...route, orders: nextOrders });
     if (!check.ok) {
       return { ok: false, error: firstError(check.errors, 'Route plan is not valid.') };
@@ -559,7 +794,6 @@ export class OrderWiringController {
     // before the live route changes, so both lists always match.
     const truckOrders = this.legacyTruckOrdersFor(route, nextOrders);
     if (typeof truckOrders === 'string') return { ok: false, error: truckOrders };
-
     route.orders = nextOrders;
     // Conditional rules follow their order by id and are dropped when that order is removed.
     const conditional = getRouteConditionalOrders(route);
@@ -568,8 +802,6 @@ export class OrderWiringController {
       if (nextConditional) setRouteConditionalOrders(route, nextOrders, nextConditional);
       else delete (route as unknown as { conditionalOrders?: unknown }).conditionalOrders;
     }
-    // The legacy truck mirror must change first: reading the live fleet syncs the mirror route
-    // from state.truck.orders, so both lists change before any fleet access.
     if (truckOrders !== null) {
       const truck = this.sim.state.truck;
       if (truck) {
@@ -578,7 +810,7 @@ export class OrderWiringController {
       }
     }
     this.reconcileRouteVehicles(route, previousOrders);
-    this.afterEdit();
+    if (notifyHost) this.afterEdit();
     return { ok: true };
   }
 

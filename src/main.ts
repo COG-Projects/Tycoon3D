@@ -73,6 +73,13 @@ import {
   type RailBuildTool,
 } from './ui/tools/railBuild';
 import { OrderWiringController } from './ui/panels/orderWiring';
+import { buildRouteManagerView, type RouteManagerSource } from './sim/routes/manager';
+import { createRouteFinancePanel, type RouteFinancePanel } from './ui/panels/routeFinance';
+import {
+  createRouteTemplatesPanel,
+  createRouteTemplatesWiring,
+  type RouteTemplatesPanel,
+} from './ui/panels/routeTemplates';
 import { SelectionController } from './ui/panels/selection';
 import {
   DEFAULT_GAME_SETTINGS,
@@ -179,6 +186,8 @@ let rivalsPanel: RivalsPanel | null = null;
 let lastRivalsDay: number | null = null;
 let contractsWiring: ContractsPanelWiring | null = null;
 let orderWiring: OrderWiringController | null = null;
+let routeFinancePanel: RouteFinancePanel | null = null;
+let routeTemplatesPanel: RouteTemplatesPanel | null = null;
 let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
 let onboarding: OnboardingGuide | null = null;
@@ -1872,6 +1881,41 @@ hudShell.registerPanel('buy', (body) => {
   else renderShellPanel(body, 'buy');
   if (titleEl) titleEl.textContent = 'Buy vehicles';
 });
+// UI-061: route finance and route template wiring for the live Routes panel.
+function routeFinanceSource(): RouteManagerSource {
+  if (fleetWiring) return fleetWiring.routeSource();
+  return {
+    day: sim.state.day,
+    tickInDay: sim.state.tickInDay,
+    vehicles: sim.state.vehicles,
+    routes: sim.state.routes,
+    groups: sim.state.groups,
+    ledger: sim.state.ledger,
+  };
+}
+
+function refreshRouteFinance(): void {
+  if (!routeFinancePanel) return;
+  try {
+    routeFinancePanel.update(buildRouteManagerView(routeFinanceSource()));
+  } catch {
+    // The live state can be mid-reset; the next frame refresh tries again.
+  }
+}
+
+function refreshRouteTemplates(): void {
+  if (!routeTemplatesPanel) return;
+  routeTemplatesPanel.update(orderWiring?.getTemplates() ?? []);
+}
+
+function selectedRouteIdForTemplates(): number | null {
+  const fromPanel = fleetWiring?.routePanel.getSelectedRouteId() ?? null;
+  if (fromPanel !== null) return fromPanel;
+  const fromFinance = routeFinancePanel?.getSelectedRouteId() ?? null;
+  if (fromFinance !== null) return fromFinance;
+  return orderWiring?.getCurrentRouteId() ?? null;
+}
+
 hudShell.registerPanel('view', (body) => {
   renderShellPanel(body, 'view');
   liveView?.mountPanel(body);
@@ -1881,6 +1925,47 @@ hudShell.registerPanel('fleet', (body) => {
 });
 hudShell.registerPanel('routes', (body) => {
   fleetWiring?.mountRoutes(body);
+  routeFinancePanel?.unmount();
+  routeTemplatesPanel?.unmount();
+  const financeHost = document.createElement('section');
+  financeHost.className = 'route-finance-live';
+  const templatesHost = document.createElement('section');
+  templatesHost.className = 'route-templates-live';
+  body.append(financeHost, templatesHost);
+  const financeLive = createRouteFinancePanel({
+    onSelectRoute: (routeId) => {
+      fleetWiring?.selectRoute(routeId);
+      refreshRouteFinance();
+    },
+  });
+  const templatesLive = createRouteTemplatesPanel(
+    createRouteTemplatesWiring({
+      source: () => orderWiring,
+      selectedRouteId: selectedRouteIdForTemplates,
+      selectedGroupId: () => fleetWiring?.routePanel.getSelectedGroupId() ?? null,
+      askTemplateName: (currentName) =>
+        typeof window !== 'undefined' && typeof window.prompt === 'function'
+          ? window.prompt('Route template name', currentName)
+          : null,
+      notify: (text, kind) => hud.toast(text, kind),
+      refresh: () => {
+        refreshRouteFinance();
+        refreshRouteTemplates();
+      },
+    }),
+  );
+  routeFinancePanel = financeLive;
+  routeTemplatesPanel = templatesLive;
+  financeLive.mount(financeHost);
+  templatesLive.mount(templatesHost);
+  refreshRouteFinance();
+  refreshRouteTemplates();
+  return () => {
+    financeLive.unmount();
+    templatesLive.unmount();
+    if (routeFinancePanel === financeLive) routeFinancePanel = null;
+    if (routeTemplatesPanel === templatesLive) routeTemplatesPanel = null;
+  };
 });
 hudShell.registerPanel('alerts', (body) => {
   const groupedRoot = document.createElement('div');
@@ -1995,6 +2080,7 @@ let lastTime = performance.now();
 let accumulator = 0;
 let lastTutorialUpdate = 0;
 let lastFinanceUpdate = 0;
+let lastRouteFinanceUpdate = 0;
 let lastFleetAlertsUpdate = 0;
 
 function updateTutorialPanel(): void {
@@ -2060,6 +2146,14 @@ function frame(now: number): void {
       if (now - lastFinanceUpdate < 500) return;
       lastFinanceUpdate = now;
       financePanel?.update({ state: sim.state });
+    });
+    errorBoundary.run('frame.routeFinance', () => {
+      // UI-061: keep the open Routes panel finance and template lists live.
+      if (hudShell?.getActivePanel() !== 'routes') return;
+      if (now - lastRouteFinanceUpdate < 500) return;
+      lastRouteFinanceUpdate = now;
+      refreshRouteFinance();
+      refreshRouteTemplates();
     });
     errorBoundary.run('frame.rivals', () => {
       // RIV-015: refresh the Rivals panel on day rollover only, never every frame.
