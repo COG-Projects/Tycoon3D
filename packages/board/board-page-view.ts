@@ -378,11 +378,6 @@ main { padding-top: 20px; }
 .drawer-close { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: rgba(148, 163, 184, 0.06); color: var(--muted); cursor: pointer; font-size: 14px; flex: none; transition: color .15s ease, background .15s ease, transform .15s ease; }
 .drawer-close:hover { color: var(--text); background: rgba(148, 163, 184, 0.14); transform: scale(1.05); }
 .drawer-body { padding: 16px 20px 28px; overflow-y: auto; flex: 1; }
-.drawer-body > * { animation: fadeUp .26s var(--ease) both; }
-.drawer-body > *:nth-child(2) { animation-delay: .03s; }
-.drawer-body > *:nth-child(3) { animation-delay: .06s; }
-.drawer-body > *:nth-child(4) { animation-delay: .09s; }
-.drawer-body > *:nth-child(5) { animation-delay: .12s; }
 .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: rgba(148, 163, 184, 0.07); }
 .pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.st-blocked { color: #9aa8bc; }
@@ -683,6 +678,10 @@ main { padding-top: 20px; }
     connMode: '',
     connTimer: null,
     lastDataAt: 0,
+    lastFingerprint: '',
+    fetchInFlight: null,
+    refreshQueued: false,
+    refreshTimer: null,
     eventSource: null,
     pollTimer: null,
     clockTimer: null,
@@ -706,6 +705,151 @@ main { padding-top: 20px; }
     return node;
   }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  /* Focus and text selection survive targeted DOM updates. */
+  var FOCUS_KEY_ATTRS = ['data-focus-key', 'data-flip', 'data-card', 'data-slot', 'data-tab', 'data-lane', 'data-event-filter', 'data-status'];
+  function focusKeyOf(node) {
+    if (!node || node.nodeType !== 1) return null;
+    if (node.id) return { id: node.id };
+    for (var i = 0; i < FOCUS_KEY_ATTRS.length; i++) {
+      var attr = FOCUS_KEY_ATTRS[i];
+      if (node.hasAttribute(attr)) return { attr: attr, value: node.getAttribute(attr) };
+    }
+    return null;
+  }
+  function findByFocusKey(key) {
+    if (!key) return null;
+    if (key.id) return document.getElementById(key.id);
+    var nodes = document.querySelectorAll('[' + key.attr + ']');
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].getAttribute(key.attr) === key.value) return nodes[i];
+    return null;
+  }
+  function nodeStep(node) {
+    var idx = 0;
+    var prev = node.previousSibling;
+    while (prev) {
+      if (prev.nodeType === node.nodeType && prev.nodeName === node.nodeName) idx++;
+      prev = prev.previousSibling;
+    }
+    return (node.nodeType === 1 ? node.nodeName : '#text') + ':' + idx;
+  }
+  function describeNode(node) {
+    var steps = [];
+    var cur = node;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.nodeType === 1) {
+        var key = focusKeyOf(cur);
+        if (key) return { key: key, steps: steps };
+      }
+      steps.unshift(nodeStep(cur));
+      cur = cur.parentNode;
+    }
+    return { key: null, steps: steps };
+  }
+  function resolveNode(desc) {
+    if (!desc) return null;
+    var cur = desc.key ? findByFocusKey(desc.key) : document.body;
+    if (!cur) return null;
+    for (var i = 0; i < desc.steps.length; i++) {
+      var parts = desc.steps[i].split(':');
+      var want = parts[0];
+      var idx = parseInt(parts[1], 10) || 0;
+      var found = null;
+      var walk = cur.firstChild;
+      while (walk) {
+        var matches = walk.nodeType === 1 ? walk.nodeName === want : (walk.nodeType === 3 && want === '#text');
+        if (matches) {
+          if (idx === 0) { found = walk; break; }
+          idx--;
+        }
+        walk = walk.nextSibling;
+      }
+      if (!found) return null;
+      cur = found;
+    }
+    return cur;
+  }
+  function clampOffset(node, offset) {
+    if (!node) return 0;
+    if (node.nodeType === 3) return Math.max(0, Math.min(node.nodeValue.length, offset));
+    return Math.max(0, Math.min(node.childNodes ? node.childNodes.length : 0, offset));
+  }
+  function isInTextField(node) {
+    var cur = node;
+    while (cur && cur !== document.body) {
+      if (cur.nodeType === 1) {
+        var tag = String(cur.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea') return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  function isInHiddenView(node) {
+    var cur = node && node.nodeType === 1 ? node : node && node.parentNode;
+    while (cur && cur.nodeType === 1) {
+      if (cur.hasAttribute && cur.hasAttribute('hidden')) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  function captureViewState() {
+    var snap = { active: null, inputStart: null, inputEnd: null, inputDir: null, selection: null };
+    var active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) {
+      snap.active = describeNode(active);
+      if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
+        try {
+          snap.inputStart = active.selectionStart;
+          snap.inputEnd = active.selectionEnd;
+          snap.inputDir = active.selectionDirection || null;
+        } catch (e) {}
+      }
+    }
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (sel && sel.rangeCount && !sel.isCollapsed && !isInTextField(sel.anchorNode) && !isInTextField(sel.focusNode)) {
+      snap.selection = {
+        anchor: describeNode(sel.anchorNode),
+        anchorOffset: sel.anchorOffset,
+        focus: describeNode(sel.focusNode),
+        focusOffset: sel.focusOffset
+      };
+    }
+    return snap;
+  }
+  function restoreViewState(snap) {
+    if (!snap) return;
+    if (snap.active) {
+      var node = resolveNode(snap.active);
+      if (node && node.nodeType === 1 && !isInHiddenView(node) && typeof node.focus === 'function') {
+        if (document.activeElement !== node) {
+          try { node.focus({ preventScroll: true }); } catch (e) { try { node.focus(); } catch (e2) {} }
+        }
+        if (snap.inputStart !== null && snap.inputEnd !== null && typeof node.setSelectionRange === 'function') {
+          try { node.setSelectionRange(snap.inputStart, snap.inputEnd, snap.inputDir || undefined); }
+          catch (e) { try { node.setSelectionRange(snap.inputStart, snap.inputEnd); } catch (e2) {} }
+        }
+      }
+    }
+    if (snap.selection) {
+      var sel = window.getSelection ? window.getSelection() : null;
+      var anchor = resolveNode(snap.selection.anchor);
+      var focus = resolveNode(snap.selection.focus);
+      if (sel && anchor && focus && !isInHiddenView(anchor) && !isInHiddenView(focus)) {
+        var ao = clampOffset(anchor, snap.selection.anchorOffset);
+        var fo = clampOffset(focus, snap.selection.focusOffset);
+        try {
+          if (typeof sel.setBaseAndExtent === 'function') sel.setBaseAndExtent(anchor, ao, focus, fo);
+          else {
+            var range = document.createRange();
+            range.setStart(anchor, ao);
+            range.setEnd(focus, fo);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } catch (e) {}
+      }
+    }
+  }
   function pad2(n) { return n < 10 ? '0' + n : String(n); }
   function formatAge(ms) {
     if (ms === null || ms === undefined || !isFinite(ms)) return '';
@@ -1219,7 +1363,7 @@ main { padding-top: 20px; }
   }
   function proposedSig() {
     var d = state.data;
-    return minuteBucket() + '|' + (d.proposed || []).map(function (p) { return [p.id, p.by, p.at, p.why, p.title].join('~'); }).join(';');
+    return (d.proposed || []).map(function (p) { return [p.id, p.by, p.at, p.why, p.title].join('~'); }).join(';');
   }
   function renderProposed() {
     var d = state.data;
@@ -1387,12 +1531,21 @@ main { padding-top: 20px; }
     });
     sel.value = state.filterLane;
   }
-  function laneTileNode(lane, fromLive) {
-    var b = el('button', 'lane-stat' + (state.filterLane === lane.id ? ' on' : ''));
-    b.type = 'button';
+  function updateLaneTile(b, lane, fromLive) {
+    b.className = 'lane-stat' + (state.filterLane === lane.id ? ' on' : '');
     b.style.setProperty('--lane', laneColor(lane.id));
     b.title = fromLive ? 'Open ' + lane.label + ' cards in the Library' : 'Show only ' + lane.label + ' cards';
     b.setAttribute('aria-pressed', state.filterLane === lane.id ? 'true' : 'false');
+    var n = b.querySelector('.n');
+    if (n) n.textContent = lane.accepted + '/' + lane.total;
+    var fill = b.querySelector('.lane-bar i');
+    if (fill) fill.style.width = (lane.total > 0 ? Math.max(2, lane.percent) : 0) + '%';
+  }
+  function laneTileNode(lane, fromLive) {
+    var b = el('button', 'lane-stat');
+    b.type = 'button';
+    b.setAttribute('data-lane', lane.id);
+    b.setAttribute('data-focus-key', (fromLive ? 'lane-live-' : 'lane-lib-') + lane.id);
     var top = el('div', 'lane-stat-top');
     top.appendChild(el('span', 'lane-dot'));
     top.appendChild(el('span', '', lane.label));
@@ -1400,9 +1553,9 @@ main { padding-top: 20px; }
     b.appendChild(top);
     var bar = el('div', 'lane-bar');
     var fill = el('i');
-    fill.style.width = (lane.total > 0 ? Math.max(2, lane.percent) : 0) + '%';
     bar.appendChild(fill);
     b.appendChild(bar);
+    updateLaneTile(b, lane, fromLive);
     b.addEventListener('click', function () {
       if (fromLive) {
         state.filterLane = lane.id;
@@ -1418,24 +1571,58 @@ main { padding-top: 20px; }
     });
     return b;
   }
+  function reusableLaneTiles(host, fromLive) {
+    if (!host) return false;
+    var lanes = state.data.progress.byCategory;
+    var nodes = host.children;
+    if (nodes.length !== lanes.length) return false;
+    for (var i = 0; i < lanes.length; i++) {
+      if (!nodes[i] || nodes[i].getAttribute('data-lane') !== lanes[i].id || nodes[i].getAttribute('data-focus-key') !== (fromLive ? 'lane-live-' : 'lane-lib-') + lanes[i].id) return false;
+    }
+    return true;
+  }
   function renderLaneOverview() {
     var host = $('lane-overview-grid');
     if (!host) return;
+    if (reusableLaneTiles(host, true)) {
+      state.data.progress.byCategory.forEach(function (lane, i) { updateLaneTile(host.children[i], lane, true); });
+      return;
+    }
     clear(host);
     state.data.progress.byCategory.forEach(function (lane) { host.appendChild(laneTileNode(lane, true)); });
   }
   function renderLaneProgress() {
     var host = $('lane-progress');
+    if (reusableLaneTiles(host, false)) {
+      state.data.progress.byCategory.forEach(function (lane, i) { updateLaneTile(host.children[i], lane, false); });
+      return;
+    }
     clear(host);
     state.data.progress.byCategory.forEach(function (lane) { host.appendChild(laneTileNode(lane, false)); });
   }
   function renderStatusFilter() {
     var host = $('status-filter');
+    var nodes = host.children;
+    var reusable = nodes.length === STATUS_FILTERS.length;
+    if (reusable) {
+      for (var i = 0; i < STATUS_FILTERS.length; i++) {
+        if (!nodes[i] || nodes[i].getAttribute('data-status') !== STATUS_FILTERS[i].id) { reusable = false; break; }
+      }
+    }
+    if (reusable) {
+      STATUS_FILTERS.forEach(function (f, i) {
+        var b = nodes[i];
+        b.className = state.filterStatus === f.id ? 'on' : '';
+        b.setAttribute('aria-pressed', state.filterStatus === f.id ? 'true' : 'false');
+      });
+      return;
+    }
     clear(host);
     STATUS_FILTERS.forEach(function (f) {
       var b = el('button', state.filterStatus === f.id ? 'on' : '', f.label);
       b.type = 'button';
       b.setAttribute('data-status', f.id);
+      b.setAttribute('data-focus-key', 'status-filter-' + f.id);
       b.setAttribute('aria-pressed', state.filterStatus === f.id ? 'true' : 'false');
       b.addEventListener('click', function () {
         state.filterStatus = f.id;
@@ -1453,6 +1640,7 @@ main { padding-top: 20px; }
     row.style.setProperty('--st', statusColor(st));
     row.style.setProperty('--lane', laneColor(card.lane));
     row.title = card.id + ' · ' + card.title;
+    row.setAttribute('data-focus-key', 'lib-row-' + card.id);
     if (state.enterCards[card.id]) {
       row.classList.add('enter');
       if (state.firstRender) row.style.animationDelay = Math.min(index * 10, 200) + 'ms';
@@ -1552,20 +1740,40 @@ main { padding-top: 20px; }
   var EVENT_FILTERS = [
     { id: 'all', label: 'All' }, { id: 'submitted', label: 'Submitted' }, { id: 'live', label: 'Live lines' }
   ];
-  function renderActivity() {
-    var d = state.data;
-    var fhost = $('event-filter');
-    clear(fhost);
+  function renderEventFilter() {
+    var host = $('event-filter');
+    var nodes = host.children;
+    var reusable = nodes.length === EVENT_FILTERS.length;
+    if (reusable) {
+      for (var i = 0; i < EVENT_FILTERS.length; i++) {
+        if (!nodes[i] || nodes[i].getAttribute('data-event-filter') !== EVENT_FILTERS[i].id) { reusable = false; break; }
+      }
+    }
+    if (reusable) {
+      EVENT_FILTERS.forEach(function (f, i) {
+        var b = nodes[i];
+        b.className = state.eventFilter === f.id ? 'on' : '';
+        b.setAttribute('aria-pressed', state.eventFilter === f.id ? 'true' : 'false');
+      });
+      return;
+    }
+    clear(host);
     EVENT_FILTERS.forEach(function (f) {
       var b = el('button', state.eventFilter === f.id ? 'on' : '', f.label);
       b.type = 'button';
+      b.setAttribute('data-event-filter', f.id);
+      b.setAttribute('data-focus-key', 'event-filter-' + f.id);
       b.setAttribute('aria-pressed', state.eventFilter === f.id ? 'true' : 'false');
       b.addEventListener('click', function () {
         state.eventFilter = f.id;
         render();
       });
-      fhost.appendChild(b);
+      host.appendChild(b);
     });
+  }
+  function renderActivity() {
+    var d = state.data;
+    renderEventFilter();
     var feed = $('activity-feed');
     clear(feed);
     // Check-ins live in their own panel, so the timeline never repeats them.
@@ -1669,6 +1877,7 @@ main { padding-top: 20px; }
     dot.style.setProperty('--st', c ? statusColor(c.status === 'accepted' ? 'done' : c.status) : '#64748b');
     b.appendChild(dot);
     b.appendChild(el('span', '', id));
+    b.setAttribute('data-focus-key', 'card-chip-' + id + (wait ? '-wait' : ''));
     b.addEventListener('click', function () { if (c) openCardDrawer(id); });
     return b;
   }
@@ -1744,6 +1953,7 @@ main { padding-top: 20px; }
     if (ownerId) {
       var oc = el('button', 'd-owner-card');
       oc.type = 'button';
+      oc.setAttribute('data-focus-key', 'owner-slot-' + ownerId);
       oc.addEventListener('click', function () { openSlotDrawer(ownerId); });
       var od = el('span', 'slot-dot');
       od.style.background = agentColor(ownerId);
@@ -1898,6 +2108,7 @@ main { padding-top: 20px; }
     if (card) {
       var oc = el('button', 'd-owner-card');
       oc.type = 'button';
+      oc.setAttribute('data-focus-key', 'owner-card-' + card.id);
       oc.addEventListener('click', function () { openCardDrawer(card.id); });
       var dot = el('span', 'slot-dot');
       dot.style.background = statusColor(card.status === 'accepted' ? 'done' : card.status);
@@ -1952,14 +2163,58 @@ main { padding-top: 20px; }
     }
     body.appendChild(doneSec);
   }
+  function drawerSig() {
+    var d = state.data;
+    if (!state.drawer || !d) return '';
+    var type = state.drawer.type;
+    var id = state.drawer.id;
+    if (type === 'card') {
+      var card = cardById(id);
+      if (!card) return 'card|' + id + '|missing';
+      var q = queueMap()[card.id] || null;
+      var deps = (card.deps || []).map(function (depId) {
+        var dep = cardById(depId);
+        return depId + '~' + (dep ? dep.status + '~' + dep.title : '');
+      }).join(';');
+      var dependents = [];
+      d.cards.forEach(function (c) {
+        if ((c.deps || []).indexOf(card.id) !== -1) dependents.push(c.id + '~' + c.status + '~' + c.title);
+      });
+      var ownerId = card.claimAgent || card.acceptedBy || (q ? q.agent : null);
+      var ownerMeta = ownerId ? (d.agentLabels[ownerId] || '') + '~' + (d.agentColors[ownerId] || '') : '';
+      return 'card|' + card.id + '|' + JSON.stringify(card) + '|' + JSON.stringify(q) + '|' + deps + '|' + dependents.join(';') + '|' + ownerMeta + '|' + JSON.stringify(d.stages);
+    }
+    if (type === 'slot') {
+      var info = slotById(id);
+      if (!info) return 'slot|' + id + '|missing';
+      var slot = info.slot;
+      var acc = info.account;
+      var cards = [];
+      if (slot.cardId) {
+        var current = cardById(slot.cardId);
+        if (current) cards.push('cur|' + current.id + '|' + current.status + '|' + current.title);
+      }
+      d.cards.forEach(function (c) {
+        if (c.acceptedBy === slot.id) cards.push('done|' + c.id + '|' + c.status + '|' + c.title + '|' + (c.acceptedAt || ''));
+      });
+      cards.sort();
+      return 'slot|' + slot.id + '|' + stableStringify(slot) + '|' + (acc.account || '') + '|' + (acc.label || '') + '|' + cards.join(';');
+    }
+    return type + '|' + id;
+  }
   function renderDrawer() {
     if (!state.drawer || !state.data) return;
+    var sig = drawerSig();
+    if (state.drawer.shown && state.drawer.sig === sig) return;
+    var viewState = captureViewState();
     var body = $('drawer-body');
     var keep = state.drawer.shown ? body.scrollTop : 0;
     if (state.drawer.type === 'card') renderCardDrawer(state.drawer.id);
     else if (state.drawer.type === 'slot') renderSlotDrawer(state.drawer.id);
     body.scrollTop = keep;
     state.drawer.shown = true;
+    state.drawer.sig = sig;
+    restoreViewState(viewState);
   }
   function openCardDrawer(id) { openDrawer({ type: 'card', id: id, shown: false }); }
   function openSlotDrawer(id) { openDrawer({ type: 'slot', id: id, shown: false }); }
@@ -2073,8 +2328,25 @@ main { padding-top: 20px; }
       state.freshEvents = {};
     }, 3000);
   }
-  /* Render signatures: rebuild a section only when its data, filter or minute changes. */
+  /* Render signatures: rebuild a section only when its data or filter changes. */
   function minuteBucket() { return Math.floor(Date.now() / 60000); }
+  function stableClone(value) {
+    if (Array.isArray(value)) return value.map(stableClone);
+    if (value && typeof value === 'object') {
+      var out = {};
+      Object.keys(value).forEach(function (k) {
+        if (k === 'generatedAt' || k === 'boardUpdatedAt' || k === 'ageMs') return;
+        out[k] = stableClone(value[k]);
+      });
+      return out;
+    }
+    return value;
+  }
+  function stableStringify(value) { return JSON.stringify(stableClone(value)); }
+  function payloadFingerprint(data) {
+    if (!data || typeof data !== 'object') return '';
+    return stableStringify(data) || '';
+  }
   function progressSig() {
     var d = state.data;
     var latest = null;
@@ -2082,14 +2354,14 @@ main { padding-top: 20px; }
       if (card.status !== 'accepted' || !card.acceptedAt) return;
       if (!latest || String(card.acceptedAt) > String(latest.acceptedAt)) latest = card;
     });
-    return minuteBucket() + '|' + d.progress.total.percent + '|' + d.progress.total.accepted + '|' + d.progress.total.total + '|' + d.progress.byCategory.length + '|' + (latest ? latest.id + latest.acceptedAt : '');
+    return d.progress.total.percent + '|' + d.progress.total.accepted + '|' + d.progress.total.total + '|' + d.progress.byCategory.length + '|' + (latest ? latest.id + latest.acceptedAt : '');
   }
   function lanesSig(prefix) {
     return prefix + '|' + state.filterLane + '|' + state.data.progress.byCategory.map(function (l) { return l.id + ':' + l.accepted + '/' + l.total; }).join(',');
   }
   function accountsSig() {
     var d = state.data;
-    return minuteBucket() + '|' + d.accounts.map(function (a) {
+    return d.accounts.map(function (a) {
       return a.account + ':' + a.openCount + ':' + a.taskmasters.concat(a.agents).map(function (s) {
         var note = s.recentNotes && s.recentNotes[0] ? s.recentNotes[0].at + s.recentNotes[0].text : '';
         var ho = s.handoff ? s.handoff.at + '~' + s.handoff.note + '~' + (s.handoff.cardId || '') : '';
@@ -2117,10 +2389,11 @@ main { padding-top: 20px; }
   }
   function activitySig() {
     var d = state.data;
-    return minuteBucket() + '|' + state.eventFilter + '|' + (d.events || []).map(function (e) { return e.at + e.agent + e.kind + e.text; }).join(';') + '|' + (d.notes || []).map(function (n) { return n.at + n.agent + n.note; }).join(';');
+    return state.eventFilter + '|' + (d.events || []).map(function (e) { return e.at + e.agent + e.kind + e.text; }).join(';') + '|' + (d.notes || []).map(function (n) { return n.at + n.agent + n.note; }).join(';');
   }
   function render() {
     if (!state.data) return;
+    var viewState = captureViewState();
     var flip = captureRects();
     $('view-live').hidden = state.tab !== 'live';
     $('view-library').hidden = state.tab !== 'library';
@@ -2162,6 +2435,7 @@ main { padding-top: 20px; }
     animateRects(flip);
     if (state.drawer) renderDrawer();
     state.firstRender = false;
+    restoreViewState(viewState);
   }
   function switchTab(tab, focusSearch) {
     if (state.tab === tab) {
@@ -2185,7 +2459,11 @@ main { padding-top: 20px; }
 
   /* Data fetch, SSE, init */
   function refresh() {
-    return fetch('/api/board', { cache: 'no-store' })
+    if (state.fetchInFlight) {
+      state.refreshQueued = true;
+      return state.fetchInFlight;
+    }
+    var run = fetch('/api/board', { cache: 'no-store' })
       .then(function (res) {
         if (!res.ok) throw new Error('Board request failed: ' + res.status);
         return res.json();
@@ -2193,6 +2471,9 @@ main { padding-top: 20px; }
       .then(function (data) {
         state.lastDataAt = Date.now();
         if (!state.connected && state.connMode === 'offline') setConn('polling');
+        var fp = payloadFingerprint(data);
+        if (fp && fp === state.lastFingerprint) return;
+        state.lastFingerprint = fp;
         applyData(data);
       })
       .catch(function (err) {
@@ -2202,6 +2483,21 @@ main { padding-top: 20px; }
           else markConnUpdating();
         }
       });
+    state.fetchInFlight = run.then(function () {
+      state.fetchInFlight = null;
+      if (state.refreshQueued) {
+        state.refreshQueued = false;
+        return refresh();
+      }
+    });
+    return state.fetchInFlight;
+  }
+  function scheduleRefresh() {
+    if (state.refreshTimer) return;
+    state.refreshTimer = window.setTimeout(function () {
+      state.refreshTimer = null;
+      refresh();
+    }, 60);
   }
   function triggerRefresh() {
     var btn = $('refresh-btn');
@@ -2217,8 +2513,8 @@ main { padding-top: 20px; }
     var es = new EventSource('/api/events');
     state.eventSource = es;
     es.addEventListener('open', function () { markConnLive(); });
-    es.addEventListener('hello', function () { markConnLive(); refresh(); });
-    es.addEventListener('update', function () { markConnLive(); refresh(); });
+    es.addEventListener('hello', function () { markConnLive(); scheduleRefresh(); });
+    es.addEventListener('update', function () { markConnLive(); scheduleRefresh(); });
     es.onerror = function () {
       state.connected = false;
       markConnUpdating();
