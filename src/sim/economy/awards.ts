@@ -3,6 +3,19 @@
 // Awards trigger from company stats. Evaluation is deterministic and idempotent: an award that
 // has already been granted is never granted again, and every newly granted award emits one event.
 // Award state is plain JSON-safe data, so it saves and loads without loss.
+//
+// ECO-020 adds the live award path for the tick and finance panel wiring:
+// - awardCompanyStats(state) derives the five award stats from real company state (ledger
+//   deliveries, routes, owned vehicles and company value);
+// - applyGameAwards(state) evaluates the awards, pays each new reward once into company cash
+//   through the ledger, emits exactly one news line per new award and stores the award state in
+//   the optional root field `awards` on GameState. The v8 save validator keeps extra root
+//   fields, so a reload restores the granted awards and never pays twice;
+// - awardNewsLines(events) builds the plain news lines for the UI.
+
+import { collectCompanyMilestoneStats, type MilestoneCompanySource } from '../unlocks/milestones';
+import type { GameState, LedgerEntry } from '../types';
+import { LEDGER_NOTE_MAX, recordOtherIncome } from './ledger';
 
 export const AWARD_STATE_VERSION = 1 as const;
 
@@ -317,4 +330,152 @@ export function serializeAwardState(state: AwardState): AwardState {
 
 export function parseAwardState(raw: unknown): AwardState {
   return normalizeAwardState(raw);
+}
+
+// --- ECO-020 live awards: company stats, payouts and news lines -------------------------
+
+// The five award stats in the form the award definitions read.
+export interface AwardCompanyStats {
+  deliveries: number;
+  routes: number;
+  vehiclesOwned: number;
+  companyValue: number;
+}
+
+// GameState with the optional award state root field. Older saves omit it.
+export type GameStateWithAwards = GameState & { awards?: AwardState };
+
+// One plain news line for one newly granted award.
+export interface AwardNewsLine {
+  awardId: string;
+  title: string;
+  message: string;
+  // Single-line text for a feed row or toast.
+  text: string;
+  severity: 'good';
+  // Stable key per award id, so the same award never produces a second news line.
+  dedupeKey: string;
+  reward: number;
+  day: number | null;
+}
+
+// Result of one live award pass on a game state.
+export interface GameAwardResult {
+  // Award state stored on the game state after this pass.
+  state: AwardState;
+  newlyAwarded: AwardDefinition[];
+  events: AwardEvent[];
+  // Exactly one news line per newly granted award, in DEFAULT_AWARDS order.
+  news: AwardNewsLine[];
+  // Reward money paid into company cash in this pass.
+  paid: number;
+  // Ledger rows for the reward payments, one per paid award.
+  entries: LedgerEntry[];
+}
+
+export interface GameAwardOptions {
+  // Award definitions to evaluate. Default: DEFAULT_AWARDS.
+  definitions?: readonly AwardDefinition[];
+  // Game day written on events and news lines. Default: state.day.
+  day?: number;
+}
+
+function formatDollars(amount: number): string {
+  const whole = Math.round(amount);
+  return `$${String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+}
+
+// Award stats from real company state. Ledger deliveries, routes, owned vehicles and company
+// value (cash plus fleet resale) drive the counters; explicit company.stats values act as a
+// floor, so tracked and derived progress never reduce a counter. The input is not changed.
+export function awardCompanyStats(source: MilestoneCompanySource | GameState): AwardCompanyStats {
+  const counters = collectCompanyMilestoneStats(source as MilestoneCompanySource);
+  return {
+    deliveries: counters.deliveries,
+    routes: counters.routes,
+    vehiclesOwned: counters.vehiclesOwned,
+    companyValue: counters.companyValue,
+  };
+}
+
+// One news line for one award event. The dedupe key is per award id.
+export function awardNewsLine(event: AwardEvent): AwardNewsLine {
+  const reward = nonNegative(event.reward);
+  const money = formatDollars(reward);
+  return {
+    awardId: event.awardId,
+    title: `Award: ${event.name}`,
+    message: `${event.description} Reward paid: ${money}.`,
+    text: `Award: ${event.name} — ${event.description} +${money}`,
+    severity: 'good',
+    dedupeKey: `award:${event.awardId}`,
+    reward,
+    day: event.day,
+  };
+}
+
+// Exactly one news line per award event, in the same order.
+export function awardNewsLines(events: readonly AwardEvent[]): AwardNewsLine[] {
+  if (!Array.isArray(events)) throw new Error('Award events must be a list.');
+  return events.map((event) => awardNewsLine(event));
+}
+
+function isValidAwardState(raw: unknown): raw is AwardState {
+  return (
+    isRecord(raw) &&
+    raw.version === AWARD_STATE_VERSION &&
+    Array.isArray(raw.awarded) &&
+    raw.awarded.every((id) => typeof id === 'string') &&
+    isRecord(raw.progress) &&
+    nonNegative(raw.rewardsPaid) === raw.rewardsPaid
+  );
+}
+
+// Read the award state in the optional root field `awards` on the game state. Missing or
+// malformed state becomes a fresh award state attached to the game state.
+export function getGameAwardState(state: GameState): AwardState {
+  if (!isRecord(state)) throw new Error('Award state needs a game state.');
+  const holder = state as GameStateWithAwards;
+  if (isValidAwardState(holder.awards)) return holder.awards;
+  const fresh = createAwardState();
+  holder.awards = fresh;
+  return fresh;
+}
+
+// Evaluate awards from real company stats, pay each new reward once into company cash through
+// the ledger and return one news line per new award. The award state is stored on the game
+// state, so a second call or a call after a reload pays nothing and emits no news.
+export function applyGameAwards(state: GameState, options: GameAwardOptions = {}): GameAwardResult {
+  if (!isRecord(state)) throw new Error('Award payout needs a game state.');
+  const rawOptions: unknown = options;
+  if (!isRecord(rawOptions)) throw new Error('Award payout options must be an object.');
+  if (!Array.isArray(state.ledger) || typeof state.money !== 'number' || !Number.isFinite(state.money)) {
+    throw new Error('Award payout needs a game state with cash and a ledger.');
+  }
+  const definitions = options.definitions ?? DEFAULT_AWARDS;
+  const stats = awardCompanyStats(state);
+  const awardState = getGameAwardState(state);
+  const rawDay = options.day === undefined ? state.day : options.day;
+  const day =
+    typeof rawDay === 'number' && Number.isFinite(rawDay) && rawDay >= 0 ? Math.floor(rawDay) : null;
+  const evaluation = evaluateAwards(stats, awardState, definitions, day);
+  const news = awardNewsLines(evaluation.events);
+  const entries: LedgerEntry[] = [];
+  let paid = 0;
+  for (const event of evaluation.events) {
+    const reward = nonNegative(event.reward);
+    if (reward <= 0) continue;
+    const note = `Award: ${event.name}`.slice(0, LEDGER_NOTE_MAX);
+    entries.push(recordOtherIncome(state, { amount: reward, note }));
+    paid += reward;
+  }
+  (state as GameStateWithAwards).awards = evaluation.state;
+  return {
+    state: evaluation.state,
+    newlyAwarded: evaluation.newlyAwarded,
+    events: evaluation.events,
+    news,
+    paid,
+    entries,
+  };
 }
