@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getTruckType } from '../../../data/truckTypes';
+import { findTruckMirror } from '../../../sim/fleet/state';
 import type { Simulation } from '../../../sim/simulation';
 import type { TruckPose } from '../../../sim/types';
 import { TILE_SIZE } from '../../constants';
@@ -399,7 +400,8 @@ export class TruckAnimator {
     dt: number,
     options: { groundAt?: TruckGroundSampler; speedTilesPerSec?: number } = {},
   ): TruckAnimationState {
-    const truck = sim.state.truck;
+    // Truck data comes from the live truck's fleet vehicle in state.vehicles.
+    const truck = findTruckMirror(sim.state);
     if (!truck) {
       return this.update({
         pose: null,

@@ -30,7 +30,7 @@ import {
 import { CameraRig } from '../../src/render/cameraRig';
 import { CameraFollowController, createCameraFollowController } from '../../src/render/core/cameraFollow';
 import { tileCenterX, tileCenterZ } from '../../src/render/coords';
-import type { Simulation } from '../../src/sim/simulation';
+import { Simulation } from '../../src/sim/simulation';
 
 const read = (rel: string): string =>
   readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
@@ -122,20 +122,12 @@ function hostWith(ctx: FakeCtx, flags: { muted?: boolean; hidden?: boolean; paus
 }
 
 function flatState(): VehicleSourceState {
-  return { mapSize: SIZE, heights: new Array<number>(SIZE * SIZE).fill(2), truck: null, vehicles: [] };
+  return { mapSize: SIZE, heights: new Array<number>(SIZE * SIZE).fill(2), vehicles: [] };
 }
 
-function truckAt(x: number, y: number, over: Partial<NonNullable<VehicleSourceState['truck']>> = {}) {
-  return {
-    id: 1,
-    status: 'idle',
-    tile: { x, y },
-    path: [],
-    pathIndex: 0,
-    progress: 0,
-    lastDir: { dx: 1, dy: 0 },
-    ...over,
-  };
+// The live truck is a fleet vehicle in state.vehicles, identified by its fleet id.
+function truckAt(x: number, y: number, over: Record<string, unknown> = {}) {
+  return vehicleAt(1, 'truck', x, y, over);
 }
 
 function vehicleAt(id: number, transport: string, x: number, y: number, over: Record<string, unknown> = {}) {
@@ -237,40 +229,49 @@ describe('positional math (AUD-004)', () => {
     expect(kindForTransport(null)).toBe('road');
 
     const state = flatState();
-    state.truck = truckAt(2, 2);
     state.vehicles = [
+      vehicleAt(1, 'truck', 2, 2),
       vehicleAt(5, 'truck', 3, 2),
       vehicleAt(6, 'train', 4, 3),
       vehicleAt(7, 'boat', 1, 4),
       vehicleAt(8, 'plane', 5, 5),
     ];
     const sources = readVehicleSources(state);
-    expect(sources.map((s) => s.id)).toEqual(['truck:1', 'vehicle:5', 'vehicle:6', 'vehicle:7', 'vehicle:8']);
+    expect(sources.map((s) => s.id)).toEqual(['vehicle:1', 'vehicle:5', 'vehicle:6', 'vehicle:7', 'vehicle:8']);
     expect(sources.map((s) => s.kind)).toEqual(['road', 'road', 'rail', 'water', 'air']);
     expect(sources[0].x).toBeCloseTo(tileCenterX(2, SIZE), 9);
     expect(sources[0].z).toBeCloseTo(tileCenterZ(2, SIZE), 9);
     // Water sits at the water line, air sits high above the tile.
     const water = sources.find((s) => s.kind === 'water')!;
     const air = sources.find((s) => s.kind === 'air')!;
-    const road = sources.find((s) => s.id === 'truck:1')!;
+    const road = sources.find((s) => s.id === 'vehicle:1')!;
     expect(water.y).toBeLessThan(road.y);
     expect(air.y).toBeGreaterThan(road.y + 5);
 
     // A moving vehicle is interpolated along its leg and marked moving; a bad path falls back to the tile.
-    state.truck = truckAt(1, 1, {
-      status: 'driving',
-      path: [
-        { x: 1, y: 1 },
-        { x: 3, y: 1 },
-      ],
-      pathIndex: 0,
-      progress: 0.5,
-    });
+    state.vehicles = [
+      vehicleAt(1, 'truck', 1, 1, {
+        status: 'driving',
+        path: [
+          { x: 1, y: 1 },
+          { x: 3, y: 1 },
+        ],
+        pathIndex: 0,
+        progress: 0.5,
+      }),
+    ];
     const moving = readVehicleSources(state)[0];
     expect(moving.moving).toBe(true);
     expect(moving.x).toBeCloseTo(tileCenterX(2, SIZE), 9);
-    state.truck = truckAt(1, 1, { status: 'driving', path: [{ x: 1, y: 1 }], pathIndex: 0, progress: 0.5 });
+    state.vehicles = [vehicleAt(1, 'truck', 1, 1, { status: 'driving', path: [{ x: 1, y: 1 }], pathIndex: 0, progress: 0.5 })];
     expect(readVehicleSources(state)[0].x).toBeCloseTo(tileCenterX(1, SIZE), 9);
+
+    // A legacy truck-only state has no fleet vehicles, so it gives no sources.
+    const legacyOnly: VehicleSourceState = {
+      ...flatState(),
+      truck: { id: 1, status: 'idle', tile: { x: 2, y: 2 } },
+    };
+    expect(readVehicleSources(legacyOnly)).toEqual([]);
 
     // Missing state, empty fleets and a big fleet stay safe and capped.
     expect(readVehicleSources(null)).toEqual([]);
@@ -292,25 +293,21 @@ describe('camera listener', () => {
   }
 
   function makeFollowSim(x: number, y: number): { sim: Simulation; setTruck: (tx: number, ty: number) => void } {
-    const state = {
-      mapSize: SIZE,
-      heights: new Array<number>(SIZE * SIZE).fill(2),
-      truck: {
-        id: 1,
-        name: 'Truck 1',
-        status: 'idle',
-        tile: { x, y },
-        path: [],
-        pathIndex: 0,
-        progress: 0,
-        lastDir: { dx: 1, dy: 0 },
-      },
-      vehicles: [],
-    };
+    // Real fleet state: a bought truck becomes a fleet vehicle in state.vehicles.
+    const sim = Simulation.newGame(11);
+    sim.state.mapSize = SIZE;
+    sim.state.heights = new Array<number>(SIZE * SIZE).fill(2);
+    sim.state.roads = new Array<boolean>(SIZE * SIZE).fill(false);
+    sim.state.roads[y * SIZE + x] = true;
+    sim.state.money = 1_000_000;
+    const bought = sim.buyTruck(x, y);
+    if (!bought.ok) throw new Error(`buyTruck failed: ${bought.error}`);
     return {
-      sim: { state } as unknown as Simulation,
+      sim,
       setTruck: (tx, ty) => {
-        state.truck.tile = { x: tx, y: ty };
+        const truck = sim.state.vehicles.find((vehicle) => vehicle.transport === 'truck');
+        if (!truck) throw new Error('Truck fleet vehicle missing');
+        truck.tile = { x: tx, y: ty };
       },
     };
   }
@@ -415,7 +412,7 @@ describe('positional mix runtime', () => {
     const listener = listenerFromPose(tileCenterX(3.5, SIZE), 10, tileCenterZ(2, SIZE), 0);
     mix.setListener(listener);
     const state = flatState();
-    state.truck = truckAt(2, 2); // west of the listener
+    state.vehicles = [truckAt(2, 2)]; // west of the listener
     mix.updateFromState(state);
     expect(mix.getChannelCount()).toBe(1);
     const truckGain = ctx.gains[0];
@@ -424,7 +421,7 @@ describe('positional mix runtime', () => {
     // Each channel is gain -> stereo panner -> existing destination (single audio graph).
     expect(truckGain.connections).toEqual([truckPanner]);
     expect(truckPanner.connections).toEqual([destination]);
-    const left = mix.getMix('truck:1')!;
+    const left = mix.getMix('vehicle:1')!;
     expect(left.pan).toBeLessThan(-0.1);
     expect(left.gain).toBeGreaterThan(0);
     expect(truckGain.gain.value).toBeCloseTo(left.gain, 9);
@@ -433,7 +430,7 @@ describe('positional mix runtime', () => {
     expect(truckGain.gain.calls[0].constant).toBeCloseTo(POSITIONAL_MIX_BOUNDS.defaultSmoothingSeconds, 9);
 
     // Adding a train east of the listener pans it right; all channels feed the one destination.
-    state.vehicles = [vehicleAt(5, 'train', 5, 2), vehicleAt(6, 'plane', 1, 2)];
+    state.vehicles = [truckAt(2, 2), vehicleAt(5, 'train', 5, 2), vehicleAt(6, 'plane', 1, 2)];
     mix.updateFromState(state);
     expect(mix.getChannelCount()).toBe(3);
     for (const gain of ctx.gains) expect(ctx.panners.includes(gain.connections[0] as FakePanner)).toBe(true);
@@ -443,14 +440,14 @@ describe('positional mix runtime', () => {
     // Moving the listener west of the truck flips the pan.
     mix.setListener(listenerFromPose(tileCenterX(0, SIZE), 10, tileCenterZ(2, SIZE), 0));
     mix.updateFromState(state);
-    expect(mix.getMix('truck:1')!.pan).toBeGreaterThan(0.1);
+    expect(mix.getMix('vehicle:1')!.pan).toBeGreaterThan(0.1);
     expect(mix.getMix('vehicle:5')!.pan).toBeGreaterThan(0.1);
 
     // A removed vehicle channel ramps to 0 and is disconnected.
-    state.truck = null;
+    state.vehicles = [vehicleAt(5, 'train', 5, 2), vehicleAt(6, 'plane', 1, 2)];
     mix.updateFromState(state);
     expect(mix.getChannelCount()).toBe(2);
-    expect(mix.getMix('truck:1')).toBeNull();
+    expect(mix.getMix('vehicle:1')).toBeNull();
     expect(truckGain.gain.value).toBe(0);
     expect(truckGain.disconnected).toBe(true);
     expect(truckPanner.disconnected).toBe(true);
@@ -469,7 +466,7 @@ describe('positional mix runtime', () => {
     const ctx = new FakeCtx();
     const destination = { name: 'sfx-bus' };
     const state = flatState();
-    state.truck = truckAt(4, 2);
+    state.vehicles = [truckAt(4, 2)];
     const listener = listenerFromPose(tileCenterX(3, SIZE), 10, tileCenterZ(2, SIZE), 0);
     const mix = new PositionalMix({ ctx, destination, listener });
 
@@ -482,8 +479,8 @@ describe('positional mix runtime', () => {
       other.setFlags({ [flag]: true });
       other.updateFromState(state);
       expect(other.silent).toBe(true);
-      expect(other.getMix('truck:1')!.gain).toBeGreaterThan(0); // last mix stays readable
-      const gainNode = (other as unknown as { channels: Map<string, { gain: FakeGain }> }).channels.get('truck:1')!.gain;
+      expect(other.getMix('vehicle:1')!.gain).toBeGreaterThan(0); // last mix stays readable
+      const gainNode = (other as unknown as { channels: Map<string, { gain: FakeGain }> }).channels.get('vehicle:1')!.gain;
       expect(gainNode.gain.value).toBe(0);
       // New sources do not start a channel while silent; old ones stay silent and fade.
       const more = flatState();
@@ -496,7 +493,7 @@ describe('positional mix runtime', () => {
       other.updateFromState(state);
       expect(other.silent).toBe(false);
       expect(other.getChannelCount()).toBe(1);
-      expect(other.getMix('truck:1')!.gain).toBeGreaterThan(0);
+      expect(other.getMix('vehicle:1')!.gain).toBeGreaterThan(0);
     }
 
     // A silent mix starts no channels at all.
@@ -539,7 +536,7 @@ describe('positional mix runtime', () => {
     const ctx = new FakeCtx();
     const { host, state: hostState, destination } = hostWith(ctx);
     const state = flatState();
-    state.truck = truckAt(4, 2);
+    state.vehicles = [truckAt(4, 2)];
     const sim = { state };
     const rig = new CameraRig(new THREE.PerspectiveCamera(45, 1280 / 720, 0.1, 800));
     rig.yaw = 0;
@@ -550,19 +547,19 @@ describe('positional mix runtime', () => {
     const wiring = wirePositionalAudio(sim, { camera: cameraListenerSource(rig), host, autoStart: false });
     const mix = wiring.mix()!;
     expect(mix.getChannelCount()).toBe(1);
-    const first = mix.getMix('truck:1')!;
+    const first = mix.getMix('vehicle:1')!;
     expect(first.gain).toBeGreaterThan(0);
     // Panner feeds the host destination, which is the existing AudioEngine SFX destination.
     expect(ctx.panners.every((p) => p.connections[0] === destination)).toBe(true);
     // The listener is the camera position.
     expect(wiring.snapshot().listener!.x).toBeCloseTo(rig.camera.position.x, 6);
-    expect(wiring.snapshot().sources.map((s) => s.id)).toEqual(['truck:1']);
+    expect(wiring.snapshot().sources.map((s) => s.id)).toEqual(['vehicle:1']);
     expect(wiring.snapshot().silent).toBe(false);
 
     // Moving the camera west of the truck moves the pan to the right.
     rig.setTarget(tileCenterX(0, SIZE), tileCenterZ(2, SIZE));
     wiring.update();
-    expect(mix.getMix('truck:1')!.pan).toBeGreaterThan(first.pan);
+    expect(mix.getMix('vehicle:1')!.pan).toBeGreaterThan(first.pan);
 
     // Host gates (mute, hidden tab, pause) silence the mix; clearing them restores it.
     hostState.muted = true;
@@ -627,7 +624,7 @@ describe('audio wiring camera listener (AUD-004)', () => {
     const ctx = new FakeCtx();
     const { host, state: hostState, destination } = hostWith(ctx);
     const state = flatState();
-    state.truck = truckAt(2, 2);
+    state.vehicles = [truckAt(2, 2)];
     const sim = { state } as unknown as Simulation;
     const rig = new CameraRig(new THREE.PerspectiveCamera(45, 1280 / 720, 0.1, 800));
     rig.yaw = 0;
@@ -640,7 +637,7 @@ describe('audio wiring camera listener (AUD-004)', () => {
     const mix = wiring.mix()!;
     expect(mix.getChannelCount()).toBe(1);
     expect(ctx.panners[0].connections[0]).toBe(destination);
-    expect(mix.getMix('truck:1')!.gain).toBeGreaterThan(0);
+    expect(mix.getMix('vehicle:1')!.gain).toBeGreaterThan(0);
     expect(hostState.muted).toBe(false);
 
     // The registered camera is the default provider for later wiring calls.

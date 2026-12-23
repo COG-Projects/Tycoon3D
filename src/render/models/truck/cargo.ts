@@ -3,6 +3,7 @@ import type { CargoClass } from '../../../data/cargo/catalog';
 import { getStage1CargoData } from '../../../data/cargo/stage1';
 import { getCargoType } from '../../../data/cargoTypes';
 import { getTruckType } from '../../../data/truckTypes';
+import { findTruckMirror } from '../../../sim/fleet/state';
 import type { Simulation } from '../../../sim/simulation';
 
 // Visual-only truck cargo gauge. A vertical bar shows how full the truck is (the cargo
@@ -123,12 +124,12 @@ export function getCargoFillData(
   });
 }
 
-// Read the live truck cargo from simulation state without changing it.
+// Read the live truck cargo from its fleet vehicle without changing simulation state.
 export function readTruckCargoFill(sim: Simulation): CargoFillData | null {
-  const truck = sim.state.truck;
+  const truck = findTruckMirror(sim.state);
   if (!truck) return null;
   const capacity = getTruckType(truck.typeId).capacity;
-  const cargo = truck.cargo;
+  const cargo = truck.units[0]?.cargo ?? null;
   return getCargoFillData(cargo ? cargo.typeId : null, cargo ? cargo.amount : 0, capacity);
 }
 
