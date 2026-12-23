@@ -15,8 +15,10 @@ import {
   addVehicle,
   findTruckMirror,
   getFleetFromGameState,
+  getLiveTruckView,
   removeVehicle,
-  syncFleetFromTruck,
+  setLiveTruckView,
+  syncFleetTruck,
 } from './state';
 import {
   isDepotKind,
@@ -315,7 +317,7 @@ function planPurchase(
   options: VehicleActionOptions,
 ): PurchasePlanResult {
   // Repair the legacy truck mirror first so checks and actions see the same fleet.
-  syncFleetFromTruck(game);
+  syncFleetTruck(game);
   const registry = options.registry ?? FLEET_VEHICLE_REGISTRY;
   if (!isRecord(request)) return fail('Vehicle request must be an object.');
 
@@ -466,7 +468,7 @@ function planSell(
   request: SellVehicleRequest,
   options: VehicleActionOptions,
 ): SellPlan | PlanFailure {
-  syncFleetFromTruck(game);
+  syncFleetTruck(game);
   if (!isRecord(request)) return fail('Vehicle sale request must be an object.');
   if (!isPositiveInt(request.vehicleId)) {
     return fail('Vehicle ID must be a positive integer.');
@@ -492,7 +494,7 @@ function planSell(
 
 // Remove a vehicle from the fleet at a depot of the matching kind and return its resale value.
 // The vehicle leaves every group list. Shared route plans stay. Selling the legacy truck
-// mirror also clears GameState.truck so the next fleet sync does not bring the truck back.
+// mirror also clears the legacy truck field so the next fleet sync does not bring the truck back.
 export function sellVehicle(
   game: GameState,
   request: SellVehicleRequest,
@@ -500,9 +502,9 @@ export function sellVehicle(
 ): VehicleActionResult {
   const plan = planSell(game, request, options);
   if (!plan.ok) return plan;
-  const mirror = game.truck !== null ? findTruckMirror(game) : null;
+  const mirror = getLiveTruckView(game) !== null ? findTruckMirror(game) : null;
   if (mirror !== null && mirror.id === plan.vehicle.id) {
-    game.truck = null;
+    setLiveTruckView(game, null);
   }
   const removed = removeVehicle(getFleetFromGameState(game), plan.vehicle.id);
   if (!removed) return fail(`Unknown vehicle: ${plan.vehicle.id}.`);
@@ -529,7 +531,7 @@ function planClone(
   request: CloneVehicleRequest,
   options: VehicleActionOptions,
 ): PurchasePlanResult {
-  syncFleetFromTruck(game);
+  syncFleetTruck(game);
   if (!isRecord(request)) return fail('Vehicle clone request must be an object.');
   if (!isPositiveInt(request.vehicleId)) {
     return fail('Vehicle ID must be a positive integer.');

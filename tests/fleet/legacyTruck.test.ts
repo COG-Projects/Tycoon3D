@@ -9,7 +9,7 @@ import { hasSave, loadGame, saveGame, validateGameState } from '../../src/save';
 import {
   findTruckMirror,
   getFleetFromGameState,
-  syncFleetFromTruck,
+  syncFleetTruck,
   validateFleetState,
 } from '../../src/sim/fleet/state';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
@@ -27,7 +27,7 @@ import { getUiSeam, readUiState } from '../../src/ui/seams';
 // truck, the fleet mirror (vehicles, route, group, orders and cargo) and the public
 // single-truck facade used by UI and render. No production code is changed.
 //
-// The complete src inventory of `state.truck` and `syncFleetFromTruck` uses is recorded
+// The complete src inventory of `state.truck` and `syncFleetTruck` uses is recorded
 // in the FLT-041 submit note for FLT-042.
 
 const SEED = 1;
@@ -330,7 +330,7 @@ describe('FLT-041 legacy single-truck characterization', () => {
     expect(state.depots).toEqual([]);
     expect(state.stations).toEqual([]);
     expect(state.ledger).toEqual([]);
-    expect(syncFleetFromTruck(state)).toBeNull();
+    expect(syncFleetTruck(state)).toBeNull();
 
     const fleet = sim.fleet;
     expect(fleet.vehicles).toBe(state.vehicles);
@@ -477,7 +477,7 @@ describe('FLT-041 legacy single-truck characterization', () => {
     const mirror = findTruckMirror(sim.state);
     expect(mirror).not.toBeNull();
     if (!mirror) return;
-    expect(syncFleetFromTruck(sim.state)).toBe(mirror);
+    expect(syncFleetTruck(sim.state)).toBe(mirror);
     expect(mirror.name).toBe('Truck 1');
     expect(mirror.transport).toBe('truck');
     expect(mirror.typeId).toBe(truck.typeId);

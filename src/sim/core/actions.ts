@@ -20,6 +20,7 @@ import {
   stationById,
   townBuildingAt,
 } from './queries';
+import { getLiveTruckView } from '../fleet/state';
 import type { SimContext } from './state';
 import * as systems from './systems';
 import {
@@ -200,7 +201,7 @@ interface TruckDeliverySnapshot {
 // Capture what the truck carries and where it is headed before a tick or action, so a paid
 // delivery can be detected from the post-step counters. Core payDelivery keeps its rule.
 function snapshotDelivery(ctx: SimContext): TruckDeliverySnapshot | null {
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t || !t.cargo || t.cargo.amount <= 0) return null;
   const order = t.currentOrder >= 0 ? t.orders[t.currentOrder] : null;
   const station = order && order.status === 'active' ? stationById(ctx, order.stopId) : null;
@@ -236,7 +237,7 @@ function emitDetectedDelivery(
   before: TruckDeliverySnapshot | null,
 ): void {
   if (!before) return;
-  const t = ctx.state.truck;
+  const t = getLiveTruckView(ctx.state);
   if (!t || t.id !== before.truckId || t.trips <= before.trips) return;
   const payment = t.incomeTotal - before.incomeTotal;
   const amount = deliveredAmount(before, t.cargo);
@@ -431,7 +432,7 @@ export function createActions(
     const beforeMoney = ctx.state.money;
     const result = systems.buyTruck(ctx, x, y, typeId);
     if (!result.ok) return result;
-    const truck = ctx.state.truck;
+    const truck = getLiveTruckView(ctx.state);
     if (truck) {
       events.emit(
         'vehicleBought',
@@ -455,7 +456,7 @@ export function createActions(
     const before = snapshotDelivery(ctx);
     const result = systems.addOrderAt(ctx, x, y);
     if (!result.ok) return result;
-    const truck = ctx.state.truck;
+    const truck = getLiveTruckView(ctx.state);
     const order =
       truck && truck.orders.length > 0 ? truck.orders[truck.orders.length - 1] : null;
     if (truck && order) {
@@ -476,7 +477,7 @@ export function createActions(
   };
 
   const removeOrder = (index: number): ActionResult => {
-    const beforeOrder = ctx.state.truck;
+    const beforeOrder = getLiveTruckView(ctx.state);
     const order =
       beforeOrder && isInt(index) ? beforeOrder.orders[index] ?? null : null;
     const before = snapshotDelivery(ctx);
@@ -502,7 +503,7 @@ export function createActions(
     if (dir !== -1 && dir !== 1) {
       return { ok: false, error: 'Cannot move this order.' };
     }
-    const beforeOrder = ctx.state.truck;
+    const beforeOrder = getLiveTruckView(ctx.state);
     const order =
       beforeOrder && isInt(index) ? beforeOrder.orders[index] ?? null : null;
     const before = snapshotDelivery(ctx);
@@ -525,7 +526,7 @@ export function createActions(
   };
 
   const emitOrderLoad = (index: number): void => {
-    const order = ctx.state.truck?.orders[index];
+    const order = getLiveTruckView(ctx.state)?.orders[index];
     if (!order) return;
     events.emit(
       'orderLoadChanged',
@@ -558,7 +559,7 @@ export function createActions(
   };
 
   const clearOrders = (): ActionResult => {
-    const truck = ctx.state.truck;
+    const truck = getLiveTruckView(ctx.state);
     if (!truck) return { ok: true };
     const before = snapshotDelivery(ctx);
     const count = truck.orders.length;

@@ -194,10 +194,10 @@ export function getFleetFromGameState(game: GameState): FleetState {
 }
 
 // --- Live truck: fleet state is the single writable source ---
-// GameState.truck is a read/write view over the fleet truck vehicle, its route
-// orders and its lead unit. Live actions and tick mutate the view, which writes
-// straight into fleet state. A loaded legacy save is imported once; after that
-// nothing copies state.truck into vehicles[].
+// The legacy truck field is a read/write view over the fleet truck vehicle, its
+// route orders and its lead unit. Live actions and tick mutate the fleet state
+// directly. A loaded legacy save is imported once; after that nothing copies the
+// legacy field into vehicles[].
 
 const ROUTE_ORDER_LINK = Symbol('truckRouteOrder');
 const TRUCK_ORDER_KEYS = ['id', 'stopId', 'tile', 'load', 'status', 'ghostTicks'] as const;
@@ -687,7 +687,7 @@ function importPlainTruck(game: GameState, truck: TruckState, existing?: Vehicle
   );
 }
 
-/** Install the GameState.truck view over fleet state. Safe to call more than once. */
+/** Install the legacy truck view over fleet state. Safe to call more than once. */
 export function installTruckProjection(game: GameState): void {
   if (truckBindings.has(game)) return;
   const plain = (game as unknown as { truck?: TruckState | null }).truck ?? null;
@@ -749,7 +749,7 @@ export function findTruckMirror(game: GameState): VehicleState | null {
     if (!binding.vehicle) return null;
     return game.vehicles.includes(binding.vehicle) ? binding.vehicle : null;
   }
-  const truck = game.truck;
+  const truck = getLiveTruckView(game);
   if (!truck) return null;
   return (
     game.vehicles.find(
@@ -758,11 +758,22 @@ export function findTruckMirror(game: GameState): VehicleState | null {
   );
 }
 
+// Read the fleet-backed live truck view without callers touching the legacy field.
+export function getLiveTruckView(game: GameState): TruckState | null {
+  return game.truck ?? null;
+}
+
+// Write through the fleet-backed live truck view, used by the single-truck buy and sell
+// actions during the compatibility window.
+export function setLiveTruckView(game: GameState, value: TruckState | null): void {
+  game.truck = value;
+}
+
 // Compatibility projection entry point: fleet state already owns the live
 // truck. This installs the truck view (importing a loaded legacy save once)
-// and returns the fleet truck vehicle. It never copies state.truck into
+// and returns the fleet truck vehicle. It never copies the legacy field into
 // vehicles[].
-export function syncFleetFromTruck(game: GameState): VehicleState | null {
+export function syncFleetTruck(game: GameState): VehicleState | null {
   installTruckProjection(game);
   const mirror = findTruckMirror(game);
   if (mirror) {

@@ -34,7 +34,7 @@ import {
   getRefitJobForVehicle,
   startRefit,
 } from '../../../src/sim/fleet/refit';
-import { syncFleetFromTruck } from '../../../src/sim/fleet/state';
+import { syncFleetTruck } from '../../../src/sim/fleet/state';
 import { getEffectiveReliability, getVehicleCapacity } from '../../../src/sim/fleet/stats';
 import type { Depot, TransportKind, VehicleState } from '../../../src/sim/fleet/types';
 import { DEPOT_KIND_FOR_TRANSPORT } from '../../../src/sim/fleet/draftTypes';
@@ -948,7 +948,7 @@ describe('FLT-010 depot service and reliability', () => {
     expect(legacySim.buildRoad(roadTile.x, roadTile.y).ok).toBe(true);
     expect(legacySim.buyTruck(roadTile.x, roadTile.y).ok).toBe(true);
     expect(legacyState.truck).not.toBeNull();
-    const mirror = syncFleetFromTruck(legacyState);
+    const mirror = syncFleetTruck(legacyState);
     expect(mirror).not.toBeNull();
     const legacyBefore = JSON.stringify(legacyState);
     const legacyRequest: ServiceVehicleRequest = { vehicleId: mirror!.id, depotId: DEPOTS.road.id };
