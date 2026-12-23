@@ -1,8 +1,8 @@
 import { COSTS } from '../../data/costs';
 import type { ActionResult, GameState, TileCoord } from '../types';
 import { SLOPE_RULES } from '../world/slopes';
-import { checkBridge } from './bridges';
-import { checkTunnel } from './tunnels';
+import { buildBridge, checkBridge } from './bridges';
+import { buildTunnel, checkTunnel } from './tunnels';
 
 // RD-012 road build tools. Plain TypeScript, no Three.js.
 //
@@ -325,4 +325,73 @@ export function applyRoadTool(
     });
   }
   return Object.freeze({ ok: true, mode, cost: preview.cost });
+}
+
+// --- Live state callbacks ---
+
+// Version counters that a live caller (for example the Simulation facade) exposes so the
+// renderer and fleet replanning pick up a finished build.
+export interface RoadToolVersionHost {
+  roadVersion: number;
+  graphVersion: number;
+}
+
+export interface RoadToolActionOptions {
+  // Live road-line action (for example SimActions.buildRoadLine), which also runs the
+  // structure checks, bumps the sim versions and emits the roadBuilt event. When omitted,
+  // the default state-only builder runs for headless callers and bumps host.roadVersion
+  // and host.graphVersion.
+  buildRoadLine?: (from: TileCoord, to: TileCoord) => ActionResult;
+  // Version counters bumped after a successful bridge or tunnel build.
+  host?: RoadToolVersionHost;
+}
+
+// State-only straight road line builder. It reuses the road preview checks so the rules
+// and error text stay in one place, then writes the line and deducts the cost once.
+function buildStateRoadLine(state: GameState, from: TileCoord, to: TileCoord): ActionResult {
+  const preview = checkRoadLinePreview(state, 'road', from, to);
+  if (!preview.ok) return { ok: false, error: preview.error ?? 'Cannot build this road.' };
+  const tiles = preview.tiles ?? [];
+  const cost = preview.cost ?? 0;
+  const size = state.mapSize;
+  for (const tile of tiles) state.roads[tile.y * size + tile.x] = true;
+  state.money -= cost;
+  state.buildSpend =
+    (typeof state.buildSpend === 'number' && Number.isFinite(state.buildSpend) ? state.buildSpend : 0) +
+    cost;
+  return { ok: true };
+}
+
+// Build tool callbacks for a live or headless game state. Road and ramp spans run the
+// straight road line builder, bridge and tunnel spans reuse the RD-003 and RD-004 builders.
+// The callbacks change the state only when applyRoadTool has already accepted the span.
+// Live callers should pass SimActions.buildRoadLine as buildRoadLine so the full road
+// checks, roadBuilt event and truck replanning stay in the live path.
+export function createRoadToolActions(
+  state: GameState,
+  options: RoadToolActionOptions = {},
+): RoadToolActions {
+  const host = options.host;
+  const customRoadLine = options.buildRoadLine;
+  return {
+    buildRoadLine(from: TileCoord, to: TileCoord): ActionResult {
+      if (customRoadLine) return customRoadLine(from, to);
+      const result = buildStateRoadLine(state, from, to);
+      if (result.ok && host) {
+        host.roadVersion += 1;
+        host.graphVersion += 1;
+      }
+      return result;
+    },
+    buildBridge(from: TileCoord, to: TileCoord): ActionResult {
+      const result = buildBridge(state, from, to);
+      if (result.ok && host) host.graphVersion += 1;
+      return result;
+    },
+    buildTunnel(from: TileCoord, to: TileCoord): ActionResult {
+      const result = buildTunnel(state, from, to);
+      if (result.ok && host) host.graphVersion += 1;
+      return result;
+    },
+  };
 }
