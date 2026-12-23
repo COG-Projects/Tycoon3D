@@ -15,6 +15,7 @@ import {
   RELEASE_CHECKLIST_PATH,
   runReleaseCheck,
   SAVE_RULES,
+  STATUS_RULES,
   parseArgs,
   type ReleaseCheckOptions,
   type ReleaseCommandInfo,
@@ -64,11 +65,12 @@ function allEvidenceFiles(overrides: Record<string, string | null> = {}): Record
   for (const rule of BROWSER_RULES) addRule(rule, 'matrix content');
   for (const rule of ACCESSIBILITY_RULES) addRule(rule, 'audit content');
   for (const rule of PERFORMANCE_RULES) addRule(rule, 'performance content');
+  for (const rule of STATUS_RULES) addRule(rule, 'status content');
   return files;
 }
 
 describe('QA-010 release checklist document', () => {
-  test('covers build, tests, board verify, saves, browsers, accessibility and performance and is signed off', () => {
+  test('covers build, tests, board verify, saves, browsers, accessibility, performance and human gates', () => {
     const doc = read(RELEASE_CHECKLIST_PATH);
     for (const token of CHECKLIST_REQUIRED_TOKENS) {
       expect(doc).toContain(token);
@@ -87,21 +89,21 @@ describe('QA-010 release checklist document', () => {
       'scripts/benchmark.ts',
       'tests/perf/QA-006.test.ts',
       'bun scripts/release-check.ts',
+      'bun scripts/status-report.ts',
+      'docs/status.md',
+      'docs/PLAYTEST.md',
       'P0/P1',
       'Signed off:',
+      'never auto-checked',
     ]) {
       expect(doc).toContain(phrase);
     }
-    // Signed off with a date and owner, and the checklist references the recorded pass.
-    expect(doc).toMatch(/Signed off: \d{4}-\d{2}-\d{2} UTC — worker-industry/);
-    expect(doc).toContain('1720 pass, 0 fail');
-    expect(doc).toContain('Sim tick (n=120, budget p95 ≤ 4 ms)');
-    expect(doc).toContain('Draw calls: 12 / 180 budget');
     expect(doc).toContain('No P0/P1 browser issues remain open');
     expect(doc).toContain('No P0/P1 accessibility issues remain open');
-    // Ticked items only; no open unchecked boxes on a signed-off checklist.
-    expect(doc).not.toContain('- [ ]');
-    expect(doc).toContain('- [x]');
+    expect(doc).toContain('## Human gates');
+    // Automated evidence items are ticked; human gates are recorded by a person only.
+    expect(doc.split('## Human gates')[0]).toContain('- [x]');
+    expect(doc).toContain('auto-filled');
   });
 });
 
@@ -113,6 +115,7 @@ describe('QA-010 evidence rules', () => {
       ['browsers', BROWSER_RULES],
       ['accessibility', ACCESSIBILITY_RULES],
       ['performance', PERFORMANCE_RULES],
+      ['status', STATUS_RULES],
     ] as const) {
       const outcome = checkEvidenceRules(rules, ROOT);
       expect(outcome.ok, `${name}: ${outcome.missing.join('; ')}`).toBe(true);
@@ -171,6 +174,7 @@ describe('QA-010 evidence rules', () => {
       'evidence:browsers',
       'evidence:accessibility',
       'evidence:performance',
+      'evidence:status',
     ]);
     expect(ok.results.every((entry) => entry.ok)).toBe(true);
 
@@ -218,9 +222,9 @@ describe('QA-010 release check runner', () => {
     expect(calls[0]!.command).toEqual(['bun', 'run', 'check']);
     expect(calls[0]!.info.cwd).toBe('/fake');
     expect(calls[0]!.info.timeoutMs).toBeGreaterThan(60_000);
-    expect(report.results.length).toBe(6);
-    expect(report.results[5]).toEqual({ name: 'command:bun run check', ok: true, detail: 'exit 0' });
-    expect(logs.filter((line) => line.startsWith('PASS ')).length).toBe(6);
+    expect(report.results.length).toBe(7);
+    expect(report.results[6]).toEqual({ name: 'command:bun run check', ok: true, detail: 'exit 0' });
+    expect(logs.filter((line) => line.startsWith('PASS ')).length).toBe(7);
     expect(logs[logs.length - 1]).toBe('Release check passed.');
   });
 
@@ -235,14 +239,14 @@ describe('QA-010 release check runner', () => {
       runCommand: () => ({ status: 2 }),
     });
     expect(exitTwo.ok).toBe(false);
-    expect(exitTwo.results[5]).toEqual({ name: 'command:bun run check', ok: false, detail: 'exit 2' });
+    expect(exitTwo.results[6]).toEqual({ name: 'command:bun run check', ok: false, detail: 'exit 2' });
 
     const nullExit = runReleaseCheck({
       ...base,
       runCommand: () => ({ status: null, error: 'timed out' }),
     });
     expect(nullExit.ok).toBe(false);
-    expect(nullExit.results[5]!.detail).toContain('timed out');
+    expect(nullExit.results[6]!.detail).toContain('timed out');
 
     const thrown = runReleaseCheck({
       ...base,
@@ -251,7 +255,7 @@ describe('QA-010 release check runner', () => {
       },
     });
     expect(thrown.ok).toBe(false);
-    expect(thrown.results[5]!.detail).toContain('spawn failed');
+    expect(thrown.results[6]!.detail).toContain('spawn failed');
 
     const custom: string[][] = [];
     const customReport = runReleaseCheck({
@@ -264,7 +268,7 @@ describe('QA-010 release check runner', () => {
     });
     expect(customReport.ok).toBe(true);
     expect(custom).toEqual([['bun', 'test', 'tests/release']]);
-    expect(customReport.results[5]!.name).toBe('command:bun test tests/release');
+    expect(customReport.results[6]!.name).toBe('command:bun test tests/release');
   });
 
   test('evidence-only run skips the release command and still fails on missing evidence', () => {
@@ -282,7 +286,7 @@ describe('QA-010 release check runner', () => {
     });
     expect(called).toBe(0);
     expect(report.ok).toBe(true);
-    expect(report.results.length).toBe(5);
+    expect(report.results.length).toBe(6);
 
     const missing = runReleaseCheck({
       cwd: '/fake',

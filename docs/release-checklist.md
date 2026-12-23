@@ -1,24 +1,23 @@
-# Release checklist — Tycoon 3D (QA-010)
+# Release checklist — Tycoon 3D
 
-Date: 2026-12-18 UTC
-Release candidate: `main` (last card on this checklist: QA-010; QA-011 bug bash follows)
-Owner: worker-industry (Agent 4 Industry), all-hands QA lane
 Runner: `bun scripts/release-check.ts` (checks this checklist and its evidence, then runs `bun run check`; exits non-zero on any failure)
+Status generator: `bun scripts/status-report.ts` writes `docs/status.md` with the commit SHA, timestamp, latest full-check command and summary, E2E result, open P1 count, benchmark numbers and human gates.
+Playtest script: `docs/PLAYTEST.md` (15-minute script, usable without reading code).
 
-How to use: run `bun scripts/release-check.ts` for a full release gate, or `bun scripts/release-check.ts --evidence` for the fast evidence check. Tick every box and update the sign-off block before a release build is published.
+How to use: run `bun scripts/release-check.ts` for a full release gate, or `bun scripts/release-check.ts --evidence` for the fast evidence check. Run `bun scripts/status-report.ts` to refresh `docs/status.md`. The automated boxes below are backed by evidence rules and tests. The boxes in **Human gates** are never auto-checked or auto-filled by scripts or tests: a person ticks them and changes PENDING to PASS by hand only after doing the step.
 
 ## Build and tests
 
 - [x] Typecheck passes: `bun run typecheck` (Vite 8.4.4 build target: Chrome/Edge 111, Firefox 114, Safari 16.4).
 - [x] Production build passes and emits local relative assets: `bun run build` → `dist/index.html` with `./assets/index-*.js` and `./assets/index-*.css`, no external network assets.
 - [x] Full test suite passes: `bun run check` runs typecheck, build, board verify and all tests with exit 0.
-- [x] Recorded run at sign-off: typecheck PASS, build PASS, board verify PASS, tests PASS (1720 pass, 0 fail on 243 files; QA-008's own test runs one production build as part of the browser check).
+- [x] Latest recorded full-check command and summary live in `docs/status.md`, written by `bun scripts/status-report.ts`.
+- [x] Browser frame-time probe exists in `tests/e2e/perf.spec.ts` and runs through `bun run test:e2e -- tests/e2e/perf.spec.ts`; it labels software rendering (SwiftShader) and never claims real-GPU 60 fps from it.
 - [x] No skipped or disabled tests and no TODO stubs in release code.
 
 ## Board verify
 
-- [x] `bun packages/board/board.ts verify` passes inside `bun run check` at sign-off.
-- [x] All cards accepted at sign-off except the remaining QA card tracked on the board (QA-011 bug bash).
+- [x] `bun packages/board/board.ts verify` passes inside `bun run check`.
 - [x] No hand-edited board state, no uncommitted hand-edits to `docs/backlog/`, `.agents/board/` or `docs/agents/missions.md`.
 - [x] Release commits are pushed on `main`; working tree contains only other workers' active files, not release edits.
 
@@ -50,19 +49,20 @@ How to use: run `bun scripts/release-check.ts` for a full release gate, or `bun 
 
 ## Performance
 
-- [x] Benchmark command: `bun scripts/benchmark.ts` → Result: PASS.
-- [x] Recorded run at sign-off (300 trucks, 256x256 map, AMD Ryzen 7 9800X3D 8-core, 65081 MB RAM, Bun 1.4.5):
-  - Sim tick (n=120, budget p95 ≤ 4 ms): p50 0.0195 ms, p95 0.0570 ms, mean 0.0291 ms, max 0.2361 ms.
-  - Render frame CPU scene sync (n=60, budget p95 ≤ 16.67 ms, 60 fps target): p50 0.4391 ms, p95 0.6097 ms, mean 0.4428 ms, max 1.9831 ms.
-  - Draw calls: 12 / 180 budget. Triangles: 10128 / 260000 budget.
-- [x] Benchmark regression tests pass: `tests/perf/QA-006.test.ts`.
+- [x] Benchmark command: `bun scripts/benchmark.ts` → Result: PASS; regression tests pass in `tests/perf/QA-006.test.ts`.
+- [x] Benchmark numbers are recorded in `docs/status.md` by `bun scripts/status-report.ts` (300 trucks, 256x256 map; sim tick p95 <= 4 ms; CPU render frame p95 <= 16.67 ms; draw calls and triangles budgets).
+- [x] Browser frame sampling in `tests/e2e/perf.spec.ts` prints p50 and p95 frame time and FPS with browser, platform, renderer string, viewport and an explicit software-rendering label (it never claims real-GPU 60 fps from SwiftShader).
 - [x] Large fleet soaks from the Stage 3 gate remain covered in the full suite (150 trucks, 132 mixed vehicles over 10 game years, 120 mixed vehicles on 128 and 256 maps).
 
 ## Release sign-off
 
-- [x] Checklist reviewed line by line against the current tree.
 - [x] `bun scripts/release-check.ts` passes on the release candidate and exits non-zero when any check fails.
 - [x] Known issues are triaged P2/P3 and recorded in the browser matrix, accessibility audit and agent request files for follow-up cards.
-- [x] Stage 3 human playtest remains tracked separately in `docs/PLAYTEST.md` and `docs/gates/stage-3.md`; it does not block the automated release gate.
+- [x] Latest status report is regenerated with `bun scripts/status-report.ts` before publishing.
 
-Signed off: 2026-12-18 UTC — worker-industry (Agent 4 Industry), QA-010.
+## Human gates
+
+Human gates are never auto-checked or auto-filled by scripts or tests. A person ticks these boxes and changes PENDING to PASS by hand only after doing the step.
+
+- [ ] Human playtest: play the 15-minute script in `docs/PLAYTEST.md` and record the answer to "What felt confusing?" — PENDING
+- [ ] Human release sign-off: review this checklist against the current tree and the latest `docs/status.md`, then write `Signed off: YYYY-MM-DD UTC — <name>` in place of this line — PENDING
