@@ -1,4 +1,8 @@
 :root {
+  --ui-scale: 1;
+  --ui-scale-inverse: 1;
+  --ui-vw: calc(100vw * var(--ui-scale-inverse, 1));
+  --ui-vh: calc(100vh * var(--ui-scale-inverse, 1));
   --panel-bg: rgba(15, 23, 32, 0.84);
   --panel-border: rgba(255, 255, 255, 0.12);
   --text: #eaf1f7;
@@ -41,8 +45,43 @@ body {
 #ui {
   position: fixed;
   inset: 0;
+  width: calc(100vw * var(--ui-scale-inverse, 1));
+  height: calc(100vh * var(--ui-scale-inverse, 1));
+  transform: scale(var(--ui-scale, 1));
+  transform-origin: top left;
+  container-type: size;
+  container-name: ui-layout;
   pointer-events: none;
   user-select: none;
+}
+
+/* UI-059: interface scale. The menu and settings overlays sit outside #ui. */
+#main-menu,
+#settings-overlay {
+  width: calc(100vw * var(--ui-scale-inverse, 1));
+  height: calc(100vh * var(--ui-scale-inverse, 1));
+  transform: scale(var(--ui-scale, 1));
+  transform-origin: top left;
+}
+
+#settings-overlay .settings-card {
+  width: min(640px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
+}
+
+#main-menu .menu-card {
+  width: min(460px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
+}
+
+#ui .save-card {
+  width: min(480px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+}
+
+#ui .onboarding-card {
+  width: min(460px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
 }
 
 #ui button {
@@ -1503,4 +1542,73 @@ a:focus-visible,
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
   scroll-behavior: auto !important;
+}
+
+/* UI-059 interface scale layout: keep viewport units in the inverse layout space so the
+   scaled HUD fits, and keep the side columns below a wrapped top bar at 125% and 150%. */
+#ui #top-bar {
+  max-width: calc(var(--ui-vw) - 24px);
+}
+
+#ui #help {
+  max-width: calc(var(--ui-vw) - 32px);
+}
+
+#ui #toast {
+  max-width: min(520px, calc(var(--ui-vw) - 32px));
+}
+
+#ui .tutorial-panel {
+  max-width: calc(var(--ui-vw) - 24px);
+}
+
+#ui #left-column,
+#ui #right-column {
+  top: var(--ui-top-offset, 84px);
+  bottom: 12px;
+  max-height: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
+
+#ui #hud-host {
+  top: var(--ui-top-offset, 84px);
+  width: min(500px, calc(var(--ui-vw) - 580px));
+  max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+}
+
+@container ui-layout (max-width: 760px) {
+  #ui #left-column,
+  #ui #right-column {
+    width: min(180px, calc((var(--ui-vw) - 32px) / 2));
+  }
+
+  #ui #hud-host {
+    left: 12px;
+    right: 12px;
+    top: var(--ui-top-offset, 84px);
+    bottom: 12px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+  }
+
+  #ui .tutorial-panel {
+    left: 12px;
+    width: min(238px, calc(var(--ui-vw) - 24px));
+  }
+}
+
+.settings-row.settings-row-select select {
+  grid-column: 2 / -1;
+  justify-self: start;
+  min-width: 120px;
+}
+
+@media (max-width: 520px) {
+  .settings-row.settings-row-select select {
+    grid-column: 1 / -1;
+  }
 }
