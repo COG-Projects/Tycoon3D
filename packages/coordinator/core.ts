@@ -38,6 +38,7 @@ import {
   BREAKER_WINDOW_MS,
   INFRA_BACKOFF_MS,
   QUEUE_RETRY_COOLDOWN_MS,
+  QUEUE_TRANSIENT_GRACE_MS,
   classifyEjection,
   type QueueObservation,
 } from './queue';
@@ -453,7 +454,16 @@ export class Coordinator {
         const conflict = this.findLockConflict(card.id, entry.path);
         if (conflict) throw this.scopeConflict(conflict.holder, conflict.lock, entry.path);
       }
-      const changed = added.length > 0 || removed.length > 0;
+      if (added.length > 0) {
+        // CI compares the diff against the base card file, so a scope addition
+        // can never pass the scope check. Workers never expand: they release
+        // the claim and report the gap for a reviewer pool rewrite.
+        throw new CoordinatorError(
+          'SCOPE_VIOLATION',
+          `scope addition is not allowed (${added.map((entry) => entry.path).join(', ')}); release the claim and report the definition gap for a reviewer pool rewrite`,
+        );
+      }
+      const changed = removed.length > 0;
       if (!changed) {
         return { card_id: card.id, claim_id: claim.id, scope: validated.paths, scope_digest: card.scope_digest, voided: false };
       }
@@ -703,9 +713,9 @@ export class Coordinator {
     this.db.query('UPDATE cards SET status = ?, updated_at = ? WHERE id = ?').run(prior, nowV, card.id);
     if (prior === 'changes') {
       this.db.query('UPDATE cards SET changes_since = ? WHERE id = ?').run(nowV, card.id);
-    } else {
-      this.releaseLocksLocked(card.id);
     }
+    // changes cards never hold locks: the next claim or pool rewrite needs them free.
+    this.releaseLocksLocked(card.id);
     const type = kind === 'quarantined' ? 'claim.quarantined' : kind === 'expired' ? 'claim.expired' : 'claim.released';
     this.emitEventLocked(`slot:${claim.slot_id}`, type, { card_id: card.id, claim_id: claim.id, epoch: claim.epoch, prior_state: prior });
     this.emitEventLocked('board', type, { card_id: card.id, claim_id: claim.id, epoch: claim.epoch, prior_state: prior });
@@ -1382,10 +1392,11 @@ export class Coordinator {
         this.releaseLocksLocked(card.id);
         this.db.query('UPDATE claims SET state = ?, ended_at = ?, updated_at = ? WHERE id = ?').run('redefine', nowV, nowV, claim.id);
       } else {
-        // changes: lock held with the card/epoch, card still counted in WIP.
+        // changes: release the locks now so the next claim or pool rewrite is not blocked.
         this.db
           .query('UPDATE cards SET status = ?, review_round = ?, changes_since = ?, updated_at = ? WHERE id = ?')
           .run('changes', round, nowV, nowV, card.id);
+        this.releaseLocksLocked(card.id);
       }
       const eventType = redefined ? 'card.blocked' : 'card.changes';
       const payload = { card_id: card.id, claim_id: claim.id, epoch: claim.epoch, review_round: round, redefined, note: input.note ?? '' };
@@ -2041,6 +2052,8 @@ export class Coordinator {
       this.db.query('UPDATE cards SET changes_since = ? WHERE id = ?').run(nowV, card.id);
     }
     this.db.query("UPDATE claims SET state = 'changes', lease_expires_at = NULL, updated_at = ? WHERE id = ?").run(nowV, claim.id);
+    // A changes card does not hold locks (AGENTS.md / CONTRACT 6.4).
+    this.releaseLocksLocked(card.id);
     const payload = { card_id: card.id, claim_id: claim.id, epoch: claim.epoch, reason, ...extra };
     this.emitEventLocked(`slot:${claim.slot_id}`, 'card.changes', payload);
     this.emitEventLocked('board', 'card.changes', payload);
@@ -2121,6 +2134,7 @@ export class Coordinator {
           .run(mergeSha, groupHead, nowV, pr.id);
         pr.expected_merge_sha = mergeSha;
       }
+      this.db.query('DELETE FROM meta WHERE key = ?').run(`queue_transient:${pr.id}`);
       this.acceptMergeLocked(pr, card, claim, mergeSha, nowV);
       return 'merged';
     }
@@ -2145,7 +2159,9 @@ export class Coordinator {
       return 'changes';
     }
 
+    const transientKey = `queue_transient:${pr.id}`;
     if (obs.in_queue) {
+      this.db.query('DELETE FROM meta WHERE key = ?').run(transientKey);
       const groupHead = String(obs.queue_entry_head_sha ?? '').toLowerCase();
       if (groupHead && groupHead !== String(pr.group_head_sha ?? '').toLowerCase()) {
         // Record the merge-group head while the PR waits in the queue so the
@@ -2162,6 +2178,25 @@ export class Coordinator {
     const reason = String(obs.removal_reason ?? 'unknown').toLowerCase();
     const kind = classifyEjection(reason);
     const beforeCommit = obs.removed_before_commit ?? pr.expected_merge_sha ?? null;
+    const observedClosed = String(obs.pr_state ?? '').toLowerCase() === 'closed';
+    if (kind === 'transient' && !observedClosed) {
+      // No known reason and the PR is still open: often a queue refresh that
+      // re-queues or merges seconds later. Hold the ejection for a grace window.
+      const firstSeen = Number(getMeta(this.db, transientKey) || '0');
+      if (!firstSeen) {
+        setMeta(this.db, transientKey, String(nowV));
+        this.auditLocked('coordinator', 'queue.removal_recheck', card.id, {
+          pull_request_id: pr.id,
+          reason,
+          before_commit: beforeCommit,
+        });
+        return 'skipped';
+      }
+      if (nowV - firstSeen < QUEUE_TRANSIENT_GRACE_MS) return 'skipped';
+      // Still not queued, not merged and with no known reason after the grace
+      // window: the removal is real; fall through to the normal ejection path.
+    }
+    this.db.query('DELETE FROM meta WHERE key = ?').run(transientKey);
     this.db
       .query(
         'UPDATE pull_requests SET last_ejection_reason = ?, last_ejection_at = ?, queue_entry_state = NULL, queue_entry_id = NULL, updated_at = ? WHERE id = ?',
@@ -2665,9 +2700,10 @@ export class Coordinator {
         if (card.status === 'accepted') return;
         this.transitionCardLocked(card, 'accepted');
         const claim = this.claimRow(Number(payload.claim_id));
-        if (claim && claim.ended_at == null) {
+        if (claim && claim.state !== 'accepted') {
+          // A reconciled claim can already be ended (state changes); accept it too.
           this.db
-            .query("UPDATE claims SET state = 'accepted', ended_at = ?, lease_expires_at = NULL, updated_at = ? WHERE id = ?")
+            .query("UPDATE claims SET state = 'accepted', ended_at = COALESCE(ended_at, ?), lease_expires_at = NULL, updated_at = ? WHERE id = ?")
             .run(nowV, nowV, claim.id);
         }
         this.db
@@ -2686,10 +2722,32 @@ export class Coordinator {
         this.emitEventLocked('board', 'card.accepted', payloadEvent);
         if (claim) this.emitEventLocked(`slot:${claim.slot_id}`, 'card.accepted', payloadEvent);
         this.auditLocked('coordinator', 'card.accepted', card.id, payloadEvent);
+        this.promoteDependentsLocked(nowV);
         return;
       }
       default:
         return;
+    }
+  }
+
+  /**
+   * Unblock cards whose dependencies are now all accepted. Only cards that do
+   * not need redefinition (redefinition_required = 0) are promoted.
+   */
+  private promoteDependentsLocked(nowV: number): void {
+    const blocked = this.db.query("SELECT * FROM cards WHERE status = 'blocked' AND redefinition_required = 0 ORDER BY id").all() as any[];
+    if (blocked.length === 0) return;
+    const accepted = new Set(
+      (this.db.query("SELECT id FROM cards WHERE status = 'accepted'").all() as Array<{ id: string }>).map((row) => row.id),
+    );
+    for (const card of blocked) {
+      const deps = parseJson<string[]>(card.deps, []);
+      if (deps.length === 0) continue;
+      if (!deps.every((dep) => accepted.has(dep))) continue;
+      this.transitionCardLocked(card, 'ready');
+      const payload = { card_id: card.id, reason: 'deps_accepted', deps };
+      this.emitEventLocked('board', 'card.ready', payload);
+      this.auditLocked('coordinator', 'card.promoted', card.id, payload);
     }
   }
 
@@ -3425,14 +3483,22 @@ export class Coordinator {
       if (card.status === 'accepted') {
         throw new CoordinatorError('CARD_STATE', `accepted card ${cardId} is immutable; use a follow-up card instead`);
       }
-      if (card.status !== 'ready' && card.status !== 'blocked') {
-        throw new CoordinatorError('CARD_STATE', `card ${cardId} is ${card.status}; only ready or blocked cards can be split`);
+      if (card.status !== 'ready' && card.status !== 'blocked' && card.status !== 'changes') {
+        throw new CoordinatorError('CARD_STATE', `card ${cardId} is ${card.status}; only ready, blocked or changes cards can be split`);
       }
       const drafts = Array.isArray(input.drafts) ? input.drafts : [];
       if (drafts.length === 0) throw new CoordinatorError('INVALID_REQUEST', 'split needs at least one replacement card draft');
       const nowV = this.now();
       const note = typeof input.note === 'string' ? input.note.slice(0, 2000) : null;
-      if (card.status === 'ready') this.transitionCardLocked(card, 'blocked');
+      const priorStatus = card.status;
+      if (priorStatus === 'ready' || priorStatus === 'changes') this.transitionCardLocked(card, 'blocked');
+      if (priorStatus === 'changes') {
+        // A changes card being rewritten has no active worker: end its claim and free the locks.
+        this.db
+          .query("UPDATE claims SET state = 'redefine', ended_at = COALESCE(ended_at, ?), lease_expires_at = NULL, updated_at = ? WHERE card_id = ? AND ended_at IS NULL")
+          .run(nowV, nowV, cardId);
+        this.releaseLocksLocked(cardId);
+      }
       this.db.query('UPDATE cards SET redefinition_required = 1, updated_at = ? WHERE id = ?').run(nowV, cardId);
       const created: any[] = [];
       for (const draft of drafts) {
@@ -3782,13 +3848,29 @@ export class Coordinator {
         this.auditLocked('coordinator', 'sync.proof_mismatch', null, payload);
         return 'skipped';
       }
+      this.db.query('DELETE FROM meta WHERE key = ?').run(`sync_queue_transient:${info.sync_run_id ?? 'none'}`);
       this.completePoolSyncLocked(info, mergeSha, nowV);
       return 'merged';
     }
-    if (obs.in_queue) return 'none';
+    const transientKey = `sync_queue_transient:${info.sync_run_id ?? 'none'}`;
+    if (obs.in_queue) {
+      this.db.query('DELETE FROM meta WHERE key = ?').run(transientKey);
+      return 'none';
+    }
     if (!info.queue_entry_id && !info.expected_merge_sha) return 'skipped';
     const reason = String(obs.removal_reason ?? 'unknown').toLowerCase();
     const kind = classifyEjection(reason);
+    const observedClosed = String(obs.pr_state ?? '').toLowerCase() === 'closed';
+    if (kind === 'transient' && !observedClosed) {
+      const firstSeen = Number(getMeta(this.db, transientKey) || '0');
+      if (!firstSeen) {
+        setMeta(this.db, transientKey, String(nowV));
+        this.auditLocked('coordinator', 'sync.removal_recheck', null, { sync_run_id: info.sync_run_id ?? null, reason });
+        return 'skipped';
+      }
+      if (nowV - firstSeen < QUEUE_TRANSIENT_GRACE_MS) return 'skipped';
+    }
+    this.db.query('DELETE FROM meta WHERE key = ?').run(transientKey);
     const retries = Number(info.retries ?? 0);
     const payload = { sync_run_id: info.sync_run_id ?? null, reason, before_commit: obs.removed_before_commit ?? null, retries };
     this.emitEventLocked('board', 'sync.ejected', payload);

@@ -257,10 +257,14 @@ not contain protected gate paths or patterns that overlap them
 files. `pathsOverlap` is used for lock conflicts and scope expansion checks.
 
 `expandScope(slot, claimId, newScope)` is allowed only while the claim is
-`claimed` or `submitting` (so an approval can never survive a scope change;
-`in_review` and later return `CARD_STATE`). It checks conflicts against
-other cards' locks, validates the new scope, updates `card_scopes` and
-`scope_digest`, and voids any approval/enqueue-in-flight binding on the PR.
+`claimed` or `submitting` (`in_review` and later return `CARD_STATE`). It
+validates the new scope, checks every added path for conflicts against other
+cards' locks (`SCOPE_CONFLICT` first), and then **rejects every addition**
+with `SCOPE_VIOLATION`: CI compares the PR diff against the base card file,
+so a POST /scope addition can never pass the scope check. Workers never
+expand; a scope gap is released and reported for a reviewer pool rewrite.
+Shrinking is free: removals update `card_scopes` and `scope_digest`, release
+the removed locks, and void any approval/enqueue-in-flight binding on the PR.
 
 ### 6.4 Bundle validation (push endpoint)
 
@@ -368,9 +372,10 @@ on the PR row (`approved_head_sha`, `approved_epoch`,
 `approved_at`), marks the review `approved`, and emits `approval.granted`.
 
 `requestChangesReview(slot, reviewId, { note? })`: ends the review, PR row
-voided, card `in_review → changes` (round < 3, locks kept) or `→ blocked`
-with `redefinition_required = 1`, locks released, claim state `redefine`
-(round ≥ 3). Emits `card.changes` to board, slot, and waiting workers.
+voided, card `in_review → changes` (round < 3, claim state `changes`, locks
+released) or `→ blocked` with `redefinition_required = 1`, locks released,
+claim state `redefine` (round ≥ 3). Emits `card.changes` to board, slot, and
+waiting workers. A `changes` card holds no write-path locks.
 
 **Approval is void on any change to head, epoch, scope, or manifest.**
 `voidApprovalLocked` clears all approval fields, sets `voided = 1`,
@@ -466,7 +471,9 @@ workers are woken. A wrong head or merge SHA emits `sync.proof_mismatch` and
 never completes. A `failed_checks`/infra ejection emits `sync.ejected`; the
 first retry re-queues the same files under dedupe key
 `sync:<id>:retry:1`, a second `failed_checks` ejection or any other reason
-blocks. A handler rejection, an outbox failure, or the 30-minute window
+blocks. Missing/empty/`unknown` reasons use the same 30 s transient grace as
+card PRs (section 6.8); only a removal that persists after the grace blocks
+or retries. A handler rejection, an outbox failure, or the 30-minute window
 timeout (`maintenance()`/`checkSyncTimeout`) sets `sync_state = 'blocked'`,
 marks the run `blocked`, cancels pending `sync_pr` outbox rows for that run,
 and emits `sync.blocked`. If the blocked sync PR was already in the merge
@@ -500,8 +507,13 @@ default 15000, min 1000).
 outbox row (`accept:<cardId>:<epoch>:<approved_head_sha>`); the `accept_card`
 handler must verify merged head SHA = approved head SHA via read-back
 before the effect counts. On `done`, the card moves to `accepted`, the claim
-ends, locks are released, and `card.accepted` is emitted to board and the
-slot. A second `observeMerge` on an accepted card is `CARD_STATE`. A merge
+ends (also when it was already ended by a reconcile repair), locks are
+released, blocked cards with `redefinition_required = 0` whose deps are all
+accepted are promoted to `ready` (`card.ready`, audit `card.promoted`), and
+`card.accepted` is emitted to board and the slot. A second `observeMerge` on
+an accepted card is `CARD_STATE`. Admin repair `reconcile-merged` (section
+6.11) queues the same `accept_card` proof path for a PR that merged after a
+false ejection. A merge
 found before its coordinator record exists (crash after merge, before the
 enqueue record) is accepted once through read-back: `enqueue_pr` read-back
 with `merged: true` moves `queued → landing` and queues `accept_card`; the
@@ -521,25 +533,36 @@ non-active cards, or PRs already `merged`/`closed`/`superseded` are skipped.
 - Merged: proof rules in 6.7; `accept_card` is queued once.
 - Stale head while queued (`headRefOid != approved_head_sha`):
   `moveToChangesLocked` clears the approval, moves the card to `changes`,
-  sets `changes_since`, emits `card.changes` to the owner slot and board, and
-  adds `dequeue_pr` with only `pr_node_id` (no `expectedHeadOid`).
+  releases its locks, sets `changes_since`, emits `card.changes` to the owner
+  slot and board, and adds `dequeue_pr` with only `pr_node_id` (no
+  `expectedHeadOid`).
 - Ejection (`isInMergeQueue: false`, not merged, card was queued with a
   `queue_entry_state`): records `last_ejection_reason`, `last_ejection_at`,
-  emits `queue.ejected`. Reason is classified by `classifyEjection`:
+  emits `queue.ejected`. Reason is classified by `classifyEjection`.
+  Missing/empty/`unknown` reasons are `transient`: the first observation
+  records `meta.queue_transient:<pr_id> = now`, audit `queue.removal_recheck`
+  and skips; later observations within 30 s (`QUEUE_TRANSIENT_GRACE_MS`)
+  skip; a merge or re-queue in the window clears the marker; after 30 s the
+  removal falls through to the Other path. A closed PR (`pr_state = closed`)
+  is ejected at once without the grace. The sync PR uses the same rule
+  (`sync_queue_transient:<run>`, audit `sync.removal_recheck`).
+  Classification:
   - `failed_checks` (code): first ejection for `(card, epoch, head)` sets
     `code_retries = 1`, `retry_of_entry = beforeCommit.oid`,
     `next_retry_at = now + 60 s`, keeps the card `queued` with the same
     epoch/approval/lock, and adds a new `enqueue_pr` row (next attempt) due
     after 60 s (`queue.retry_scheduled`). A second `failed_checks` moves the
     card to `changes` (approval cleared, lock kept, owner + board
-    `card.changes` with `ejection_reason`, `retry_count`, `before_commit`).
+    `card.changes` with `ejection_reason`, `retry_count`, `before_commit`;
+    locks released).
   - `checks_timed_out` / `timed_out` (infra): keeps the card `queued`, does
     not charge `code_retries`, re-enqueues with backoff 60 s → 5 min →
     10 min (`infra_retry:<pr_id>`). 3 infra failures in 10 min set
     `infra_pause_until = now + 10 min` and emit board `infra.hold` (new
     enqueues get `INFRA_HOLD`).
-  - Other (manual removal, base conflict, unknown): `queued/landing →
-    changes` with no auto-retry; owner + board `card.changes`.
+  - Other (manual removal, base conflict, `unknown` after the grace):
+    `queued/landing → changes` with no auto-retry, locks released; owner +
+    board `card.changes`.
   A card moved to `changes` wakes the old slot with first refusal.
 - Circuit breaker: 3 `failed_checks` ejections in 10 min across cards, or 2
   consecutive failed auto-retries, set `breaker_state = open`
@@ -571,6 +594,50 @@ review alert); `serve` additionally runs a 1-second maintenance tick even
 without App flags. `serve` starts the poller with the App flags
 (`--poll-interval-ms`, default 10000).
 
+### 6.10 Canonical checkout fast-forward
+
+`fastForwardCanonical(repoDir)` (`canonical.ts`) fetches
+`refs/heads/main:refs/remotes/origin/main` and runs `git merge --ff-only` on
+the canonical checkout only when HEAD is on `main`. A dirty checkout that
+cannot fast-forward, a detached HEAD, another branch or a fetch failure
+returns `{ ok: false, updated: false, ... }` and is logged; it is never
+forced. `serve --repo-dir` runs it once at startup and after every
+`dispatchOutbox()` that returns `done > 0`.
+
+### 6.11 Admin repair: reconcile-merged
+
+`bun packages/coordinator/cli.ts reconcile-merged --db <path> --card <ID> --pr
+<n> [--by <name>] [--dry-run]` repairs a merged PR that the queue poller
+lost (for example a false `unknown` ejection). It requires: card in
+`changes`, `redefinition_required = 0`, no active claim other than the PR's
+claim, a `queued`/`landing` PR row for that card and PR number with
+`expected_merge_sha` (and matching `group_head_sha`/`merge_commit_sha` when
+set), claim epoch/head equal to the PR row, a `done`/`approved` review for
+that claim with head = claim head, card scope digest recomputed from
+`card_scopes` and equal to the review's `scope_digest`, gate manifest `ok`
+with digest equal to the review's `manifest_digest` (and the PR row's when
+set), and all card deps accepted. In one transaction it sets the card to
+`landing` directly (`changes → landing` is not a normal transition), releases
+its locks, sets the PR row `state = 'merged'` with approval fields restored
+from the approved review, `voided = 0`, and
+`merge_commit_sha`/`merged_commit_sha = expected_merge_sha`, and queues one
+`accept_card` row with the normal dedupe key
+`accept:<cardId>:<epoch>:<approvedHeadSha>` (an existing failed/cancelled
+row is reset; a pending one is reused). It emits board
+`card.merge_reconciled` and audit `card.merge_reconciled`. The running
+coordinator's `accept_card` read-back still verifies the PR on GitHub before
+the card becomes `accepted`. `--dry-run` runs every check and writes nothing.
+
+### 6.12 Split on changes and dependency promotion
+
+`splitCard(slot, cardId, { drafts, note? })` accepts `ready`, `blocked` and
+`changes` cards. A `changes` split ends the active claim (`state =
+'redefine'`, `ended_at = now`), releases the card's locks, moves the card to
+`blocked` with `redefinition_required = 1`, and proposes the replacement
+drafts. When `accept_card` completes, every `blocked` card with
+`redefinition_required = 0` whose deps are all `accepted` moves to `ready`
+(`card.ready`, audit `card.promoted`).
+
 ## 7. Outbox
 
 Every GitHub side effect is an `outbox` row written in the same transaction
@@ -590,6 +657,13 @@ receives `{ coordinator_epoch, now, dedupe_key }` as its idempotency key.
 Handler contract (`packages/coordinator/github.ts`); real GitHub App handlers
 in `packages/coordinator/github-api.ts` (C5, `createGitHubHandlers`):
 
+- `push_branch` pushes the bundle to `refs/heads/<branch>` with
+  `--force-with-lease=refs/heads/<branch>:<observed remote sha>`:
+  `defaultGitPush` reads the exact remote head with `git ls-remote` first
+  (empty expectation when the branch is absent) and fails retryably if that
+  read fails. A reused card branch therefore replaces old-epoch commits
+  after a squash merge, while a concurrent external push still fails the
+  lease. Workers never force-push.
 - `readBack(payload, ctx)` runs **before every** `execute`. It returns
   `{ status: 'done', result? }` when the GitHub effect already exists
   (adopt once, no second call), or `{ status: 'absent' }` when the effect
@@ -600,7 +674,7 @@ in `packages/coordinator/github-api.ts` (C5, `createGitHubHandlers`):
   `push_inflight` and emits `claim.push_failed`; enqueue clears
   `enqueue_inflight`, emits board `queue.enqueue_failed`, and moves a
   still-queued card to `changes` with an owner `card.changes` event
-  (`ejection_reason: 'enqueue_rejected'`, approval cleared, lock kept)).
+  (`ejection_reason: 'enqueue_rejected'`, approval cleared, locks released)).
 
 Dispatch loop (`dispatchOutbox`): selects the oldest row that is `pending`
 and due (`next_try_at <= now`) or `in_flight` (crashed mid-dispatch), skips
@@ -636,8 +710,11 @@ moves to `done` in the same transaction):
 - `close_pr`: PR `state = 'closed'`/`superseded`; event `pr.closed`.
 - `sync_pr`: `sync_state = 'queued'`, sync run `state = 'queued'`, event
   `sync.queued`.
-- `accept_card`: card `landing → accepted`, claim ended, locks released,
-  event `card.accepted` to board and slot.
+- `accept_card`: card `landing → accepted`, claim ended (also an ended
+  reconciled claim), locks released, blocked dependents with
+  `redefinition_required = 0` and all deps accepted promoted to `ready`
+  (`card.ready`, audit `card.promoted`), event `card.accepted` to board and
+  slot.
 
 Crash matrix (tested in `tests/coordinator/outbox.test.ts`): for each of
 `push_branch`, `create_pr`, `enqueue_pr`, `dequeue_pr`, `sync_pr`,
@@ -694,9 +771,10 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 | `gate-approve --db <path> --dir <checkout> --by <actor>` | Hashes protected files (`git ls-files` in `--dir`, filtered by `isProtectedGatePath`), refuses while any card is in a WIP state (drain window), writes the manifest and digest |
 | `takeover --db <path> --instance <id>` | Takes the fence when the holder heartbeat is stale or the holder is closed; prints `{ ok, epoch }` |
 | `doctor --db <path>` | Prints coordinator holder/epoch/heartbeat, counts (cards, claims, locks, outbox pending/in-flight, sync state, manifest digest/status), and issues; read-only |
-| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--repo-dir <checkout>] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N] [--enqueue-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. Runs a 1-second maintenance tick (lease expiry, wakes, breaker, no-reviewer alert, sync timeout). `--repo-dir` names the base checkout used for bundle validation and to seed the push sandbox with base commits; it is required when the three App flags are given (without it every bundle submit fails with `BUNDLE_REJECTED`). With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), the read-only review packet reader (`reviewReader`), the `CI gate` reader (`checkGate`) and the automatic enqueue driver (`EnqueueDriver`, interval `--enqueue-interval-ms`, default 15000, min 1000), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000) |
+| `serve --db <path> --instance <id> --port <n> [--host 127.0.0.1] [--tls-cert <file> --tls-key <file>] [--repo owner/name] [--repo-dir <checkout>] [--app-id N --installation-id N --app-key-file <file>] [--dispatch-interval-ms N] [--poll-interval-ms N] [--enqueue-interval-ms N]` | Loopback plain HTTP allowed; LAN bind needs `--tls-cert`/`--tls-key` from `lan-cert` (no VPN); runs the hardened app (backoff + redacted logs) and stays alive while serving. Runs a 1-second maintenance tick (lease expiry, wakes, breaker, no-reviewer alert, sync timeout). `--repo-dir` names the base checkout used for bundle validation and to seed the push sandbox with base commits; it is required when the three App flags are given (without it every bundle submit fails with `BUNDLE_REJECTED`). With the three App flags, attaches the seven GitHub outbox handlers (`runtime.ts`), the read-only review packet reader (`reviewReader`), the `CI gate` reader (`checkGate`) and the automatic enqueue driver (`EnqueueDriver`, interval `--enqueue-interval-ms`, default 15000, min 1000), dispatches the outbox every `--dispatch-interval-ms` (default 2000, min 200), and runs the batched queue poller (`poller.ts`) with base interval `--poll-interval-ms` (default 10000, min 1000); with `--repo-dir` also fast-forwards the canonical checkout to `origin/main` (only on `main`, `--ff-only`, section 6.10) at startup and after a dispatch with `done > 0` |
 | `import --db <path> --dir <backlog> --state <state.json> [--lock <cards.lock.json>] [--git-dir <dir>] [--dry-run] [--allow-lock-drift]` | C7 cutover import into an **empty** coordinator DB: `--state` is required (v4 statuses; missing card status = `ready`; only `accepted`/`ready`/`blocked` are accepted, other statuses refuse the import until v4 is drained); lock drift refuses the import unless `--allow-lock-drift` is given; `--dry-run` uses an in-memory DB and creates no file; force-blocks open cards with `GATE_PATH_PROTECTED`, `INVALID_PATH`, `DUPLICATE_FOLD`, `FORBIDDEN_WRITE_PREFIX`, `CASE_COLLISION` or `NEEDS_SWEEP` (`status = 'blocked'`, `redefinition_required = 1`), imports accepted cards as-is, and writes `cards`, `card_scopes` and audit rows in one transaction. Prints `{ ok, dry_run, total, counts, forced_blocked }` |
 | `breaker clear --db <path> [--by <actor>]` | C5: early circuit-breaker clear by an online reviewer (audit + board `breaker.closed`); prints `{ ok, breaker_state: 'closed', cleared }` |
+| `reconcile-merged --db <path> --card <ID> --pr <n> [--by <actor>] [--dry-run]` | Pilot-1 repair: restores a PR that merged after a false `unknown` ejection to `landing`/`merged` with approval fields from the approved review, releases locks and queues one `accept_card` row (section 6.11); the coordinator still verifies the PR on GitHub. Prints the repair report; exit 1 when a proof check fails |
 | `lan-cert --out-dir <dir> --host <lan-ip-or-name> [--san <extra,...>] [--days N] [--force]` | Self-signed LAN TLS cert + key outside the repo (openssl once); prints cert path, fingerprint, and hint, never the key. LAN clients copy the cert and set `ca_file` in `client.json` |
 | `cards lock\|verify\|report --dir <backlog> --lock <lock> [--state <state.json>] [--git-dir <dir>] [--write] [--strict] [--out <file>]` | C3 card tools: golden lock generate/verify with freeze checks, authoring report, conflict report (see `CARDS.md` section 7) |
 | `slot-token add\|rotate\|revoke --db <path> --slot <id> [--role worker\|reviewer] [--token-file <path>]` | C4: token plaintext goes to stdout once, or to a 0600 file outside the repo (never printed); DB stores only the hash; rotate/revoke take effect immediately |
@@ -718,11 +796,13 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   old coordinator; the new coordinator adopts `pending`/`in_flight` rows.
 - WIP cap includes `changes`; `changes → claimed` adds no net WIP; sweep
   claim is single-flight and blocks other new claims.
-- Locks are case-folded, acquired atomically for multi-path claims, kept by
-  `changes`/`in_review`/`queued`/`landing`, released on accept, redefine,
-  or release/expiry in `claimed`.
+- Locks are case-folded, acquired atomically for multi-path claims, kept
+  while claimed or `in_review`/`queued`/`landing`; a `changes` card holds no
+  locks (request-changes, ejections and release/expiry release them);
+  released on accept or redefine too.
 - A lease sweep returns only `claimed`/`submitting` claims; `in_review`,
-  `queued`, `landing`, and `changes` keep state and lock with no heartbeat.
+  `queued` and `landing` keep state and lock with no heartbeat; `changes`
+  holds no lock.
 - Release or expiry during an in-flight push quarantines the branch, skips
   enqueue, and the next epoch uses a fresh branch.
 - A void during an in-flight enqueue adds a `dequeue_pr` row by PR node id
@@ -753,7 +833,8 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   `meta.review_no_reviewer:<claim_id> = 1`) per unleased episode, never moves
   the card to `changes`, and clears the marker when a reviewer claims it.
 - Approval binds head, epoch, scope digest, and manifest digest; any change
-  voids it. Request-changes round ≥3 blocks and releases locks.
+  voids it. Request-changes releases locks: rounds <3 stay `changes`, round
+  ≥3 blocks with `redefinition_required`.
 - Reviewer pool work (C7): only unrevoked reviewer slots can read the pool
   report and drafts, propose, approve, reject, split, audit and sync
   (`NOT_OWNER` otherwise); only the author can withdraw a `proposed` draft;
@@ -762,8 +843,9 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   other authoring issues, `INVALID_REQUEST` for malformed definitions or
   unknown deps); dependencies must name an existing card or an open draft;
   an accepted card is never split or rewritten; `splitCard` blocks a
-  `ready`/`blocked` card with `redefinition_required = 1` and creates at least
-  one replacement draft; approved drafts sync only through the sync PR flow
+  `ready`/`blocked`/`changes` card with `redefinition_required = 1` (a
+  `changes` split ends its active claim as `redefine` and releases locks) and
+  creates at least one replacement draft; approved drafts sync only through the sync PR flow
   above, and new cards become `ready` only after the sync PR merge proof.
 - Automatic enqueue (C7): only `approvedAwaitingEnqueue()` cards with a
   completed successful `CI gate` check run on the exact approved head from
@@ -797,8 +879,10 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
   repeats or skips an event; an unknown slot wait is `NOT_FOUND`.
 - Queue ejection/retry: one automatic `failed_checks` retry per
   `(card, epoch, head)` after 60 s with the same epoch/approval; a second
-  `failed_checks` or a manual/base-conflict ejection moves the card to
-  `changes` and keeps the lock; infra failures never charge the code retry
+  `failed_checks`, a manual/base-conflict ejection, or an `unknown`/empty
+  removal after the 30 s transient grace moves the card to `changes` and
+  releases its locks; a closed PR is ejected at once; infra failures never
+  charge the code retry
   and back off 60 s → 5 min → 10 min; 3 infra failures in 10 min pause new
   enqueues (`INFRA_HOLD`). Gate-maintenance PRs are never auto-enqueued.
 - Merge proof: a PR merged before its record exists is accepted once from
@@ -807,6 +891,18 @@ error }` to stderr and exit 1. Tokens are printed once to stdout.
 - Breaker: 3 `failed_checks` ejections in 10 min or 2 consecutive failed
   auto-retries open it and new enqueues get `BREAKER_OPEN`; it auto-closes
   after 10 min with no ejection, or early via reviewer CLI `breaker clear`.
+- Scope additions are rejected: `expandScope` returns `SCOPE_CONFLICT` for a
+  held path, else `SCOPE_VIOLATION`; shrinking is free and voids approval.
+- Accepted deps promote: on `accept_card` done, blocked cards with
+  `redefinition_required = 0` whose deps are all accepted become `ready`.
+- Push lease: `defaultGitPush` pushes with
+  `--force-with-lease=refs/heads/<branch>:<observed sha>` after `ls-remote`.
+- Canonical checkout: `fastForwardCanonical` only fast-forwards `main` with
+  `merge --ff-only`; other branches, detached HEAD and dirty conflicts are
+  reported, never forced.
+- Reconcile repair: `reconcile-merged` verifies card, scope, manifest, claim
+  head and approved review; sets the card directly to `landing`, restores PR
+  approval fields and queues `accept_card` once; GitHub proof still applies.
 - Poller: one batched GraphQL query per tick for all queued/landing PRs; 60%
   of the 3,000-point self-cap slows polls to 20 s, 80% pauses new enqueues
   (`RATE_PAUSED`) with one alert, and the self-cap is never exceeded; poll

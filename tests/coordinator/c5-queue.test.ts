@@ -16,9 +16,28 @@ import {
   seedSlots,
   type Env,
 } from './helpers';
-import { BREAKER_WINDOW_MS, QUEUE_RETRY_COOLDOWN_MS, INFRA_BACKOFF_MS, type QueueObservation } from '../../packages/coordinator/queue';
+import {
+  BREAKER_WINDOW_MS,
+  QUEUE_RETRY_COOLDOWN_MS,
+  QUEUE_TRANSIENT_GRACE_MS,
+  INFRA_BACKOFF_MS,
+  type QueueObservation,
+} from '../../packages/coordinator/queue';
 
-function ejection(env: Env, cardId: string, opts: { reason?: string; before?: string | null; head?: string | null; merged?: boolean; mergeSha?: string | null; inQueue?: boolean; queueHead?: string | null } = {}): QueueObservation {
+function ejection(
+  env: Env,
+  cardId: string,
+  opts: {
+    reason?: string;
+    before?: string | null;
+    head?: string | null;
+    merged?: boolean;
+    mergeSha?: string | null;
+    inQueue?: boolean;
+    queueHead?: string | null;
+    prState?: string | null;
+  } = {},
+): QueueObservation {
   const pr = env.c.getPr(cardId);
   const cb = cardBundle(cardId);
   return {
@@ -27,8 +46,9 @@ function ejection(env: Env, cardId: string, opts: { reason?: string; before?: st
     in_queue: opts.inQueue ?? false,
     merged: opts.merged ?? false,
     merge_commit_sha: opts.mergeSha ?? null,
-    removal_reason: opts.reason ?? 'failed_checks',
+    removal_reason: opts.reason === undefined ? 'failed_checks' : opts.reason,
     removed_before_commit: opts.before ?? pr.expected_merge_sha ?? null,
+    pr_state: opts.prState === undefined ? 'OPEN' : opts.prState,
     queue_entry_id: null,
     queue_entry_state: null,
     queue_entry_head_sha: opts.queueHead ?? null,
@@ -89,14 +109,14 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     expect(env.c.cardView('Q-1').status).toBe('queued');
     expect(env.c.cardView('Q-1').active_claim.epoch).toBe(1);
 
-    // Second failure for the same (card, epoch, head): changes, approval cleared, owner event, lock kept.
+    // Second failure for the same (card, epoch, head): changes, approval cleared, owner event, locks released.
     const secondObs = ejection(env, 'Q-1');
     const second = env.c.applyQueueObservations([secondObs]);
     expect(second).toMatchObject({ applied: 1, retried: 0, changes: 1 });
     card = env.c.cardView('Q-1');
     expect(card.status).toBe('changes');
     expect(card.changes_since).toBe(env.clock.at());
-    expect(card.locks.length).toBeGreaterThan(0);
+    expect(card.locks.length).toBe(0);
     expect(card.active_claim.state).toBe('changes');
     pr = env.c.getPr('Q-1');
     expect(pr.approved_head_sha).toBeNull();
@@ -158,7 +178,7 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     expect(result).toMatchObject({ applied: 1, retried: 0, changes: 1 });
     const card = env.c.cardView('Q-WAKE');
     expect(card.status).toBe('changes');
-    expect(card.locks.length).toBeGreaterThan(0);
+    expect(card.locks.length).toBe(0);
     expect(card.active_claim.state).toBe('changes');
     expect(env.c.getPr('Q-WAKE').approved_head_sha).toBeNull();
     expect(env.c.listOutbox().filter((row) => row.action === 'enqueue_pr' && row.state === 'pending').length).toBe(0);
@@ -307,7 +327,7 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     const card = env.c.cardView('Q-STALE');
     expect(card.status).toBe('changes');
     expect(card.active_claim.state).toBe('changes');
-    expect(card.locks.length).toBeGreaterThan(0);
+    expect(card.locks.length).toBe(0);
     expect(env.c.getPr('Q-STALE').approved_head_sha).toBeNull();
     const ownerEvent = env.c.eventsFor(WORKER).filter((event: any) => event.target === `slot:${WORKER}` && event.type === 'card.changes');
     expect(ownerEvent.length).toBe(1);
@@ -367,7 +387,7 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     const report = await env.c.dispatchOutbox();
     expect(report.failed).toBe(1);
     expect(env.c.cardView('Q-REJ').status).toBe('changes');
-    expect(env.c.cardView('Q-REJ').locks.length).toBeGreaterThan(0);
+    expect(env.c.cardView('Q-REJ').locks.length).toBe(0);
     expect(env.c.getPr('Q-REJ').approved_head_sha).toBeNull();
     expect(env.c.getPr('Q-REJ').enqueue_inflight).toBe(0);
     expect(env.c.listOutbox().find((row) => row.action === 'enqueue_pr')!.state).toBe('failed');
@@ -464,6 +484,72 @@ describe('v5 queue logic: ejection/retry, merge read-back, stale-head dequeue (C
     expect(env.c.cardView('R-2').status).toBe('changes');
     expect(env.c.getMetaValue('breaker_failed_retries')).toBe('2');
     expect(env.c.countEvents('breaker.tripped')).toBe(1);
+    env.close();
+  });
+
+  test('unknown ejection is transient: held for the grace window, then the merge is accepted without card.changes', async () => {
+    const env = await setupQueued('Q-TR');
+    const pr = env.c.getPr('Q-TR');
+    const cursor = latestSeq(env.c);
+    const waiting = env.c.wait(WORKER, { cursor, timeoutMs: 1_000 });
+    const first = env.c.applyQueueObservations([ejection(env, 'Q-TR', { reason: 'unknown' })]);
+    expect(first).toMatchObject({ applied: 0, merged: 0, changes: 0, skipped: 1 });
+    expect(env.c.cardView('Q-TR').status).toBe('queued');
+    expect(env.c.cardView('Q-TR').locks.length).toBe(1);
+    expect(env.c.getPr('Q-TR').voided).toBe(0);
+    expect(env.c.getPr('Q-TR').approved_head_sha).toBe(cardBundle('Q-TR').headSha);
+    expect(env.c.countEvents('queue.ejected')).toBe(0);
+    expect(env.c.countEvents('card.changes')).toBe(0);
+    expect(env.c.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'queue.removal_recheck'").get()).toMatchObject({ n: 1 });
+
+    // Still removed on the next poll inside the grace window: no ejection yet.
+    env.clock.advance(5_000);
+    expect(env.c.applyQueueObservations([ejection(env, 'Q-TR', { reason: null })]).skipped).toBe(1);
+    expect(env.c.cardView('Q-TR').status).toBe('queued');
+
+    // The PR merged after all: accept the merge, keep the locks until accept_card.
+    const merged = env.c.applyQueueObservations([
+      ejection(env, 'Q-TR', { reason: 'unknown', merged: true, mergeSha: pr.expected_merge_sha }),
+    ]);
+    expect(merged).toMatchObject({ applied: 1, merged: 1, changes: 0 });
+    expect(env.c.cardView('Q-TR').status).toBe('landing');
+    expect(env.c.countEvents('card.changes')).toBe(0);
+    expect(env.c.db.query("SELECT COUNT(*) AS n FROM meta WHERE key LIKE 'queue_transient:%'").get()).toMatchObject({ n: 0 });
+    await env.c.dispatchOutbox();
+    expect(env.c.cardView('Q-TR').status).toBe('accepted');
+    expect(env.c.activeLocks().length).toBe(0);
+    const waited = await waiting;
+    const types = waited.events.map((event: any) => event.type);
+    expect(types).not.toContain('card.changes');
+    expect(types).not.toContain('card.claimable');
+    env.close();
+  });
+
+  test('unknown ejection that persists past the grace window moves the card to changes and releases locks', async () => {
+    const env = await setupQueued('Q-TR2');
+    expect(env.c.applyQueueObservations([ejection(env, 'Q-TR2', { reason: 'unknown' })]).skipped).toBe(1);
+    expect(env.c.cardView('Q-TR2').status).toBe('queued');
+    env.clock.advance(QUEUE_TRANSIENT_GRACE_MS + 1);
+    const result = env.c.applyQueueObservations([ejection(env, 'Q-TR2', { reason: 'unknown' })]);
+    expect(result).toMatchObject({ applied: 1, changes: 1 });
+    const card = env.c.cardView('Q-TR2');
+    expect(card.status).toBe('changes');
+    expect(card.locks.length).toBe(0);
+    expect(card.active_claim.state).toBe('changes');
+    expect(env.c.getPr('Q-TR2').approved_head_sha).toBeNull();
+    expect(env.c.countEvents('queue.ejected')).toBe(1);
+    expect(env.c.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'queue.removal_recheck'").get()).toMatchObject({ n: 1 });
+    env.close();
+  });
+
+  test('a closed PR with an unknown removal reason is ejected at once without the grace window', async () => {
+    const env = await setupQueued('Q-TR3');
+    const result = env.c.applyQueueObservations([ejection(env, 'Q-TR3', { reason: 'unknown', prState: 'CLOSED' })]);
+    expect(result).toMatchObject({ applied: 1, changes: 1 });
+    expect(env.c.cardView('Q-TR3').status).toBe('changes');
+    expect(env.c.cardView('Q-TR3').locks.length).toBe(0);
+    expect(env.c.countEvents('queue.ejected')).toBe(1);
+    expect(env.c.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'queue.removal_recheck'").get()).toMatchObject({ n: 0 });
     env.close();
   });
 });

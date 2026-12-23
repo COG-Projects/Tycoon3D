@@ -11,6 +11,7 @@ import {
   WORKER,
   WORKER2,
   driveToAccepted,
+  driveToChanges,
   expectCoordinatorError,
   latestSeq,
   makeEnv,
@@ -313,6 +314,87 @@ describe('v5 reviewer pool work and card sync (C7)', () => {
     expectCoordinatorError(() => env.c.auditAccepted(REVIEWER, { card_id: 'SPL-100', verdict: 'other', note: 'x' }), 'INVALID_REQUEST');
     expectCoordinatorError(() => env.c.auditAccepted(REVIEWER, { card_id: 'SPL-100', verdict: 'ok', note: ' ' }), 'INVALID_REQUEST');
     expectCoordinatorError(() => env.c.auditAccepted(REVIEWER, { card_id: 'SPL-002', verdict: 'ok', note: 'x' }), 'NOT_FOUND');
+    env.close();
+  });
+
+  test('split rewrites a changes card: ends the active claim and releases locks', async () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    await driveToChanges(env, 'CHS-001', { worker: WORKER, reviewer: REVIEWER });
+    const before = env.c.cardView('CHS-001');
+    expect(before.status).toBe('changes');
+    expect(before.locks.length).toBe(0);
+    expect(before.active_claim.state).toBe('changes');
+    const oldClaimId = before.active_claim.claim_id;
+    const split = env.c.splitCard(REVIEWER, 'CHS-001', {
+      drafts: [{ content: draftContent('CHS-002', { write_paths: ['src/chs/new.ts'] }) }],
+      note: 'definition gap after changes',
+    });
+    expect(split.status).toBe('blocked');
+    expect(split.redefinition_required).toBe(true);
+    expect(split.drafts.length).toBe(1);
+    expect(split.drafts[0].split_of).toBe('CHS-001');
+    const view = env.c.cardView('CHS-001');
+    expect(view.status).toBe('blocked');
+    expect(view.locks.length).toBe(0);
+    expect(view.active_claim).toBeNull();
+    const oldClaim = env.c.claimView(oldClaimId);
+    expect(oldClaim.state).toBe('redefine');
+    expect(oldClaim.ended_at).toBeTruthy();
+    expect(env.c.countEvents('card.blocked')).toBe(1);
+    expect(env.c.activeLocks().length).toBe(0);
+    env.close();
+  });
+
+  test('sync PR ejection with an unknown reason is held for the grace window, then a merge completes the sync', async () => {
+    const tracker: SyncTracker = { head_sha: '', calls: 0, expected: () => 'e'.repeat(40), rejection: null };
+    const { fake, handlers } = syncHandlers(tracker);
+    const env = makeEnv({ fake, handlers });
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'TR-001', scope: ['src/tr/base.ts'], hash: 'a'.repeat(64) });
+    const draft = env.c.proposeCard(REVIEWER, { content: draftContent('TR-002') });
+    env.c.approveDraft(REVIEWER, draft.draft_id);
+    env.c.requestPoolSync(REVIEWER);
+    await env.c.dispatchOutbox();
+    expect(env.c.getMetaValue('sync_state')).toBe('queued');
+    const unknown = obs('PR_sync_501', tracker.head_sha, { removal_reason: 'unknown', pr_state: 'OPEN' });
+    expect(env.c.applyQueueObservations([unknown]).skipped).toBe(1);
+    expect(env.c.getMetaValue('sync_state')).toBe('queued');
+    expect(env.c.countEvents('sync.ejected')).toBe(0);
+    expect(env.c.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'sync.removal_recheck'").get()).toMatchObject({ n: 1 });
+    env.clock.advance(5_000);
+    expect(env.c.applyQueueObservations([unknown]).skipped).toBe(1);
+    expect(env.c.getMetaValue('sync_state')).toBe('queued');
+    const merged = env.c.applyQueueObservations([
+      obs('PR_sync_501', tracker.head_sha, { merged: true, merge_commit_sha: 'e'.repeat(40) }),
+    ]);
+    expect(merged.merged).toBe(1);
+    expect(env.c.getMetaValue('sync_state')).toBe('idle');
+    expect((env.c.db.query("SELECT status FROM cards WHERE id = 'TR-002'").get() as any).status).toBe('ready');
+    env.close();
+  });
+
+  test('sync PR ejection with an unknown reason past the grace window blocks the sync window', async () => {
+    const tracker: SyncTracker = { head_sha: '', calls: 0, expected: () => 'e'.repeat(40), rejection: null };
+    const { fake, handlers } = syncHandlers(tracker);
+    const env = makeEnv({ fake, handlers });
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'TR-101', scope: ['src/tr/base.ts'], hash: 'a'.repeat(64) });
+    const draft = env.c.proposeCard(REVIEWER, { content: draftContent('TR-102') });
+    env.c.approveDraft(REVIEWER, draft.draft_id);
+    env.c.requestPoolSync(REVIEWER);
+    await env.c.dispatchOutbox();
+    const unknown = obs('PR_sync_501', tracker.head_sha, { removal_reason: 'unknown', pr_state: 'OPEN' });
+    expect(env.c.applyQueueObservations([unknown]).skipped).toBe(1);
+    env.clock.advance(30_001);
+    expect(env.c.applyQueueObservations([unknown]).skipped).toBe(1);
+    expect(env.c.getMetaValue('sync_state')).toBe('blocked');
+    expect(env.c.countEvents('sync.ejected')).toBe(1);
+    expect(env.c.countEvents('sync.blocked')).toBe(1);
+    expect(env.c.cardRow('TR-102')).toBeNull();
     env.close();
   });
 

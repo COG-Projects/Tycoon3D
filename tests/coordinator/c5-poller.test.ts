@@ -24,14 +24,17 @@ function node(overrides: Record<string, any> = {}) {
 }
 
 describe('v5 batched GraphQL queue poller and breaker wiring (C5 part 5)', () => {
-  test('classifyEjection separates code, infra and other reasons', () => {
+  test('classifyEjection separates code, infra, transient and other reasons', () => {
     expect(classifyEjection('failed_checks')).toBe('code');
     expect(classifyEjection('FAILED_CHECKS')).toBe('code');
     expect(classifyEjection('checks_timed_out')).toBe('infra');
     expect(classifyEjection('timed_out')).toBe('infra');
     expect(classifyEjection('manual')).toBe('other');
     expect(classifyEjection('base_conflict')).toBe('other');
-    expect(classifyEjection(null)).toBe('other');
+    expect(classifyEjection(null)).toBe('transient');
+    expect(classifyEjection('')).toBe('transient');
+    expect(classifyEjection('unknown')).toBe('transient');
+    expect(classifyEjection('UNKNOWN')).toBe('transient');
   });
 
   test('parseQueuePollResult reads batched nodes, merged proof, queue entry and the latest removal event', () => {

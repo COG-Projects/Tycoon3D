@@ -340,6 +340,36 @@ describe('v5 GitHub App outbox handlers (C5 part 2)', () => {
     expect(ref.stdout.trim()).toBe(headSha);
   });
 
+  test('defaultGitPush force-updates a reused card branch with a lease when the old epoch diverged', async () => {
+    const fx = new GitFixture();
+    const baseSha = fx.head();
+    const branch = 'card/TST-002-agent-a1';
+    // Old epoch: the remote branch holds a commit that is not an ancestor of the new head.
+    const oldSha = fx.commitFile('src/old.ts', 'export const old = 1;\n', 'old epoch');
+    const remoteDir = tempDir('v5-push-remote-');
+    const init = spawnSync('git', ['init', '--bare', '-q', '-b', 'main', remoteDir], { encoding: 'utf8', shell: false, windowsHide: true });
+    expect(init.status).toBe(0);
+    fx.run(['push', '-q', pathToFileURL(remoteDir).href, `${oldSha}:refs/heads/${branch}`]);
+    fx.run(['reset', '--hard', '-q', baseSha]);
+    const headSha = fx.commitFile('src/new.ts', 'export const fresh = 2;\n', 'new epoch');
+    const bundlePath = path.join(tempDir('v5-push-bundle-'), 'claim.bundle');
+    writeFileSync(bundlePath, fx.bundle(baseSha, headSha));
+    // A plain push would fail with "fetch first" (non-fast-forward); the lease push succeeds.
+    const pushed = await defaultGitPush({
+      repo: REPO,
+      bundlePath,
+      branch,
+      headSha,
+      token: 'tok_test',
+      remoteUrl: pathToFileURL(remoteDir).href,
+      baseRepoDir: fx.dir,
+    });
+    expect(pushed).toEqual({ ok: true });
+    const ref = spawnSync('git', ['--git-dir', remoteDir, 'rev-parse', '--verify', `refs/heads/${branch}`], { encoding: 'utf8', shell: false, windowsHide: true });
+    expect(ref.status).toBe(0);
+    expect(ref.stdout.trim()).toBe(headSha);
+  });
+
   test('transient HTTP errors retry; unknown 404 during enqueue read-back is not adopted', async () => {
     const failing = createGitHubHandlers({
       repo: REPO,
