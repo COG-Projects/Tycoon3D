@@ -19,6 +19,12 @@ import {
   type DealershipBuyOutcome,
   type DealershipBuyRequest,
 } from './dealership';
+import type {
+  DealershipComparison,
+  DealershipFilterCriteria,
+  DealershipFilterOption,
+} from './dealershipFilters';
+import type { VehicleType } from '../../data/vehicles/types';
 
 // UI-020 live vehicle purchase with model choice.
 // The panel (UI-006 dealership) chooses a model or train consist; the game then buys that
@@ -365,6 +371,7 @@ export class BuyVehicleController {
   private readonly callbacks: BuyVehicleCallbacks;
   private selection: BuyVehicleSelection | null = null;
   private latestState: GameState | null = null;
+  private latestRegistry: VehicleRegistry = DEALERSHIP_VEHICLE_REGISTRY;
 
   constructor(callbacks: BuyVehicleCallbacks = {}) {
     this.callbacks = { ...callbacks };
@@ -375,12 +382,61 @@ export class BuyVehicleController {
 
   mountPicker(root: HTMLElement, state: GameState, registry: VehicleRegistry = DEALERSHIP_VEHICLE_REGISTRY): void {
     this.latestState = state;
+    this.latestRegistry = registry;
     this.panel.mount(root);
+    this.refreshPicker(state, registry);
+  }
+
+  // Re-read the picker from the live game state: the unlock state and the current game year
+  // drive locked and available cards and the availability filter. Keeps the active filters
+  // and the registry of the last mount unless another registry is passed.
+  refreshPicker(state?: GameState, registry?: VehicleRegistry): void {
+    const live = state ?? this.latestState;
+    if (!live) return;
+    const chosen = registry ?? this.latestRegistry;
+    this.latestState = live;
+    this.latestRegistry = chosen;
     this.panel.update({
-      unlockState: state.unlocks ?? ({} as GameState['unlocks']),
-      year: gameYear(state),
-      registry,
+      unlockState: live.unlocks ?? ({} as GameState['unlocks']),
+      year: gameYear(live),
+      registry: chosen,
     });
+  }
+
+  // --- Dealership filters and comparison (VEH-012) ---
+
+  setFilters(criteria: unknown): DealershipFilterCriteria {
+    return this.panel.setFilters(criteria);
+  }
+
+  clearFilters(): void {
+    this.panel.clearFilters();
+  }
+
+  getFilters(): DealershipFilterCriteria {
+    return this.panel.getFilters();
+  }
+
+  getFilteredTypes(): VehicleType[] {
+    return this.panel.getFilteredTypes();
+  }
+
+  getFilterOptions(
+    dimension: 'transport' | 'vehicleClass' | 'era' | 'cargoClass' | 'availability' | 'airport' | 'draft',
+  ): DealershipFilterOption[] {
+    return this.panel.getFilterOptions(dimension);
+  }
+
+  compareVehicles(leftId: string, rightId: string): DealershipComparison {
+    return this.panel.compareVehicles(leftId, rightId);
+  }
+
+  getComparison(): DealershipComparison | null {
+    return this.panel.getComparison();
+  }
+
+  clearComparison(): void {
+    this.panel.clearComparison();
   }
 
   getPanel(): DealershipPanel {

@@ -427,3 +427,42 @@ export function dealershipFilterAria(
     tabIndex: 0,
   };
 }
+
+// True when at least one criterion narrows the dealership list. An 'all' availability and a
+// blank query do not narrow it. Invalid criteria throw the same errors as the filter itself.
+export function hasActiveDealershipFilter(criteria: DealershipFilterCriteria = {}): boolean {
+  const normalized = normalizeDealershipFilterCriteria(criteria);
+  return (
+    (normalized.transport !== undefined && normalized.transport !== null) ||
+    (normalized.vehicleClass !== undefined && normalized.vehicleClass !== null) ||
+    (normalized.era !== undefined && normalized.era !== null) ||
+    (normalized.cargoClass !== undefined && normalized.cargoClass !== null) ||
+    (normalized.availability !== undefined && normalized.availability !== 'all') ||
+    (normalized.minRange !== undefined && normalized.minRange !== null) ||
+    (normalized.maxRange !== undefined && normalized.maxRange !== null) ||
+    (normalized.draft !== undefined && normalized.draft !== null) ||
+    (normalized.airport !== undefined && normalized.airport !== null) ||
+    (normalized.query !== undefined && normalized.query !== null && normalized.query.trim() !== '')
+  );
+}
+
+// Find one vehicle type by id in a list of types, or null when it is not there.
+export function findDealershipType(
+  types: readonly VehicleType[],
+  typeId: unknown,
+): VehicleType | null {
+  if (!Array.isArray(types) || typeof typeId !== 'string' || typeId.trim() === '') return null;
+  const id = typeId.trim();
+  return types.find((type) => type.id === id) ?? null;
+}
+
+// Fresh copy of a comparison so callers cannot change the stored rows.
+export function cloneDealershipComparison(comparison: DealershipComparison): DealershipComparison {
+  return {
+    leftId: comparison.leftId,
+    rightId: comparison.rightId,
+    leftName: comparison.leftName,
+    rightName: comparison.rightName,
+    rows: comparison.rows.map((row) => ({ ...row })),
+  };
+}
