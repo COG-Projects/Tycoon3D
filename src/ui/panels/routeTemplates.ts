@@ -266,3 +266,88 @@ export function createRouteTemplatesPanel(
 ): RouteTemplatesPanel {
   return new RouteTemplatesPanel(callbacks);
 }
+
+// UI-061: shared live wiring for route template actions. The Routes panel and the order panel use
+// the same saved-template source; this factory keeps selection checks, error toasts and refresh
+// outside main.ts so the behavior is testable without the browser entry point.
+export interface RouteTemplateActionResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
+export interface RouteTemplateActionSource {
+  getTemplates(): readonly RouteTemplate[];
+  saveRouteAsTemplate(routeId: number): RouteTemplateActionResult;
+  applyTemplateToRoute(templateId: number, routeId: number): RouteTemplateActionResult;
+  applyTemplateToGroup(templateId: number, groupId: number): RouteTemplateActionResult;
+  editTemplate(templateId: number, patch: { name: string }): RouteTemplateActionResult;
+  deleteTemplate(templateId: number): RouteTemplateActionResult;
+}
+
+export interface RouteTemplateActionHost {
+  // Saved template source, usually the live order wiring controller, or null before it is ready.
+  readonly source: () => RouteTemplateActionSource | null;
+  readonly selectedRouteId: () => number | null;
+  readonly selectedGroupId: () => number | null;
+  // Ask the player for a new template name, or return null to cancel the edit.
+  readonly askTemplateName?: (currentName: string) => string | null;
+  readonly notify: (text: string, kind: 'info' | 'error') => void;
+  // Called after every action runs so live finance and template views refresh.
+  readonly refresh?: () => void;
+}
+
+export function createRouteTemplatesWiring(host: RouteTemplateActionHost): RouteTemplatesCallbacks {
+  const run = (action: () => RouteTemplateActionResult | null, fallback: string): void => {
+    const outcome = action();
+    if (outcome === null) host.notify('Route templates are not ready.', 'error');
+    else if (!outcome.ok) host.notify(outcome.error ?? fallback, 'error');
+    if (host.refresh) host.refresh();
+  };
+  return {
+    onCreateTemplate: () => {
+      const routeId = host.selectedRouteId();
+      if (routeId === null) {
+        host.notify('Select a route to save as a template.', 'info');
+        return;
+      }
+      run(() => host.source()?.saveRouteAsTemplate(routeId) ?? null, 'Save template failed.');
+    },
+    onApplyToRoute: (templateId) => {
+      const routeId = host.selectedRouteId();
+      if (routeId === null) {
+        host.notify('Select a route to apply the template to.', 'info');
+        return;
+      }
+      run(
+        () => host.source()?.applyTemplateToRoute(templateId, routeId) ?? null,
+        'Apply template failed.',
+      );
+    },
+    onApplyToGroup: (templateId) => {
+      const groupId = host.selectedGroupId();
+      if (groupId === null) {
+        host.notify('Select a group to apply the template to.', 'info');
+        return;
+      }
+      run(
+        () => host.source()?.applyTemplateToGroup(templateId, groupId) ?? null,
+        'Apply template failed.',
+      );
+    },
+    onEditTemplate: (templateId) => {
+      const source = host.source();
+      const current = source?.getTemplates().find((template) => template.id === templateId) ?? null;
+      if (!source || !current) {
+        host.notify('Unknown route template.', 'error');
+        return;
+      }
+      const ask = host.askTemplateName;
+      const typed = ask ? ask(current.name) : null;
+      if (typed === null || typed === undefined) return;
+      run(() => host.source()?.editTemplate(templateId, { name: typed }) ?? null, 'Edit template failed.');
+    },
+    onDeleteTemplate: (templateId) => {
+      run(() => host.source()?.deleteTemplate(templateId) ?? null, 'Delete template failed.');
+    },
+  };
+}

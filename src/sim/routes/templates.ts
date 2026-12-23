@@ -60,6 +60,10 @@ export type TemplateGroupResult =
   | { ok: true; group: RouteGroup }
   | { ok: false; errors: string[] };
 
+export type TemplateOrdersResult =
+  | { ok: true; orders: RouteOrder[] }
+  | { ok: false; errors: string[] };
+
 export interface SaveRouteTemplateOptions {
   id: number;
   name: string;
@@ -491,6 +495,90 @@ export function applyTemplateToGroup(
       ...candidate,
       routeIds: [...routeIds],
       vehicleIds: [...vehicleIds],
+      sharedOrders: copyRouteOrders(allocated.orders),
+    },
+  };
+}
+
+// Allocate fresh order ids for a template's orders without building a route or group. The
+// template itself is never changed.
+export function instantiateTemplateOrders(
+  template: unknown,
+  allocateId: unknown,
+  registry: VehicleRegistry = FLEET_VEHICLE_REGISTRY,
+): TemplateOrdersResult {
+  if (typeof allocateId !== 'function') {
+    return { ok: false, errors: ['Applying a template needs an id allocator.'] };
+  }
+  const check = validateRouteTemplate(template, registry);
+  if (!check.ok) return { ok: false, errors: check.errors };
+  const valid = template as RouteTemplate;
+  return allocateOrderIds(valid, allocateId);
+}
+
+// Apply a template's orders to an existing route plan. The route keeps its id, name, transport
+// and group; the orders get fresh ids from allocateId and replace the route's own orders.
+export function applyTemplateToRoutePlan(
+  template: unknown,
+  route: unknown,
+  options: { allocateId: () => number; registry?: VehicleRegistry },
+): TemplateRouteResult {
+  if (!isRecord(options)) return { ok: false, errors: ['Apply options must be an object.'] };
+  const registry = options.registry ?? FLEET_VEHICLE_REGISTRY;
+  const check = validateRouteTemplate(template, registry);
+  if (!check.ok) return { ok: false, errors: check.errors };
+  const valid = template as RouteTemplate;
+  if (!isRecord(route)) return { ok: false, errors: ['Route must be an object.'] };
+  const source = route as unknown as Route;
+  if (source.transport !== valid.transport) {
+    return {
+      ok: false,
+      errors: [
+        `Template transport ${valid.transport} does not match route transport ${String(source.transport)}.`,
+      ],
+    };
+  }
+  const allocated = instantiateTemplateOrders(valid, options.allocateId, registry);
+  if (!allocated.ok) return { ok: false, errors: allocated.errors };
+  const candidate: RoutePlan = {
+    id: source.id,
+    name: source.name,
+    transport: source.transport,
+    groupId: source.groupId ?? null,
+    orders: allocated.orders,
+  };
+  const planCheck = validateRoutePlan(candidate);
+  if (!planCheck.ok) return { ok: false, errors: planCheck.errors };
+  return { ok: true, route: { ...candidate, orders: copyRouteOrders(candidate.orders) } };
+}
+
+// Apply a template's orders as an existing group's shared orders. Membership, name, color and
+// member lists stay; the shared orders get fresh ids from allocateId.
+export function applyTemplateToGroupOrders(
+  template: unknown,
+  group: unknown,
+  options: { allocateId: () => number; registry?: VehicleRegistry },
+): TemplateGroupResult {
+  if (!isRecord(options)) return { ok: false, errors: ['Apply options must be an object.'] };
+  const registry = options.registry ?? FLEET_VEHICLE_REGISTRY;
+  const allocated = instantiateTemplateOrders(template, options.allocateId, registry);
+  if (!allocated.ok) return { ok: false, errors: allocated.errors };
+  if (!isRecord(group)) return { ok: false, errors: ['Route group must be an object.'] };
+  const source = group as unknown as RouteGroup;
+  const candidate: RouteGroup = {
+    id: source.id,
+    name: source.name,
+    routeIds: Array.isArray(source.routeIds) ? [...source.routeIds] : source.routeIds,
+    vehicleIds: Array.isArray(source.vehicleIds) ? [...source.vehicleIds] : source.vehicleIds,
+    sharedOrders: allocated.orders,
+    color: source.color === undefined ? null : source.color,
+  };
+  const groupCheck = validateRouteGroup(candidate);
+  if (!groupCheck.ok) return { ok: false, errors: groupCheck.errors };
+  return {
+    ok: true,
+    group: {
+      ...candidate,
       sharedOrders: copyRouteOrders(allocated.orders),
     },
   };
