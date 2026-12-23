@@ -1,7 +1,7 @@
 import './audio.css';
 import type { Simulation } from '../sim/simulation';
 import { AmbienceCues } from './ambienceCues';
-import { AudioEngine } from './audioEngine';
+import { AudioEngine, setParamTarget } from './audioEngine';
 import { Director } from './director';
 import { TRACK_MODES, TRACK_MODE_LABELS, type MusicContextLike, type TrackMode } from './musicLayers';
 import { MusicEngine } from './music';
@@ -55,6 +55,7 @@ interface TransportLoopVoice {
   readonly gain: GainNode;
   readonly panner: StereoPannerNode | null;
   readonly baseGain: number;
+  rate: number;
 }
 
 function finiteTime(value: unknown): number {
@@ -64,29 +65,6 @@ function finiteTime(value: unknown): number {
 function clampSigned(value: unknown, min: number, max: number): number {
   const n = typeof value === 'number' && Number.isFinite(value) ? value : 0;
   return Math.max(min, Math.min(max, n));
-}
-
-function setParamTarget(
-  param: AudioParam | undefined,
-  value: number,
-  now: number,
-  timeConstant: number,
-): void {
-  if (!param) return;
-  const target = param as AudioParam & {
-    setTargetAtTime?: (value: number, startTime: number, constant: number) => unknown;
-    cancelScheduledValues?: (startTime: number) => unknown;
-  };
-  if (typeof target.setTargetAtTime === 'function') {
-    try {
-      target.cancelScheduledValues?.(now);
-    } catch {
-      // Ignore cancellation on partial graphs.
-    }
-    target.setTargetAtTime(value, now, timeConstant);
-  } else {
-    param.value = value;
-  }
 }
 
 // Web Audio host for transport cues and engine loops. Cue samples play through
@@ -187,12 +165,6 @@ export class TransportAudioHost implements TransportCueHost {
     }
   }
 
-  dispose(): void {
-    const now = finiteTime(this.ctx.currentTime);
-    for (const voice of this.loops.values()) this.fadeOutLoop(voice, now);
-    this.loops.clear();
-  }
-
   private sampleForCue(cueId: string): DecodedSample | null {
     if (!this.sampleBank || !this.sampleBank.has(cueId)) return null;
     return this.sampleBank.get(cueId) ?? null;
@@ -280,8 +252,8 @@ export class TransportAudioHost implements TransportCueHost {
       const source = ctx.createBufferSource();
       source.buffer = sample.buffer;
       source.loop = true;
+      const rate = clampSigned(play.rate, 0.5, 2);
       if (source.playbackRate) {
-        const rate = clampSigned(play.rate, 0.5, 2);
         const param = source.playbackRate as AudioParam & { setValueAtTime?: (v: number, t: number) => unknown };
         if (typeof param.setValueAtTime === 'function') param.setValueAtTime(rate, now);
         else param.value = rate;
@@ -305,6 +277,7 @@ export class TransportAudioHost implements TransportCueHost {
         gain,
         panner,
         baseGain: sample.gain * SAMPLE_CUE_TRIM,
+        rate,
       };
     } catch {
       return null;
@@ -317,13 +290,15 @@ export class TransportAudioHost implements TransportCueHost {
     if (voice.panner) {
       setParamTarget(voice.panner.pan, clampSigned(play.pan, -1, 1), now, TRANSPORT_LOOP_SMOOTH_SECONDS);
     }
-    if (voice.source.playbackRate) {
+    const nextRate = clampSigned(play.rate, 0.5, 2);
+    if (voice.source.playbackRate && Math.abs(nextRate - voice.rate) > 1e-4) {
       setParamTarget(
         voice.source.playbackRate,
-        clampSigned(play.rate, 0.5, 2),
+        nextRate,
         now,
         TRANSPORT_LOOP_SMOOTH_SECONDS,
       );
+      voice.rate = nextRate;
     }
   }
 

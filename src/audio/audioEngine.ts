@@ -47,6 +47,31 @@ export const TRUCK_ENGINE_FADE_SECONDS = 0.12;
 const TRUCK_ENGINE_SAMPLE_TRIM = 0.16;
 const TRUCK_ENGINE_SMOOTH_SECONDS = 0.06;
 
+// Smooth an AudioParam toward a target. Shared with the transport audio host so
+// both sample loop paths use the same scheduling and partial-graph fallback.
+export function setParamTarget(
+  param: AudioParam | undefined,
+  value: number,
+  now: number,
+  timeConstant: number,
+): void {
+  if (!param) return;
+  const target = param as AudioParam & {
+    setTargetAtTime?: (value: number, startTime: number, constant: number) => unknown;
+    cancelScheduledValues?: (startTime: number) => unknown;
+  };
+  if (typeof target.setTargetAtTime === 'function') {
+    try {
+      target.cancelScheduledValues?.(now);
+    } catch {
+      // Ignore cancellation on partial graphs.
+    }
+    target.setTargetAtTime(value, now, timeConstant);
+  } else {
+    param.value = value;
+  }
+}
+
 // Map a normalized vehicle speed (0..1) to the sample playback rate.
 export function truckEngineSampleRate(speed: number): number {
   const normalized = typeof speed === 'number' && Number.isFinite(speed) ? clamp01(speed) : 1;
@@ -637,29 +662,29 @@ export class AudioEngine {
   private updateTruckSampleLoop(loop: TruckSampleLoop, now: number): void {
     const load = clamp01(this.engineLoad);
     const rate = truckEngineSampleRate(this.engineSpeed);
-    this.setParamTarget(loop.idle.playbackRate, rate, now, TRUCK_ENGINE_SMOOTH_SECONDS);
-    this.setParamTarget(loop.loaded.playbackRate, rate, now, TRUCK_ENGINE_SMOOTH_SECONDS);
-    this.setParamTarget(
+    setParamTarget(loop.idle.playbackRate, rate, now, TRUCK_ENGINE_SMOOTH_SECONDS);
+    setParamTarget(loop.loaded.playbackRate, rate, now, TRUCK_ENGINE_SMOOTH_SECONDS);
+    setParamTarget(
       loop.idleGain.gain,
       loop.idleBaseGain * (1 - load),
       now,
       TRUCK_ENGINE_SMOOTH_SECONDS,
     );
-    this.setParamTarget(
+    setParamTarget(
       loop.loadedGain.gain,
       loop.loadedBaseGain * load,
       now,
       TRUCK_ENGINE_SMOOTH_SECONDS,
     );
-    this.setParamTarget(loop.masterGain.gain, 1, now, TRUCK_ENGINE_SMOOTH_SECONDS);
+    setParamTarget(loop.masterGain.gain, 1, now, TRUCK_ENGINE_SMOOTH_SECONDS);
   }
 
   private fadeOutTruckSampleLoop(loop: TruckSampleLoop, now: number): void {
     // Use a short constant so the gain is below -35 dB when the source stops.
     const fadeConstant = TRUCK_ENGINE_FADE_SECONDS / 4;
-    this.setParamTarget(loop.masterGain.gain, 0, now, fadeConstant);
-    this.setParamTarget(loop.idleGain.gain, 0, now, fadeConstant);
-    this.setParamTarget(loop.loadedGain.gain, 0, now, fadeConstant);
+    setParamTarget(loop.masterGain.gain, 0, now, fadeConstant);
+    setParamTarget(loop.idleGain.gain, 0, now, fadeConstant);
+    setParamTarget(loop.loadedGain.gain, 0, now, fadeConstant);
     const stopAt = now + TRUCK_ENGINE_FADE_SECONDS;
     for (const source of [loop.idle, loop.loaded]) {
       if (typeof source.stop === 'function') {
@@ -669,23 +694,6 @@ export class AudioEngine {
           // Already stopped.
         }
       }
-    }
-  }
-
-  private setParamTarget(param: AudioParam, value: number, now: number, timeConstant: number): void {
-    const target = param as AudioParam & {
-      setTargetAtTime?: (value: number, startTime: number, constant: number) => unknown;
-      cancelScheduledValues?: (startTime: number) => unknown;
-    };
-    if (typeof target.setTargetAtTime === 'function') {
-      try {
-        target.cancelScheduledValues?.(now);
-      } catch {
-        // Ignore cancellation on partial graphs.
-      }
-      target.setTargetAtTime(value, now, timeConstant);
-    } else {
-      param.value = value;
     }
   }
 
