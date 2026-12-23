@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "card_count": 470,
+  "card_count": 472,
   "cards": {
     "AUD-001": {
       "sha256": "56df48c23acfe8d13dbd41a5eaec63f2a6d4061e68daaabc5ad3eec60f140f9d",
@@ -1625,6 +1625,14 @@
     "UI-075": {
       "sha256": "7c9e07c042ecacd55e2da0258dfc780483b4973249a014f78ed117ef94936437",
       "scope_digest": "1a7ab6e1c4b0d488b4cb12b7a8ab5d39f38986a0d5c04e4c25359d8b082feb62"
+    },
+    "UI-076": {
+      "sha256": "950e1baa4e01274edec938a38d442feacab47e024ea176478ee8e8dcd905bd03",
+      "scope_digest": "34909829bb37f5f42696bdfb7d6367705b0468a6c0efab85e1d5e41009fcb488"
+    },
+    "UI-077": {
+      "sha256": "48ae566041f13961a6a2b018df8da5a92843bc76d114db1ae5496f63397b549c",
+      "scope_digest": "7c9daba468511d39ce0674d1438050be9d323f93f3809745cff335e9cec8ae7b"
     },
     "UI-078": {
       "sha256": "ebd33676b0a327439cb728152efcfc216d5da694213afcf947c58176beb5b198",
