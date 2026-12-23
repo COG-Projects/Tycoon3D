@@ -38,7 +38,7 @@ import type { ActionResult, GameState, LedgerEntry, TileCoord } from '../types';
 import type { VehicleRegistry } from '../unlocks/registry';
 import { FLEET_VEHICLE_REGISTRY } from './actions';
 import { DEPOT_KIND_FOR_TRANSPORT } from './draftTypes';
-import { findTruckMirror, syncFleetFromTruck } from './state';
+import { findTruckMirror, getLiveTruckView, syncFleetTruck } from './state';
 import { canCarryCargoClass, getVehicleCapacity } from './stats';
 import {
   CARGO_CLASSES,
@@ -454,7 +454,7 @@ function planRefit(
   options: RefitOptions,
 ): RefitPlanResult {
   // Repair the legacy truck mirror first so checks and actions see the same fleet.
-  syncFleetFromTruck(game);
+  syncFleetTruck(game);
   const raw: unknown = request;
   if (!isRecord(raw)) return fail('Refit request must be an object.');
   if (!isPositiveInt(raw.vehicleId)) return fail('Vehicle ID must be a positive integer.');
@@ -480,7 +480,7 @@ function planRefit(
 
   // The legacy single truck is driven by the old truck simulation, which would overwrite a
   // refit on the next sync. Fleet trucks bought with FLT-002 refit normally.
-  if (game.truck !== null) {
+  if (getLiveTruckView(game) !== null) {
     const mirror = findTruckMirror(game);
     if (mirror !== null && mirror.id === vehicle.id) {
       return fail('The legacy truck cannot be refitted; sell it and buy a fleet truck.');

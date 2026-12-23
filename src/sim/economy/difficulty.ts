@@ -31,6 +31,7 @@ import {
   type DifficultyProfile,
 } from '../../data/economy/difficulty';
 import { SETTINGS } from '../../data/settings';
+import { getLiveTruckView } from '../fleet/state';
 import type { GameState } from '../types';
 import { LOAN_RULES, type LoanRules } from './loans';
 
@@ -299,7 +300,7 @@ function hasGameProgress(state: GameState): boolean {
     state.day !== 0 ||
     (Array.isArray(state.ledger) && state.ledger.length > 0) ||
     (Array.isArray(state.vehicles) && state.vehicles.length > 0) ||
-    (state.truck !== null && state.truck !== undefined)
+    getLiveTruckView(state) !== null
   );
 }
 

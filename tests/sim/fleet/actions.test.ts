@@ -24,7 +24,7 @@ import {
   type SellVehicleRequest,
   type VehicleActionOptions,
 } from '../../../src/sim/fleet/actions';
-import { findTruckMirror, validateFleetState } from '../../../src/sim/fleet/state';
+import { findTruckMirror, syncFleetTruck, validateFleetState } from '../../../src/sim/fleet/state';
 import type { Depot, TransportKind, VehicleState } from '../../../src/sim/fleet/types';
 import type { Route, RouteGroup } from '../../../src/sim/routes/types';
 import { Simulation } from '../../../src/sim/simulation';
@@ -985,7 +985,7 @@ describe('FLT-002 fleet buy, sell and clone actions', () => {
     expect(sim.buyTruck(roadTile.x, roadTile.y).ok).toBe(true);
     expect(state.truck).not.toBeNull();
     const depot = buildRoadDepot(sim);
-    const mirror = findTruckMirror(state);
+    const mirror = syncFleetTruck(state);
     expect(mirror).not.toBeNull();
     if (!mirror) return;
     expect(state.vehicles.length).toBe(1);

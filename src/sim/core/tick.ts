@@ -16,7 +16,7 @@ import { expireLiveContracts, recordLiveContractDelivery } from '../economy/cont
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveRivals } from '../rivals/liveTick';
 import { tickLiveFleet } from '../fleet/liveTick';
-import { findTruckMirror } from '../fleet/state';
+import { findTruckMirror, getLiveTruckView } from '../fleet/state';
 import { isStationActive } from './queries';
 import type { SimContext } from './state';
 import type { GameState } from '../types';
@@ -117,10 +117,11 @@ export function tick(ctx: SimContext): void {
     s.tickInDay = 0;
     s.day++;
     dayRolled = true;
-    if (s.truck) {
-      const cost = getTruckType(s.truck.typeId).runningCostPerDay;
+    const liveTruck = getLiveTruckView(s);
+    if (liveTruck) {
+      const cost = getTruckType(liveTruck.typeId).runningCostPerDay;
       s.money -= cost;
-      s.truck.runningCostTotal += cost;
+      liveTruck.runningCostTotal += cost;
     }
     // RIV-016: on the live day rollover once, advance rival companies, market state and
     // scenario goals. The runtime is idempotent per game day and safe for old saves.
@@ -177,7 +178,7 @@ export function tick(ctx: SimContext): void {
 
   // The live truck runs its state machine through the fleet-backed truck view, so every
   // write lands directly in fleet state. Keep the lead unit counters in step (fleet-internal).
-  const t = s.truck;
+  const t = getLiveTruckView(s);
   if (t) {
     // ECO-014: the legacy single truck runs outside tickLiveFleet. A paid trip means cargo
     // left the truck this tick, so record that sale for active contracts.

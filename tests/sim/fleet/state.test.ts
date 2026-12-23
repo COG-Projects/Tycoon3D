@@ -3,11 +3,11 @@ import { SETTINGS } from '../../../src/data/settings';
 import {
   addVehicle,
   createFleetState,
-  findTruckMirror,
   getVehicle,
   parseFleetState,
   removeVehicle,
   serializeFleetState,
+  syncFleetTruck,
   validateFleetState,
   type VehicleInput,
 } from '../../../src/sim/fleet/state';
@@ -804,7 +804,7 @@ describe('live truck is a view over fleet state (FLT-045)', () => {
       incomeTotal: 0,
       runningCostTotal: 0,
     };
-    const vehicle = findTruckMirror(sim.state);
+    const vehicle = syncFleetTruck(sim.state);
     expect(vehicle).not.toBeNull();
     if (!vehicle) return;
     const route = sim.state.routes.find((entry) => entry.id === vehicle.routeId);

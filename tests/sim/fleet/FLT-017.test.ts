@@ -11,7 +11,7 @@ import {
   getFleetFromGameState,
   parseFleetState,
   serializeFleetState,
-  syncFleetFromTruck,
+  syncFleetTruck,
   validateFleetState,
   type VehicleInput,
 } from '../../../src/sim/fleet/state';
@@ -647,8 +647,8 @@ describe('FLT-017 fleet state in live Simulation', () => {
     const nextId = sim.state.nextId;
     const snapshot = JSON.parse(JSON.stringify(sim.state.vehicles));
 
-    expect(syncFleetFromTruck(sim.state)).toBe(vehicle);
-    expect(syncFleetFromTruck(sim.state)).toBe(vehicle);
+    expect(syncFleetTruck(sim.state)).toBe(vehicle);
+    expect(syncFleetTruck(sim.state)).toBe(vehicle);
     expect(sim.state.nextId).toBe(nextId);
     expect(sim.state.vehicles).toEqual(snapshot);
     expect(sim.state.vehicles.length).toBe(1);

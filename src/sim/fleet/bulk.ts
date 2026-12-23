@@ -44,7 +44,7 @@ import {
   startRefit,
   type RefitVehicleRequest,
 } from './refit';
-import { findTruckMirror, syncFleetFromTruck } from './state';
+import { findTruckMirror, getLiveTruckView, syncFleetTruck } from './state';
 import {
   isCargoClass,
   isDepotKind,
@@ -290,7 +290,7 @@ function isParkedAtDepot(vehicle: VehicleState, depot: ResolvedDepot): boolean {
 // --- Vehicle helpers ---
 
 function isLegacyTruckMirror(game: GameState, vehicleId: number): boolean {
-  if (game.truck === null) return false;
+  if (getLiveTruckView(game) === null) return false;
   const mirror = findTruckMirror(game);
   return mirror !== null && mirror.id === vehicleId;
 }
@@ -548,7 +548,7 @@ function runBulk(
   if (requestError) return failOutcome(requestError, action, moneyBefore);
 
   // Repair a missing legacy truck mirror first so checks and actions share one fleet view.
-  syncFleetFromTruck(game);
+  syncFleetTruck(game);
 
   const registry: VehicleRegistry =
     options && options.registry !== undefined ? options.registry : FLEET_VEHICLE_REGISTRY;

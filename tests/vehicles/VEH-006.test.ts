@@ -19,7 +19,7 @@ import {
   type RefitVehicleRequest,
 } from '../../src/sim/fleet/refit';
 import { liveVehicleType } from '../../src/sim/fleet/liveMovement';
-import { findTruckMirror, syncFleetFromTruck } from '../../src/sim/fleet/state';
+import { findTruckMirror, syncFleetTruck } from '../../src/sim/fleet/state';
 import { canCarryCargoClass } from '../../src/sim/fleet/stats';
 import type { Depot, TransportKind, VehicleState } from '../../src/sim/fleet/types';
 import { DEPOT_KIND_FOR_TRANSPORT } from '../../src/sim/fleet/draftTypes';
@@ -1318,7 +1318,7 @@ describe('VEH-006 refit and cargo class compatibility', () => {
     expect(sim.buildRoad(roadTile.x, roadTile.y).ok).toBe(true);
     expect(sim.buyTruck(roadTile.x, roadTile.y).ok).toBe(true);
     expect(state.truck).not.toBeNull();
-    const mirror = syncFleetFromTruck(state);
+    const mirror = syncFleetTruck(state);
     expect(mirror).not.toBeNull();
     expect(findTruckMirror(state)?.id).toBe(mirror!.id);
     const before = JSON.stringify(state);

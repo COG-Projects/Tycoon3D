@@ -30,7 +30,7 @@ import {
   type MaintainCountRuleInput,
   type ReplaceVehicleRequest,
 } from '../../../src/sim/fleet/autoReplace';
-import { syncFleetFromTruck } from '../../../src/sim/fleet/state';
+import { syncFleetTruck } from '../../../src/sim/fleet/state';
 import type { Depot, TransportKind, VehicleState } from '../../../src/sim/fleet/types';
 import type { Route, RouteGroup } from '../../../src/sim/routes/types';
 import { Simulation } from '../../../src/sim/simulation';
@@ -1001,7 +1001,7 @@ describe('FLT-009 auto-replace and maintain-count', () => {
     expect(sim.buildRoad(roadTile.x, roadTile.y).ok).toBe(true);
     expect(sim.buyTruck(roadTile.x, roadTile.y).ok).toBe(true);
     expect(state.truck).not.toBeNull();
-    const mirror = syncFleetFromTruck(state);
+    const mirror = syncFleetTruck(state);
     expect(mirror).not.toBeNull();
     const request: ReplaceVehicleRequest = {
       vehicleId: mirror!.id,
