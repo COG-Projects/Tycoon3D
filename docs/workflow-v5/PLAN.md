@@ -1,29 +1,29 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status (2026-12-22): **Workflow v5 is live and ready for the 2-PC / 10-chat
-pilot.** The transition workflow and the `v5-main` ruleset are active;
-`AGENTS.md` and the role docs describe workflow v5 (legacy v4 role files stay
-for reference until a Gate-Change cleanup after the pilot). The pre-pilot
-readiness fixes in section 11.4 are done or skipped by user decision; the
-latest records and the exact start state are in section 15 (handoff log) and
-`docs/workflow-v5/PILOT-NOTES.md` section 6.
+Status (2026-12-23): **pilot 1 is complete (qualified success) and the
+second pilot is ready.** Workflow v5 is live; the `v5-main` ruleset and
+transition workflow are active; `AGENTS.md` and the role docs describe
+workflow v5. Pilot 1 ran on 2 PCs / 10 chats: 17 accepted, 47 claims, 33
+submits, 31 reviews, 23 queue entries, 6 ejections. The seven pilot-1
+issues are fixed in the `workflow/pilot2-fixes` tooling PR (section 11.5).
+Pilot 2 uses the same 2-PC / 10-chat layout for 1 h. Records: section 11.5,
+section 15 and `docs/workflow-v5/PILOT-NOTES.md` sections 7 and 8.
 
-Last updated: 2026-12-22 (pilot ready: reviewer verdict CLI + docs/rules
-fixes, QA-059 card-pool trap fix via sync run 5, user skipped key isolation
-and the 2-chat rehearsal, final state recorded in section 15).
+Last updated: 2026-12-23 (pilot 1 record, pilot-2 fixes, pool top-up and
+pilot-2 start state).
 
 Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** start the 2-PC / 10-chat pilot (1 h, the clock starts at the
-first claim). PC 1: `taskmaster-a1` + `agent-a1`..`agent-a4`; PC 2:
+**Next action:** start pilot 2 (2 PCs / 10 chats, 1 h, the clock starts at
+the first claim). PC 1: `taskmaster-a1` + `agent-a1`..`agent-a4`; PC 2:
 `taskmaster-b1` + `agent-b1`..`agent-b4`. The user starts the 10 chats with
 the `docs/agents/prompts/first-message-v5.md` lines; PC 2 pulls `main` first
-(start pack zip). Gate-Change cleanup (v4 role files,
-`docs-contract.test.ts`) is the only open pre-pilot item and waits until
-after the pilot. Runbook: `docs/workflow-v5/PILOT-NOTES.md`; roster:
-`docs/workflow-v5/pilot-roster.json`.
+and refreshes its start pack. Pilot 2 runbook and start gate:
+`docs/workflow-v5/PILOT-NOTES.md` section 8; roster:
+`docs/workflow-v5/pilot-roster.json`. Gate-Change cleanup (v4 role files,
+`docs-contract.test.ts`) still waits for a user-approved gate PR.
 
 ## Quick facts
 
@@ -36,10 +36,10 @@ after the pilot. Runbook: `docs/workflow-v5/PILOT-NOTES.md`; roster:
 | Installation | ID `195392300` on `COG-Projects`; both `Tycoon3D` and `v5-spike` selected |
 | App private key | `%USERPROFILE%\.tycoon3d\github-app.pem` (never in the repo or chat) |
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
-| PC1 `main` | In sync with `origin/main` at the pilot start (`1ef2074` plus the start-docs PR); moves via the v5 merge queue |
+| PC1 `main` | Fast-forwarded to `origin/main` by the coordinator at startup and after each outbox dispatch with completed work (`fastForwardCanonical`); pilot 2 start state in section 15 |
 | Live protection | Ruleset `v5-main` (id `30155374`, active): required `CI gate`, merge queue (squash, 1–5 entries, 2 builds, 30 min), `bypass_actors: []`, `allow_auto_merge: false`; classic protection deleted on `main` and `workflow/v4` (2026-12-21) |
 | Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md`; C4 results in `docs/workflow-v5/C4-RESULTS.md` |
-| Workflow | Live and pilot ready (2026-12-22): transition workflow and `v5-main` ruleset active; v5 docs active; coordinator `serve` running on PC 1 (`pc1-coord`, epoch 7); pool ready 39 (max independent 22), ECO-014 in `changes` claimable; see section 15 for the start state. `v5-spike` holds C1 scratch only. |
+| Workflow | Live; pilot 1 complete (2026-12-23); pilot 2 ready: transition workflow and `v5-main` ruleset active; v5 docs active; coordinator `serve` on PC 1 (`pc1-coord`) restarted on the pilot-2 fixes; section 15 and PILOT-NOTES section 8 hold the start state. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
 
@@ -444,12 +444,19 @@ Default for 5 PCs (config only; adding a PC adds the same pair):
 - **Reviewer loop:** long-poll for the oldest unleased `in_review` card (FIFO
   by `submittedAt`; an old epoch does not count) → take review lease → read the
   coordinator's review packet (PR diff, card definition and acceptance,
-  write paths, worker evidence, scope-check result, CI status). Do not use the
+  write paths, worker evidence including the `Pre-submit audit` section at
+  the top of the submit note, scope-check result, CI status). Do not use the
   GitHub UI. Run focused tests only when the diff or evidence is unclear;
   **never run `bun run check` locally**.
 - **Verdict:** `approve` binds the tuple and lets the coordinator enqueue once
   PR `CI gate` is green; `request changes` gives one consolidated bulleted gap
-  list and releases the lease at once. No drip-feeding gaps.
+  list and releases the lease at once. No drip-feeding gaps. Before approving,
+  check the `Pre-submit audit` section at the top of the note on changed-files
+  cards: a missing section or blocking audit gap goes in the change request.
+  Worthwhile optional or out-of-scope follow-ups are captured before approval
+  as drafts via `reviewer pool propose`, then approved and synced when no
+  review waits; `reviewer pool audit --verdict follow_up` records the
+  accepted-work audit.
 - **Re-review:** a new epoch on the same PR goes to the reviewer who requested
   changes for first refusal of **5 minutes** (online-only, same definition as
   claim first refusal), but only if no older unleased review is waiting;
@@ -464,10 +471,13 @@ Default for 5 PCs (config only; adding a PC adds the same pair):
   converts a worker slot may take it. Never send it to `changes` for lack of a
   reviewer.
 - **Worker loop:** `wait → claim → fresh worktree → work → focused tests →
-  commit → upload bundle → submit → wait`. Prefer your own `changes` card,
-  then the highest-unlock conflict-free claimable card. Workers run their
-  card's focused test command (and typecheck when relevant), never the full
-  suite. Submit notes list files, focused tests and results, and known gaps.
+  pre-submit audit → fix worthwhile gaps → commit → upload bundle → submit →
+  wait`. Prefer your own `changes` card, then the highest-unlock conflict-free
+  claimable card. Workers run their card's focused test command (and typecheck
+  when relevant), never the full suite. Run the pre-submit audit while the
+  worktree is open; submit notes start with `## Pre-submit audit` (`Fixed:` and
+  `Follow-ups:`) and list files, focused tests and results, and known gaps; the
+  reviewer captures worthwhile follow-ups as draft cards before approval.
 - **Waiting is event-driven.** `board wait --timeout 600` is a keep-alive, not
   a poll interval. The coordinator wakes waiters through events and
   `slot_cursors`, FIFO, oldest eligible waiter first, falling back to the next
@@ -1563,7 +1573,9 @@ App key not read; `v5-spike` untouched. Next action: C5/C6 local work.
    5-PC, 25-chat layout remains the growth target). Tune only the knobs named
    in section 7.6. Pacing guard starts ON; breaker/sync auto-resume; 1% flake
    SLO is evaluated over the later 30-day/≥2,000-run window, not this 1-hour
-   pilot.
+   pilot. Pilot 1 is complete (section 11.5); **pilot 2** repeats the same
+   2-PC / 10-chat 1 h run after the pilot-1 fixes (tooling PR
+   `workflow/pilot2-fixes`) and the pre-start pool cleanup.
 9. **Decide** whether the 3× gate passes; fix the bottleneck with the worst
    metric and repeat, or roll forward to normal operation.
 
@@ -1601,7 +1613,8 @@ Measured from coordinator `status`/flow metrics plus GitHub headers:
   rounds ≤1; zero starved slots.
 - Scope: first-try claim success ≥60%; claim acquisition p50 ≤2 min; no
   claimable card waits >30 min while a slot is idle; hot-file lock busy <60%;
-  max independent ready ≥20 before pilot.
+  max independent ready ≥20 before a full-size pilot (pilot 1 met 22); the
+  pilot 2 gate is ≥10 (≥8 workers) because only 24 open cards remain.
 - System: counted REST/GraphQL under self-cap (no 403/429); GraphQL below
   60%; artifacts under 300 MB; clean-host restore drill passes; old tokens
   fail; backup integrity check passes; `gate_manifest` matches `origin/main`
@@ -1665,6 +1678,39 @@ status) found gaps that must close before the 2-PC / 10-chat pilot. In order:
 7. **Pilot record.** Record the served model name and checkpoint for the
    baseline, the pilot and each reviewer slot; use a different reviewer
    model when one is available (same-model review shares blind spots).
+
+### 11.5 Pilot 1 record and pilot 2 (2026-12-23)
+
+**Pilot 1: complete (qualified success).** 2 PCs / 10 chats (2 reviewers + 8
+workers); observed activity 2026-12-22 23:05Z–2026-12-23 01:15Z. 17 accepted
+(0 in the 1 h baseline), 47 claims, 33 submits, 31 reviews (21 approved, 9
+changes_requested, 1 expired), 23 queue entries, 6 ejections (3 false
+`unknown`, 3 `failed_checks`), 6/39 pushes failed with `fetch first`, 2 claim
+lease expiries (4.3%), 7 `review.no_reviewer` alerts. Full record and card
+list: `PILOT-NOTES.md` section 7.
+
+**Seven issues fixed before pilot 2** (details in `PILOT-NOTES.md` sections 7
+and 8, `CONTRACT.md` 6.3/6.5/6.7/6.8/6.10–6.12):
+1. Transient `unknown` queue ejections: 30 s grace + recheck; a closed PR is
+   ejected at once; `reconcile-merged` admin repair for a PR that merged
+   after a false ejection (queues `accept_card`; GitHub proof still checked).
+2. Failed-check ejections: E2E tile drift ≤ 2 and 45 s income poll; QA-052
+   soak test already fixed on main (#328).
+3. Review stall: reviewer coverage rule (stay in `reviewer wait`, heartbeat
+   ≤ 5 min, drain all unleased reviews before pool work); drain the 3 queued
+   reviews before pilot 2.
+4. Push `fetch first`: coordinator pushes use
+   `--force-with-lease=refs/heads/<branch>:<remote sha>`.
+5. Pool/locks: `changes` releases locks; `split` accepts `changes` cards;
+   accepted deps promote `blocked` cards with `redefinition_required = 0`
+   (QA-051); pool top-up to the pilot 2 gate (max independent ready ≥10).
+6. Scope gaps: `expandScope` rejects additions (`SCOPE_VIOLATION`); workers
+   release and report, reviewers rewrite via pool (FLT-047, FLT-051, UI-062).
+7. Stale canonical checkout: `fastForwardCanonical` on `main` only, at
+   `serve` startup and after a dispatch with `done > 0`.
+
+Pilot 2: same 2-PC / 10-chat roster and 1 h length; start gate and runbook in
+`PILOT-NOTES.md` section 8; exact start state in section 15.
 
 ## 12. Open decisions and risks
 
@@ -2469,3 +2515,19 @@ pilot).
   report` from its own client. Start: user starts the 10 chats (5 per PC)
   with the first-message-v5 prompt lines; PC2 pulls main first (start pack
   zip updated). Pilot clock: 1 h from the first claim.
+- 2026-12-23 (pilot 1 complete; pilot 2 fixes ready): pilot 1 ran on
+  2026-12-22 23:05Z–2026-12-23 01:15Z on 2 PCs / 10 chats: 17 accepted, 47
+  claims, 33 submits, 31 reviews (21 approved, 9 changes_requested, 1
+  expired), 23 queue entries, 6 ejections (3 false `unknown`, 3
+  `failed_checks`), 6/39 pushes `fetch first`, 2 claim lease expiries (4.3%),
+  7 `review.no_reviewer` alerts. Marked complete (qualified success); record
+  in PILOT-NOTES section 7 and PLAN 11.5. Tooling PR `workflow/pilot2-fixes`
+  fixes the seven issues: transient `unknown` ejection grace + closed-PR
+  rule + `reconcile-merged`; E2E tile drift and income poll; reviewer
+  coverage docs; force-with-lease branch pushes; locks released on
+  `changes`, split on `changes`, dependency promotion; `expandScope` rejects
+  additions; canonical `fastForwardCanonical` at `serve` startup and after
+  done outbox dispatches. Pre-start live cleanup (reconcile AUD-044, drain 3
+  reviews, rewrite FLT-047/FLT-051/UI-062 and split wide ready cards, sync,
+  verify pool ≥10 independent) and the exact pilot 2 start state follow in
+  the next entry.

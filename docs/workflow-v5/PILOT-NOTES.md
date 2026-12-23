@@ -324,3 +324,160 @@ and the 1 h clock starts at the first claim. Clients: PC1
 `%USERPROFILE%\.tycoon3d\clients\<slot>.json`; roster on both PCs
 `%USERPROFILE%\.tycoon3d\pilot-roster.json`. Gate-Change cleanup waits until
 after the pilot.
+
+## 7. Pilot 1 record (complete, 2026-12-23)
+
+**Result: qualified success.** 2 PCs, 10 chats (2 reviewers + 8 workers).
+Observed activity: 2026-12-22 23:05:05Z (first claim) to 2026-12-23
+01:15:36Z (last claim); last acceptance 01:08:21Z. Counts from coordinator
+events and the live DB (window from 23:00Z):
+
+| Metric | Value |
+|---|---|
+| Accepted cards | 17: RD-036, FLT-053, FLT-034, RD-034, QA-053, AUD-046, AUD-043, FLT-050, ECO-014, QA-063, RIV-017, UI-049, UI-050, QA-052, UI-051, UI-053, UI-060 |
+| Claims | 47 (17 accepted, 12 released, 13 changes, 2 expired, 3 in_review) |
+| Submits / PR pushes | 33 (`claim.pushed` 33, `create_pr` done 33, `card.in_review` 66 = 33 × board + slot) |
+| Reviews | 31 (21 approved, 9 changes_requested, 1 expired) |
+| Queue entries | 23 |
+| Ejections | 6: 3 `unknown` (AUD-044 23:33Z, ECO-014 23:36Z, AUD-043 23:48Z) and 3 `failed_checks` (FLT-034 23:45Z; QA-052 00:04Z and 00:13Z -> retry then changes) |
+| Push failures | 6 of 39 push rows (15.4%) rejected with `fetch first` on reused branches (ECO-014, RD-034, QA-063, AUD-043, RIV-017, QA-052) |
+| Claim lease expiries | 2 of 47 claims (4.3%); 4 `claim.expired` events = 2 × board + slot |
+| Review stall | 7 board `review.no_reviewer` alerts, 1 review lease expiry (UI-059 review 69 at 01:17Z), 0 online reviewers; 3 reviews unleased |
+| Change events | 13 board `card.changes` (ECO-014 2, QA-063 2, UI-062 2, AUD-044, RD-034, FLT-051, AUD-043, RIV-017, QA-052, FLT-047) |
+| Queue outcomes | 17 accepted, 6 ejected, 3 in_review, 4 changes at the end (AUD-044, FLT-047, FLT-051, UI-062) |
+
+**State at cleanup start (2026-12-23 02:28Z):** accepted 398, ready 16
+(ECO-011, ECO-015, ECO-017, ECO-019, FLT-040, FLT-046, FLT-052, FLT-054,
+FND-056, RD-035, UI-054..UI-058, UI-061), blocked 26 (25 replaced split
+originals + QA-051), changes 4, in_review 3 (AUD-047, RD-037, UI-059), 0
+active reviews, 3 unleased reviews, 0 online reviewers, outbox pending 0,
+breaker closed, sync idle, gate manifest ok (`924d6fc0…`, 32 paths). Locks:
+41 held by the 4 `changes` cards (AUD-044 5, FLT-047 18, FLT-051 10, UI-062
+8) and 9 by the 3 `in_review` cards. None of the 16 ready cards was
+claimable because of those locks; 5 independent ready cards at most (FLT-046,
+FLT-040, FLT-052, ECO-015, ECO-019).
+
+**What failed (root causes):**
+- **False `unknown` ejections (3/6).** GitHub removed the PR from the merge
+  queue with reason `unknown`; the poller ejected at once. AUD-044's PR #317
+  actually merged at `0e2173d` after the card moved to `changes` (claim 38),
+  leaving it stuck until manual repair; ECO-014 and AUD-043 were reworked and
+  accepted later.
+- **Failed-check ejections (3/6).** FLT-034's merge-group E2E failed in
+  `tests/e2e/gameplay.spec.ts` (truck tile 99 vs saved 98 after load; the
+  retry timed out polling `deliveryIncome > 0`): a test flake, not a code
+  fault. QA-052's own new soak test `tests/fleet/mixedSoak.test.ts` failed
+  ("Silent stuck vehicle ... Breakdown: needs service"); that test was fixed
+  on main by PR #328. Real failures still go to `changes` after one retry.
+- **Review stall.** Reviewers did not keep `reviewer wait` or the slot
+  session heartbeat active: 7 `review.no_reviewer` alerts, UI-059's review
+  lease expired (review 69), and 3 reviews (UI-059, AUD-047, RD-037) stayed
+  unleased with 0 online reviewers. UI-059's PR #342 fails QA-008 because the
+  card added `@container` in `src/style.css`; its verdict is a change
+  request.
+- **Push `fetch first` (6/39).** Card branches (`card/<ID>-<slot>`) are
+  reused across epochs; after a squash merge the branch still holds old-epoch
+  commits, so the plain `git push` was rejected non-fast-forward.
+- **Lock leak and pool drain.** `changes` cards kept their write-path locks
+  (41 locks on 4 cards) though AGENTS.md says the lock is released; the
+  `changes` cards were not claimable and blocked all overlapping ready cards
+  (0 claimable). QA-051 had all deps accepted but stayed `blocked` because
+  nothing promoted blocked cards on accept; the other 25 blocked cards are
+  replaced split originals.
+- **Card-definition gaps.** FLT-047 (tests outside scope), FLT-051
+  (out-of-scope test) and UI-062 (needed `src/ui/panels/fleetWiring.ts`) hit
+  missing write paths. `expandScope` accepted additions locally, but CI reads
+  the base card file and rejects the diff (`SCOPE_VIOLATION`), so the gaps
+  returned as reviews.
+- **Stale canonical checkout.** The canonical checkout stayed at old `main`
+  (`568b3c1`) while `origin/main` was 20 commits ahead (`b0433ea`); workers,
+  the CI scope check and the merge queue read different bases.
+
+**Fixes landed (tooling PR `workflow/pilot2-fixes`; CONTRACT sections
+6.3/6.5/6.7/6.8/6.10–6.12):**
+1. `unknown`/empty/null removal reasons are transient: 30 s grace
+   (`QUEUE_TRANSIENT_GRACE_MS`), recheck with audit `queue.removal_recheck`,
+   cleared on merge/re-queue; a closed PR is ejected at once; same rule for
+   the sync PR (`sync.removal_recheck`). New admin command
+   `reconcile-merged --db <db> --card <ID> --pr <n> [--by] [--dry-run]`
+   validates card, scope digest, manifest, claim head and approved review,
+   sets the card to `landing`, restores the PR approval fields and queues
+   `accept_card`; the coordinator still verifies the PR on GitHub.
+2. `tests/e2e/gameplay.spec.ts`: truck tile drift ≤ 2 after load, 45 s
+   `deliveryIncome` poll, 120 s test timeout. QA-052 is fixed on main (#328).
+3. Reviewer coverage rules in AGENTS.md, prompts and roles: stay in
+   `reviewer wait` between reviews, heartbeat at least every 5 min while
+   online, drain every unleased review before pool work, return to
+   `reviewer wait` when the queue is empty.
+4. `defaultGitPush` reads the remote head with `ls-remote` and pushes with
+   `--force-with-lease=refs/heads/<branch>:<observed sha>`; tested against a
+   diverged reused branch.
+5. `changes` releases locks everywhere (request-changes, ejections, release,
+   expiry); `split` accepts `changes` cards (ends the active claim as
+   `redefine`, releases locks); `accept_card` promotes `blocked` cards with
+   `redefinition_required = 0` whose deps are accepted (QA-051).
+6. `expandScope` rejects additions with `SCOPE_VIOLATION` after the conflict
+   check (`SCOPE_CONFLICT` first); shrinking stays free. Worker docs: never
+   expand, release the claim and report the gap; reviewer docs: rewrite the
+   card through `pool split`.
+7. `fastForwardCanonical` (`canonical.ts`) fetches `origin/main` and runs
+   `merge --ff-only` only when the canonical checkout is on `main`; `serve`
+   runs it at startup and after an outbox dispatch with `done > 0`; dirty,
+   detached or other-branch checkouts are left untouched.
+
+**Live cleanup before pilot 2:** merge the tooling PR; restart the
+coordinator on the new code (startup fast-forwards canonical `main`); run
+`reconcile-merged` for AUD-044 PR #317; drain UI-059 (request changes for
+`@container`) and the reviews of AUD-047 and RD-037; rewrite FLT-047,
+FLT-051 and UI-062 via pool split and split wide ready cards into
+module-plus-wiring cards; approve and `pool sync`; verify the pool gate and
+`doctor`. The exact start state is in section 8.
+
+## 8. Pilot 2 runbook (after the pilot-1 fixes, 2026-12-23)
+
+**Setup:** same 2-PC / 10-chat roster (1 reviewer + 4 workers per PC), same
+clients and roster file, 1 h from the first claim. Stop and report rules are
+unchanged (section 4); the rules in section 5 stay true.
+
+**Start gate (all true before the chats start):**
+- Tooling PR `workflow/pilot2-fixes` merged on `main`; coordinator restarted
+  from the canonical checkout on the new code; canonical `main` == `origin/main`
+  (startup `fastForwardCanonical`), gate manifest ok (`924d6fc0…`), breaker
+  closed, rate limit normal, sync idle, outbox pending/in_flight 0, backups
+  fresh, `doctor` issues empty.
+- 0 active reviews, 0 unleased reviews; 0 cards in `changes`; no locks held by
+  `changes`; AUD-044 accepted (or honestly reported if the GitHub proof
+  failed).
+- Pool: every forced-blocked card rewritten (the 25 split originals stay
+  blocked); FLT-047, FLT-051 and UI-062 rewritten via pool split; wide ready
+  cards split into module and wiring cards; drafts approved and `pool sync`
+  merged; **max independent ready ≥10** (≥8 workers) and every ready card
+  claimable; QA-051 promoted to ready by the AUD-044 accept.
+- 10 slot clients present; PC2 pulls `main` and refreshes its start pack;
+  workers and reviewers start with the unchanged `first-message-v5.md` lines.
+
+**What is different in pilot 2:**
+- `unknown`/empty queue removals are held 30 s and rechecked; a merge in the
+  window is accepted; a closed PR is ejected at once; `reconcile-merged`
+  repairs a lost merge on the coordinator host (dry-run first; never DB or
+  card edits).
+- Coordinator card-branch pushes use `--force-with-lease`; workers still
+  never force-push.
+- `changes` releases locks; `split` rewrites `changes` cards; accepted deps
+  promote blocked cards automatically.
+- Scope additions fail with `SCOPE_VIOLATION`: workers release the claim and
+  report the gap; reviewers rewrite the card via pool.
+- Reviewers: one online reviewer covers all waiting reviews; stay in
+  `reviewer wait`, heartbeat at least every 5 min while online, drain all
+  unleased reviews before pool work, return to `reviewer wait` when the queue
+  is empty.
+- Canonical checkout fast-forwards to `origin/main` at startup and after an
+  outbox dispatch with completed work.
+
+**Record for pilot 2:** the same metrics as pilot 1 plus ejections by reason
+(transient vs real), oldest review wait, `review.no_reviewer` count (target
+0), locks held by `changes` (target 0), push failures (target 0 `fetch first`),
+max independent ready, and scope-gap releases.
+
+**Pilot 2 start state:** recorded after live cleanup (PLAN section 15).
+**Pilot 2 result:** pending.

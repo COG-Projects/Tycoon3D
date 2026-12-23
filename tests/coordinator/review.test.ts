@@ -161,7 +161,7 @@ describe('v5 review leases, FIFO, takeover, approval binding (C2)', () => {
     env.close();
   });
 
-  test('request changes moves to changes (lock kept); the third round moves to blocked and releases the lock', async () => {
+  test('request changes moves to changes and releases the lock; the third round moves to blocked', async () => {
     const env = makeEnv();
     seedSlots(env.c);
     seedManifest(env.c);
@@ -171,7 +171,7 @@ describe('v5 review leases, FIFO, takeover, approval binding (C2)', () => {
     let card = env.c.cardView('RD-1');
     expect(card.status).toBe('changes');
     expect(card.review_round).toBe(1);
-    expect(card.locks.length).toBe(1);
+    expect(card.locks.length).toBe(0);
     expect(card.active_claim.state).toBe('changes');
 
     for (const round of [2, 3]) {
@@ -188,7 +188,7 @@ describe('v5 review leases, FIFO, takeover, approval binding (C2)', () => {
       if (round === 2) {
         expect(card.status).toBe('changes');
         expect(card.review_round).toBe(2);
-        expect(card.locks.length).toBe(1);
+        expect(card.locks.length).toBe(0);
       } else {
         expect(card.status).toBe('blocked');
         expect(card.review_round).toBe(3);

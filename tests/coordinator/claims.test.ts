@@ -106,7 +106,7 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
     env.close();
   });
 
-  test('claim lease expiry returns only claimed/submitting; in_review, queued and changes keep lock and state', async () => {
+  test('claim lease expiry returns only claimed/submitting; in_review and queued keep lock and state, changes holds no lock', async () => {
     const env = makeEnv();
     seedSlots(env.c);
     seedManifest(env.c);
@@ -138,7 +138,7 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
 
     const changes = env.c.cardView('L-CHG');
     expect(changes.status).toBe('changes');
-    expect(changes.locks.length).toBe(1);
+    expect(changes.locks.length).toBe(0);
     env.close();
   });
 
@@ -161,7 +161,7 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
     env.close();
   });
 
-  test('release returns to the prior state: ready releases locks, changes keeps them', async () => {
+  test('release returns to the prior state: ready and changes hold no locks after release', async () => {
     const env = makeEnv();
     seedSlots(env.c);
     seedManifest(env.c);
@@ -173,12 +173,14 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
     expect(env.c.cardView('RL-1').locks.length).toBe(0);
 
     await driveToChanges(env, 'RL-2', { worker: WORKER, reviewer: REVIEWER });
+    expect(env.c.cardView('RL-2').locks.length).toBe(0);
     const second = env.c.claimCard(WORKER, 'RL-2');
     expect(second.epoch).toBe(2);
+    expect(env.c.cardView('RL-2').locks.length).toBe(1);
     const released2 = env.c.releaseClaim(WORKER, second.claim_id);
     expect(released2.released).toBe(true);
     expect(env.c.cardView('RL-2').status).toBe('changes');
-    expect(env.c.cardView('RL-2').locks.length).toBe(1);
+    expect(env.c.cardView('RL-2').locks.length).toBe(0);
     env.close();
   });
 
@@ -241,25 +243,35 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
     env.close();
   });
 
-  test('scope expansion checks conflicts and voids approval; shrinking is free', async () => {
+  test('scope additions are rejected (SCOPE_CONFLICT for a held path, SCOPE_VIOLATION otherwise); shrinking is free', async () => {
     const env = makeEnv();
     seedSlots(env.c);
     seedManifest(env.c);
-    env.c.addCard({ id: 'EX-A', scope: ['src/ex/a.ts'] });
+    env.c.addCard({ id: 'EX-A', scope: ['src/ex/a.ts', 'src/ex/keep.ts'] });
     env.c.addCard({ id: 'EX-B', scope: ['src/ex/b.ts'] });
     const claimA = env.c.claimCard(WORKER, 'EX-A');
     env.c.claimCard(WORKER2, 'EX-B');
-    const conflict = expectCoordinatorError(() => env.c.expandScope(WORKER, claimA.claim_id, ['src/ex/a.ts', 'src/ex/b.ts']), 'SCOPE_CONFLICT');
+    const conflict = expectCoordinatorError(
+      () => env.c.expandScope(WORKER, claimA.claim_id, ['src/ex/a.ts', 'src/ex/keep.ts', 'src/ex/b.ts']),
+      'SCOPE_CONFLICT',
+    );
     expect(conflict.details.holder_card).toBe('EX-B');
-    expect(env.c.cardView('EX-A').scope).toEqual(['src/ex/a.ts']);
-    expect(env.c.cardView('EX-A').locks.length).toBe(1);
+    // A non-conflicting addition is still refused: CI compares the diff against the base card file.
+    const violation = expectCoordinatorError(
+      () => env.c.expandScope(WORKER, claimA.claim_id, ['src/ex/a.ts', 'src/ex/keep.ts', 'src/ex/c.ts']),
+      'SCOPE_VIOLATION',
+    );
+    expect(violation.message).toMatch(/scope addition is not allowed/);
+    expect(violation.message).toMatch(/src\/ex\/c\.ts/);
+    expect(env.c.cardView('EX-A').scope).toEqual(['src/ex/a.ts', 'src/ex/keep.ts']);
+    expect(env.c.cardView('EX-A').scope_digest).toBe(claimA.scope_digest);
+    expect(env.c.cardView('EX-A').locks.map((lock: any) => lock.folded_key).sort()).toEqual(['src/ex/a.ts', 'src/ex/keep.ts']);
 
-    const expanded = env.c.expandScope(WORKER, claimA.claim_id, ['src/ex/a.ts', 'src/ex/c.ts']);
-    expect(expanded.voided).toBe(false);
-    expect(env.c.cardView('EX-A').locks.map((lock: any) => lock.folded_key).sort()).toEqual(['src/ex/a.ts', 'src/ex/c.ts']);
+    // Shrinking stays free: the approval binding stays valid and the lock is released.
     const shrunk = env.c.expandScope(WORKER, claimA.claim_id, ['src/ex/a.ts']);
     expect(shrunk.scope).toEqual(['src/ex/a.ts']);
-    expect(env.c.cardView('EX-A').locks.length).toBe(1);
+    expect(shrunk.voided).toBe(false);
+    expect(env.c.cardView('EX-A').locks.map((lock: any) => lock.folded_key)).toEqual(['src/ex/a.ts']);
     env.close();
   });
 
@@ -318,7 +330,7 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
     env.close();
   });
 
-  test('release during a second-epoch push on a changes card keeps locks, closes out, and cannot enqueue', async () => {
+  test('release during a second-epoch push on a changes card closes out, cannot enqueue, and holds no locks', async () => {
     const env = makeEnv();
     seedSlots(env.c);
     seedManifest(env.c);
@@ -334,7 +346,7 @@ describe('v5 coordinator claims, scope locks, and leases (C2)', () => {
     expect(env.c.claimView(claim2.claim_id).quarantined).toBe(true);
     const card = env.c.cardView('Q-2');
     expect(card.status).toBe('changes');
-    expect(card.locks.length).toBe(1);
+    expect(card.locks.length).toBe(0);
     expect(card.needs_fresh_branch).toBe(true);
     expect(env.c.listOutbox().filter((row) => row.action === 'enqueue_pr').length).toBe(0);
     expectCoordinatorError(() => env.c.requestEnqueue('Q-2', { ciGateGreen: true, ciHeadSha: cb.headSha }), 'CARD_STATE');

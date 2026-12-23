@@ -7,6 +7,11 @@ import type { GraphQLResult } from './github-api';
 
 /** Cooldown before the one automatic code retry is enqueued again. */
 export const QUEUE_RETRY_COOLDOWN_MS = 60_000;
+/**
+ * Grace window for a queue removal with no known reason (`unknown`): the PR is
+ * rechecked for this long before it is ejected to `changes`.
+ */
+export const QUEUE_TRANSIENT_GRACE_MS = 30_000;
 /** Infrastructure failure re-enqueue backoff: 60 s, 5 min, 10 min (last repeats). */
 export const INFRA_BACKOFF_MS: readonly number[] = Object.freeze([60_000, 300_000, 600_000]);
 /** Circuit breaker window and trip thresholds (PLAN 5.6). */
@@ -25,18 +30,21 @@ export const POLL_SLOW_INTERVAL_MS = 20_000;
 export const POLL_ACTIVE_INTERVAL_MS = 30_000;
 export const POLL_IDLE_INTERVAL_MS = 60_000;
 
-export type EjectionKind = 'code' | 'infra' | 'other';
+export type EjectionKind = 'code' | 'infra' | 'other' | 'transient';
 
 /**
  * Classify a `RemovedFromMergeQueueEvent.reason`.
  * `failed_checks` is the only reason that charges the code retry budget.
  * Timeouts count as infrastructure failures (no code retry charged).
- * Manual removal, base conflicts and unknown reasons go straight to `changes`.
+ * Missing/empty/`unknown` reasons are transient: the poller rechecks the PR
+ * for QUEUE_TRANSIENT_GRACE_MS before it treats the removal as real.
+ * Manual removal and base conflicts go straight to `changes`.
  */
 export function classifyEjection(reason: string | null | undefined): EjectionKind {
   const text = String(reason ?? '').toLowerCase();
   if (text === 'failed_checks') return 'code';
   if (text === 'checks_timed_out' || text === 'timed_out' || text === 'infrastructure') return 'infra';
+  if (text === '' || text === 'unknown') return 'transient';
   return 'other';
 }
 
@@ -48,6 +56,8 @@ export interface QueueObservation {
   merge_commit_sha: string | null;
   removal_reason: string | null;
   removed_before_commit: string | null;
+  /** PR state (`OPEN`, `CLOSED`, `MERGED`); a closed PR is never transient. */
+  pr_state?: string | null;
   queue_entry_id: string | null;
   queue_entry_state: string | null;
   /** Merge-group head commit observed while the PR is still in the queue. */
@@ -90,6 +100,7 @@ export function parseQueuePollResult(result: GraphQLResult): QueueObservation[] 
       merge_commit_sha: lower(node.mergeCommit?.oid) || null,
       removal_reason: removal?.reason ?? null,
       removed_before_commit: lower(removal?.beforeCommit?.oid) || null,
+      pr_state: lower(node.state) || null,
       queue_entry_id: node.mergeQueueEntry?.id ?? null,
       queue_entry_state: node.mergeQueueEntry?.state ?? null,
       queue_entry_head_sha: lower(node.mergeQueueEntry?.headCommit?.oid) || null,

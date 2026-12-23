@@ -50,7 +50,9 @@ import {
   type ClaimWatchHandle,
 } from './claim-watch';
 import { ReviewerLoop, parseReviewerVerdict } from './reviewer-loop';
+import { fastForwardCanonical } from './canonical';
 import { ensureSchema, getMeta, openDatabase, setMeta, tx } from './db';
+import { reconcileMerged } from './reconcile';
 import { QueuePoller } from './poller';
 import { EnqueueDriver } from './enqueue-driver';
 import { importCardsIntoDb } from './import';
@@ -527,6 +529,20 @@ async function adminServe(parsed: Parsed): Promise<number> {
     { logger: (line) => console.error(redactSecrets(line)) },
   );
   let dispatching = false;
+  // Keep the canonical checkout on origin/main: once at startup and after an
+  // outbox dispatch that completed work (for example accept_card after a merge).
+  const ffCanonical = (reason: string) => {
+    if (!repoDir) return;
+    try {
+      const result = fastForwardCanonical(repoDir);
+      if (result.updated || !result.ok) {
+        console.error(redactSecrets(JSON.stringify({ canonical_ff: { reason, ...result } })));
+      }
+    } catch (error) {
+      console.error(redactSecrets(`canonical fast-forward error: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  };
+  ffCanonical('startup');
   const dispatchOnce = async () => {
     if (!runtime || dispatching) return;
     dispatching = true;
@@ -539,6 +555,7 @@ async function adminServe(parsed: Parsed): Promise<number> {
           ),
         );
       }
+      if (report.done > 0) ffCanonical('outbox');
     } catch (error) {
       console.error(redactSecrets(`outbox dispatch error: ${error instanceof Error ? error.message : String(error)}`));
     } finally {
@@ -653,6 +670,25 @@ function adminBreaker(parsed: Parsed): number {
     });
     printJson({ ok: true, breaker_state: 'closed', cleared: wasOpen });
     return 0;
+  } finally {
+    db.close();
+  }
+}
+
+/** One-off repair: accept a PR that merged after a false queue ejection. */
+function adminReconcileMerged(parsed: Parsed): number {
+  const dbPath = requireFlag(parsed, 'db');
+  const cardId = String(flag(parsed, 'card') ?? '').trim();
+  const prNumber = Number(flag(parsed, 'pr') ?? '0');
+  const by = flag(parsed, 'by') ?? 'reviewer';
+  if (!cardId || !Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new Error('usage: reconcile-merged --db <path> --card <ID> --pr <n> [--by <name>] [--dry-run]');
+  }
+  const db = openAdminDb(dbPath);
+  try {
+    const report = reconcileMerged({ db, cardId, prNumber, by, dryRun: parsed.flags['dry-run'] === true });
+    printJson(report);
+    return report.ok ? 0 : 1;
   } finally {
     db.close();
   }
@@ -1397,6 +1433,8 @@ async function main(): Promise<number> {
         return await adminReviewer(parsed);
       case 'breaker':
         return adminBreaker(parsed);
+      case 'reconcile-merged':
+        return adminReconcileMerged(parsed);
       default:
         console.error(
           [
@@ -1418,6 +1456,7 @@ async function main(): Promise<number> {
             '        [--poll-interval-ms N] [--enqueue-interval-ms N]',
             '        [--backup-dir <dir> --backup-key-file <file>] [--backup-offhost-dir <dir>] [--backup-interval-ms N]',
             '  breaker clear --db <path> [--by <actor>]',
+            '  reconcile-merged --db <path> --card <ID> --pr <n> [--by <name>] [--dry-run]',
             '  worker wait --config <client.json> [--cursor N] [--timeout-ms N] (refreshes the slot session heartbeat first)',
             '  worker heartbeat --config <client.json> [--claim <id>]',
             '  worker watch --config <client.json> --claim <id> --slot <slot> [--interval-ms N] [--max-ms N]',

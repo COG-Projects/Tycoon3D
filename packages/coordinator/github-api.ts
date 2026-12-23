@@ -141,9 +141,14 @@ function runGit(args: string[], cwd: string, env: Record<string, string | undefi
 }
 
 /**
- * Push the accepted bundle to refs/heads/<branch> without force. The token
- * goes into git's environment config as an Authorization header, never into
- * argv or the remote URL, and is redacted from error text.
+ * Push the accepted bundle to refs/heads/<branch> with a lease. Card branches
+ * are reused across epochs, so an old epoch's commits can still sit on the
+ * remote branch after a squash merge and a plain push fails with "fetch first".
+ * The coordinator reads the current remote head and pushes with
+ * `--force-with-lease=refs/heads/<branch>:<remote sha>`, so a concurrent push
+ * by anyone else still fails. The token goes into git's environment config as
+ * an Authorization header, never into argv or the remote URL, and is redacted
+ * from error text.
  */
 /** GitHub's git HTTP endpoint takes Basic auth with x-access-token as the user name. */
 export function pushAuthHeader(token: string): string {
@@ -184,7 +189,17 @@ export async function defaultGitPush(
     const hasHead = runGit(['cat-file', '-e', `${input.headSha}^{commit}`], sandbox, env);
     if (hasHead.status !== 0) return { ok: false, error: `bundle does not contain commit ${input.headSha}` };
     const remote = input.remoteUrl ?? `https://github.com/${input.repo}.git`;
-    const push = runGit(['push', '-q', remote, `${input.headSha}:refs/heads/${input.branch}`], sandbox, env);
+    // Learn the exact remote head for the lease. An absent branch expects "no
+    // ref"; a read failure is retryable and must not fall back to a blind push.
+    const ls = runGit(['ls-remote', '--heads', remote, `refs/heads/${input.branch}`], sandbox, env);
+    if (ls.status !== 0) {
+      const detail = (ls.stderr || ls.stdout || '').trim();
+      return { ok: false, error: redactToken(input.token, `git ls-remote failed: ${detail || `exit ${ls.status}`}`) };
+    }
+    const remoteLine = (ls.stdout || '').trim().split(/\r?\n/)[0] ?? '';
+    const remoteSha = (remoteLine.split(/\s+/)[0] ?? '').toLowerCase();
+    const lease = /^[0-9a-f]{40}$/.test(remoteSha) ? `--force-with-lease=refs/heads/${input.branch}:${remoteSha}` : `--force-with-lease=refs/heads/${input.branch}:`;
+    const push = runGit(['push', '-q', lease, remote, `${input.headSha}:refs/heads/${input.branch}`], sandbox, env);
     if (push.status !== 0) {
       const detail = (push.stderr || push.stdout || '').trim();
       return { ok: false, error: redactToken(input.token, `git push failed: ${detail || `exit ${push.status}`}`) };
