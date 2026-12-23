@@ -1006,7 +1006,7 @@ describe('v5 reviewer CLI (C7)', () => {
           "if (!packet.untrusted || packet.binding.card_id !== 'RV-CLI' || packet.scope_check.ok !== true) process.exit(3);",
           "if (process.env.V5_REVIEW_ID !== String(packet.review.review_id)) process.exit(4);",
           "if (!process.env.V5_VERDICT_FILE || !process.env.V5_SLOT || !process.env.V5_HEAD_SHA) process.exit(5);",
-          "await new Promise((resolve) => setTimeout(resolve, 180));",
+          "await new Promise((resolve) => setTimeout(resolve, 600));",
           "writeFileSync(String(process.env.V5_VERDICT_FILE), JSON.stringify({ verdict: 'approve' }));",
           "console.log('review script ran');",
         ].join('\n'),

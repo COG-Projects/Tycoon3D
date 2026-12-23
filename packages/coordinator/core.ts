@@ -56,7 +56,7 @@ import {
   validateScopePattern,
 } from './paths';
 import { redactSecrets } from './redact';
-import { parseCardDefinition } from './cards';
+import { loadCardDefinitions, parseCardDefinition } from './cards';
 import {
   DRAFT_STATES,
   buildLockText,
@@ -3678,7 +3678,30 @@ export class Coordinator {
         );
       let lockUpdated = false;
       if (hashOk) {
-        const entries = cardRows.map((row) => ({ card_id: row.id, sha256: row.hash as string, scope_digest: String(row.scope_digest) }));
+        // cards.lock.json is a golden file derived from docs/backlog card files
+        // (CI compares it byte for byte). A legacy scope expansion can leave a
+        // DB row's scope_digest out of date, so prefer the canonical checkout
+        // files when they cover exactly the current cards; fall back to DB rows
+        // when no checkout or no matching file set is available.
+        let baseEntries: Array<{ card_id: string; sha256: string; scope_digest: string }> | null = null;
+        if (this.repoDir) {
+          try {
+            const onDisk = loadCardDefinitions(path.join(this.repoDir, 'docs', 'backlog'));
+            const onDiskById = new Map(onDisk.map((card) => [card.id, card] as const));
+            if (onDisk.length === cardRows.length && cardRows.every((row) => onDiskById.has(row.id))) {
+              baseEntries = onDisk.map((card) => ({
+                card_id: card.id,
+                sha256: card.sha256,
+                scope_digest: scopeDigest(card.writePaths),
+              }));
+            }
+          } catch {
+            baseEntries = null;
+          }
+        }
+        const entries =
+          baseEntries ??
+          cardRows.map((row) => ({ card_id: row.id, sha256: row.hash as string, scope_digest: String(row.scope_digest) }));
         for (const draft of drafts) entries.push({ card_id: draft.card_id, sha256: draft.sha256, scope_digest: draft.scope_digest });
         try {
           files.push({ path: 'docs/workflow-v5/cards.lock.json', content: buildLockText(entries) });
