@@ -440,21 +440,28 @@ clients and roster file, 1 h from the first claim. Stop and report rules are
 unchanged (section 4); the rules in section 5 stay true.
 
 **Start gate (all true before the chats start):**
-- Tooling PR `workflow/pilot2-fixes` merged on `main`; coordinator restarted
-  from the canonical checkout on the new code; canonical `main` == `origin/main`
-  (startup `fastForwardCanonical`), gate manifest ok (`924d6fc0…`), breaker
-  closed, rate limit normal, sync idle, outbox pending/in_flight 0, backups
-  fresh, `doctor` issues empty.
-- 0 active reviews, 0 unleased reviews; 0 cards in `changes`; no locks held by
-  `changes`; AUD-044 accepted (or honestly reported if the GitHub proof
-  failed).
-- Pool: every forced-blocked card rewritten (the 25 split originals stay
-  blocked); FLT-047, FLT-051 and UI-062 rewritten via pool split; wide ready
-  cards split into module and wiring cards; drafts approved and `pool sync`
-  merged; **max independent ready ≥10** (≥8 workers) and every ready card
-  claimable; QA-051 promoted to ready by the AUD-044 accept.
-- 10 slot clients present; PC2 pulls `main` and refreshes its start pack;
-  workers and reviewers start with the unchanged `first-message-v5.md` lines.
+- Tooling PRs #345 (seven fixes), #348 (sync lock from `docs/backlog` card
+  files; reviewer heartbeat test) and #349 (pool sync run 8) merged on `main`;
+  coordinator restarted from the canonical checkout on the new code (epoch
+  10); canonical `main` == `origin/main` (`db451fa`), gate manifest ok
+  (`924d6fc0…`), breaker closed, rate limit normal, sync idle, outbox
+  pending/in_flight 0, backups fresh, `doctor` issues empty.
+- 0 active reviews, 0 unleased reviews; 0 locks held by `changes`; AUD-044
+  and AUD-047 accepted. Two cards are in `changes` at start with PRs open
+  (RD-037 #344, UI-059 #342) and claims in state `changes`; workers can claim
+  them (5 min first refusal for the prior slot).
+- Pool: 466 cards — accepted 400, ready 28, blocked 36, changes 2, wip 2/20;
+  11 split originals stay blocked (UI-054/055/056/057/058/062,
+  FLT-047/051/052, ECO-015/017) and 19 cards synced in run 8 (UI-063..074,
+  FLT-055..057, ECO-020..023; 8 module cards `integration: true`); ready 28 =
+  19 claimable now + 9 waiting on deps; **max independent claimable ready 14**
+  (≥10, all worker-claimable: ECO-019, ECO-020, ECO-022, FLT-046, FLT-056,
+  FND-056, QA-051, UI-063, UI-065, UI-067, UI-069, UI-071, UI-072, UI-074);
+  QA-051 promoted to ready by the AUD-044 accept; drafts 58 synced, 0
+  proposed/approved.
+- 10 slot clients present (`taskmaster-a1/b1`, `agent-a1..a4`,
+  `agent-b1..b4`); PC2 pulls `main` and refreshes its start pack; workers and
+  reviewers start with the unchanged `first-message-v5.md` lines.
 
 **What is different in pilot 2:**
 - `unknown`/empty queue removals are held 30 s and rechecked; a merge in the
@@ -479,5 +486,14 @@ unchanged (section 4); the rules in section 5 stay true.
 0), locks held by `changes` (target 0), push failures (target 0 `fetch first`),
 max independent ready, and scope-gap releases.
 
-**Pilot 2 start state:** recorded after live cleanup (PLAN section 15).
+**Pilot 2 start state (2026-12-23 ~03:50Z, PLAN section 15):** `main` =
+`db451fa` (#349); coordinator `pc1-coord` epoch 10 on the #348 code; canonical
+`main` == `origin/main`; gate `924d6fc0…` ok; breaker closed; rate limit
+normal; sync idle; outbox 0 pending / 0 in_flight (9 historical failed,
+`doctor` issues empty); latest backup 03:43Z; reviews 0 active / 0 queued /
+0 online; 466 cards (400 accepted, 28 ready, 36 blocked, 2 changes); 0 locks
+held; max independent claimable ready 14; drafts 58 synced (0 proposed, 0
+approved). The 2 `changes` cards: RD-037 (PR #344, test
+`tests/ui/UI-022.test.ts:685` depot order: water road tile gives noRoute) and
+UI-059 (PR #342, QA-008 `@container` in `src/style.css`).
 **Pilot 2 result:** pending.
