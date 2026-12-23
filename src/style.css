@@ -1,4 +1,8 @@
 :root {
+  --ui-scale: 1;
+  --ui-scale-inverse: 1;
+  --ui-vw: calc(100vw * var(--ui-scale-inverse, 1));
+  --ui-vh: calc(100vh * var(--ui-scale-inverse, 1));
   --panel-bg: rgba(15, 23, 32, 0.84);
   --panel-border: rgba(255, 255, 255, 0.12);
   --text: #eaf1f7;
@@ -41,8 +45,42 @@ body {
 #ui {
   position: fixed;
   inset: 0;
+  width: calc(100vw * var(--ui-scale-inverse, 1));
+  height: calc(100vh * var(--ui-scale-inverse, 1));
+  transform: scale(var(--ui-scale, 1));
+  transform-origin: top left;
   pointer-events: none;
   user-select: none;
+}
+
+/* UI-059 interface scale: the menu and settings overlays sit outside #ui, so they get
+   the same layout box and scale. Cards keep their own viewport-based size limits. */
+#main-menu,
+#settings-overlay {
+  width: calc(100vw * var(--ui-scale-inverse, 1));
+  height: calc(100vh * var(--ui-scale-inverse, 1));
+  transform: scale(var(--ui-scale, 1));
+  transform-origin: top left;
+}
+
+#settings-overlay .settings-card {
+  width: min(640px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
+}
+
+#main-menu .menu-card {
+  width: min(460px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
+}
+
+#ui .save-card {
+  width: min(480px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
+}
+
+#ui .onboarding-card {
+  width: min(460px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 32px);
 }
 
 #ui button {
@@ -1503,4 +1541,170 @@ a:focus-visible,
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
   scroll-behavior: auto !important;
+}
+
+/* UI-059 interface scale layout. The scaled HUD is laid out in the inverse space
+   (--ui-vw / --ui-vh), so viewport units and the side columns stay inside the viewport
+   at 125% and 150%, and the columns start below a wrapped top bar. */
+#ui #top-bar {
+  max-width: calc(var(--ui-vw) - 24px);
+}
+
+#ui #help {
+  max-width: calc(var(--ui-vw) - 32px);
+}
+
+#ui #toast {
+  max-width: min(520px, calc(var(--ui-vw) - 32px));
+}
+
+#ui .tutorial-panel {
+  max-width: calc(var(--ui-vw) - 24px);
+}
+
+#ui #left-column,
+#ui #right-column {
+  top: var(--ui-top-offset, 84px);
+  max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#ui #hud-host {
+  top: var(--ui-top-offset, 84px);
+  width: min(520px, calc(var(--ui-vw) - 620px));
+  max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+}
+
+/* Keep the HUD host centered in compact layouts, including the 761-900px viewport band
+   where hudShell.css switches it to edge-anchored full width for the unscaled layout. */
+:root.ui-compact #ui #hud-host {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(500px, calc(var(--ui-vw) - 580px));
+}
+
+:root.ui-large #ui #hud-host {
+  width: min(600px, calc(var(--ui-vw) - 660px));
+}
+
+/* Scaled compact layouts: polish.css shortens the left column while the tutorial is
+   visible using real viewport units. Keep that cap in the inverse layout space at the
+   scales where the layout is shorter than the viewport, leaving room for the 250px
+   compact tutorial panel in the lower-left corner. One rule per fallback because
+   browsers without :has() drop a selector list that contains it. */
+:root[data-ui-scale='125'].ui-compact #ui:has(.tutorial-panel:not(.hidden)) #left-column,
+:root[data-ui-scale='150'].ui-compact #ui:has(.tutorial-panel:not(.hidden)) #left-column {
+  max-height: calc(var(--ui-vh) - var(--ui-top-offset, 66px) - 274px);
+}
+
+:root[data-ui-scale='125'].ui-compact.tutorial-visible #ui #left-column,
+:root[data-ui-scale='150'].ui-compact.tutorial-visible #ui #left-column {
+  max-height: calc(var(--ui-vh) - var(--ui-top-offset, 66px) - 274px);
+}
+
+/* On very short scaled layouts the tutorial panel also yields room below a wrapped top bar. */
+:root[data-ui-scale='125'].ui-compact #ui .tutorial-panel,
+:root[data-ui-scale='150'].ui-compact #ui .tutorial-panel {
+  max-height: min(250px, calc(var(--ui-vh) - var(--ui-top-offset, 66px) - 24px));
+}
+
+/* Narrow layout space: the scaled HUD is at most 760px wide (layout width = 100vw / scale).
+   Plain width media queries keyed by the root scale attribute replace container queries so
+   the browser baseline in QA-008 stays intact. */
+@media (max-width: 684px) {
+  :root[data-ui-scale='90'] #ui #left-column,
+  :root[data-ui-scale='90'] #ui #right-column {
+    width: min(180px, calc((var(--ui-vw) - 32px) / 2));
+  }
+
+  :root[data-ui-scale='90'] #ui #hud-host {
+    left: 12px;
+    right: 12px;
+    top: var(--ui-top-offset, 84px);
+    bottom: 12px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+  }
+
+  :root[data-ui-scale='90'] #ui .tutorial-panel {
+    left: 12px;
+    width: min(238px, calc(var(--ui-vw) - 24px));
+  }
+}
+
+@media (max-width: 760px) {
+  :root:not([data-ui-scale]) #ui #left-column,
+  :root[data-ui-scale='100'] #ui #left-column,
+  :root:not([data-ui-scale]) #ui #right-column,
+  :root[data-ui-scale='100'] #ui #right-column {
+    width: min(180px, calc((var(--ui-vw) - 32px) / 2));
+  }
+
+  :root:not([data-ui-scale]) #ui #hud-host,
+  :root[data-ui-scale='100'] #ui #hud-host {
+    left: 12px;
+    right: 12px;
+    top: var(--ui-top-offset, 84px);
+    bottom: 12px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+  }
+
+  :root:not([data-ui-scale]) #ui .tutorial-panel,
+  :root[data-ui-scale='100'] #ui .tutorial-panel {
+    left: 12px;
+    width: min(238px, calc(var(--ui-vw) - 24px));
+  }
+}
+
+@media (max-width: 950px) {
+  :root[data-ui-scale='125'] #ui #left-column,
+  :root[data-ui-scale='125'] #ui #right-column {
+    width: min(180px, calc((var(--ui-vw) - 32px) / 2));
+  }
+
+  :root[data-ui-scale='125'] #ui #hud-host {
+    left: 12px;
+    right: 12px;
+    top: var(--ui-top-offset, 84px);
+    bottom: 12px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+  }
+
+  :root[data-ui-scale='125'] #ui .tutorial-panel {
+    left: 12px;
+    width: min(238px, calc(var(--ui-vw) - 24px));
+  }
+}
+
+@media (max-width: 1140px) {
+  :root[data-ui-scale='150'] #ui #left-column,
+  :root[data-ui-scale='150'] #ui #right-column {
+    width: min(180px, calc((var(--ui-vw) - 32px) / 2));
+  }
+
+  :root[data-ui-scale='150'] #ui #hud-host {
+    left: 12px;
+    right: 12px;
+    top: var(--ui-top-offset, 84px);
+    bottom: 12px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    max-height: calc(var(--ui-vh) - var(--ui-top-offset, 84px) - 12px);
+  }
+
+  :root[data-ui-scale='150'] #ui .tutorial-panel {
+    left: 12px;
+    width: min(238px, calc(var(--ui-vw) - 24px));
+  }
 }

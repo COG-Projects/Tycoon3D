@@ -12,7 +12,7 @@ import {
 
 // UI-012 settings and accessibility.
 //
-// Settings cover sound, graphics/accessibility, camera, labels and keybinds.
+// Settings cover sound, graphics/accessibility, camera, labels, keybinds and interface scale.
 // All values live in one versioned localStorage record; the top bar sound
 // controls (owned by the audio module) stay in sync through DOM events, so the
 // audio module keeps its own storage key and behavior.
@@ -22,6 +22,10 @@ export const SETTINGS_VERSION = 1;
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export const GRAPHICS_QUALITIES: readonly GraphicsQuality[] = Object.freeze(['low', 'medium', 'high']);
+
+export type InterfaceScale = 90 | 100 | 125 | 150;
+export const INTERFACE_SCALES: readonly InterfaceScale[] = Object.freeze([90, 100, 125, 150]);
+export const DEFAULT_INTERFACE_SCALE: InterfaceScale = 100;
 
 export interface SoundPreferences {
   muted: boolean;
@@ -53,6 +57,7 @@ export interface GameSettings {
   camera: CameraPreferences;
   labels: LabelPreferences;
   keybinds: KeybindMap;
+  interfaceScale: InterfaceScale;
 }
 
 export type SettingsSection = 'sound' | 'graphics' | 'camera' | 'labels' | 'keybinds';
@@ -71,6 +76,7 @@ export const DEFAULT_GAME_SETTINGS: Readonly<GameSettings> = Object.freeze({
   camera: Object.freeze({ zoomSpeed: 1, invertZoom: false, fieldOfView: 45 }),
   labels: Object.freeze({ visible: true, showDistant: true }),
   keybinds: Object.freeze({ ...createDefaultKeybinds() }) as KeybindMap,
+  interfaceScale: DEFAULT_INTERFACE_SCALE,
 });
 
 export function createDefaultSettings(): GameSettings {
@@ -80,6 +86,7 @@ export function createDefaultSettings(): GameSettings {
     camera: { ...DEFAULT_GAME_SETTINGS.camera },
     labels: { ...DEFAULT_GAME_SETTINGS.labels },
     keybinds: createDefaultKeybinds(),
+    interfaceScale: DEFAULT_INTERFACE_SCALE,
   };
 }
 
@@ -97,6 +104,12 @@ function finiteNumber(value: unknown, fallback: number): number {
 
 function boolOr(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
+}
+
+export function normalizeInterfaceScale(value: unknown): InterfaceScale {
+  return (INTERFACE_SCALES as readonly unknown[]).includes(value)
+    ? (value as InterfaceScale)
+    : DEFAULT_INTERFACE_SCALE;
 }
 
 export function normalizeSettings(value: unknown): GameSettings {
@@ -137,7 +150,8 @@ export function normalizeSettings(value: unknown): GameSettings {
   };
 
   const keybinds = normalizeKeybinds(value.keybinds);
-  return { sound, graphics, camera, labels, keybinds };
+  const interfaceScale = normalizeInterfaceScale(value.interfaceScale);
+  return { sound, graphics, camera, labels, keybinds, interfaceScale };
 }
 
 function storageOrNull(): Storage | null {
@@ -211,6 +225,55 @@ export function applyCameraFieldOfView(
   return next;
 }
 
+interface StyleLike {
+  setProperty?: (name: string, value: string) => void;
+  [key: string]: unknown;
+}
+
+interface TopBarLike {
+  getBoundingClientRect?: () => { bottom: number; height: number };
+}
+
+// UI-059 interface scale. Write the scale factor and its inverse as CSS variables on
+// <html>; style.css scales the HUD and overlays and lays them out in the inverse
+// (unscaled) space so scaled pixels still fit the viewport. The side columns start
+// below the top bar, so measure its layout-space bottom edge as the top offset. The
+// base tops (66 compact, 84 regular, 92 large) mirror the column tops in
+// src/ui/panels/polish.css.
+export function applyInterfaceScale(scale: unknown, doc: Document = document): InterfaceScale {
+  const next = normalizeInterfaceScale(scale);
+  const rootEl = doc?.documentElement as
+    | (HTMLElement & { dataset?: DOMStringMap; style?: StyleLike })
+    | null
+    | undefined;
+  if (!rootEl) return next;
+  const factor = next / 100;
+  if (rootEl.dataset) rootEl.dataset.uiScale = String(next);
+  const style = rootEl.style;
+  if (style) {
+    const write = (name: string, value: string): void => {
+      if (typeof style.setProperty === 'function') style.setProperty(name, value);
+      else style[name] = value;
+    };
+    write('--ui-scale', String(factor));
+    write('--ui-scale-inverse', String(1 / factor));
+    const topBar = doc.getElementById?.('top-bar') as TopBarLike | null;
+    if (topBar && typeof topBar.getBoundingClientRect === 'function') {
+      const rect = topBar.getBoundingClientRect();
+      if (rect && Number.isFinite(rect.bottom) && rect.height > 0) {
+        const baseTop = rootEl.classList?.contains('ui-compact')
+          ? 66
+          : rootEl.classList?.contains('ui-large')
+            ? 92
+            : 84;
+        const offset = Math.max(baseTop, Math.ceil(rect.bottom / factor + 12));
+        write('--ui-top-offset', `${offset}px`);
+      }
+    }
+  }
+  return next;
+}
+
 // --- Sound bridge to the top bar controls owned by the audio module. -------
 
 function soundDom(doc: Document, id: string): HTMLElement | null {
@@ -276,6 +339,7 @@ interface SettingsElements {
   soundSfxValue: HTMLElement;
   soundAmbienceValue: HTMLElement;
   graphicsQuality: HTMLSelectElement;
+  interfaceScale: HTMLSelectElement | null;
   reducedMotion: HTMLInputElement;
   highContrast: HTMLInputElement;
   cameraZoom: HTMLInputElement;
@@ -339,6 +403,7 @@ export class SettingsController {
   private captureAction: KeybindActionId | null = null;
   private lastFocused: HTMLElement | null = null;
   private applyingSound = false;
+  private layoutObserver: { observe?: (target: Element) => void; disconnect?: () => void } | null = null;
 
   constructor(options: SettingsControllerOptions = {}) {
     this.doc = options.document ?? document;
@@ -362,6 +427,7 @@ export class SettingsController {
       soundSfxValue: this.byId('settings-sound-sfx-value'),
       soundAmbienceValue: this.byId('settings-sound-ambience-value'),
       graphicsQuality: this.byId('settings-graphics-quality'),
+      interfaceScale: (this.doc.getElementById('settings-interface-scale') as HTMLSelectElement | null) ?? null,
       reducedMotion: this.byId('settings-graphics-reduced-motion'),
       highContrast: this.byId('settings-graphics-high-contrast'),
       cameraZoom: this.byId('settings-camera-zoom'),
@@ -396,6 +462,7 @@ export class SettingsController {
     this.renderAll();
     this.applyDocumentPreferences();
     this.applySoundToDom();
+    this.watchLayout();
     this.callbacks.onApply?.(this.snapshotSettings(), SETTINGS_SECTIONS, true);
   }
 
@@ -459,6 +526,7 @@ export class SettingsController {
       camera: Object.freeze({ ...s.camera }),
       labels: Object.freeze({ ...s.labels }),
       keybinds: this.keybinds.bindings,
+      interfaceScale: s.interfaceScale,
     });
   }
 
@@ -479,6 +547,7 @@ export class SettingsController {
       on(input, 'change', () => this.onSoundControlChanged());
     }
     on(this.els.graphicsQuality, 'change', () => this.onGraphicsControlChanged());
+    on(this.els.interfaceScale, 'change', () => this.onInterfaceScaleChanged());
     on(this.els.reducedMotion, 'change', () => this.onGraphicsControlChanged());
     on(this.els.highContrast, 'change', () => this.onGraphicsControlChanged());
 
@@ -569,6 +638,18 @@ export class SettingsController {
     this.notify(['graphics']);
   }
 
+  private onInterfaceScaleChanged(): void {
+    if (!this.els.interfaceScale) return;
+    this.settings = {
+      ...this.settings,
+      interfaceScale: normalizeInterfaceScale(Number(this.els.interfaceScale.value)),
+    };
+    this.renderGraphicsControls();
+    this.persist();
+    this.applyDocumentPreferences();
+    this.notify(['graphics']);
+  }
+
   private onCameraControlChanged(): void {
     const zoomSpeed = clamp(Number(this.els.cameraZoom.value) / 100, 0.5, 2);
     const fieldOfView = clamp(Number(this.els.cameraFov.value), 30, 75);
@@ -622,6 +703,9 @@ export class SettingsController {
   private renderGraphicsControls(): void {
     const graphics = this.settings.graphics;
     this.els.graphicsQuality.value = graphics.quality;
+    if (this.els.interfaceScale) {
+      this.els.interfaceScale.value = String(this.settings.interfaceScale);
+    }
     this.els.reducedMotion.checked = graphics.reducedMotion;
     this.els.highContrast.checked = graphics.highContrast;
   }
@@ -643,6 +727,34 @@ export class SettingsController {
     this.els.labelsDistant.checked = labels.showDistant;
   }
 
+  private reapplyInterfaceScale(): void {
+    applyInterfaceScale(this.settings.interfaceScale, this.doc);
+  }
+
+  // Keep the measured top-bar offset in step with window resizes and with top-bar
+  // wrapping when the interface scale changes.
+  private watchLayout(): void {
+    if (this.layoutObserver) return;
+    const resizeTarget = this.win as
+      | (SettingsWindowLike & { addEventListener?: (type: string, listener: () => void) => void })
+      | null;
+    resizeTarget?.addEventListener?.('resize', () => this.reapplyInterfaceScale());
+    const Observer = (
+      globalThis as {
+        ResizeObserver?: new (callback: () => void) => {
+          observe?: (target: Element) => void;
+          disconnect?: () => void;
+        };
+      }
+    ).ResizeObserver;
+    const topBar = this.doc.getElementById?.('top-bar');
+    if (typeof Observer === 'function' && topBar) {
+      const observer = new Observer(() => this.reapplyInterfaceScale());
+      observer.observe?.(topBar as Element);
+      this.layoutObserver = observer;
+    }
+  }
+
   private applyDocumentPreferences(): void {
     const rootEl = this.doc.documentElement;
     if (!rootEl) return;
@@ -652,6 +764,7 @@ export class SettingsController {
       rootEl.dataset.reduceMotion = this.settings.graphics.reducedMotion ? 'true' : 'false';
       rootEl.dataset.contrast = this.settings.graphics.highContrast ? 'high' : 'normal';
     }
+    applyInterfaceScale(this.settings.interfaceScale, this.doc);
   }
 
   private renderKeybinds(): void {
