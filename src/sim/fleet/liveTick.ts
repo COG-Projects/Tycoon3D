@@ -35,6 +35,7 @@ import {
   type StopDwellRequest,
   type StopInfo,
   type StopService,
+  type LiveTruckRoadRules,
 } from './stateMachine';
 import {
   ageHubStoreCargo,
@@ -52,6 +53,12 @@ import {
   type LiveRailRuntime,
 } from './liveMovement';
 import { RailBlockController, RailPathCache } from '../rail/path';
+import { createCongestionModel, type CongestionModel } from '../roads/congestion';
+import { createFlowTracker, type FlowTracker } from '../roads/flow';
+import { createRoadGraph, type RoadGraph, type RoadSurface } from '../roads/graph';
+import { readRoadUpkeepState } from '../roads/maintenance';
+import { readOneWayState } from '../roads/oneway';
+import { createTruckRoadPlanner, type TruckRoadPlanner } from '../roads/pathCache';
 import {
   abandonBay,
   beginService,
@@ -98,6 +105,14 @@ export interface LiveFleetRuntime extends LiveRailRuntime {
   // Stop queue status per vehicle, refreshed once per tick (FLT-037).
   stopQueueCache: Map<number, { stopId: number; status: 'waiting' | 'reserved' | 'servicing' }>;
   queueNormalized: boolean;
+  // RD-037 live truck road rules: cached graph, planner, per-tick flow and congestion. Runtime
+  // only, never saved.
+  roadGraph: RoadGraph | null;
+  roadGraphVersion: number | null;
+  roadRuleSignature: string | null;
+  roadPlanner: TruckRoadPlanner;
+  roadFlow: FlowTracker;
+  roadCongestion: CongestionModel;
 }
 
 function companyIdOf(state: GameState): number {
@@ -125,6 +140,14 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     railBlocksVersion: null,
     stopQueueCache: new Map(),
     queueNormalized: false,
+    roadGraph: null,
+    roadGraphVersion: null,
+    roadRuleSignature: null,
+    roadPlanner: createTruckRoadPlanner(),
+    roadFlow: createFlowTracker(
+      Number.isInteger(state.mapSize) && state.mapSize >= 1 ? { mapSize: state.mapSize } : {},
+    ),
+    roadCongestion: createCongestionModel(),
   };
 }
 
@@ -1004,6 +1027,70 @@ function createLiveStopService(ctx: SimContext, definitions: readonly Stop[]): S
   };
 }
 
+function isRoadSurface(value: unknown): value is RoadSurface {
+  return value === 'dirt' || value === 'paved' || value === 'highway';
+}
+
+// One-way marks and surface upgrades change road legality or cost without a road tile edit,
+// so include them in the rule signature used to bump the graph version.
+function liveRoadRuleSignature(state: GameState): string {
+  const oneWay = readOneWayState(state);
+  const upkeep = readRoadUpkeepState(state);
+  return JSON.stringify({
+    oneWay: oneWay ? { tiles: oneWay.tiles, edges: oneWay.edges } : null,
+    surfaces: upkeep
+      ? upkeep.surfaces.map((entry) => [entry.y * state.mapSize + entry.x, entry.surface])
+      : [],
+  });
+}
+
+function liveRoadSurfaceMap(state: GameState): Map<number, RoadSurface> {
+  const map = new Map<number, RoadSurface>();
+  const upkeep = readRoadUpkeepState(state);
+  if (!upkeep) return map;
+  const size = state.mapSize;
+  for (const entry of upkeep.surfaces) {
+    if (isRoadSurface(entry.surface)) map.set(entry.y * size + entry.x, entry.surface);
+  }
+  return map;
+}
+
+// Keep one live road graph per runtime. Road edits bump ctx.graphVersion; one-way and surface
+// edits bump it here so driving trucks re-check or replan their current leg.
+function syncLiveRoadRuntime(ctx: SimContext, runtime: LiveFleetRuntime): RoadGraph | null {
+  const state = ctx.state;
+  const size = state.mapSize;
+  if (
+    !Number.isInteger(size) ||
+    size < 1 ||
+    !Array.isArray(state.roads) ||
+    state.roads.length !== size * size ||
+    !Array.isArray(state.heights) ||
+    state.heights.length !== size * size
+  ) {
+    runtime.roadGraph = null;
+    runtime.roadGraphVersion = null;
+    runtime.roadRuleSignature = null;
+    return null;
+  }
+  const signature = liveRoadRuleSignature(state);
+  if (runtime.roadRuleSignature === null) {
+    runtime.roadRuleSignature = signature;
+  } else if (runtime.roadRuleSignature !== signature) {
+    runtime.roadRuleSignature = signature;
+    ctx.graphVersion += 1;
+  }
+  if (!runtime.roadGraph || runtime.roadGraphVersion !== ctx.graphVersion) {
+    const surfaces = liveRoadSurfaceMap(state);
+    runtime.roadGraph = createRoadGraph(
+      { state, graphVersion: ctx.graphVersion },
+      { surface: (index) => surfaces.get(index) ?? 'dirt' },
+    );
+    runtime.roadGraphVersion = ctx.graphVersion;
+  }
+  return runtime.roadGraph;
+}
+
 // Advance the live fleet by one tick. The legacy truck mirror is ticked by advanceTruck and is
 // skipped here.
 export function tickLiveFleet(
@@ -1066,12 +1153,23 @@ export function tickLiveFleet(
 
   const { infos, definitions } = collectLiveStops(state);
   reconcileLiveStopBays(ctx, infos, runtime);
+  const roadGraph = syncLiveRoadRuntime(ctx, runtime);
+  runtime.roadFlow.beginTick();
+  const liveRoadRules: LiveTruckRoadRules | null = roadGraph
+    ? {
+        graph: roadGraph,
+        planner: runtime.roadPlanner,
+        oneWay: readOneWayState(state),
+        congestion: runtime.roadCongestion,
+        flow: runtime.roadFlow,
+      }
+    : null;
   const roadWorld: StateMachineWorld = {
     mapSize: state.mapSize,
     roads: state.roads,
     stops: [...infos, ...collectLiveDepotStops(state)],
     version: ctx.graphVersion,
-    data: { state, rail: runtime },
+    data: { state, rail: runtime, roadRules: liveRoadRules },
   };
   // Trains follow the rail graph version: a road edit bumps ctx.graphVersion but must not
   // replan trains. Rail edits bump state.rail.graphVersion.
@@ -1108,5 +1206,29 @@ export function tickLiveFleet(
     if (!runtime.arrivedThisTick.has(vehicle.id)) {
       runtime.legDriven.set(vehicle.id, (runtime.legDriven.get(vehicle.id) ?? 0) + distance);
     }
+    // RD-037: each live truck tile step feeds the directed road flow edge. The congestion
+    // view updates after the tick and feeds the next leg choices without forcing a replan.
+    const size = state.mapSize;
+    if (
+      roadGraph &&
+      vehicle.transport === 'truck' &&
+      distance === 1 &&
+      Number.isInteger(size) &&
+      size >= 1 &&
+      before.x >= 0 &&
+      before.y >= 0 &&
+      before.x < size &&
+      before.y < size &&
+      vehicle.tile.x >= 0 &&
+      vehicle.tile.y >= 0 &&
+      vehicle.tile.x < size &&
+      vehicle.tile.y < size
+    ) {
+      runtime.roadFlow.recordEdgeTrip(
+        before.y * size + before.x,
+        vehicle.tile.y * size + vehicle.tile.x,
+      );
+    }
   }
+  if (roadGraph) runtime.roadCongestion.loadFlow(runtime.roadFlow.snapshot());
 }
