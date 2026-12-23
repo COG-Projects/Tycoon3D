@@ -1,5 +1,6 @@
 import { CARGO_BY_ID } from '../src/data/cargo/catalog';
 import { COSTS } from '../src/data/costs';
+import { DEFAULT_ROAD_SURFACE, ROAD_SURFACE_IDS } from '../src/data/roads';
 import { INDUSTRY_BY_ID, INDUSTRY_CHAINS, RECIPE_BY_ID } from '../src/data/industries/catalog';
 import { SETTINGS } from '../src/data/settings';
 import { AIRCRAFT_VEHICLE_TYPES } from '../src/data/vehicles/aircraft';
@@ -23,6 +24,11 @@ import { getSimCargo } from '../src/sim/cargo/types';
 import { getVehicleCapacity } from '../src/sim/fleet/stats';
 import { RAIL_RULES } from '../src/sim/rail/graph';
 import { RAIL_STATION_RULES } from '../src/sim/rail/stations';
+import {
+  calculateRoadUpkeepCost,
+  estimateRoadPayback,
+  getRoadUpkeepPerTilePerDay,
+} from '../src/sim/roads/maintenance';
 import { DOCK_KIND_DEFS } from '../src/sim/water/docks';
 
 // Balance test harness for QA-005 (amended by FLT-015 section 12 and ECO-016).
@@ -196,7 +202,12 @@ export interface RouteBalance {
   purchaseCost: number;
   infrastructureCost: number;
   upfrontCost: number;
+  // Vehicle running cost plus daily road upkeep.
   runningCostPerDay: number;
+  // Vehicle running cost alone per game day, before road upkeep.
+  vehicleRunningCostPerDay: number;
+  // Daily road upkeep from the retuned ECO-022 rates (zero for non-road modes).
+  roadUpkeepPerDay: number;
   dailyProfit: number;
   paybackDays: number | null;
   paybackMinutes: number | null;
@@ -232,7 +243,10 @@ export interface ChainBalance {
   links: readonly ChainLinkBalance[];
   upfrontCost: number;
   revenuePerDay: number;
+  // Link running costs including daily road upkeep.
   runningCostPerDay: number;
+  // Daily road upkeep summed over the chain links.
+  roadUpkeepPerDay: number;
   dailyProfit: number;
   paybackDays: number | null;
   paybackMinutes: number | null;
@@ -356,6 +370,11 @@ function formatSignedMoney(value: number): string {
 
 function formatMinutes(value: number | null): string {
   return value === null ? 'never' : `${value.toFixed(1)} min`;
+}
+
+function formatCents(value: number): string {
+  const sign = value < 0 ? '-' : '';
+  return `${sign}$${Math.abs(value).toFixed(2)}`;
 }
 
 function paybackWindowFor(minutes: number | null): PaybackWindow {
@@ -611,7 +630,23 @@ export function measureRoute(spec: RouteSpec, startingCash: number = BALANCE_DEF
   const infrastructure = infrastructureForUnits(spec.transport, spec.units);
   const infrastructureCost = spec.distanceTiles * infrastructure.perTile + 2 * infrastructure.perStop;
   const upfrontCost = purchaseCost + infrastructureCost;
-  const runningCostPerDay = spec.units.reduce((total, unit) => total + unit.runningCostPerDay, 0);
+  const vehicleRunningCostPerDay = spec.units.reduce(
+    (total, unit) => total + unit.runningCostPerDay,
+    0,
+  );
+  // Road modes pay daily upkeep on their lane tiles at the retuned ECO-022 rates; other
+  // modes run no road tiles and pay none. The payback helper applies the same upkeep
+  // numbers as the maintenance module and the live day-rollover charge.
+  const roadTiles = spec.transport === 'truck' ? spec.distanceTiles : 0;
+  const paybackQuote = estimateRoadPayback({
+    upfrontCost,
+    revenuePerDay,
+    runningCostPerDay: vehicleRunningCostPerDay,
+    roadTiles,
+    surface: DEFAULT_ROAD_SURFACE,
+  });
+  const roadUpkeepPerDay = paybackQuote.upkeepPerDay;
+  const runningCostPerDay = vehicleRunningCostPerDay + roadUpkeepPerDay;
   const cash = simulateFiveYearCash(startingCash, upfrontCost, revenuePerDay, runningCostPerDay);
   const paybackDays = cash.dailyProfit > 0 ? upfrontCost / cash.dailyProfit : null;
   const paybackMinutes = paybackDays === null ? null : paybackDays / GAME_DAYS_PER_MINUTE;
@@ -636,6 +671,8 @@ export function measureRoute(spec: RouteSpec, startingCash: number = BALANCE_DEF
     infrastructureCost,
     upfrontCost,
     runningCostPerDay,
+    vehicleRunningCostPerDay,
+    roadUpkeepPerDay,
     dailyProfit: cash.dailyProfit,
     paybackDays,
     paybackMinutes,
@@ -702,6 +739,7 @@ export function measureChain(
   let upfrontCost = 0;
   let revenuePerDay = 0;
   let runningCostPerDay = 0;
+  let roadUpkeepPerDay = 0;
   for (const spec of chain.links) {
     const link = spec as RouteSpec & { from?: string; to?: string };
     const route = measureRoute(spec, startingCash);
@@ -720,6 +758,7 @@ export function measureChain(
     upfrontCost += route.upfrontCost;
     revenuePerDay += route.revenuePerDay;
     runningCostPerDay += route.runningCostPerDay;
+    roadUpkeepPerDay += route.roadUpkeepPerDay;
   }
   const cash = simulateFiveYearCash(startingCash, upfrontCost, revenuePerDay, runningCostPerDay);
   const paybackDays = cash.dailyProfit > 0 ? upfrontCost / cash.dailyProfit : null;
@@ -731,6 +770,7 @@ export function measureChain(
     upfrontCost,
     revenuePerDay,
     runningCostPerDay,
+    roadUpkeepPerDay,
     dailyProfit: cash.dailyProfit,
     paybackDays,
     paybackMinutes,
@@ -938,6 +978,7 @@ function laneRowLine(row: RouteBalance): string {
   return [
     `    ${row.mode.padEnd(5)} ${row.vehicleName}`,
     `upfront ${formatMoney(row.upfrontCost)}`.padEnd(18),
+    `upkeep ${formatCents(row.roadUpkeepPerDay)}/day`.padEnd(20),
     `route payback ${payback}`.padEnd(30),
     `5y profit ${formatSignedMoney(row.profit5Years)}`.padEnd(24),
     `cash 5y ${formatMoney(row.cashAfter5Years)}`.padEnd(20),
@@ -954,6 +995,7 @@ function chainLine(chain: ChainBalance): string {
   return [
     `  ${chain.id.padEnd(14)} ${String(chain.links.length).padStart(1)} link(s)`.padEnd(24),
     `upfront ${formatMoney(chain.upfrontCost)}`.padEnd(18),
+    `upkeep ${formatCents(chain.roadUpkeepPerDay)}/day`.padEnd(20),
     `payback ${payback}`.padEnd(26),
     `5y chain profit ${formatSignedMoney(chain.profit5Years)}`.padEnd(30),
     `5y cash ${formatMoney(chain.cashAfter5Years)}`.padEnd(22),
@@ -967,6 +1009,14 @@ export function formatBalanceReport(result: BalanceResult): string {
   const lines: string[] = [];
   lines.push(
     `Balance harness (${result.years}-year horizon, ${result.days} game days, starting cash ${formatMoney(result.startingCash)})`,
+  );
+  // Road upkeep numbers come from the maintenance helper, so the report and the module agree.
+  const shortLane = result.lanes.find((lane) => lane.id === 'short_haul');
+  const dirtLaneTiles = shortLane?.distanceTiles ?? 0;
+  lines.push(
+    `Road upkeep rates (retuned, per tile per day): ${ROAD_SURFACE_IDS.map(
+      (surface) => `${surface} ${formatCents(getRoadUpkeepPerTilePerDay(surface))}`,
+    ).join(', ')} | ${dirtLaneTiles}-tile dirt lane ${formatCents(calculateRoadUpkeepCost({ dirt: dirtLaneTiles }, 1))}/day`,
   );
   lines.push('');
   lines.push('Route lanes (route payback = upfront / daily net):');

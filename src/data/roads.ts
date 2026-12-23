@@ -6,6 +6,13 @@ import { COSTS } from './costs';
 //
 // upgradeCostPerTile is the cost per tile to upgrade from the previous tier into this one:
 // dirt -> paved 250, paved -> highway 450 (dirt -> highway 700).
+//
+// upkeepPerTilePerDay holds the retuned daily road upkeep rates (ECO-022): dirt $0.05,
+// paved $0.12 and highway $0.25 per tile per game day. They are much lower than the RD-006
+// maintenancePerTilePerDay table so an 18-tile lane stays inside the 5-15 minute payback
+// window (docs/design/analysis-openttd-economy-reference.md section 5.6). The maintenance
+// helper applies these rates for daily upkeep; maintenancePerTilePerDay stays as the
+// RD-006 30-day periodic maintenance table.
 
 export const ROAD_SURFACE_IDS = ['dirt', 'paved', 'highway'] as const;
 export type RoadSurfaceId = (typeof ROAD_SURFACE_IDS)[number];
@@ -19,8 +26,10 @@ export interface RoadSurfaceDef {
   readonly upgradeCostPerTile: number;
   // Maximum vehicle speed in tiles per second on this surface.
   readonly speedLimitTilesPerSec: number;
-  // Daily upkeep for one tile of this surface.
+  // Daily upkeep for one tile of this surface (RD-006 maintenance table).
   readonly maintenancePerTilePerDay: number;
+  // Retuned daily road upkeep for one tile of this surface (ECO-022).
+  readonly upkeepPerTilePerDay: number;
 }
 
 export const DEFAULT_ROAD_SURFACE: RoadSurfaceId = 'dirt';
@@ -33,6 +42,7 @@ export const ROAD_SURFACE_DEFS: readonly RoadSurfaceDef[] = Object.freeze([
     upgradeCostPerTile: 0,
     speedLimitTilesPerSec: 1.8,
     maintenancePerTilePerDay: 0.4,
+    upkeepPerTilePerDay: 0.05,
   }),
   Object.freeze({
     id: 'paved',
@@ -41,6 +51,7 @@ export const ROAD_SURFACE_DEFS: readonly RoadSurfaceDef[] = Object.freeze([
     upgradeCostPerTile: 250,
     speedLimitTilesPerSec: 2.8,
     maintenancePerTilePerDay: 1,
+    upkeepPerTilePerDay: 0.12,
   }),
   Object.freeze({
     id: 'highway',
@@ -49,6 +60,7 @@ export const ROAD_SURFACE_DEFS: readonly RoadSurfaceDef[] = Object.freeze([
     upgradeCostPerTile: 450,
     speedLimitTilesPerSec: 3.6,
     maintenancePerTilePerDay: 2.2,
+    upkeepPerTilePerDay: 0.25,
   }),
 ]);
 
