@@ -7,6 +7,7 @@ import {
   isRoadSurfaceId,
   type RoadSurfaceId,
 } from '../../data/roads';
+import { SETTINGS } from '../../data/settings';
 import { LEDGER_NOTE_MAX, recordMaintenanceExpense, recordUpgradeExpense } from '../economy/ledger';
 import {
   ROAD_COST_RULES,
@@ -702,4 +703,139 @@ export function upgradeRoadTile(
     target = next;
   }
   return upgradeRoadTiles(state, [{ x, y }], target, options);
+}
+
+// --- ECO-022 live daily road upkeep rates and payback helper ---
+
+// The retuned daily road upkeep rates live in src/data/roads.ts (upkeepPerTilePerDay):
+// dirt $0.05, paved $0.12, highway $0.25 per tile per game day. These helpers are the one
+// source for daily upkeep money. scripts/balance.ts and the live day-rollover charge
+// (ECO-023) read them, so the harness and the game report the same upkeep numbers.
+//
+// One game day is 20 ticks at 10 ticks per second: 2 real seconds at 1x speed, so 30 game
+// days pass per real minute (same rule as docs/design/fleet.md section 11 and the harness).
+export const ROAD_GAME_DAYS_PER_MINUTE = 60 / (SETTINGS.ticksPerDay / SETTINGS.ticksPerSecond);
+export const ROAD_PAYBACK_WINDOW_MINUTES = Object.freeze({ min: 5, max: 15 });
+
+export type RoadPaybackWindow = 'within' | 'below' | 'above' | 'never';
+
+export interface RoadPaybackInput {
+  // Purchase price plus infrastructure built for the lane.
+  readonly upfrontCost: number;
+  // Cargo payment earned per game day.
+  readonly revenuePerDay: number;
+  // Vehicle running cost per game day, without road upkeep.
+  readonly runningCostPerDay: number;
+  // Road tiles the lane uses. Zero for modes that do not run on roads.
+  readonly roadTiles: number;
+  // Surface of the lane road. Defaults to dirt.
+  readonly surface?: RoadSurfaceId;
+}
+
+export interface RoadPaybackQuote {
+  readonly surface: RoadSurfaceId;
+  readonly roadTiles: number;
+  readonly upkeepPerTilePerDay: number;
+  readonly upkeepPerDay: number;
+  // Vehicle running cost plus road upkeep per game day.
+  readonly dailyRunningCost: number;
+  readonly dailyProfit: number;
+  readonly paybackDays: number | null;
+  readonly paybackMinutes: number | null;
+  readonly paybackWindow: RoadPaybackWindow;
+}
+
+function nonNegativeCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value);
+}
+
+function upkeepDayCount(days: unknown): number {
+  if (typeof days !== 'number' || !Number.isFinite(days) || days < 0) {
+    throw new Error('Upkeep days must be a non-negative finite number.');
+  }
+  return Math.floor(days);
+}
+
+function roundCents(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** Daily road upkeep rate for one tile of a surface, retuned for the payback window. */
+export function getRoadUpkeepPerTilePerDay(surface: RoadSurfaceId = DEFAULT_ROAD_SURFACE): number {
+  if (!isRoadSurfaceId(surface)) {
+    throw new Error(`Unknown road surface: ${String(surface)}.`);
+  }
+  return getRoadSurfaceDef(surface).upkeepPerTilePerDay;
+}
+
+/** Daily upkeep cost for one road surface over a number of tiles and days, to cents. */
+export function getRoadUpkeepCost(surface: RoadSurfaceId, tiles = 1, days = 1): number {
+  const rate = getRoadUpkeepPerTilePerDay(surface);
+  const dayCount = upkeepDayCount(days);
+  return roundCents(rate * nonNegativeCount(tiles) * dayCount);
+}
+
+/** Daily upkeep cost for a whole road network's surface counts over a number of days. */
+export function calculateRoadUpkeepCost(
+  counts: Partial<Record<RoadSurfaceId, number>>,
+  days = 1,
+): number {
+  if (!isRecord(counts)) throw new Error('Road surface counts must be an object.');
+  const dayCount = upkeepDayCount(days);
+  let total = 0;
+  for (const surface of ROAD_SURFACE_IDS) {
+    const tiles = nonNegativeCount(counts[surface]);
+    if (tiles === 0) continue;
+    total += getRoadUpkeepPerTilePerDay(surface) * tiles * dayCount;
+  }
+  return roundCents(total);
+}
+
+/** Payback window class for a payback time in real minutes at 1x speed. */
+export function getRoadPaybackWindow(paybackMinutes: number | null): RoadPaybackWindow {
+  if (paybackMinutes === null || !Number.isFinite(paybackMinutes)) return 'never';
+  if (paybackMinutes < ROAD_PAYBACK_WINDOW_MINUTES.min) return 'below';
+  if (paybackMinutes > ROAD_PAYBACK_WINDOW_MINUTES.max) return 'above';
+  return 'within';
+}
+
+/**
+ * Payback quote for a lane that pays daily road upkeep at the retuned rates: upkeep is added
+ * to the vehicle running cost, then the upfront cost is divided by the net daily profit.
+ */
+export function estimateRoadPayback(input: RoadPaybackInput): RoadPaybackQuote {
+  if (!isRecord(input)) throw new Error('Road payback input must be an object.');
+  const { upfrontCost, revenuePerDay, runningCostPerDay, roadTiles } = input;
+  for (const [label, value] of [
+    ['upfrontCost', upfrontCost],
+    ['revenuePerDay', revenuePerDay],
+    ['runningCostPerDay', runningCostPerDay],
+    ['roadTiles', roadTiles],
+  ] as const) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error(`${label} must be a non-negative finite number.`);
+    }
+  }
+  const surface = input.surface ?? DEFAULT_ROAD_SURFACE;
+  const rate = getRoadUpkeepPerTilePerDay(surface);
+  const tiles = Math.floor(roadTiles);
+  const counts: Partial<Record<RoadSurfaceId, number>> = {};
+  counts[surface] = tiles;
+  const upkeepPerDay = calculateRoadUpkeepCost(counts, 1);
+  const dailyRunningCost = runningCostPerDay + upkeepPerDay;
+  const dailyProfit = revenuePerDay - dailyRunningCost;
+  const paybackDays = dailyProfit > 0 ? upfrontCost / dailyProfit : null;
+  const paybackMinutes = paybackDays === null ? null : paybackDays / ROAD_GAME_DAYS_PER_MINUTE;
+  return Object.freeze({
+    surface,
+    roadTiles: tiles,
+    upkeepPerTilePerDay: rate,
+    upkeepPerDay,
+    dailyRunningCost,
+    dailyProfit,
+    paybackDays,
+    paybackMinutes,
+    paybackWindow: getRoadPaybackWindow(paybackMinutes),
+  });
 }
