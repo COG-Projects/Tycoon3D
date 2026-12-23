@@ -103,6 +103,20 @@ function lower(value: unknown): string {
   return String(value ?? '').toLowerCase();
 }
 
+/** Run marker (`v5-sync-run:<n>`) carried by a coordinator sync PR body, if any. */
+function syncRunMarker(body: unknown): string | null {
+  const match = /v5-sync-run:[^\s`]+/.exec(String(body ?? ''));
+  return match ? match[0] : null;
+}
+
+/** True when a PR body belongs to an earlier coordinator sync run than currentMarker. */
+function isEarlierSyncPull(body: unknown, currentMarker: string): boolean {
+  const text = String(body ?? '');
+  if (!text.includes('Workflow: tooling') || !text.includes('Automated card pool sync (run ')) return false;
+  const runMarker = syncRunMarker(text);
+  return runMarker !== null && runMarker !== currentMarker;
+}
+
 function redactToken(token: string, text: string): string {
   return token ? text.split(token).join('***') : text;
 }
@@ -375,8 +389,9 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
     } else if (ref.status === 200) {
       if (lower(ref.data?.object?.sha) !== headSha) {
         // Force is safe here: execute only reaches this point when no open PR
-        // uses the sync branch (open marker PRs are adopted before this call,
-        // any other open PR on the branch is rejected). After a squash merge
+        // uses the sync branch (open current-marker PRs are adopted and earlier
+        // coordinator sync PRs are closed before this call; any other open PR
+        // on the branch is rejected). After a squash merge
         // the old branch head is not an ancestor of the new base commit, so a
         // fast-forward-only update would fail on every later sync.
         const patched = await rest('PATCH', `/repos/${repo}/git/refs/heads/${encodeBranch(branch)}`, { sha: headSha, force: true });
@@ -679,8 +694,18 @@ export function createGitHubHandlers(options: GitHubHandlersOptions): Record<key
             const branchPulls = (await findPulls(branch, 'all')).filter((row) => row?.head?.ref === branch);
             const openPulls = branchPulls.filter((row) => row?.state === 'open');
             const adopted = openPulls.find((row) => String(row?.body ?? '').includes(marker)) ?? null;
-            if (openPulls.length > 0 && !adopted) {
+            // Earlier coordinator sync PRs (same signature, an older run marker)
+            // are failed sync runs that cannot merge; close them so they do not
+            // block the next run. Unknown open PRs stay untouched and block.
+            const stale = openPulls.filter((row) => row !== adopted && isEarlierSyncPull(row?.body, marker));
+            if (openPulls.some((row) => row !== adopted && !stale.includes(row))) {
               return { status: 'rejected', error: `an open pull request already uses branch ${branch} without this sync marker` };
+            }
+            for (const row of stale) {
+              const closed = await rest('PATCH', `/repos/${repo}/pulls/${row.number}`, { state: 'closed' });
+              if (closed.status === 200 || closed.status === 404 || closed.status === 410) continue;
+              const detail = closed.data?.message ? `: ${closed.data.message}` : '';
+              return { status: 'retry', error: `close stale sync pull request failed with HTTP ${closed.status}${detail}` };
             }
             let pr: any = adopted;
             let headSha = lower(pr?.head?.sha);
