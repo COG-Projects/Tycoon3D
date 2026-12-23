@@ -78,6 +78,34 @@ export function nextMapMode(current: unknown): MapMode {
   return MAP_MODES[(index + 1) % MAP_MODES.length];
 }
 
+// UI-063: the physical key that advances the overlay mode (the live U hotkey).
+export const MAP_MODE_CYCLE_KEY = 'KeyU';
+
+// Minimal keydown shape so DOM events and plain test objects both work.
+export interface MapModeKeyEvent {
+  readonly code?: string;
+  readonly key?: string;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+  readonly repeat?: boolean;
+  readonly target?: unknown;
+  preventDefault?: () => void;
+}
+
+export function isMapModeCycleKey(event: MapModeKeyEvent): boolean {
+  if (event.code === MAP_MODE_CYCLE_KEY) return true;
+  if (typeof event.code === 'string' && event.code.length > 0) return false;
+  return event.key === 'u' || event.key === 'U';
+}
+
+export function isEditableMapModeTarget(target: unknown): boolean {
+  if (!isObj(target)) return false;
+  const tag = typeof target.tagName === 'string' ? target.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') return true;
+  return target.isContentEditable === true;
+}
+
 export interface MapModeRouteLine {
   readonly id: string;
   readonly routeId: number;
@@ -356,6 +384,10 @@ export interface MapModesPanelOptions {
   // Optional live overlay setter (for example LiveViewController.setOverlayMode).
   setOverlayMode?: (overlay: MapOverlayMode) => void;
   notify?: (text: string, kind?: 'info' | 'error') => void;
+  // Optional keydown target (for example window) that binds the U cycle while
+  // mounted. Leave unset when the host already handles KeyU (the live app cycles
+  // the overlay in main.ts and calls syncFromOverlay() instead).
+  keyTarget?: EventTarget | null;
 }
 
 export class MapModesPanel {
@@ -365,8 +397,14 @@ export class MapModesPanel {
   private view: MapModeView | null = null;
   private root: HTMLElement | null = null;
   private buttons: HTMLButtonElement[] = [];
+  private currentEl: HTMLElement | null = null;
   private descriptionEl: HTMLElement | null = null;
   private networkEl: HTMLElement | null = null;
+  private boundKeyTarget: EventTarget | null = null;
+
+  private readonly onKeyDown = (event: Event): void => {
+    this.handleKey(event as unknown as MapModeKeyEvent);
+  };
 
   constructor(options: MapModesPanelOptions = {}) {
     this.options = { ...options };
@@ -385,12 +423,15 @@ export class MapModesPanel {
     this.root = root;
     this.buildDom();
     this.refresh();
+    this.bindKeyTarget();
   }
 
   unmount(): void {
+    this.unbindKeyTarget();
     if (this.root) this.root.replaceChildren();
     this.root = null;
     this.buttons = [];
+    this.currentEl = null;
     this.descriptionEl = null;
     this.networkEl = null;
   }
@@ -398,6 +439,8 @@ export class MapModesPanel {
   private buildDom(): void {
     const container = el('div', 'map-modes');
     const row = el('div', 'map-mode-buttons');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Map mode');
     this.buttons = [];
     for (const mode of MAP_MODES) {
       const info = MAP_MODE_INFO[mode];
@@ -413,12 +456,30 @@ export class MapModesPanel {
       row.append(button);
       this.buttons.push(button);
     }
+    const current = el('span', 'map-mode-current');
+    current.setAttribute('aria-live', 'polite');
     const description = el('p', 'map-mode-description');
     const network = el('div', 'map-mode-network');
+    this.currentEl = current;
     this.descriptionEl = description;
     this.networkEl = network;
-    container.append(row, description, network);
+    container.append(row, current, description, network);
     this.root?.append(container);
+  }
+
+  private bindKeyTarget(): void {
+    const target = this.options.keyTarget ?? null;
+    if (!target || typeof target.addEventListener !== 'function') return;
+    if (this.boundKeyTarget === target) return;
+    this.unbindKeyTarget();
+    target.addEventListener('keydown', this.onKeyDown);
+    this.boundKeyTarget = target;
+  }
+
+  private unbindKeyTarget(): void {
+    if (!this.boundKeyTarget) return;
+    this.boundKeyTarget.removeEventListener('keydown', this.onKeyDown);
+    this.boundKeyTarget = null;
   }
 
   getMode(): MapMode {
@@ -460,6 +521,23 @@ export class MapModesPanel {
     return this.mode;
   }
 
+  // Advance to the next map mode (the U cycle) and return the VIS-026 overlay it selects.
+  cycleOverlay(): MapOverlayMode {
+    this.setMode(nextMapMode(this.mode));
+    return overlayForMapMode(this.mode);
+  }
+
+  // Handle a keydown event. KeyU advances to the next overlay mode; returns true when handled.
+  handleKey(event: MapModeKeyEvent | null | undefined): boolean {
+    if (!event || typeof event !== 'object') return false;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return false;
+    if (isEditableMapModeTarget(event.target)) return false;
+    if (!isMapModeCycleKey(event)) return false;
+    event.preventDefault?.();
+    this.cycleOverlay();
+    return true;
+  }
+
   // Follow an overlay change made elsewhere (for example the U overlay hotkey).
   syncFromOverlay(overlay: unknown): MapMode {
     const next = mapModeForOverlay(overlay);
@@ -476,6 +554,12 @@ export class MapModesPanel {
       const active = button.dataset.mapMode === this.mode;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (this.currentEl) {
+      const info = MAP_MODE_INFO[this.mode];
+      this.currentEl.dataset.mode = this.mode;
+      this.currentEl.dataset.overlay = info.overlay;
+      this.currentEl.textContent = `Current mode: ${info.label}`;
     }
     if (this.descriptionEl) {
       this.descriptionEl.textContent = `${MAP_MODE_INFO[this.mode].label}: ${MAP_MODE_INFO[this.mode].description}`;
@@ -530,5 +614,13 @@ export class MapModesPanel {
 }
 
 export function createMapModesPanel(options: MapModesPanelOptions = {}): MapModesPanel {
+  return new MapModesPanel(options);
+}
+
+// UI-063 overlay mode controller: the mode row, the visible current-mode label
+// and the U cycle. It is MapModesPanel under the card's controller name.
+export { MapModesPanel as OverlayModeController };
+
+export function createOverlayModeController(options: MapModesPanelOptions = {}): MapModesPanel {
   return new MapModesPanel(options);
 }

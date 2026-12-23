@@ -310,6 +310,8 @@ export function buildMinimapView(input: MinimapInput): MinimapView {
 
 export interface MinimapCallbacks {
   onNavigate?: (tile: TileCoord) => void;
+  // UI-063 camera pan callback: called with the tile when the player clicks the minimap.
+  onPan?: (tile: TileCoord) => void;
 }
 
 export interface MinimapOptions extends MinimapCallbacks {
@@ -327,7 +329,7 @@ export class MinimapController {
   private lastInput: MinimapInput | null = null;
 
   constructor(options: MinimapOptions = {}) {
-    this.callbacks = { onNavigate: options.onNavigate };
+    this.callbacks = { onNavigate: options.onNavigate, onPan: options.onPan };
     const size = options.canvasSize;
     this.canvasSize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? Math.round(size) : 160;
   }
@@ -406,6 +408,7 @@ export class MinimapController {
     if (!view || !Number.isInteger(tileX) || !Number.isInteger(tileY)) return false;
     if (tileX < 0 || tileY < 0 || tileX >= view.mapSize || tileY >= view.mapSize) return false;
     this.callbacks.onNavigate?.({ x: tileX, y: tileY });
+    this.callbacks.onPan?.({ x: tileX, y: tileY });
     return true;
   }
 
