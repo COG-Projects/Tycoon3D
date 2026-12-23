@@ -182,6 +182,8 @@ describe('v5 GitHub PR body markers and sync_pr handler with files (C7)', () => 
       commits: [] as any[],
       patches: [] as any[],
       prCreates: 0,
+      prCloses: [] as Array<{ number: number; body: any }>,
+      closeFailures: {} as Record<number, number>,
       nextPr: 77,
       enqueues: 0,
       lastTree: null as any,
@@ -244,6 +246,16 @@ describe('v5 GitHub PR body markers and sync_pr handler with files (C7)', () => 
         return json(201, pr);
       }
       const pullMatch = /^\/repos\/COG-Projects\/Tycoon3D\/pulls\/(\d+)$/.exec(path);
+      if (method === 'PATCH' && pullMatch) {
+        const number = Number(pullMatch[1]);
+        state.prCloses.push({ number, body });
+        const failStatus = state.closeFailures[number];
+        if (failStatus) return json(failStatus, { message: 'close failed' });
+        const target = state.pulls.find((pr) => pr.number === number);
+        if (!target) return json(404, { message: 'Not Found' });
+        target.state = 'closed';
+        return json(200, { ...target, state: 'closed' });
+      }
       if (method === 'GET' && pullMatch) {
         return json(200, {
           number: Number(pullMatch[1]),
@@ -423,6 +435,60 @@ describe('v5 GitHub PR body markers and sync_pr handler with files (C7)', () => 
     expect((blocked as any).error).toMatch(/without this sync marker/);
     expect(fresh.state.prCreates).toBe(0);
     expect(fresh.state.commits.length).toBe(0);
+  });
+
+  function addStaleSyncPr(h: ReturnType<typeof syncHarness>, marker = 'v5-sync-run:10') {
+    h.state.pulls.push({
+      number: 12,
+      node_id: 'PR_12',
+      html_url: 'https://github.com/COG-Projects/Tycoon3D/pull/12',
+      state: 'open',
+      merged_at: null,
+      body: `Workflow: tooling\n\nAutomated card pool sync (run ${marker.split(':')[1]}).\n\nMarker: \`${marker}\`\n\nDigest: \`x\``,
+      head: { ref: 'board/cards-sync', sha: '9'.repeat(40) },
+    });
+  }
+
+  test('an earlier failed coordinator sync PR is closed before the next sync run creates its PR', async () => {
+    const h = syncHarness();
+    addStaleSyncPr(h);
+    const payload11 = { ...h.payload, sync_run_id: 11, marker: 'v5-sync-run:11', digest: 'digest-2' };
+    h.state.gate.mode = 'green';
+    const result = await h.handlers.sync_pr!.execute(payload11, h.ctx);
+    expect(result.status).toBe('done');
+    expect(h.state.prCloses).toEqual([{ number: 12, body: { state: 'closed' } }]);
+    expect(h.state.pulls.find((pr) => pr.number === 12).state).toBe('closed');
+    expect(h.state.prCreates).toBe(1);
+    const created = h.state.pulls.find((pr) => pr.number === 77);
+    expect(created.state).toBe('open');
+    expect(created.body).toContain('v5-sync-run:11');
+    expect(created.body).not.toContain('v5-sync-run:10');
+  });
+
+  test('stale sync PR close treats 404/410 as already gone and retries other failures', async () => {
+    const payload11 = (h: ReturnType<typeof syncHarness>) => ({ ...h.payload, sync_run_id: 11, marker: 'v5-sync-run:11' });
+
+    for (const status of [404, 410]) {
+      const gone = syncHarness();
+      addStaleSyncPr(gone);
+      gone.state.closeFailures[12] = status;
+      const goneResult = await gone.handlers.sync_pr!.execute(payload11(gone), gone.ctx);
+      expect(goneResult.status).toBe('retry'); // gate pending after the PR create
+      expect(gone.state.prCreates).toBe(1);
+      expect(gone.state.commits.length).toBe(1);
+    }
+
+    for (const status of [403, 502]) {
+      const failed = syncHarness();
+      addStaleSyncPr(failed);
+      failed.state.closeFailures[12] = status;
+      const failedResult = await failed.handlers.sync_pr!.execute(payload11(failed), failed.ctx);
+      expect(failedResult.status).toBe('retry');
+      expect((failedResult as any).error).toContain('close stale sync pull request');
+      expect((failedResult as any).error).toContain(`HTTP ${status}`);
+      expect(failed.state.prCreates).toBe(0);
+      expect(failed.state.commits.length).toBe(0);
+    }
   });
 
   test('card PRs carry the Card marker line before the worker body and pass the v5 scope rules', async () => {
