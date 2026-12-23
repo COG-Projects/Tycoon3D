@@ -157,6 +157,7 @@ function flatWorld(size = 8): AmbienceWorld {
 }
 
 function truckSim() {
+  // Fleet state: the live truck is a fleet vehicle in state.vehicles.
   const state = {
     mapSize: 8,
     heights: new Array<number>(64).fill(1),
@@ -164,8 +165,20 @@ function truckSim() {
     tickInDay: 10,
     industries: [],
     towns: [],
-    truck: { id: 1, status: 'idle', tile: { x: 1, y: 1 }, path: [], pathIndex: 0, progress: 0 },
-    vehicles: [],
+    vehicles: [
+      {
+        id: 1,
+        name: 'Truck 1',
+        transport: 'truck',
+        typeId: 'small_truck',
+        status: 'idle',
+        tile: { x: 1, y: 1 },
+        path: [],
+        pathIndex: 0,
+        progress: 0,
+        lastDir: { dx: 1, dy: 0 },
+      },
+    ],
   };
   const sim = {
     state,

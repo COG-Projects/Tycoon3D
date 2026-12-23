@@ -5,6 +5,7 @@ import {
   type NetworkOverlayData,
   type OverlayMode,
 } from './layers/overlays';
+import { findTruckMirror } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 
 // VIS-026 live wiring helpers: overlay modes and camera follow / top-down controls.
@@ -157,14 +158,16 @@ export class LiveViewController {
 
   private resolveSelectedKey(): VehicleKey | null {
     const state = this.sim.state;
-    if (this.selectedKey === 'truck' && state.truck) return 'truck';
+    // Truck data comes from the live truck's fleet vehicle in state.vehicles.
+    const truck = findTruckMirror(state);
+    if (this.selectedKey === 'truck' && truck) return 'truck';
     if (
       typeof this.selectedKey === 'number' &&
       state.vehicles.some((vehicle) => vehicle.id === this.selectedKey)
     ) {
       return this.selectedKey;
     }
-    if (state.truck) return 'truck';
+    if (truck) return 'truck';
     const first = state.vehicles[0];
     return first ? first.id : null;
   }
@@ -172,7 +175,7 @@ export class LiveViewController {
   selectVehicle(key: VehicleKey): void {
     const state = this.sim.state;
     if (key === 'truck') {
-      if (!state.truck) {
+      if (!findTruckMirror(state)) {
         this.notify('No truck to follow. Buy a truck first.', 'error');
         return;
       }
@@ -368,17 +371,18 @@ export class LiveViewController {
     fleetSection.append(make('p', 'live-view-heading', 'Follow a vehicle'));
     const fleetRow = make('div', 'live-view-row', '');
     let anyTarget = false;
-    if (this.sim.state.truck) {
+    const truck = findTruckMirror(this.sim.state);
+    if (truck) {
       anyTarget = true;
       addButton(
         fleetRow,
         'follow:truck',
-        `Follow ${this.sim.state.truck.name}`,
+        `Follow ${truck.name}`,
         this.following && this.followVehicleId === null,
       );
     }
     for (const vehicle of this.sim.state.vehicles) {
-      if (this.sim.state.truck && vehicle.id === this.sim.state.truck.id) continue;
+      if (truck && vehicle.id === truck.id) continue;
       anyTarget = true;
       addButton(
         fleetRow,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getIndustryType, rotateOffset, type IndustryModel } from '../data/industries';
+import { findTruckMirror } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import { FOG_FAR, FOG_NEAR, SKY_COLOR, TILE_SIZE } from './constants';
 import { tileCenterX, tileCenterZ, tileTopY } from './coords';
@@ -423,7 +424,8 @@ function collectEmitters(sim: Simulation, stepIndex: number, trains: readonly Tr
     });
   }
 
-  const truck = sim.state.truck;
+  // Truck dust follows the live truck's fleet vehicle in state.vehicles.
+  const truck = findTruckMirror(sim.state);
   if (truck && truck.status === 'driving') {
     const pose = sim.getTruckPose();
     if (pose && (pose.dirX !== 0 || pose.dirY !== 0)) {

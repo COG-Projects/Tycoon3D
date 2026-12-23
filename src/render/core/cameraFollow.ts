@@ -1,6 +1,7 @@
+import { findTruckMirror } from '../../sim/fleet/state';
 import type { VehicleState } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
-import type { GameState, TileCoord, TruckState } from '../../sim/types';
+import type { GameState, TileCoord } from '../../sim/types';
 import { CameraRig } from '../cameraRig';
 import { WATER_LEVEL } from '../constants';
 import { tileCenterX, tileCenterZ, tileTopY } from '../coords';
@@ -206,8 +207,9 @@ export function readFollowTarget(sim: Simulation, vehicleId: number | null = nul
     return buildFollowTarget(vehicle.id, name, pose, state);
   }
 
-  const truck: TruckState | null | undefined = state.truck;
-  if (!truck || typeof truck !== 'object' || !isTileCoord(truck.tile)) return null;
+  // Truck data comes from the live truck's fleet vehicle in state.vehicles.
+  const truck = findTruckMirror(state);
+  if (!truck || !isTileCoord(truck.tile)) return null;
   const pose = readPose(truck.status, truck.path, truck.pathIndex, truck.progress, truck.tile, truck.lastDir);
   const name = typeof truck.name === 'string' && truck.name.trim().length > 0 ? truck.name : 'Truck';
   return buildFollowTarget(null, name, pose, state);

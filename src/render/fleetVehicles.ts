@@ -52,8 +52,8 @@ import { readCompanyLivery } from './truck';
 // aircraft layers; FleetVehicleRenderer then keeps position proxies for picking, counts
 // and the selection marker instead of drawing a second model.
 //
-// The legacy single truck mirror in state.vehicles is skipped here because the renderer
-// already draws state.truck as its own mesh; that keeps one mesh per vehicle.
+// The live truck's fleet vehicle in state.vehicles is skipped here because the renderer
+// already draws it as its own truck mesh; that keeps one mesh per vehicle.
 
 const VEHICLE_TYPES_BY_ID = new Map<string, VehicleType>();
 for (const list of [ALL_TRUCK_TYPES, RAIL_VEHICLE_TYPES, AIRCRAFT_VEHICLE_TYPES, SHIP_VEHICLE_TYPES]) {

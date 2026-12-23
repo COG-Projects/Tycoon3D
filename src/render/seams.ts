@@ -8,6 +8,7 @@ import type {
   TypedGameEventListener,
 } from '../sim/core/events';
 import type { Simulation } from '../sim/simulation';
+import { findTruckMirror } from '../sim/fleet/state';
 import type {
   DepotState,
   GameState,
@@ -17,7 +18,6 @@ import type {
   TownBuilding,
   TownState,
   TruckPose,
-  TruckState,
 } from '../sim/types';
 import type { RenderLayer } from './contracts';
 
@@ -57,7 +57,7 @@ export interface RenderCompanyView {
 }
 
 // The slice of GameState that the renderer can read. Money flow, ledger, fleet bookkeeping
-// and orders stay out of the render seam.
+// and orders stay out of the render seam. Truck data comes from the fleet vehicles list.
 export type RenderReadableState = Pick<
   GameState,
   | 'seed'
@@ -68,7 +68,7 @@ export type RenderReadableState = Pick<
   | 'depots'
   | 'stations'
   | 'towns'
-  | 'truck'
+  | 'vehicles'
   | 'company'
 >;
 
@@ -182,14 +182,18 @@ function readTruckPose(source: RenderStateSource): RenderTruckPose | null {
 }
 
 function readTruck(source: RenderStateSource): RenderTruckView | null {
-  const t: TruckState | null = source.state.truck;
+  const state = source.state;
+  if (!Array.isArray(state.vehicles)) return null;
+  // Truck data comes from the live truck's fleet vehicle in state.vehicles.
+  const t = findTruckMirror(state as GameState);
   if (!t) return null;
+  const cargo = t.units[0]?.cargo ?? null;
   return Object.freeze({
     id: t.id,
     typeId: t.typeId,
     tile: Object.freeze({ x: t.tile.x, y: t.tile.y }),
-    cargoTypeId: t.cargo ? t.cargo.typeId : null,
-    cargoAmount: t.cargo ? t.cargo.amount : 0,
+    cargoTypeId: cargo ? cargo.typeId : null,
+    cargoAmount: cargo ? cargo.amount : 0,
     alert: t.alert,
     pose: readTruckPose(source),
   });

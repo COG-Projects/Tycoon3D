@@ -823,7 +823,10 @@ describe('FLT-041 legacy single-truck characterization', () => {
     expect(view).not.toBeNull();
     if (!view) return;
     expect(Object.isFrozen(view)).toBe(true);
-    expect(view.id).toBe(truck.id);
+    // FLT-056: the render seam truck view comes from the truck's fleet vehicle, so its id is the fleet vehicle id.
+    const mirror = findTruckMirror(sim.state);
+    expect(mirror).not.toBeNull();
+    expect(view.id).toBe(mirror!.id);
     expect(view.typeId).toBe(truck.typeId);
     expect(view.tile).toEqual(truck.tile);
     expect(view.cargoTypeId).toBeNull();

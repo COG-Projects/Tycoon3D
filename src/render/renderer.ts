@@ -785,7 +785,8 @@ export class Renderer {
     }
     this.lastVehicleCount = vehicles.length;
 
-    const t = sim.state.truck;
+    // Truck data comes from the live truck's fleet vehicle in state.vehicles.
+    const t = mirror;
     const typeId = t ? t.typeId : null;
     // Rebuild the truck mesh when the truck type or the saved company livery changes.
     const visualKey = typeId ? `${typeId}|${getLiveryKey(livery)}` : null;
@@ -804,7 +805,8 @@ export class Renderer {
     }
 
     if (t && this.truckMesh) {
-      const cargoTypeId = t.cargo ? t.cargo.typeId : null;
+      const cargo = t.units[0]?.cargo ?? null;
+      const cargoTypeId = cargo ? cargo.typeId : null;
       if (cargoTypeId !== this.truckCargoTypeId) {
         const cargoBox = this.truckMesh.getObjectByName('cargo');
         if (cargoBox instanceof THREE.Mesh) {
