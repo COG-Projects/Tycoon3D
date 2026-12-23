@@ -3,7 +3,11 @@ import * as installModule from '../../audio/installAudio';
 import { AmbienceBeds } from '../../audio/ambience';
 import { createNoiseBuffer } from '../../audio/synth';
 import type { AmbienceWorld } from '../../audio/ambienceCues';
-import { cameraListenerSource } from '../../audio/positional';
+import {
+  cameraListenerSource,
+  type FollowLike,
+  type RigLike,
+} from '../../audio/positional';
 import {
   getRegisteredPositionalCamera,
   registerPositionalCamera,
@@ -265,6 +269,37 @@ export function wireAudio(sim: Simulation, options: AudioWiringOptions = {}): vo
   ambienceSim = sim;
   const host = options.host ?? null;
   if (host) buildAmbienceForHost(host);
+}
+
+export interface LiveCameraViewState {
+  readonly view?: FollowLike['view'];
+  readonly following?: boolean;
+}
+
+export interface LiveCameraWiring {
+  readonly cameraListener: PositionalCameraProvider;
+  // Unregister the listener when it is still the active positional camera.
+  unregister(): void;
+}
+
+// FND-057: wire the live positional camera listener for the app entry. The listener reads the
+// live camera rig and the current view/follow state every frame. Call it before wireAudio so
+// the first positional mix uses this camera.
+export function wireLiveCamera(
+  rig: RigLike | null | undefined,
+  viewState: () => LiveCameraViewState | null | undefined = () => null,
+): LiveCameraWiring {
+  const follow: FollowLike = {
+    get view() {
+      return viewState()?.view ?? 'orbit';
+    },
+    get following() {
+      return viewState()?.following ?? false;
+    },
+  };
+  const cameraListener = cameraListenerSource(rig, follow);
+  const unregister = registerPositionalCamera(cameraListener);
+  return { cameraListener, unregister };
 }
 
 export { registerPositionalCamera, cameraListenerSource };

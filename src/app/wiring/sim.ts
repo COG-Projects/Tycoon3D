@@ -10,6 +10,7 @@ import type { EventBus } from '../../sim/core/events';
 import type { FleetState } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
 import { createUiSeam, getUiSeam, type UiSeam } from '../../ui/seams';
+import { createErrorBoundary, type ErrorBoundary } from '../errorBoundary';
 
 // FND-013 simulation wiring for the app entry point.
 //
@@ -18,6 +19,29 @@ import { createUiSeam, getUiSeam, type UiSeam } from '../../ui/seams';
 // wrapper, so UI, render and audio (wireAudio) see the same events. The fleet
 // view is the live state fleet from Simulation.fleet; nothing here mutates state
 // directly.
+
+export interface LiveErrorBoundaryOptions {
+  readonly notify?: (text: string, kind?: 'info' | 'error') => void;
+  readonly log?: (message: string, error: unknown) => void;
+  readonly scope?: string;
+}
+
+// FND-057: create the live-loop error boundary for the app entry. The notify callback reads the
+// current HUD (set right after HUD construction), so HUD callbacks can be guarded during startup.
+export function createLiveErrorBoundary(options: LiveErrorBoundaryOptions = {}): ErrorBoundary {
+  return createErrorBoundary(options);
+}
+
+// FND-057: run one simulation tick on the action seam inside the live error boundary. The
+// boundary reports a tick failure once and lets the frame loop keep running and stepping.
+export function stepSimTick(
+  actions: Pick<SimActions, 'tick'>,
+  boundary: Pick<ErrorBoundary, 'run'>,
+): void {
+  boundary.run('frame.tick', () => {
+    actions.tick();
+  });
+}
 
 export interface SimWiringOptions {
   // Use an existing action seam instead of the shared one for this simulation.

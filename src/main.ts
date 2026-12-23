@@ -1,10 +1,9 @@
 import './style.css';
 import './ui/panels/polish.css';
 import './ui/panels/tutorial.css';
-import { createErrorBoundary } from './app/errorBoundary';
 import { installTestHooks } from './app/testHooks';
-import { cameraListenerSource, registerPositionalCamera, wireAudio } from './app/wiring/audio';
-import { wireSim } from './app/wiring/sim';
+import { wireAudio, wireLiveCamera } from './app/wiring/audio';
+import { createLiveErrorBoundary, stepSimTick, wireSim } from './app/wiring/sim';
 import { COSTS } from './data/costs';
 import { getIndustryType } from './data/industries';
 import { getOrientation, nextOrientation, type Orientation } from './data/orientation';
@@ -103,15 +102,9 @@ const renderer = new Renderer(canvas);
 new PolishController();
 let menu: MenuController;
 let liveView: LiveViewController | null = null;
-const cameraListener = cameraListenerSource(renderer.rig, {
-  get view() {
-    return liveView?.view ?? 'orbit';
-  },
-  get following() {
-    return liveView?.following ?? false;
-  },
-});
-registerPositionalCamera(cameraListener);
+// FND-057: the audio controller registers the live camera listener from the rig and the live
+// view state. wireAudio runs before wireSim so both share one event feed and action wrapper.
+wireLiveCamera(renderer.rig, () => liveView);
 const sim = Simulation.newGame();
 wireAudio(sim);
 const wiring = wireSim(sim);
@@ -120,7 +113,7 @@ const actions = wiring.actions;
 // loop and HUD keep running. The notify callback reads hudForErrors, set right after the HUD
 // is constructed, so HUD callbacks can be guarded during construction too.
 let hudForErrors: Hud | null = null;
-const errorBoundary = createErrorBoundary({
+const errorBoundary = createLiveErrorBoundary({
   notify: (text, kind) => {
     hudForErrors?.toast(text, kind ?? 'error');
   },
@@ -2102,9 +2095,8 @@ function frame(now: number): void {
       accumulator += dt * 1000 * speed;
       let steps = 0;
       while (accumulator >= STEP_MS && steps < 40) {
-        errorBoundary.run('frame.tick', () => {
-          actions.tick();
-        });
+        // FND-057: the sim controller runs one tick inside the live error boundary.
+        stepSimTick(actions, errorBoundary);
         accumulator -= STEP_MS;
         steps++;
       }

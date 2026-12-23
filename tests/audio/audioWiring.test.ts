@@ -44,6 +44,8 @@ describe('audio wiring (AUD-002)', () => {
       installAudio: (sim: unknown) => {
         calls.push(sim);
       },
+      // Keep the stub self-contained when AUD-031 runs first in the same test process.
+      getInstalledAudioEngine: () => null,
     }));
     const mod = await import('../../src/app/wiring/audio');
     expect(typeof mod.wireAudio).toBe('function');

@@ -379,10 +379,18 @@ describe('FND-013 app wiring', () => {
       'moveOrder',
       'toggleOrderLoad',
       'clearOrders',
-      'tick',
     ]) {
       expect(source, `actions.${method}`).toContain(`actions.${method}(`);
     }
+
+    // FND-057: the sim controller steps the action seam inside the frame.tick error boundary.
+    const simWiring = stripComments(
+      readFileSync(new URL('../../src/app/wiring/sim.ts', import.meta.url), 'utf8'),
+    );
+    expect(source).toContain('stepSimTick(actions, errorBoundary);');
+    expect(simWiring).toContain('export function stepSimTick(');
+    expect(simWiring).toContain("boundary.run('frame.tick', () => {");
+    expect(simWiring).toContain('actions.tick();');
 
     // No direct facade mutations remain: all writes go through the action seam.
     for (const name of [

@@ -385,21 +385,25 @@ describe('AUD-031 live camera wiring and zoom fade', () => {
     wiring.stop();
   });
 
-  test('main.ts wires the live camera listener with rig and follow state', () => {
+  test('main.ts wires the live camera listener through the audio controller', () => {
     const main = stripComments(read('../../src/main.ts'));
-    expect(main).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio'/);
-    expect(main).toMatch(/import\s*\{[^}]*cameraListenerSource[^}]*\}\s*from\s*'\.\/app\/wiring\/audio'/);
-    expect(main).toMatch(/import\s*\{[^}]*registerPositionalCamera[^}]*\}\s*from\s*'\.\/app\/wiring\/audio'/);
-    expect(main).toContain('cameraListenerSource(renderer.rig');
-    expect(main).toContain("liveView?.view ?? 'orbit'");
-    expect(main).toContain('liveView?.following ?? false');
-    expect(main).toContain('registerPositionalCamera(cameraListener)');
+    expect(main).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(main).toMatch(/import\s*\{[^}]*wireLiveCamera[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(main).toContain('wireLiveCamera(renderer.rig, () => liveView);');
     expect(main).toContain('const sim = Simulation.newGame();\nwireAudio(sim);');
-    expect(main.indexOf('registerPositionalCamera(cameraListener)')).toBeLessThan(
+    expect(main.indexOf('wireLiveCamera(renderer.rig, () => liveView);')).toBeLessThan(
       main.indexOf('wireAudio(sim);'),
     );
     expect(main).not.toMatch(/from\s*'\.\/audio\//);
     const wiringSrc = stripComments(read('../../src/app/wiring/audio.ts'));
+    expect(wiringSrc).toMatch(/export function wireLiveCamera\(/);
+    expect(wiringSrc).toContain('cameraListenerSource(rig, follow)');
+    expect(wiringSrc).toContain("return viewState()?.view ?? 'orbit';");
+    expect(wiringSrc).toContain('return viewState()?.following ?? false;');
+    expect(wiringSrc).toContain('registerPositionalCamera(cameraListener)');
+    expect(wiringSrc.indexOf('cameraListenerSource(rig, follow)')).toBeLessThan(
+      wiringSrc.indexOf('registerPositionalCamera(cameraListener)'),
+    );
     expect(wiringSrc).toContain('getInstalledAudioEngine');
     expect(wiringSrc).toContain('getAmbienceDestination');
     expect(wiringSrc).toContain('onContextCreated');
