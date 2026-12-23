@@ -28,6 +28,11 @@ import {
 import { checkServiceVehicle, serviceVehicle } from '../../sim/fleet/service';
 import { getVehicleCapacity } from '../../sim/fleet/stats';
 import { DEFAULT_MOVEMENT_HANDLERS } from '../../sim/fleet/stateMachine';
+import {
+  normalizeSavedFleetView,
+  saveFleetView as persistFleetView,
+  type SavedFleetView,
+} from '../../sim/fleet/state';
 import type { Depot, DepotKind, TransportKind, VehicleState } from '../../sim/fleet/types';
 import type { StateMachineWorld } from '../../sim/fleet/stateMachine';
 import type { RouteManagerSource } from '../../sim/routes/manager';
@@ -55,6 +60,7 @@ import {
 } from './fleetPanel';
 import { createShipDealerActions, SHIP_DEALER_REGISTRY } from './shipDealer';
 import { createTrainDepotActions } from './trainDepot';
+import { cloneSavedFleetView, listSavedFleetViews } from './fleetViews';
 import {
   RoutePanel,
   type RouteGroupEdit,
@@ -140,6 +146,7 @@ export class FleetWiringController {
   private selectedVehicleId: number | null = null;
   private selectedRouteId: number | null = null;
   private selectedGroupId: number | null = null;
+  private activeView: SavedFleetView | null = null;
   private readonly dismissedAlerts = new Set<string>();
 
   constructor(host: FleetWiringHost) {
@@ -160,6 +167,8 @@ export class FleetWiringController {
       onModeChange: (mode) => {
         this.fleetMode = mode;
       },
+      onApplyView: (view) => this.applySavedView(view),
+      onSaveView: (view) => this.saveFleetView(view),
     });
     this.routePanel = new RoutePanel(this.routeActions());
     this.alertPanel = new AlertCenterPanel({
@@ -199,6 +208,10 @@ export class FleetWiringController {
       selectedId: this.selectedVehicleId,
       service: selected ? this.servicePreviewFor(selected) : null,
       refit: selected ? this.refitPreviewFor(selected) : null,
+      // The fleet list reads the saved views of the live game state and keeps the applied view.
+      gameState: this.sim.state,
+      savedViews: listSavedFleetViews(this.sim.state),
+      activeView: this.activeView,
     });
   }
 
@@ -220,7 +233,44 @@ export class FleetWiringController {
     this.selectedVehicleId = null;
     this.selectedRouteId = null;
     this.selectedGroupId = null;
+    this.activeView = null;
     this.dismissedAlerts.clear();
+  }
+
+  // --- Saved fleet views (FLT-022) ---
+
+  // Apply a saved view of the live game state to the fleet list, or null to show every vehicle
+  // again. The fleet panel calls this through its onApplyView sink.
+  applySavedView(view: SavedFleetView | null): FleetPanelOutcome {
+    if (view === null) {
+      this.activeView = null;
+      this.notify('Showing all vehicles.', 'info');
+      this.refreshFleet();
+      return { ok: true };
+    }
+    const normalized = normalizeSavedFleetView(view);
+    if (!normalized) return this.fail('Saved fleet view is not valid.');
+    const key = normalized.name.toLowerCase();
+    const stored =
+      listSavedFleetViews(this.sim.state).find((entry) => entry.name.toLowerCase() === key) ?? null;
+    if (!stored) return this.fail(`Unknown saved fleet view: ${normalized.name}.`);
+    this.activeView = cloneSavedFleetView(stored);
+    this.notify(`Applied saved view ${stored.name}.`, 'info');
+    this.refreshFleet();
+    return { ok: true };
+  }
+
+  // Save a named view from the fleet panel into the live game state and refresh the list.
+  // The fleet panel calls this through its onSaveView sink.
+  saveFleetView(view: SavedFleetView): FleetPanelOutcome {
+    const result = persistFleetView(this.sim.state, view);
+    if (!result.ok || !result.view) return this.fail(result.error ?? 'Save view failed.');
+    this.notify(
+      `${result.replaced ? 'Updated' : 'Saved'} fleet view ${result.view.name}.`,
+      'info',
+    );
+    this.refreshFleet();
+    return { ok: true };
   }
 
   selectRoute(routeId: number): void {

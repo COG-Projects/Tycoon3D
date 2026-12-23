@@ -88,6 +88,19 @@ export function applySavedFleetView(
   return { view, vehicles: filterVehiclesBySavedFleetView(state.vehicles, view, options) };
 }
 
+// Copy of a saved view. Callers get a fresh object so stored views never change.
+export function cloneSavedFleetView(view: SavedFleetView): SavedFleetView {
+  return { ...view };
+}
+
+// Find one saved view of a game state by name (case-insensitive). Returns null when missing.
+export function findSavedFleetView(state: GameState, name: string): SavedFleetView | null {
+  if (!state || typeof name !== 'string') return null;
+  const key = name.trim().toLowerCase();
+  if (key === '') return null;
+  return getFleetViews(state).find((entry) => entry.name.toLowerCase() === key) ?? null;
+}
+
 // Short text summary of a saved view for buttons, tooltips and tests.
 export function describeSavedFleetView(view: SavedFleetView): string {
   const parts: string[] = [];
