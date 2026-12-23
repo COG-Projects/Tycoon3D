@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseCardDefinition } from '../../packages/coordinator/cards';
 import { SYNC_WINDOW_TIMEOUT_MS } from '../../packages/coordinator/contract';
 import type { OutboxHandlers } from '../../packages/coordinator/github';
-import { sha256Hex } from '../../packages/coordinator/paths';
+import { scopeDigest, sha256Hex } from '../../packages/coordinator/paths';
 import { renderCardContent } from '../../packages/coordinator/pool';
 import type { QueueObservation } from '../../packages/coordinator/queue';
 import {
@@ -17,6 +20,7 @@ import {
   makeEnv,
   seedManifest,
   seedSlots,
+  tempDir,
 } from './helpers';
 
 function draftContent(
@@ -126,6 +130,37 @@ describe('v5 reviewer pool work and card sync (C7)', () => {
     const second = await env.c.wait(WORKER2, { cursor: latestSeq(env.c), timeoutMs: 250 });
     expect(second.events.find((event: any) => event.type === 'card.claimable')?.payload.card_id).toBe('ORD-OLD');
     expectCoordinatorError(() => env.c.poolReport(WORKER), 'NOT_OWNER');
+    env.close();
+  });
+
+  test('pool sync lock derives existing-card digests from docs/backlog files, not drifted DB rows', () => {
+    const repoDir = tempDir('v5-sync-repo-');
+    const content = draftContent('POOL-001', { title: 'Pool one' });
+    mkdirSync(join(repoDir, 'docs', 'backlog'), { recursive: true });
+    writeFileSync(join(repoDir, 'docs', 'backlog', 'POOL-001.md'), content, 'utf8');
+    const env = makeEnv({ repoDir });
+    seedSlots(env.c);
+    seedManifest(env.c);
+    // A legacy scope expansion left the DB row's scope_digest out of date.
+    env.c.addCard({
+      id: 'POOL-001',
+      scope: ['src/pool/POOL-001.ts', 'src/pool/legacy-extra.ts'],
+      hash: sha256Hex('stale db hash'),
+    });
+    const draft = env.c.proposeCard(REVIEWER, { content: draftContent('POOL-002') });
+    env.c.approveDraft(REVIEWER, draft.draft_id);
+    const sync = env.c.requestPoolSync(REVIEWER);
+    const row = env.c.listOutbox().find((entry: any) => entry.dedupe_key === `sync:${sync.sync_run_id}`);
+    const files = row!.payload.files as Array<{ path: string; content: string }>;
+    const lock = JSON.parse(files.find((file) => file.path === 'docs/workflow-v5/cards.lock.json')!.content);
+    const parsed = parseCardDefinition(content, 'POOL-001.md');
+    expect(lock.card_count).toBe(2);
+    expect(lock.cards['POOL-001']).toEqual({ sha256: parsed.sha256, scope_digest: scopeDigest(parsed.writePaths) });
+    expect(lock.cards['POOL-001']).not.toEqual({
+      sha256: sha256Hex('stale db hash'),
+      scope_digest: env.c.cardView('POOL-001').scope_digest,
+    });
+    expect(lock.cards['POOL-002']).toEqual({ sha256: draft.sha256, scope_digest: draft.scope_digest });
     env.close();
   });
 

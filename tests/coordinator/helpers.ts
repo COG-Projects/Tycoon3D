@@ -342,6 +342,7 @@ export function makeEnv(
     clock?: ReturnType<typeof makeClock>;
     now?: () => number;
     crash?: CrashControl;
+    repoDir?: string;
   } = {},
 ): Env {
   const fx = getBundleFixture();
@@ -358,7 +359,7 @@ export function makeEnv(
     takeover: opts.takeover,
     handlers,
     ...(opts.reviewReader ? { reviewReader: opts.reviewReader } : {}),
-    repoDir: fx.repoDir,
+    repoDir: opts.repoDir ?? fx.repoDir,
     bundleDir: path.join(dir, 'bundles'),
     testHooks: {
       beforeExecute: (row) => {
