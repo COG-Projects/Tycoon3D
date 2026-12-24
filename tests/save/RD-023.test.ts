@@ -16,7 +16,7 @@ import type { GameState, TileCoord } from '../../src/sim/types';
 import type { VehicleState } from '../../src/sim/fleet/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v14';
+const CURRENT_KEY = 'tycoon3d.save.v15';
 const OLD_KEY = 'tycoon3d.save.v12';
 
 interface MemoryStorage {
@@ -181,10 +181,10 @@ describe('RD-023 airports and aircraft in save v13', () => {
   test('new games start at save v13 and validate and round-trip through localStorage', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(14);
+      expect(SAVE_VERSION).toBe(15);
       const sim = Simulation.newGame(SEED);
       const state = sim.state;
-      expect(state.version).toBe(14);
+      expect(state.version).toBe(15);
       expect(state.airports).toBeUndefined();
       expect(validateGameState(state)).not.toBeNull();
       expect(validateGameState(cloneRaw(state))).not.toBeNull();
@@ -196,7 +196,7 @@ describe('RD-023 airports and aircraft in save v13', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state.seed).toBe(SEED);
       expect(loaded.state.airports).toBeUndefined();
     } finally {
@@ -232,7 +232,7 @@ describe('RD-023 airports and aircraft in save v13', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state.airports).toEqual(state.airports);
       expect(listAirports(loaded.state).map((airport) => airport.name)).toEqual(['North Field', 'Main Hangar']);
       expect(listAirports(loaded.state).map((airport) => airport.kind)).toEqual(['airstrip', 'hangar']);
@@ -261,7 +261,7 @@ describe('RD-023 airports and aircraft in save v13', () => {
 
       const raw = migrateSave(v12);
       expect(raw).not.toBeNull();
-      expect((raw as { version?: unknown }).version).toBe(14);
+      expect((raw as { version?: unknown }).version).toBe(15);
       // FND-037: each migration step stamps its own target version.
       const direct = migrateV12ToV13(v12);
       expect(direct.version).toBe(13);
@@ -269,26 +269,26 @@ describe('RD-023 airports and aircraft in save v13', () => {
       const migrated = validateGameState(v12);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(14);
+      expect(migrated.version).toBe(15);
       expect(migrated.airports).toBeUndefined();
       expect(migrated.roads).toEqual(state.roads);
       expect(migrated.industries).toEqual(state.industries);
       expect(migrated.towns).toEqual(state.towns);
       expect(migrated.money).toBe(state.money);
-      expect(migrated.truck).toEqual(state.truck);
+      expect('truck' in migrated).toBe(false);
       expect(migrated.company).toEqual(state.company);
       expect(migrated.vehicles).toEqual(state.vehicles);
       expect(migrated.recipes).toEqual(state.recipes);
       expect(migrated.consumerDemand).toEqual(state.consumerDemand);
-      expect(validateV13GameState(migrated)).not.toBeNull();
+      expect(validateGameState(migrated)).not.toBeNull();
 
-      // A v12 save under the old key loads and is stored under the v14 key.
+      // A v12 save under the old key loads and is stored under the v15 key.
       storage.store.set(OLD_KEY, JSON.stringify(v12));
       expect(hasSave()).toBe(true);
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state).toEqual(migrated);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
       expect(storage.store.has(OLD_KEY)).toBe(true);
@@ -305,22 +305,22 @@ describe('RD-023 airports and aircraft in save v13', () => {
 
     const raw = migrateSave(v5);
     expect(raw).not.toBeNull();
-    expect((raw as { version?: unknown }).version).toBe(14);
+    expect((raw as { version?: unknown }).version).toBe(15);
 
     const migrated = validateGameState(v5);
     expect(migrated).not.toBeNull();
     if (!migrated) return;
-    expect(migrated.version).toBe(14);
+    expect(migrated.version).toBe(15);
     expect(migrated.airports).toBeUndefined();
     expect(migrated.docks).toBeUndefined();
     expect(migrated.roads).toEqual(state.roads);
     expect(migrated.industries).toEqual(state.industries);
     expect(migrated.money).toBe(state.money);
-    expect(migrated.truck).toEqual(state.truck);
+    expect('truck' in migrated).toBe(false);
     expect(migrated.towns.length).toBe(state.towns.length);
     expect(migrated.towns.map((t) => t.name)).toEqual(state.towns.map((t) => t.name));
     expect(migrated.company.livery).toEqual(state.company.livery);
-    expect(validateV13GameState(migrated)).not.toBeNull();
+    expect(validateGameState(migrated)).not.toBeNull();
   });
 
   test('invalid airport data in a v13 save is rejected', () => {

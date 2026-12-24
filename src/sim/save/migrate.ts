@@ -8,8 +8,9 @@ import { migrateV10ToV11 } from './v11';
 import { migrateV11ToV12 } from './v12';
 import { migrateV12ToV13 } from './v13';
 import { migrateV13ToV14 } from './v14';
+import { migrateV14ToV15 } from './v15';
 
-// Migration chain for saved games: v5 -> v6 -> ... -> v14. Each step stamps its own target
+// Migration chain for saved games: v5 -> v6 -> ... -> v15. Each step stamps its own target
 // version, so the loop never pins versions and follows the chain one version at a time.
 export type MigrationStep = (data: unknown) => SaveRecord;
 
@@ -23,6 +24,7 @@ export const MIGRATION_STEPS: Readonly<Record<number, MigrationStep>> = {
   11: migrateV11ToV12,
   12: migrateV12ToV13,
   13: migrateV13ToV14,
+  14: migrateV14ToV15,
 };
 
 // Returns the migrated raw save, or null when the version is unknown or the save is not an

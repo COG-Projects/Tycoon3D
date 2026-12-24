@@ -189,7 +189,6 @@ describe('FND-012 deterministic 100-truck save round-trip', () => {
       'depots',
       'stations',
       'towns',
-      'truck',
       'company',
       'ledger',
       'unlocks',
@@ -202,6 +201,14 @@ describe('FND-012 deterministic 100-truck save round-trip', () => {
       delete dropped[field];
       expect(validateGameState(dropped)).toBeNull();
     }
+
+    // The legacy truck field is optional in v15: a save without it is the migrated shape.
+    const noLegacyTruck = JSON.parse(base) as Record<string, unknown>;
+    delete noLegacyTruck.truck;
+    const withoutTruck = validateGameState(noLegacyTruck);
+    expect(withoutTruck).not.toBeNull();
+    expect(withoutTruck && 'truck' in withoutTruck).toBe(false);
+    if (withoutTruck) expect(withoutTruck.vehicles.length).toBe(TRUCK_COUNT);
 
     const dropVehicleField = JSON.parse(base) as GameState;
     delete (dropVehicleField.vehicles[0] as unknown as Record<string, unknown>).runningCostTotal;
