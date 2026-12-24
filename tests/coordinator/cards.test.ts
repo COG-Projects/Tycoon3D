@@ -137,7 +137,10 @@ describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
     const issues = cards.flatMap((card) => validateAuthoring(card, { trackedFiles: tracked }));
     const openIssues = issues.filter((issue) => statuses[issue.card_id] !== 'accepted');
 
+    // Wide cards that still need sweep approval: cards with sweep: true are approved wide
+    // scopes, are not reported as NEEDS_SWEEP, and are not part of this list.
     const wide = open
+      .filter((card) => !card.sweep)
       .map((card) => ({ card_id: card.id, covered_files: coveredFiles(card, tracked).length }))
       .filter((entry) => entry.covered_files > 20)
       .sort((a, b) => b.covered_files - a.covered_files || (a.card_id < b.card_id ? -1 : 1));
