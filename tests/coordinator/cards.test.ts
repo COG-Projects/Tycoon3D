@@ -133,7 +133,10 @@ describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
     const tracked = trackedFiles();
     const statuses = statusesFromBoardState(JSON.parse(readFileSync(BASELINE, 'utf8')));
     const cards = loadCardDefinitions(BACKLOG);
-    const open = cards.filter((card) => statuses[card.id] !== 'accepted');
+    // Retired cards are blocked in the coordinator (`redefinition_required`) and replaced by new
+    // cards. They must never be claimed or re-swept, so new tracked files do not make them wide.
+    const retired = new Set(['ECO-023', 'FLT-040', 'FLT-058', 'FLT-059', 'FND-056', 'QA-051', 'RD-037']);
+    const open = cards.filter((card) => statuses[card.id] !== 'accepted' && !retired.has(card.id));
     const issues = cards.flatMap((card) => validateAuthoring(card, { trackedFiles: tracked }));
     const openIssues = issues.filter((issue) => statuses[issue.card_id] !== 'accepted');
 
