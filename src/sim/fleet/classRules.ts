@@ -1,5 +1,13 @@
-import type { CargoClass, TruckClass, TruckVehicleType, VehicleEra } from '../../data/vehicles/types';
-import { TRUCK_CLASSES, VEHICLE_ERAS } from '../../data/vehicles/types';
+import type {
+  CargoClass,
+  TruckClass,
+  TruckVehicleType,
+  VehicleEra,
+  VehicleType,
+} from '../../data/vehicles/types';
+import { CARGO_CLASSES, TRUCK_CLASSES, VEHICLE_ERAS } from '../../data/vehicles/types';
+import { SIM_CARGO_TYPES } from '../cargo/types';
+import { canCarryCargoClass } from './stats';
 
 // Pure truck class and variant rules. Plain TypeScript, no Three.js.
 // Six truck classes: Van, Box, Tipper, Tanker, Reefer and Articulated.
@@ -153,6 +161,25 @@ export function getTruckTypesForCargo(
   cargoClass: CargoClass,
 ): TruckVehicleType[] {
   return types.filter((type) => type.cargoClasses.includes(cargoClass));
+}
+
+// Cargo classes one vehicle unit type can carry, in catalog order. Train locomotives carry no cargo.
+export function getUnitCargoClasses(type: VehicleType): CargoClass[] {
+  return CARGO_CLASSES.filter((cargoClass) => canCarryCargoClass(type, cargoClass));
+}
+
+// Live cargo ids one vehicle unit type can carry, in cargo catalog order.
+export function getUnitCargoIds(type: VehicleType): string[] {
+  return SIM_CARGO_TYPES.filter((cargo) => canCarryCargoClass(type, cargo.cargoClass)).map(
+    (cargo) => cargo.id,
+  );
+}
+
+// True when one vehicle unit type can carry a live cargo id. Unknown ids never fit.
+export function unitCanCarryCargo(type: VehicleType, cargoId: string): boolean {
+  return SIM_CARGO_TYPES.some(
+    (cargo) => cargo.id === cargoId && canCarryCargoClass(type, cargo.cargoClass),
+  );
 }
 
 export interface TruckComparison {

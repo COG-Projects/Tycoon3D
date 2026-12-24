@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { getIndustryType } from '../../../src/data/industries';
 import { SETTINGS } from '../../../src/data/settings';
+import { getUnitCargoIds } from '../../../src/sim/fleet/classRules';
+import { LIVE_VEHICLE_REGISTRY } from '../../../src/sim/fleet/liveMovement';
 import { addVehicle } from '../../../src/sim/fleet/state';
 import {
   createTransferWorld,
@@ -14,6 +16,10 @@ import { Simulation } from '../../../src/sim/simulation';
 import type { StationState, TileCoord } from '../../../src/sim/types';
 
 const SEED = 31337;
+const SMALL_TRUCK_CARGO_IDS: readonly string[] = (() => {
+  const truck = LIVE_VEHICLE_REGISTRY.byId.get('small_truck');
+  return truck ? getUnitCargoIds(truck) : [];
+})();
 const stop: Stop = {
   id: 1,
   kind: 'truck_stop',
@@ -92,6 +98,7 @@ function setupProducerStop(sim: Simulation): { station: StationState; entry: Til
       if (!industry) continue;
       const type = getIndustryType(industry.typeId);
       if (type.kind !== 'producer' || !type.outputCargoId) continue;
+      if (!SMALL_TRUCK_CARGO_IDS.includes(type.outputCargoId)) continue;
       if (!sim.buildStation(x, y, 0).ok) continue;
       const station = sim.stationAt(x, y);
       if (!station || station.industryId === null) continue;

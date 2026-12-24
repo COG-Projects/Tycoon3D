@@ -43,6 +43,13 @@ export interface TransferWorld {
   nextLotId: number;
 }
 
+export interface TransferCargoHold {
+  // Whole cargo units this hold can take. 0 holds nothing.
+  capacity: number;
+  // Cargo ids this hold can carry. null or undefined means any cargo.
+  accepts?: readonly string[] | null;
+}
+
 export interface TransferVehicle {
   // In-transit lots of the company (stopId null, ownerCompanyId set).
   lots: CargoLot[];
@@ -50,6 +57,9 @@ export interface TransferVehicle {
   capacity?: number | null;
   // Cargo ids the vehicle accepts. null or undefined means any cargo.
   accepts?: readonly string[] | null;
+  // Per-unit cargo holds. When given, loading fills these holds: each hold carries one cargo
+  // type at a time, up to its own capacity, and only cargo ids the hold accepts.
+  holds?: readonly TransferCargoHold[] | null;
 }
 
 export interface CargoAmount {
@@ -75,6 +85,9 @@ export interface HubStopOptions {
   leg?: TripLeg;
   // Cargo ids this stop accepts from the vehicle for a final sale. null or undefined means all.
   acceptFromVehicle?: readonly string[] | null;
+  // Most whole units accepted per cargo id for a final sale. Cargo ids without an entry are
+  // accepted in any amount. Units over a limit stay on the vehicle and earn nothing.
+  acceptUnits?: Readonly<Record<string, number>> | null;
   // Vehicle data needed to price a final sale. Required when cargo is sold here.
   paymentVehicle?: PaymentVehicle | null;
   // Extra public supply at this stop (for example industry stock made while waiting).
@@ -96,6 +109,8 @@ export interface HubStopResult {
   // Final sale payment in whole dollars. 0 on transfer, load or empty visits.
   payment: number;
   payments: PaymentResult[];
+  // Lot ids of the sold lots in the same order as payments.
+  paymentLotIds: number[];
   waitingForFullLoad: boolean;
   dwellTicks: number;
   skipped: boolean;
@@ -151,10 +166,18 @@ function cloneWorld(world: TransferWorld): TransferWorld {
 }
 
 function cloneVehicle(vehicle: TransferVehicle): TransferVehicle {
+  const holds = Array.isArray(vehicle.holds)
+    ? vehicle.holds.map((hold) => ({
+        capacity: hold.capacity,
+        accepts:
+          hold.accepts === undefined || hold.accepts === null ? hold.accepts : [...hold.accepts],
+      }))
+    : vehicle.holds;
   return {
     lots: vehicle.lots.map(cloneLot),
     capacity: vehicle.capacity,
     accepts: vehicle.accepts === undefined || vehicle.accepts === null ? vehicle.accepts : [...vehicle.accepts],
+    holds,
   };
 }
 
@@ -169,8 +192,14 @@ function vehicleTotal(vehicle: TransferVehicle): number {
   return vehicle.lots.reduce((sum, lot) => sum + lot.amount, 0);
 }
 
-function currentTotal(vehicle: TransferVehicle): number {
-  return vehicleTotal(vehicle);
+// Total capacity in units from per-unit holds, or the pooled capacity field when no holds are set.
+function effectiveCapacity(vehicle: TransferVehicle): number | null {
+  if (Array.isArray(vehicle.holds)) {
+    let total = 0;
+    for (const hold of vehicle.holds) total += hold.capacity;
+    return total;
+  }
+  return vehicle.capacity === undefined || vehicle.capacity === null ? null : vehicle.capacity;
 }
 
 function validateLeg(leg: unknown): TripLeg | null {
@@ -202,6 +231,31 @@ function validateInputs(world: unknown, vehicle: unknown, hubs: unknown): string
       !isNonNegativeInt(vehicle.capacity)
     ) {
       errors.push('Transfer vehicle capacity must be a non-negative integer or null.');
+    }
+    if (vehicle.holds !== undefined && vehicle.holds !== null) {
+      if (!Array.isArray(vehicle.holds)) {
+        errors.push('Transfer vehicle holds must be a list or null.');
+      } else {
+        for (const hold of vehicle.holds) {
+          if (!isRecord(hold)) {
+            errors.push('Each transfer vehicle hold must be an object.');
+            break;
+          }
+          if (!isNonNegativeInt(hold.capacity)) {
+            errors.push('Transfer vehicle hold capacity must be a non-negative whole number.');
+            break;
+          }
+          if (
+            hold.accepts !== undefined &&
+            hold.accepts !== null &&
+            (!Array.isArray(hold.accepts) ||
+              hold.accepts.some((id) => typeof id !== 'string' || id.length === 0))
+          ) {
+            errors.push('Transfer vehicle hold accepts must be a list of cargo ids or null.');
+            break;
+          }
+        }
+      }
     }
   }
   if (!Array.isArray(hubs)) errors.push('Hubs must be a list.');
@@ -239,6 +293,7 @@ function fail(errors: string[], world: unknown, vehicle: unknown): HubStopResult
     sold: [],
     payment: 0,
     payments: [],
+    paymentLotIds: [],
     waitingForFullLoad: false,
     dwellTicks: 0,
     skipped: false,
@@ -366,6 +421,122 @@ function lotVisibleSupply(lot: CargoLot): boolean {
   return lot.ownerCompanyId === null;
 }
 
+// --- Cargo room helpers ---
+
+interface VehicleCargoSpace {
+  // Whole units of one cargo that can still be loaded now.
+  room(cargoId: string): number;
+  // Free units across every hold.
+  totalFree(): number;
+  // Use up to amount units of room for one cargo and return the units taken.
+  take(cargoId: string, amount: number): number;
+}
+
+interface HoldSpace {
+  capacity: number;
+  accepts: readonly string[] | null;
+  cargoId: string | null;
+  used: number;
+}
+
+function holdAcceptsCargo(accepts: readonly string[] | null, cargoId: string): boolean {
+  return accepts === null || accepts.includes(cargoId);
+}
+
+// Cargo room for one vehicle. With per-unit holds, each hold carries one cargo type at a time
+// up to its own capacity and only cargo ids it accepts. Without holds the vehicle has one
+// pooled cargo space limited by its capacity and accepts list.
+function createVehicleCargoSpace(vehicle: TransferVehicle): VehicleCargoSpace {
+  if (!Array.isArray(vehicle.holds)) {
+    const accepts =
+      vehicle.accepts === undefined || vehicle.accepts === null ? null : [...vehicle.accepts];
+    const capacity =
+      vehicle.capacity === undefined || vehicle.capacity === null
+        ? Infinity
+        : Math.max(0, vehicle.capacity);
+    let free = Math.max(0, capacity - vehicleTotal(vehicle));
+    return {
+      room(cargoId: string): number {
+        return holdAcceptsCargo(accepts, cargoId) ? free : 0;
+      },
+      totalFree(): number {
+        return free;
+      },
+      take(cargoId: string, amount: number): number {
+        if (!holdAcceptsCargo(accepts, cargoId)) return 0;
+        const taken = Math.max(0, Math.min(Math.floor(amount), free));
+        free -= taken;
+        return taken;
+      },
+    };
+  }
+  const holds: HoldSpace[] = vehicle.holds.map((hold) => ({
+    capacity: hold.capacity,
+    accepts: hold.accepts === undefined || hold.accepts === null ? null : [...hold.accepts],
+    cargoId: null,
+    used: 0,
+  }));
+  // Seat cargo already on the vehicle: same-cargo holds first, then empty holds that accept it.
+  for (const lot of vehicle.lots) {
+    let left = lot.amount;
+    for (let i = 0; i < holds.length && left > 0; i++) {
+      const hold = holds[i];
+      if (hold.cargoId !== lot.cargoId) continue;
+      const take = Math.min(left, hold.capacity - hold.used);
+      if (take > 0) {
+        hold.used += take;
+        left -= take;
+      }
+    }
+    for (let i = 0; i < holds.length && left > 0; i++) {
+      const hold = holds[i];
+      if (hold.cargoId !== null || !holdAcceptsCargo(hold.accepts, lot.cargoId)) continue;
+      const take = Math.min(left, hold.capacity);
+      if (take > 0) {
+        hold.cargoId = lot.cargoId;
+        hold.used = take;
+        left -= take;
+      }
+    }
+  }
+  const freeIn = (hold: HoldSpace): number => Math.max(0, hold.capacity - hold.used);
+  return {
+    room(cargoId: string): number {
+      let total = 0;
+      for (const hold of holds) {
+        if (!holdAcceptsCargo(hold.accepts, cargoId)) continue;
+        if (hold.cargoId !== null && hold.cargoId !== cargoId) continue;
+        total += freeIn(hold);
+      }
+      return total;
+    },
+    totalFree(): number {
+      let total = 0;
+      for (const hold of holds) total += freeIn(hold);
+      return total;
+    },
+    take(cargoId: string, amount: number): number {
+      let left = Math.max(0, Math.floor(amount));
+      let taken = 0;
+      for (let pass = 0; pass < 2 && left > 0; pass++) {
+        for (const hold of holds) {
+          if (left <= 0) break;
+          if (!holdAcceptsCargo(hold.accepts, cargoId)) continue;
+          // Pass 0 tops up holds already carrying this cargo; pass 1 opens empty holds.
+          if (pass === 0 ? hold.cargoId !== cargoId : hold.cargoId !== null) continue;
+          const take = Math.min(left, freeIn(hold));
+          if (take <= 0) continue;
+          if (hold.cargoId === null) hold.cargoId = cargoId;
+          hold.used += take;
+          left -= take;
+          taken += take;
+        }
+      }
+      return taken;
+    },
+  };
+}
+
 // --- Serve one stop visit ---
 
 /**
@@ -403,6 +574,16 @@ export function serveHubStop(
       return fail(['acceptFromVehicle must be a list of cargo ids or null.'], world, vehicle);
     }
   }
+  if (options.acceptUnits !== undefined && options.acceptUnits !== null) {
+    if (!isRecord(options.acceptUnits)) {
+      return fail(['acceptUnits must be an object or null.'], world, vehicle);
+    }
+    for (const [cargoId, units] of Object.entries(options.acceptUnits)) {
+      if (cargoId.length === 0 || !isNonNegativeInt(units)) {
+        return fail(['acceptUnits must map cargo ids to non-negative whole units.'], world, vehicle);
+      }
+    }
+  }
   if (options.localSupply !== undefined && !Array.isArray(options.localSupply)) {
     return fail(['localSupply must be a list.'], world, vehicle);
   }
@@ -431,6 +612,7 @@ export function serveHubStop(
   const loaded: CargoAmount[] = [];
   const sold: CargoAmount[] = [];
   const payments: PaymentResult[] = [];
+  const paymentLotIds: number[] = [];
   let payment = 0;
   let waitingForFullLoad = false;
   let skipped = false;
@@ -446,6 +628,7 @@ export function serveHubStop(
     sold,
     payment,
     payments,
+    paymentLotIds,
     waitingForFullLoad,
     dwellTicks,
     skipped,
@@ -490,45 +673,69 @@ export function serveHubStop(
 
   // skip: pass an empty vehicle or a full vehicle without stopping.
   if (rule.load === 'skip') {
-    const capacity = nextVehicle.capacity;
-    if (nextVehicle.lots.length === 0 || (capacity !== undefined && capacity !== null && vehicleTotal(nextVehicle) >= capacity)) {
+    const capacity = effectiveCapacity(nextVehicle);
+    if (nextVehicle.lots.length === 0 || (capacity !== null && vehicleTotal(nextVehicle) >= capacity)) {
       skipped = true;
       dwellTicks = 0;
       return result();
     }
   }
 
-  // Unload accepted cargo and pay once for the final sale.
+  // Unload accepted cargo and pay once for the final sale. Load and full orders only load;
+  // they do not sell carried cargo at the stop. Explicit unload rules sell accepted cargo.
   const info = ORDER_RULE_INFO[rule.load];
-  if (info.unloadsCargo) {
+  // FLT-061: load and full orders never sell carried cargo, even though their rule info
+  // lists unloadsCargo for the legacy mixed load/unload flow.
+  const sellsCargo = info.unloadsCargo && rule.load !== 'load' && rule.load !== 'full';
+  if (sellsCargo) {
     const accept = options.acceptFromVehicle;
     const accepted = (cargoId: string): boolean =>
       accept === undefined || accept === null || accept.includes(cargoId);
+    const limits = options.acceptUnits ?? null;
+    const remainingUnits: Record<string, number> = {};
+    if (limits !== null) {
+      for (const [cargoId, units] of Object.entries(limits)) remainingUnits[cargoId] = units;
+    }
     const remaining: CargoLot[] = [];
-    const toSell: CargoLot[] = [];
+    const toSell: Array<{ lot: CargoLot; amount: number }> = [];
     for (const lot of nextVehicle.lots) {
-      if (accepted(lot.cargoId)) toSell.push(lot);
-      else remaining.push(lot);
+      if (!accepted(lot.cargoId)) {
+        remaining.push(lot);
+        continue;
+      }
+      const limited = limits !== null && Object.prototype.hasOwnProperty.call(remainingUnits, lot.cargoId);
+      const limit = limited ? remainingUnits[lot.cargoId] : Infinity;
+      const amount = Math.min(lot.amount, limit);
+      if (!(amount > 0)) {
+        remaining.push(lot);
+        continue;
+      }
+      if (limited) remainingUnits[lot.cargoId] = limit - amount;
+      toSell.push({ lot, amount });
+      // Only the accepted units sell; any extra units stay on the vehicle.
+      if (amount < lot.amount) remaining.push({ ...cloneLot(lot), amount: lot.amount - amount });
     }
     if (toSell.length > 0) {
       if (!options.paymentVehicle) {
         return fail(['Selling cargo at a stop needs a payment vehicle.'], world, vehicle);
       }
       try {
-        for (const lot of toSell) {
+        for (const entry of toSell) {
+          const lot = entry.lot;
           const totals = lotTripTotals(nextWorld, lot.id);
           const paid = calculatePayment({
             cargoId: lot.cargoId,
-            amount: lot.amount,
+            amount: entry.amount,
             distanceTiles: totals.distanceTiles,
             tripTicks: totals.tripTicks,
             vehicle: options.paymentVehicle,
             ageTicks: lot.ageTicks,
           });
           payments.push(paid);
+          paymentLotIds.push(lot.id);
           payment += paid.payment;
-          addAmount(sold, lot.cargoId, lot.amount);
-          delete nextWorld.trips[lot.id];
+          addAmount(sold, lot.cargoId, entry.amount);
+          if (entry.amount >= lot.amount) delete nextWorld.trips[lot.id];
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Payment failed.';
@@ -540,8 +747,8 @@ export function serveHubStop(
 
   // Load hub store cargo first, then local public supply at this stop.
   if (info.loadsCargo) {
-    const capacity = nextVehicle.capacity;
-    let room = capacity === undefined || capacity === null ? Infinity : Math.max(0, capacity - currentTotal(nextVehicle));
+    const capacity = effectiveCapacity(nextVehicle);
+    const space = createVehicleCargoSpace(nextVehicle);
     let lockedCargo: string | null = null;
     if (nextVehicle.lots.length > 0) {
       const types = new Set(nextVehicle.lots.map((lot) => lot.cargoId));
@@ -549,21 +756,25 @@ export function serveHubStop(
     }
 
     const takeHub = (cargoId: string): void => {
-      if (room <= 0) return;
+      if (space.room(cargoId) <= 0) return;
       let remaining: CargoLot[] = [];
       for (const lot of nextWorld.lots) {
+        const lotRoom = space.room(cargoId);
         if (
-          room > 0 &&
+          lotRoom > 0 &&
           lot.cargoId === cargoId &&
           canTakeHubLot(lot, hubStopIds, nextWorld.companyId)
         ) {
-          const take = Math.min(lot.amount, room);
+          const take = space.take(cargoId, Math.min(lot.amount, lotRoom));
+          if (take <= 0) {
+            remaining.push(lot);
+            continue;
+          }
           if (take === lot.amount) {
             const movedLot: CargoLot = { ...cloneLot(lot), stopId: null, ownerCompanyId: nextWorld.companyId };
             nextVehicle.lots.push(movedLot);
             if (!nextWorld.trips[movedLot.id]) nextWorld.trips[movedLot.id] = { legs: [], storageTicks: 0 };
             addAmount(loaded, cargoId, take);
-            room -= take;
             continue;
           }
           const newId = nextWorld.nextLotId++;
@@ -579,7 +790,6 @@ export function serveHubStop(
           remaining.push(lot);
           nextVehicle.lots.push(movedLot);
           addAmount(loaded, cargoId, take);
-          room -= take;
           continue;
         }
         remaining.push(lot);
@@ -588,11 +798,12 @@ export function serveHubStop(
     };
 
     // Hub cargo first: pick the largest compatible hub cargo type, repeat while room remains.
-    while (room > 0) {
+    while (space.totalFree() > 0) {
       const totals: Record<string, number> = {};
       for (const lot of nextWorld.lots) {
         if (!canTakeHubLot(lot, hubStopIds, nextWorld.companyId)) continue;
         if (!allowedCargo(lot.cargoId, rule, nextVehicle, lockedCargo)) continue;
+        if (space.room(lot.cargoId) <= 0) continue;
         totals[lot.cargoId] = (totals[lot.cargoId] ?? 0) + lot.amount;
       }
       let chosen: string | null = null;
@@ -609,7 +820,7 @@ export function serveHubStop(
     }
 
     // Local public supply at the visited stop fills the remaining room.
-    if (room > 0) {
+    if (space.totalFree() > 0) {
       const extraLocal: CargoLot[] = (options.localSupply ?? []).map(cloneLot);
       const localCandidates = (): CargoLot[] => [
         ...nextWorld.lots.filter((lot) => lotVisibleSupply(lot) && lot.stopId === options.stopId).map(cloneLot),
@@ -619,6 +830,7 @@ export function serveHubStop(
         const totals: Record<string, number> = {};
         for (const lot of localCandidates()) {
           if (!allowedCargo(lot.cargoId, rule, nextVehicle, null)) continue;
+          if (space.room(lot.cargoId) <= 0) continue;
           totals[lot.cargoId] = (totals[lot.cargoId] ?? 0) + lot.amount;
         }
         let best = 0;
@@ -634,13 +846,18 @@ export function serveHubStop(
         // Consume world public lots at the stop first, then extra local supply.
         const remainingWorld: CargoLot[] = [];
         for (const lot of nextWorld.lots) {
+          const lotRoom = space.room(targetCargo);
           if (
-            room > 0 &&
+            lotRoom > 0 &&
             lotVisibleSupply(lot) &&
             lot.stopId === options.stopId &&
             lot.cargoId === targetCargo
           ) {
-            const take = Math.min(lot.amount, room);
+            const take = space.take(targetCargo, Math.min(lot.amount, lotRoom));
+            if (take <= 0) {
+              remainingWorld.push(lot);
+              continue;
+            }
             const newId = nextWorld.nextLotId++;
             const movedLot: CargoLot = {
               ...cloneLot(lot),
@@ -652,17 +869,17 @@ export function serveHubStop(
             nextWorld.trips[newId] = { legs: [], storageTicks: 0 };
             nextVehicle.lots.push(movedLot);
             addAmount(loaded, targetCargo, take);
-            room -= take;
             if (take < lot.amount) remainingWorld.push({ ...lot, amount: lot.amount - take });
             continue;
           }
           remainingWorld.push(lot);
         }
         nextWorld.lots = remainingWorld;
-        for (let i = 0; i < extraLocal.length && room > 0; i++) {
+        for (let i = 0; i < extraLocal.length && space.room(targetCargo) > 0; i++) {
           const lot = extraLocal[i];
           if (lot.cargoId !== targetCargo) continue;
-          const take = Math.min(lot.amount, room);
+          const take = space.take(targetCargo, lot.amount);
+          if (take <= 0) continue;
           const newId = nextWorld.nextLotId++;
           const movedLot: CargoLot = {
             ...cloneLot(lot),
@@ -674,20 +891,19 @@ export function serveHubStop(
           nextWorld.trips[newId] = { legs: [], storageTicks: 0 };
           nextVehicle.lots.push(movedLot);
           addAmount(loaded, targetCargo, take);
-          room -= take;
           lot.amount -= take;
         }
       }
     }
 
-    if (rule.load === 'full' && capacity !== undefined && capacity !== null) {
+    if (rule.load === 'full' && capacity !== null) {
       const total = vehicleTotal(nextVehicle);
       if (total < capacity) {
         const refill = options.refill ?? {};
         let possible = 0;
         for (const [cargoId, units] of Object.entries(refill)) {
           if (!allowedCargo(cargoId, rule, nextVehicle, lockedCargo)) continue;
-          possible += units;
+          possible += Math.min(units, space.room(cargoId));
         }
         waitingForFullLoad = possible > 0;
       }

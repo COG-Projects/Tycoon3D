@@ -6,7 +6,10 @@ import { SETTINGS } from '../../src/data/settings';
 import { getTruckType } from '../../src/data/truckTypes';
 import { createActions } from '../../src/sim/core/actions';
 import { validateLedger } from '../../src/sim/economy/ledger';
+import { getUnitCargoIds } from '../../src/sim/fleet/classRules';
+import { LIVE_VEHICLE_REGISTRY } from '../../src/sim/fleet/liveMovement';
 import { addVehicle } from '../../src/sim/fleet/state';
+import type { Route } from '../../src/sim/routes/types';
 import { Simulation } from '../../src/sim/simulation';
 import type { GameState, IndustryState, TileCoord } from '../../src/sim/types';
 
@@ -35,6 +38,20 @@ interface RoutePlan {
   producer: StopSpot;
   buyer: StopSpot;
   road: TileCoord[];
+  truckTypeId: string;
+}
+
+function truckTypeForCargo(cargoId: string): string {
+  for (const type of LIVE_VEHICLE_REGISTRY.byId.values()) {
+    if (type.transport !== 'truck') continue;
+    if (getUnitCargoIds(type).includes(cargoId)) return type.id;
+  }
+  throw new Error(`No truck type can carry ${cargoId}.`);
+}
+
+function truckCanCarry(typeId: string, cargoId: string): boolean {
+  const type = LIVE_VEHICLE_REGISTRY.byId.get(typeId);
+  return !!type && getUnitCargoIds(type).includes(cargoId);
 }
 
 interface TimingStats {
@@ -161,9 +178,11 @@ function buildTruckRoute(sim: Simulation): RoutePlan {
   let best: RoutePlan | null = null;
   for (const producer of spots) {
     if (producer.type.kind !== 'producer' || !producer.type.outputCargoId) continue;
+    const cargoId = producer.type.outputCargoId;
+    if (!truckCanCarry(SETTINGS.defaultTruckTypeId, cargoId)) continue;
     for (const buyer of spots) {
       if (buyer.industry.id === producer.industry.id) continue;
-      if (buyer.type.inputCargoId !== producer.type.outputCargoId) continue;
+      if (buyer.type.inputCargoId !== cargoId) continue;
       const blocked = new Set<number>([
         producer.stationTile.y * size + producer.stationTile.x,
         buyer.stationTile.y * size + buyer.stationTile.x,
@@ -171,7 +190,9 @@ function buildTruckRoute(sim: Simulation): RoutePlan {
       const road = findRoadPath(size, free, producer.entry, buyer.entry, blocked);
       if (!road) continue;
       if (fixedCost + road.length * COSTS.roadPerTile > sim.state.money) continue;
-      if (!best || road.length < best.road.length) best = { producer, buyer, road };
+      if (!best || road.length < best.road.length) {
+        best = { producer, buyer, road, truckTypeId: truckTypeForCargo(cargoId) };
+      }
     }
   }
   if (!best) {
@@ -242,6 +263,40 @@ function startLoop(sim: Simulation) {
   const fleet = sim.fleet;
   const mirrorRoute = fleet.routes[0];
   if (!mirrorRoute) throw new Error('The live loop did not create a route.');
+  const producerStation = sim.stationAt(route.producer.stationTile.x, route.producer.stationTile.y);
+  const buyerStation = sim.stationAt(route.buyer.stationTile.x, route.buyer.stationTile.y);
+  if (!producerStation || !buyerStation) throw new Error('The live loop stops are missing.');
+  // Live vehicles use their own route with a real unload order at the buyer stop. The legacy
+  // truck keeps its mirrored two load orders; the action seam has no unload order.
+  const liveRoute: Route = {
+    id: sim.state.nextId++,
+    name: 'Live fleet loop',
+    transport: 'truck',
+    orders: [
+      {
+        id: sim.state.nextId++,
+        stopId: producerStation.id,
+        tile: { ...producerStation.tile },
+        load: 'load',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+      {
+        id: sim.state.nextId++,
+        stopId: buyerStation.id,
+        tile: { ...buyerStation.tile },
+        load: 'noLoad',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+    ],
+    groupId: null,
+  };
+  sim.state.routes.push(liveRoute);
   const startTile = route.road[0] ?? route.producer.entry;
   const liveIds: number[] = [];
   for (let i = 0; i < LIVE_TRUCKS; i++) {
@@ -250,8 +305,8 @@ function startLoop(sim: Simulation) {
       {
         name: `Fleet Truck ${i + 1}`,
         transport: 'truck',
-        typeId: SETTINGS.defaultTruckTypeId,
-        routeId: mirrorRoute.id,
+        typeId: route.truckTypeId,
+        routeId: liveRoute.id,
         tile: { x: startTile.x, y: startTile.y },
       },
       () => sim.state.nextId++,

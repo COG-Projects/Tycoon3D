@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { getIndustryType } from '../../../src/data/industries';
 import { SETTINGS } from '../../../src/data/settings';
 import { getTruckType } from '../../../src/data/truckTypes';
+import { runtimeRoom } from '../../../src/sim/cargo/runtime';
+import { unitCanCarryCargo } from '../../../src/sim/fleet/classRules';
+import { LIVE_VEHICLE_REGISTRY } from '../../../src/sim/fleet/liveMovement';
 import { addVehicle } from '../../../src/sim/fleet/state';
 import { startRefit } from '../../../src/sim/fleet/refit';
 import { BREAKDOWN_ALERT, getReliabilityRoll } from '../../../src/sim/fleet/service';
@@ -141,10 +144,24 @@ function columnThenRowPath(a: TileCoord, b: TileCoord): TileCoord[] {
 interface StopSpot {
   stationTile: TileCoord;
   entryTile: TileCoord;
+  cargoId?: string;
+}
+
+function smallTruckFits(cargoId: string): boolean {
+  const truck = LIVE_VEHICLE_REGISTRY.byId.get('small_truck');
+  return !!truck && unitCanCarryCargo(truck, cargoId);
+}
+
+function findBuyerFor(sim: Simulation, cargoId: string) {
+  return (
+    sim.state.industries.find((industry) => runtimeRoom(sim.state, industry.typeId, cargoId) > 0) ??
+    null
+  );
 }
 
 // Find two free stop spots with a clear road path between their entry tiles. The first stop is
-// next to a producer industry so its station receives cargo.
+// next to a producer industry whose output fits the test truck, and the second stop is linked
+// to a buyer industry that accepts that output.
 function findRoutePair(sim: Simulation): {
   source: StationState;
   sink: StationState;
@@ -157,16 +174,27 @@ function findRoutePair(sim: Simulation): {
     for (let x = 0; x < size; x++) {
       if (!isFreeLand(sim, x, y) || !isFreeLand(sim, x, y - 1)) continue;
       const industry = sim.adjacentIndustry(x, y);
-      const spot = { stationTile: { x, y }, entryTile: { x, y: y - 1 } };
+      const spot: StopSpot = { stationTile: { x, y }, entryTile: { x, y: y - 1 } };
       if (industry) {
         const type = getIndustryType(industry.typeId);
-        if (type.kind === 'producer' && type.outputCargoId) sourceSpots.push(spot);
+        if (
+          type.kind === 'producer' &&
+          type.outputCargoId &&
+          smallTruckFits(type.outputCargoId) &&
+          findBuyerFor(sim, type.outputCargoId)
+        ) {
+          sourceSpots.push({ ...spot, cargoId: type.outputCargoId });
+        }
         continue;
       }
       sinkSpots.push(spot);
     }
   }
   for (const source of sourceSpots) {
+    const cargoId = source.cargoId;
+    if (!cargoId) continue;
+    const buyer = findBuyerFor(sim, cargoId);
+    if (!buyer) continue;
     for (const sink of sinkSpots) {
       if (manhattan(source.entryTile, sink.entryTile) > 30) continue;
       for (const path of [linePath(source.entryTile, sink.entryTile), columnThenRowPath(source.entryTile, sink.entryTile)]) {
@@ -192,6 +220,7 @@ function findRoutePair(sim: Simulation): {
         const sourceStation = sim.stationAt(source.stationTile.x, source.stationTile.y);
         const sinkStation = sim.stationAt(sink.stationTile.x, sink.stationTile.y);
         if (!sourceStation || !sinkStation || sourceStation.industryId === null) continue;
+        sinkStation.industryId = buyer.id;
         return { source: sourceStation, sink: sinkStation, entryRoads: path };
       }
     }
@@ -380,13 +409,27 @@ describe('FLT-025 live fleet tick', () => {
     }
     expect(sim.buildStation(bx + 1, by + 2, 0).ok).toBe(true);
     expect(sim.buildStation(bx + 4, by + 2, 0).ok).toBe(true);
+    // A truck stop on the rail line with a real buyer accepts the train load after the hub.
+    expect(sim.buildStation(bx + 2, by + 4, 2).ok).toBe(true);
     const source = sim.stationAt(bx + 1, by + 2);
     const hubTruck = sim.stationAt(bx + 4, by + 2);
+    const buyerStop = sim.stationAt(bx + 2, by + 4);
     expect(source).not.toBeNull();
     expect(hubTruck).not.toBeNull();
-    if (!source || !hubTruck) return;
+    expect(buyerStop).not.toBeNull();
+    if (!source || !hubTruck || !buyerStop) return;
     // Link the source stop to a producer so the live station fill puts cargo there.
     source.industryId = producer.id;
+    const producerType = getIndustryType(producer.typeId);
+    const cargoId = producerType.outputCargoId;
+    if (!cargoId) throw new Error('Producer has no output cargo');
+    const buyer = findBuyerFor(sim, cargoId);
+    if (!buyer) throw new Error('No buyer industry found');
+    // Empty the buyer input room so the full transferred load is accepted.
+    const buyerRuntime = sim.state.recipes[buyer.typeId];
+    if (!buyerRuntime) throw new Error('Buyer has no recipe state');
+    delete buyerRuntime.stock[cargoId];
+    buyerStop.industryId = buyer.id;
 
     const truckRoute = addRoute(sim, 'Hub feeder', 'truck', [
       { stopId: source.id, tile: source.tile, load: 'load' },
@@ -403,7 +446,7 @@ describe('FLT-025 live fleet tick', () => {
 
     const trainRoute = addRoute(sim, 'Hub rail seller', 'train', [
       { stopId: railStation.id, tile: railStation.tile, load: 'load' },
-      { stopId: railStation.id, tile: railStation.tile, load: 'noLoad' },
+      { stopId: buyerStop.id, tile: buyerStop.tile, load: 'noLoad' },
     ]);
     const train = addFleetVehicle(sim, {
       name: 'Hub Train',
@@ -599,9 +642,19 @@ describe('FLT-025 live fleet tick', () => {
       sim.state.money = 500_000;
       const producer = sim.state.industries.find((ind) => {
         const type = getIndustryType(ind.typeId);
-        return type.kind === 'producer' && !!type.outputCargoId;
+        return (
+          type.kind === 'producer' &&
+          !!type.outputCargoId &&
+          smallTruckFits(type.outputCargoId) &&
+          findBuyerFor(sim, type.outputCargoId) !== null
+        );
       });
       if (!producer) throw new Error('No producer industry found');
+      const producerType = getIndustryType(producer.typeId);
+      const cargoId = producerType.outputCargoId;
+      if (!cargoId) throw new Error('Producer has no output cargo');
+      const buyer = findBuyerFor(sim, cargoId);
+      if (!buyer) throw new Error('No buyer industry found');
       const base = findFreeRect(sim, 10, 6);
       flattenRect(sim, base, 10, 6, 2);
       const bx = base.x;
@@ -612,6 +665,7 @@ describe('FLT-025 live fleet tick', () => {
       const sink = sim.stationAt(bx + 6, by + 2);
       if (!source || !sink) throw new Error('Stations were not built');
       source.industryId = producer.id;
+      sink.industryId = buyer.id;
       const roadTiles: TileCoord[] = [];
       if (detour) {
         for (let x = bx + 1; x <= bx + 6; x++) roadTiles.push({ x, y: by });

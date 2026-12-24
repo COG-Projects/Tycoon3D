@@ -5,9 +5,12 @@ import type { Orientation } from '../../src/data/orientation';
 import { SETTINGS } from '../../src/data/settings';
 import { getTruckType } from '../../src/data/truckTypes';
 import type { ScenarioDef } from '../../src/data/scenarios/framework';
+import { runtimeAcceptsCargo, runtimeOutputCargos } from '../../src/sim/cargo/runtime';
 import { createActions } from '../../src/sim/core/actions';
 import type { GameEvent } from '../../src/sim/core/events';
 import { ledgerTotals, validateLedger } from '../../src/sim/economy/ledger';
+import { getUnitCargoIds } from '../../src/sim/fleet/classRules';
+import { LIVE_VEHICLE_REGISTRY } from '../../src/sim/fleet/liveMovement';
 import { addVehicle } from '../../src/sim/fleet/state';
 import { refreshScenarioState, setupScenario } from '../../src/sim/scenarios/framework';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
@@ -39,6 +42,20 @@ interface RoutePlan {
   producer: StopSpot;
   buyer: StopSpot;
   road: TileCoord[];
+  truckTypeId: string;
+}
+
+function truckTypeForCargo(cargoId: string): string {
+  for (const type of LIVE_VEHICLE_REGISTRY.byId.values()) {
+    if (type.transport !== 'truck') continue;
+    if (getUnitCargoIds(type).includes(cargoId)) return type.id;
+  }
+  throw new Error(`No truck type can carry ${cargoId}.`);
+}
+
+function truckCanCarry(typeId: string, cargoId: string): boolean {
+  const type = LIVE_VEHICLE_REGISTRY.byId.get(typeId);
+  return !!type && getUnitCargoIds(type).includes(cargoId);
 }
 
 interface LiveLoop {
@@ -205,9 +222,12 @@ function buildTruckRoute(sim: Simulation): RoutePlan {
 
   for (const producer of spots) {
     if (producer.type.kind !== 'producer' || !producer.type.outputCargoId) continue;
+    const cargoId = producer.type.outputCargoId;
+    // The live loop also buys the default legacy truck, so the route cargo must fit it.
+    if (!truckCanCarry(SETTINGS.defaultTruckTypeId, cargoId)) continue;
     for (const buyer of spots) {
       if (buyer.industry.id === producer.industry.id) continue;
-      if (buyer.type.inputCargoId !== producer.type.outputCargoId) continue;
+      if (buyer.type.inputCargoId !== cargoId) continue;
       const blocked = new Set<number>([
         producer.stationTile.y * size + producer.stationTile.x,
         buyer.stationTile.y * size + buyer.stationTile.x,
@@ -215,7 +235,9 @@ function buildTruckRoute(sim: Simulation): RoutePlan {
       const road = findRoadPath(size, free, producer.entry, buyer.entry, blocked);
       if (!road) continue;
       if (fixedCost + road.length * COSTS.roadPerTile > sim.state.money) continue;
-      if (!best || road.length < best.road.length) best = { producer, buyer, road };
+      if (!best || road.length < best.road.length) {
+        best = { producer, buyer, road, truckTypeId: truckTypeForCargo(cargoId) };
+      }
     }
   }
   if (!best) {
@@ -265,6 +287,40 @@ function startLiveLoop(sim: Simulation, liveTrucks = LIVE_TRUCK_COUNT): LiveLoop
   if (!mirrorRoute) throw new Error('The live loop did not create a fleet route.');
   const legacyTruck = sim.state.truck;
   if (!legacyTruck) throw new Error('The live loop did not buy the legacy truck.');
+  const producerStation = sim.stationAt(route.producer.stationTile.x, route.producer.stationTile.y);
+  const buyerStation = sim.stationAt(route.buyer.stationTile.x, route.buyer.stationTile.y);
+  if (!producerStation || !buyerStation) throw new Error('The live loop stops are missing.');
+  // Live vehicles use their own route with a real unload order at the buyer stop. The legacy
+  // truck keeps its mirrored two load orders; the action seam has no unload order.
+  const liveRoute: Route = {
+    id: sim.state.nextId++,
+    name: 'Live fleet loop',
+    transport: 'truck',
+    orders: [
+      {
+        id: sim.state.nextId++,
+        stopId: producerStation.id,
+        tile: { ...producerStation.tile },
+        load: 'load',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+      {
+        id: sim.state.nextId++,
+        stopId: buyerStation.id,
+        tile: { ...buyerStation.tile },
+        load: 'noLoad',
+        status: 'active',
+        ghostTicks: 0,
+        waitTicks: 0,
+        cargoId: null,
+      },
+    ],
+    groupId: null,
+  };
+  sim.state.routes.push(liveRoute);
 
   const startTile = route.road[0] ?? route.producer.entry;
   const liveTruckIds: number[] = [];
@@ -274,8 +330,8 @@ function startLiveLoop(sim: Simulation, liveTrucks = LIVE_TRUCK_COUNT): LiveLoop
       {
         name: `Fleet Truck ${i + 1}`,
         transport: 'truck',
-        typeId: SETTINGS.defaultTruckTypeId,
-        routeId: mirrorRoute.id,
+        typeId: route.truckTypeId,
+        routeId: liveRoute.id,
         tile: { x: startTile.x, y: startTile.y },
       },
       () => sim.state.nextId++,
@@ -363,6 +419,9 @@ function buildRecipeChain(
     const sinkSpot = chosen.get(leg.sink)!;
     const sourceStation = stations.get(leg.source)!;
     const sinkStation = stations.get(leg.sink)!;
+    const cargoId = runtimeOutputCargos(leg.source).find((id) => runtimeAcceptsCargo(leg.sink, id));
+    if (!cargoId) throw new Error(`No cargo from ${leg.source} is accepted by ${leg.sink}`);
+    const truckTypeId = truckTypeForCargo(cargoId);
     const road = findRoadPath(size, free, sourceSpot.entry, sinkSpot.entry, blocked);
     if (!road) throw new Error(`No free road from ${leg.source} to ${leg.sink}`);
     for (const tile of road) {
@@ -409,7 +468,7 @@ function buildRecipeChain(
       {
         name: `Recipe Truck ${i + 1}`,
         transport: 'truck',
-        typeId: SETTINGS.defaultTruckTypeId,
+        typeId: truckTypeId,
         routeId,
         tile: { x: sourceSpot.entry.x, y: sourceSpot.entry.y },
       },
@@ -708,7 +767,7 @@ describe('QA-032 live-loop progression and save regression', () => {
     const partial = refreshScenarioState(def, state);
     expect(partial.status).toBe('running');
     expect(partial.goals.find((goal) => goal.id === 'live-route')).toMatchObject({
-      value: 1,
+      value: 2,
       complete: true,
     });
     expect(partial.goals.find((goal) => goal.id === 'live-vehicle')).toMatchObject({
