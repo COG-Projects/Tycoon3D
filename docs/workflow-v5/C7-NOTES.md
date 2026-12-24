@@ -265,6 +265,13 @@ baseline and pilot are 1 h each (instead of 2 h). Ready for the 1 h baseline.
 
 ## Gaps still open before the pilot
 
+**Closed 2026-12-24:** both pilots are complete (pilot 1 and pilot 2
+records in `PILOT-NOTES.md` sections 7 and 8). The live docs are v5 only:
+gate-maintenance PR #379 archived the v4 role and prompt files, rewrote the
+active v4 docs and made `tests/architecture/docs-contract.test.ts` v5-only;
+the gate manifest was re-approved at digest `748d6e4d…` (32 paths). The
+history below is kept as written.
+
 1. **Live docs swap (done).** `AGENTS.md` and `docs/agents/roles/README.md`
    now describe workflow v5 and point at the v5 role/prompt files. Landed
    2026-12-22 in three manual PRs: gate-maintenance #292 (`3f021d0`, the
