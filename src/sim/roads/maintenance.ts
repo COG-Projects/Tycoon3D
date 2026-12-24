@@ -26,8 +26,9 @@ import type { ActionResult, GameState, LedgerEntry, TileCoord } from '../types';
 // validators. Existing saves without the field treat every road as dirt with no maintenance
 // billed yet.
 //
-// Road maintenance is billed in 30-day periods from the road surface upkeep tables (RD-006)
-// and recorded as one `maintenance` ledger expense per charge through ECO-001. Upgrades pay
+// Road maintenance is billed in 30-day periods from the single road surface rate table
+// (maintenancePerTilePerDay) and recorded as one `maintenance` ledger expense per charge
+// through ECO-001. Upgrades pay
 // one `upgrade` ledger expense for the whole batch and raise the tile surface tier.
 //
 // Low cash never deletes roads: when cash cannot cover a maintenance charge, the default
@@ -707,10 +708,11 @@ export function upgradeRoadTile(
 
 // --- ECO-022 live daily road upkeep rates and payback helper ---
 
-// The retuned daily road upkeep rates live in src/data/roads.ts (upkeepPerTilePerDay):
-// dirt $0.05, paved $0.12, highway $0.25 per tile per game day. These helpers are the one
-// source for daily upkeep money. scripts/balance.ts and the live day-rollover charge
-// (ECO-023) read them, so the harness and the game report the same upkeep numbers.
+// The one daily road upkeep rate table lives in src/data/roads.ts
+// (maintenancePerTilePerDay): dirt $0.05, paved $0.12, highway $0.25 per tile per game day.
+// These helpers are the one source for daily upkeep money. scripts/balance.ts and the live
+// day-rollover charge (ECO-025) read them, so the harness and the game report the same
+// upkeep numbers.
 //
 // One game day is 20 ticks at 10 ticks per second: 2 real seconds at 1x speed, so 30 game
 // days pass per real minute (same rule as docs/design/fleet.md section 11 and the harness).
@@ -735,7 +737,7 @@ export interface RoadPaybackInput {
 export interface RoadPaybackQuote {
   readonly surface: RoadSurfaceId;
   readonly roadTiles: number;
-  readonly upkeepPerTilePerDay: number;
+  readonly maintenancePerTilePerDay: number;
   readonly upkeepPerDay: number;
   // Vehicle running cost plus road upkeep per game day.
   readonly dailyRunningCost: number;
@@ -766,7 +768,7 @@ export function getRoadUpkeepPerTilePerDay(surface: RoadSurfaceId = DEFAULT_ROAD
   if (!isRoadSurfaceId(surface)) {
     throw new Error(`Unknown road surface: ${String(surface)}.`);
   }
-  return getRoadSurfaceDef(surface).upkeepPerTilePerDay;
+  return getRoadSurfaceDef(surface).maintenancePerTilePerDay;
 }
 
 /** Daily upkeep cost for one road surface over a number of tiles and days, to cents. */
@@ -830,7 +832,7 @@ export function estimateRoadPayback(input: RoadPaybackInput): RoadPaybackQuote {
   return Object.freeze({
     surface,
     roadTiles: tiles,
-    upkeepPerTilePerDay: rate,
+    maintenancePerTilePerDay: rate,
     upkeepPerDay,
     dailyRunningCost,
     dailyProfit,

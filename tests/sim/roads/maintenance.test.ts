@@ -82,10 +82,10 @@ describe('RD-014 road maintenance and upgrade costs', () => {
       expect(getRoadMaintenancePerTilePerDay(surface)).toBeGreaterThan(0);
       expect(getNextRoadUpgrade(surface)).toBe(surface === 'dirt' ? 'paved' : surface === 'paved' ? 'highway' : null);
     }
-    expect(getRoadMaintenancePerTilePerDay()).toBe(0.4);
-    expect(getRoadMaintenanceCost('dirt', 10, 30)).toBe(120);
-    expect(getRoadMaintenanceCost('paved', 10, 30)).toBe(300);
-    expect(getRoadMaintenanceCost('highway', 10, 30)).toBe(660);
+    expect(getRoadMaintenancePerTilePerDay()).toBe(0.05);
+    expect(getRoadMaintenanceCost('dirt', 10, 30)).toBe(15);
+    expect(getRoadMaintenanceCost('paved', 10, 30)).toBe(36);
+    expect(getRoadMaintenanceCost('highway', 10, 30)).toBe(75);
     expect(() => getRoadMaintenancePerTilePerDay('gravel' as never)).toThrow('Unknown road surface');
     expect(() => getRoadMaintenanceCost('gravel' as never, 1, 1)).toThrow('Unknown road surface');
 
@@ -97,8 +97,8 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     expect(() => getRoadUpgradeCost('paved', 'dirt', 1)).toThrow('downgrade');
     expect(() => getRoadUpgradeCostPerTile('dirt', 'gravel' as never)).toThrow('Unknown road surface');
 
-    expect(calculateRoadMaintenanceCost({ dirt: 10, paved: 10, highway: 10 }, 30)).toBe(120 + 300 + 660);
-    expect(calculateRoadMaintenanceCost({ paved: 2.9, highway: 1 }, 30)).toBe(60 + 66);
+    expect(calculateRoadMaintenanceCost({ dirt: 10, paved: 10, highway: 10 }, 30)).toBe(15 + 36 + 75);
+    expect(calculateRoadMaintenanceCost({ paved: 2.9, highway: 1 }, 30)).toBe(7.2 + 7.5);
     expect(calculateRoadMaintenanceCost({ dirt: 0 }, 30)).toBe(0);
     expect(calculateRoadMaintenanceCost({}, 30)).toBe(0);
     expect(createRoadSurfaceCounts()).toEqual({ dirt: 0, paved: 0, highway: 0 });
@@ -130,7 +130,7 @@ describe('RD-014 road maintenance and upgrade costs', () => {
       { kind: 'airport', tiles: 6, maintenancePerTilePerDay: 7 },
       { kind: 'bridge', tiles: 2 },
     ];
-    expect(getInfrastructureMaintenanceRate(assets[0]!)).toBe(1);
+    expect(getInfrastructureMaintenanceRate(assets[0]!)).toBe(0.12);
     expect(getInfrastructureMaintenanceRate(assets[1]!)).toBe(0.6);
     expect(getInfrastructureMaintenanceRate(assets[8]!)).toBe(0);
     const report = calculateInfrastructureMaintenance(assets, 30);
@@ -142,13 +142,13 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     expect(report.lines[0]).toEqual({
       kind: 'road',
       tiles: 10,
-      maintenancePerTilePerDay: 1,
-      cost: 300,
+      maintenancePerTilePerDay: 0.12,
+      cost: 36,
     });
     expect(report.lines[8]!.cost).toBe(0);
     expect(report.total).toBe(
       Math.round(
-        (300 + 360 + 300 + 90 + 180 + 180 + 240 + 1260) * 100,
+        (36 + 360 + 300 + 90 + 180 + 180 + 240 + 1260) * 100,
       ) / 100,
     );
     expect(() => calculateInfrastructureMaintenance(assets, -1)).toThrow('non-negative');
@@ -374,14 +374,14 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     expect(state.ledger).toHaveLength(1);
     expect(state.roadUpkeep!.lastMaintenanceDay).toBe(0);
 
-    // Day 30: 2 dirt * 0.4 + 2 paved * 1 = 2.8/day * 30 days = 84.
+    // Day 30: 2 dirt * 0.05 + 2 paved * 0.12 = 0.34/day * 30 days = 10.2.
     state.day = 30;
     const quote = getRoadMaintenanceQuote(state);
     expect(quote).toMatchObject({
       periodDays: 30,
       periodsDue: 1,
       daysDue: 30,
-      amount: 84,
+      amount: 10.2,
       lastMaintenanceDay: 0,
       billedThroughDay: 30,
       nextDueDay: 60,
@@ -390,7 +390,7 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     expect(quote.surfaceCounts).toEqual({ dirt: 2, paved: 2, highway: 0 });
     const charged = chargeRoadMaintenance(state);
     expect(charged.ok).toBe(true);
-    expect(charged.charged).toBe(84);
+    expect(charged.charged).toBe(10.2);
     expect(charged.periods).toBe(1);
     expect(charged.days).toBe(30);
     expect(charged.skipped).toBe(false);
@@ -399,28 +399,29 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     expect(charged.entry).toMatchObject({
       day: 30,
       category: 'maintenance',
-      amount: -84,
+      amount: -10.2,
       refId: null,
     });
     expect(charged.entry!.note).toContain('Road maintenance');
     expect(state.ledger).toHaveLength(2);
     expect(state.ledger[1]).toEqual(charged.entry);
     expect(state.roadUpkeep!.lastMaintenanceDay).toBe(30);
-    expect(state.money).toBe(opening - 500 - 84);
+    const cents = (value: number): number => Math.round(value * 100) / 100;
+    expect(cents(state.money)).toBe(cents(opening - 500 - 10.2));
     expect(state.nextId).toBe(3);
     expect(reconcileCash(state.ledger, opening, state.money).balanced).toBe(true);
-    expect(ledgerTotals(state.ledger)).toMatchObject({ count: 2, income: 0, expenses: 584, net: -584 });
+    expect(ledgerTotals(state.ledger)).toMatchObject({ count: 2, income: 0, expenses: 510.2, net: -510.2 });
 
     // No double charge in the same period; the next period bills again at day 60.
     expect(chargeRoadMaintenance(state)).toMatchObject({ ok: true, charged: 0, periods: 0 });
     state.day = 60;
     const second = chargeRoadMaintenance(state);
     expect(second.ok).toBe(true);
-    expect(second.charged).toBe(84);
+    expect(second.charged).toBe(10.2);
     expect(second.entry!.day).toBe(60);
     expect(state.ledger).toHaveLength(3);
     expect(state.roadUpkeep!.lastMaintenanceDay).toBe(60);
-    expect(state.money).toBe(opening - 500 - 168);
+    expect(cents(state.money)).toBe(cents(opening - 500 - 20.4));
     expect(reconcileCash(state.ledger, opening, state.money).balanced).toBe(true);
 
     // Catch up on several missed periods in one charge; upgrades raise the rate.
@@ -430,17 +431,17 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     const catchUpQuote = getRoadMaintenanceQuote(state);
     expect(catchUpQuote.periodsDue).toBe(3);
     expect(catchUpQuote.daysDue).toBe(90);
-    // 2 paved * 1 + 2 highway * 2.2 = 6.4/day * 90 = 576.
-    expect(catchUpQuote.amount).toBe(576);
+    // 2 paved * 0.12 + 2 highway * 0.25 = 0.74/day * 90 = 66.6.
+    expect(catchUpQuote.amount).toBe(66.6);
     expect(catchUpQuote.nextDueDay).toBe(180);
     const catchUp = chargeRoadMaintenance(state, { note: 'Quarterly catch-up' });
     expect(catchUp.ok).toBe(true);
-    expect(catchUp.charged).toBe(576);
+    expect(catchUp.charged).toBe(66.6);
     expect(catchUp.periods).toBe(3);
     expect(catchUp.days).toBe(90);
     expect(catchUp.entry!.note).toBe('Quarterly catch-up');
     expect(state.roadUpkeep!.lastMaintenanceDay).toBe(150);
-    expect(state.money).toBe(moneyBeforeCatchUp - 576);
+    expect(cents(state.money)).toBe(cents(moneyBeforeCatchUp - 66.6));
     expect(state.day).toBe(155);
     expect(getRoadMaintenanceQuote(state).periodsDue).toBe(0);
     expect(getRoadMaintenanceQuote(state).nextDueDay).toBe(180);
@@ -449,7 +450,7 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     state.day = 180;
     const alias = processRoadMaintenance(state);
     expect(alias.ok).toBe(true);
-    expect(alias.charged).toBe(192); // 6.4/day * 30 = 192
+    expect(alias.charged).toBe(22.2); // 0.74/day * 30 = 22.2
     expect(state.roadUpkeep!.lastMaintenanceDay).toBe(180);
     expect(state.roads.every((value, index) => value === state.roads[index])).toBe(true);
     expect(state.roads.filter(Boolean)).toHaveLength(4);
@@ -457,13 +458,13 @@ describe('RD-014 road maintenance and upgrade costs', () => {
   });
 
   test('low cash never deletes roads; overdraft is opt-in and records the ledger entry', () => {
-    const state = makeState(5, 10);
+    const state = makeState(5, 2);
     buildFourTiles(state);
     const flags = roadFlags(state);
     state.day = 30;
 
     const quote = getRoadMaintenanceQuote(state);
-    expect(quote.amount).toBe(48);
+    expect(quote.amount).toBe(6);
     const skipped = chargeRoadMaintenance(state);
     expect(skipped.ok).toBe(false);
     expect(skipped.error).toBe('Not enough cash for road maintenance.');
@@ -476,7 +477,7 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     expect(skipped.entry).toBeUndefined();
     // Nothing changed: roads, cash, ledger and billing day all stay intact.
     expect(state.roads).toEqual(flags);
-    expect(state.money).toBe(10);
+    expect(state.money).toBe(2);
     expect(state.ledger).toHaveLength(0);
     expect(state.nextId).toBe(1);
     expect(state.roadUpkeep).toBeUndefined();
@@ -487,27 +488,27 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     state.money = 100;
     const paid = chargeRoadMaintenance(state);
     expect(paid.ok).toBe(true);
-    expect(paid.charged).toBe(48);
-    expect(paid.entry).toMatchObject({ category: 'maintenance', amount: -48 });
-    expect(state.money).toBe(52);
+    expect(paid.charged).toBe(6);
+    expect(paid.entry).toMatchObject({ category: 'maintenance', amount: -6 });
+    expect(state.money).toBe(94);
     expect(state.roads).toEqual(flags);
     expect(state.ledger).toHaveLength(1);
     expect(state.roadUpkeep!.lastMaintenanceDay).toBe(30);
     expect(reconcileCash(state.ledger, 100, state.money).balanced).toBe(true);
 
     // Explicit overdraft charges even with low cash and still keeps every road.
-    const poor = makeState(5, 10);
+    const poor = makeState(5, 2);
     buildFourTiles(poor);
     const poorFlags = roadFlags(poor);
     poor.day = 30;
     const overdraft = chargeRoadMaintenance(poor, { allowOverdraft: true });
     expect(overdraft.ok).toBe(true);
-    expect(overdraft.charged).toBe(48);
-    expect(overdraft.entry).toMatchObject({ category: 'maintenance', amount: -48 });
-    expect(poor.money).toBe(-38);
+    expect(overdraft.charged).toBe(6);
+    expect(overdraft.entry).toMatchObject({ category: 'maintenance', amount: -6 });
+    expect(poor.money).toBe(-4);
     expect(poor.roads).toEqual(poorFlags);
     expect(poor.roadUpkeep!.lastMaintenanceDay).toBe(30);
-    expect(reconcileCash(poor.ledger, 10, poor.money).balanced).toBe(true);
+    expect(reconcileCash(poor.ledger, 2, poor.money).balanced).toBe(true);
     expect(chargeRoadMaintenance(poor, { allowOverdraft: false, note: 'x'.repeat(201) }).ok).toBe(false);
     expect(chargeRoadMaintenance(poor, { allowOverdraft: 'yes' as never }).ok).toBe(false);
 
@@ -558,8 +559,8 @@ describe('RD-014 road maintenance and upgrade costs', () => {
     saved.day = 60;
     const next = chargeRoadMaintenance(saved);
     expect(next.ok).toBe(true);
-    // 3 dirt * 0.4 + 1 paved * 1 = 2.2/day * 30 = 66.
-    expect(next.charged).toBe(66);
+    // 3 dirt * 0.05 + 1 paved * 0.12 = 0.27/day * 30 = 8.1.
+    expect(next.charged).toBe(8.1);
     expect(saved.ledger).toHaveLength(3);
     expect(saved.roads.filter(Boolean)).toHaveLength(4);
   });
