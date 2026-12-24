@@ -85,7 +85,7 @@ describe('FND-003 simulation core split', () => {
   });
 
   test('newGame, queries and tick match the direct core modules for a seed', () => {
-    expect(SAVE_VERSION).toBe(14);
+    expect(SAVE_VERSION).toBe(15);
     const sim = Simulation.newGame(SEED);
     const state = createNewGameState(SEED);
     expect(state).toEqual(sim.state);

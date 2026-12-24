@@ -888,7 +888,7 @@ function verifySoak(result: SoakResult, mapSize: number): void {
   expect(result.hubLoadedUnits).toBeGreaterThan(0);
   expect(result.hubStoreUnitsNow).toBeGreaterThanOrEqual(0);
   expect(result.sourceLoadedUnits).toBeGreaterThan(0);
-  expect(state.version).toBe(14);
+  expect(state.version).toBe(15);
 
   // Save round-trip at year 10 (or end of the run) matches through the v14 validator.
   const before = snapshotState(state);

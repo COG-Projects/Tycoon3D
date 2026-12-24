@@ -6,7 +6,7 @@ import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type { GameState, TileCoord, TownState } from '../../src/sim/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v14';
+const CURRENT_KEY = 'tycoon3d.save.v15';
 
 interface MemoryStorage {
   restore: () => void;
@@ -131,10 +131,10 @@ function toV5(state: GameState): Record<string, unknown> {
 }
 
 describe('FND-007 save v11', () => {
-  test('save key is tycoon3d.save.v14 and v11 round-trips company, vehicles, routes, groups, unlocks and ledger', () => {
+  test('save key is tycoon3d.save.v15 and v11 round-trips company, vehicles, routes, groups, unlocks and ledger', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(14);
+      expect(SAVE_VERSION).toBe(15);
       const sim = buildPlayedGame(SEED);
       const migrated = validateGameState(toV7(sim.state));
       expect(migrated).not.toBeNull();
@@ -164,7 +164,7 @@ describe('FND-007 save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state).toEqual(migrated);
       expect(loaded.state.company).toEqual({
         id: 1,
@@ -201,14 +201,14 @@ describe('FND-007 save v11', () => {
       expect(state).not.toBeNull();
       if (!state) return;
 
-      expect(state.version).toBe(14);
+      expect(state.version).toBe(15);
       expect(state.roads).toEqual(sim.state.roads);
       expect(state.industries).toEqual(sim.state.industries);
       expect(state.towns).toEqual(sim.state.towns);
       expect(state.depots).toEqual(sim.state.depots);
       expect(state.stations).toEqual(sim.state.stations);
       expect(state.money).toBe(sim.state.money);
-      expect(state.truck).toEqual(sim.state.truck);
+      expect('truck' in state).toBe(false);
       expect(state.buildSpend).toBe(sim.state.buildSpend);
       expect(state.day).toBe(sim.state.day);
       expect(state.tickInDay).toBe(sim.state.tickInDay);
@@ -259,7 +259,7 @@ describe('FND-007 save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (loaded.ok) {
-        expect(loaded.state.version).toBe(14);
+        expect(loaded.state.version).toBe(15);
         expect(loaded.state).toEqual(state);
         expect(storage.store.has(CURRENT_KEY)).toBe(true);
       }
@@ -275,13 +275,20 @@ describe('FND-007 save v11', () => {
     expect(state).not.toBeNull();
     if (!state) return;
 
-    expect(state.version).toBe(14);
+    expect(state.version).toBe(15);
     expect(state.roads).toEqual(sim.state.roads);
     expect(state.industries).toEqual(sim.state.industries);
     expect(state.depots).toEqual(sim.state.depots);
     expect(state.stations).toEqual(sim.state.stations);
     expect(state.money).toBe(sim.state.money);
-    expect(state.truck).toEqual(sim.state.truck);
+    expect('truck' in state).toBe(false);
+    expect(state.vehicles.length).toBe(1);
+    expect(state.vehicles[0]!.transport).toBe('truck');
+    expect(state.vehicles[0]!.typeId).toBe(sim.state.truck?.typeId ?? '');
+    expect(state.vehicles[0]!.units[0]!.typeId).toBe(sim.state.truck?.typeId ?? '');
+    expect(state.vehicles[0]!.units[0]!.cargo).toEqual(sim.state.truck?.cargo ?? null);
+    expect(state.routes.length).toBe(1);
+    expect(state.routes[0]!.orders.length).toBe(sim.state.truck?.orders.length ?? 0);
     expect(state.towns.length).toBe(sim.state.towns.length);
     expect(state.towns.map((t) => t.id)).toEqual(sim.state.towns.map((t) => t.id));
     expect(state.towns.map((t) => t.name)).toEqual(sim.state.towns.map((t) => t.name));
@@ -319,13 +326,20 @@ describe('FND-007 save v11', () => {
     expect(state).not.toBeNull();
     if (!state) return;
 
-    expect(state.version).toBe(14);
+    expect(state.version).toBe(15);
     expect(state.roads).toEqual(sim.state.roads);
     expect(state.industries).toEqual(sim.state.industries);
     expect(state.depots).toEqual(sim.state.depots);
     expect(state.stations).toEqual(sim.state.stations);
     expect(state.money).toBe(sim.state.money);
-    expect(state.truck).toEqual(sim.state.truck);
+    expect('truck' in state).toBe(false);
+    expect(state.vehicles.length).toBe(1);
+    expect(state.vehicles[0]!.transport).toBe('truck');
+    expect(state.vehicles[0]!.typeId).toBe(sim.state.truck?.typeId ?? '');
+    expect(state.vehicles[0]!.units[0]!.typeId).toBe(sim.state.truck?.typeId ?? '');
+    expect(state.vehicles[0]!.units[0]!.cargo).toEqual(sim.state.truck?.cargo ?? null);
+    expect(state.routes.length).toBe(1);
+    expect(state.routes[0]!.orders.length).toBe(sim.state.truck?.orders.length ?? 0);
     expect(state.towns.length).toBeGreaterThanOrEqual(4);
     expect(new Set(state.towns.map((t) => t.name)).size).toBe(state.towns.length);
     const maxIndustryId = Math.max(...state.industries.map((i) => i.id));
@@ -359,7 +373,7 @@ describe('FND-007 save v11', () => {
     }
     const fromV6 = validateGameState(toV6(fresh.state));
     expect(fromV6).not.toBeNull();
-    if (fromV6) expect(fromV6.version).toBe(14);
+    if (fromV6) expect(fromV6.version).toBe(15);
     const fromV5 = validateGameState(toV5(fresh.state));
     expect(fromV5).not.toBeNull();
     if (fromV5) expect(fromV5.towns.length).toBeGreaterThanOrEqual(4);

@@ -317,11 +317,11 @@ function requireTruck(sim: Simulation): TruckState {
 }
 
 describe('FLT-041 legacy single-truck characterization', () => {
-  test('new game state is v14 with no legacy truck and an empty synced fleet', () => {
+  test('new game state is the current save version with no legacy truck and an empty synced fleet', () => {
     const sim = Simulation.newGame(SEED);
     const state = sim.state;
 
-    expect(SAVE_VERSION).toBe(14);
+    expect(SAVE_VERSION).toBe(15);
     expect(state.version).toBe(SAVE_VERSION);
     expect(state.truck).toBeNull();
     expect(state.vehicles).toEqual([]);
@@ -746,7 +746,7 @@ describe('FLT-041 legacy single-truck characterization', () => {
     expect(validateFleetState(sim.fleet, sim.size)).not.toBeNull();
   });
 
-  test('save v14 round-trip with a legacy truck preserves truck, orders, cargo and play', () => {
+  test('current save round-trip with a legacy truck preserves truck, orders, cargo and play', () => {
     const storage = installMemoryStorage();
     try {
       const sim = Simulation.newGame(SEED);
@@ -760,7 +760,7 @@ describe('FLT-041 legacy single-truck characterization', () => {
       expect(sim.state.vehicles.length).toBe(1);
       expect(sim.state.routes.length).toBe(1);
       expect(sim.state.groups.length).toBe(1);
-      expect(sim.state.version).toBe(14);
+      expect(sim.state.version).toBe(15);
 
       const original = JSON.parse(JSON.stringify(sim.state)) as GameState;
       expect(original.truck).not.toBeNull();
@@ -769,7 +769,7 @@ describe('FLT-041 legacy single-truck characterization', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state).toEqual(original);
       expect(loaded.state.truck).toEqual(original.truck);
       expect(loaded.state.truck?.orders).toEqual(original.truck?.orders);
