@@ -89,5 +89,5 @@ Each chat uses one slot token and one `client.json` outside the repo (`protocol:
 - Full rulebook: [docs/agent-protocol.md](docs/agent-protocol.md). Git rules: [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md). Architecture baseline: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Roles and prompts: [docs/agents/roles/worker-v5.md](docs/agents/roles/worker-v5.md), [docs/agents/roles/reviewer-v5.md](docs/agents/roles/reviewer-v5.md), [docs/agents/prompts/account-worker.md](docs/agents/prompts/account-worker.md), [docs/agents/prompts/account-reviewer.md](docs/agents/prompts/account-reviewer.md), [docs/agents/prompts/first-message-v5.md](docs/agents/prompts/first-message-v5.md).
 - Ownership, missions and rejoin: [docs/agents/ownership.md](docs/agents/ownership.md), [docs/agents/missions.md](docs/agents/missions.md), [docs/agents/REJOIN.md](docs/agents/REJOIN.md).
-- Archived v4: [docs/archive/README.md](docs/archive/README.md); legacy v4 role files stay until cleanup.
+- Archived v3 and v4: [docs/archive/README.md](docs/archive/README.md); history only.
 - The user can override any rule at any time. Report files changed, checks and results, and anything not verified.

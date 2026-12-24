@@ -10,11 +10,11 @@ const BUDGETS: Record<string, number> = {
   'AGENTS.md': 12 * KB,
   'docs/agent-protocol.md': 18 * KB,
   'docs/GIT_WORKFLOW.md': 9 * KB,
-  'docs/agents/roles/agent.md': 3 * KB,
-  'docs/agents/roles/taskmaster.md': 3 * KB,
-  'docs/agents/prompts/account-agent.md': 3 * KB,
-  'docs/agents/prompts/account-taskmaster.md': 3 * KB,
-  'docs/agents/prompts/first-message.md': 3 * KB,
+  'docs/agents/roles/worker-v5.md': 12 * KB,
+  'docs/agents/roles/reviewer-v5.md': 16 * KB,
+  'docs/agents/prompts/account-worker.md': 9 * KB,
+  'docs/agents/prompts/account-reviewer.md': 12 * KB,
+  'docs/agents/prompts/first-message-v5.md': 6 * KB,
   'docs/agents/REJOIN.md': 5 * KB,
   'docs/agents/ownership.md': 4 * KB,
   'docs/agents/missions.md': 4 * KB,
@@ -38,7 +38,7 @@ const RULEBOOK_DOCS = [
   'docs/handoff.md',
 ];
 
-const ARCHIVED_ROLES = ['lead.md', 'worker.md'];
+const ARCHIVED_ROLES = ['lead.md', 'worker.md', 'agent.md', 'taskmaster.md'];
 const ARCHIVED_PROMPTS = [
   'chat-1.md',
   'chat-2.md',
@@ -50,6 +50,9 @@ const ARCHIVED_PROMPTS = [
   'chat-8.md',
   'swarm-lead.md',
   'swarm-worker.md',
+  'account-agent.md',
+  'account-taskmaster.md',
+  'first-message.md',
 ];
 const ARCHIVED_REQUESTS = [
   'worker-audio.md',
@@ -73,11 +76,23 @@ const allMarkdown = existsSync(path.join(ROOT, 'docs/agents'))
   : [];
 
 const ROLE_PROMPT_FILES = [
-  'docs/agents/roles/agent.md',
-  'docs/agents/roles/taskmaster.md',
-  'docs/agents/prompts/account-agent.md',
-  'docs/agents/prompts/account-taskmaster.md',
-  'docs/agents/prompts/first-message.md',
+  'docs/agents/roles/worker-v5.md',
+  'docs/agents/roles/reviewer-v5.md',
+  'docs/agents/prompts/account-worker.md',
+  'docs/agents/prompts/account-reviewer.md',
+  'docs/agents/prompts/first-message-v5.md',
+];
+
+const WORKER_PROMPT_FILES = [
+  'docs/agents/roles/worker-v5.md',
+  'docs/agents/prompts/account-worker.md',
+  'docs/agents/prompts/first-message-v5.md',
+];
+
+const REVIEWER_PROMPT_FILES = [
+  'docs/agents/roles/reviewer-v5.md',
+  'docs/agents/prompts/account-reviewer.md',
+  'docs/agents/prompts/first-message-v5.md',
 ];
 
 const read = (rel: string): string => readFileSync(path.join(ROOT, rel), 'utf8');
@@ -95,7 +110,7 @@ function sectionOne(): string {
   return start >= 0 && end > start ? text.slice(start, end) : '';
 }
 
-describe('workflow v4 docs contract', () => {
+describe('workflow v5 docs contract', () => {
   test('active docs stay within their byte budgets', () => {
     for (const [rel, budget] of Object.entries(BUDGETS)) {
       const file = path.join(ROOT, rel);
@@ -105,24 +120,28 @@ describe('workflow v4 docs contract', () => {
     }
   });
 
-  test('AGENTS.md has the required v4 or v5 sections and command table', () => {
+  test('AGENTS.md has the required v5 sections and command table', () => {
     const text = read('AGENTS.md');
-    const sectionSets = [
-      ['Invariants', 'Roster', 'v4 lifecycle', 'Agent loop', 'Taskmaster loop', 'Commands', 'Ownership'],
-      ['Invariants', 'Roster', 'v5 lifecycle', 'Worker loop', 'Reviewer loop', 'Commands', 'Ownership'],
-    ];
-    expect(
-      sectionSets.some((headings) => headings.every((heading) => text.includes(heading))),
-      'AGENTS.md must have the v4 or v5 sections',
-    ).toBe(true);
+    for (const heading of ['Invariants', 'Roster', 'v5 lifecycle', 'Worker loop', 'Reviewer loop', 'Commands', 'Ownership']) {
+      expect(text, `AGENTS.md must have the ${heading} section`).toContain(heading);
+    }
     for (const term of ['in_review', 'packages/board/policy.ts']) {
       expect(text, `AGENTS.md must mention ${term}`).toContain(term);
     }
   });
 
-  test('protocol has v4 commands and both rulebooks link policy instead of copying path lists', () => {
+  test('protocol has v5 commands and the rulebooks link policy instead of copying path lists', () => {
     const protocol = read('docs/agent-protocol.md');
-    for (const term of ['card:land', 'in_review', 'board:doctor', 'board handoff', 'card:changes', 'legacyAccepted']) {
+    for (const term of [
+      'worker claim',
+      'worker submit',
+      'reviewer approve',
+      'reviewer request-changes',
+      'in_review',
+      'redefinition_required',
+      'merge proof',
+      'packages/board/policy.ts',
+    ]) {
       expect(protocol, `protocol must mention ${term}`).toContain(term);
     }
     for (const rel of ['AGENTS.md', 'docs/agent-protocol.md', 'docs/GIT_WORKFLOW.md', 'docs/agents/ownership.md', 'docs/agents/missions.md', 'README.md']) {
@@ -143,17 +162,30 @@ describe('workflow v4 docs contract', () => {
     }
   });
 
-  test('role and prompt files give only v4 commands', () => {
+  test('role and prompt files give only v5 commands and carry the pre-claim checklist', () => {
+    const v4Commands = /card:land|card:submit|card:start|card:changes|board review|board:doctor|board handoff|bun run board/;
     for (const rel of ROLE_PROMPT_FILES) {
       const text = read(rel);
-      expect(text).toMatch(/card:land|card:submit/);
-      expect(text).not.toMatch(/--lead\b|--chat\b|board\s+allhands|board\s+submit\b/i);
-      expect(text).toContain('card:submit');
+      expect(v4Commands.test(text), `${rel} must not give v4 commands`).toBe(false);
     }
-    expect(read('docs/agents/roles/taskmaster.md')).toContain('card:land');
-    expect(read('docs/agents/roles/taskmaster.md')).toContain('card:changes');
-    expect(read('docs/agents/roles/taskmaster.md')).toContain('board review');
-    expect(read('docs/agents/prompts/account-agent.md')).toContain('card:submit');
+    for (const rel of WORKER_PROMPT_FILES) {
+      const text = read(rel);
+      for (const term of ['worker wait', 'worker claim', 'worker submit']) {
+        expect(text, `${rel} must mention ${term}`).toContain(term);
+      }
+    }
+    for (const rel of REVIEWER_PROMPT_FILES) {
+      const text = read(rel);
+      for (const term of ['reviewer wait', 'reviewer claim', 'reviewer approve', 'reviewer request-changes']) {
+        expect(text, `${rel} must mention ${term}`).toContain(term);
+      }
+    }
+    for (const rel of ['docs/agents/roles/reviewer-v5.md', 'docs/agents/prompts/account-reviewer.md']) {
+      const text = read(rel);
+      expect(text, `${rel} must carry the pre-claim checklist`).toContain('Pre-claim checklist');
+      expect(text, `${rel} must mention redefinition_required`).toContain('redefinition_required');
+    }
+    expect(read('docs/agents/roles/reviewer-v5.md')).toContain('reviewer pool');
   });
 
   test('relative links in active top-level and agent docs resolve', () => {

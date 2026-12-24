@@ -1,52 +1,42 @@
-# Rejoin after reset, switch or new account
+# Rejoin after reset, switch or new chat (workflow v5)
 
-Use this when a chat resets, you switch accounts or chats, or you start fresh on an existing slot. The full rules are in [AGENTS.md](../../AGENTS.md) and [docs/agent-protocol.md](../agent-protocol.md).
+Use this when a chat resets, you switch chats or PCs, or you start fresh on an existing slot. The full rules are in [AGENTS.md](../../AGENTS.md) and [docs/agent-protocol.md](../agent-protocol.md).
 
 ## 1. Check the ground
 
 ```bash
 git status
 git fetch origin main
-bun run board roster
-bun run board status
-bun run board swarm
 ```
 
-- The project is `tycoon3d`, public repository `CrimsonOnGit/Tycoon3D`.
-- In a worktree, `.agents/board/client.json` links it to the broker. `bun run workspace add <slot>` creates `.worktrees/<slot>` and copies it; `bun run workspace add-account a|b` creates all 7 slot worktrees for one account.
-- One broker runs from the canonical checkout: `bun run board:server` (add `--lan` for a second PC). Live board: `http://127.0.0.1:5180/`. If `http://127.0.0.1:5181/health` fails, start the broker there; do not write local state instead.
-- PC 2: run `bun run workspace join "<join code>" --account b` once, then `bun run board cpu-watch --account b` to report CPU use. Never start a second broker. Use trusted local networks only; never forward ports or commit `client.json`, `lan-token` or `join.json`.
-- Before risky changes or after a failure, run `bun run board:doctor [--deep]`. Missing state needs `bun run board:restore` or `bun run board:reconcile`; state is never auto-initialized.
+- The project is `tycoon3d`, public repository `COG-Projects/Tycoon3D`.
+- Find your local `client.json` outside the repo (PC 1: `%USERPROFILE%\.tycoon3d\cutover\clients\<slot>.json`; PC 2: `%USERPROFILE%\.tycoon3d\clients\<slot>.json`). Never print or commit it.
+- Check the coordinator with your fail-closed client or `GET /v5/status` (protocol `5.0`, correct instance and epoch, gate manifest ok). If the coordinator is down, stop and tell the user; do not start a second coordinator, the v4 broker or local state.
+- Never edit the SQLite database, card files or runtime state by hand.
 
 ## 2. Find your trail
 
-1. `bun run board swarm --json`: your slot status, live line, card and last activity.
-2. `bun run board status` and `bun run board next --agent <slot> --limit 8`.
-3. `gh pr list --base main` (or the workflow base) and `git branch --list 'card/*<slot>*'` for open PRs and branches.
-4. Your last message to the user and `git log --oneline -5`.
-5. `bun run board handoff --agent <slot> --note "<line>"` when you leave a clear handoff; the latest handoff is shown on the live board. There are no per-slot report files to update.
+1. Check board state with your client status call (`GET /v5/status`): WIP, claims, reviews and sync state.
+2. Workers: run `bun packages/coordinator/cli.ts worker wait --config <client.json> --cursor <last> --timeout-ms 25000` (omit `--cursor` on a fresh start) and wait for a `claimable` card or your own `card.changes`. Do not scan the database for work.
+3. Reviewers: wait for `review.available` with `reviewer wait --config <client.json>`; take the oldest unleased review with `reviewer claim --config <client.json>`.
+4. Your last chat message, the submit/review note on your PR, and `git worktree list` (claim worktrees live under `<repo>/.worktrees/<pc>/<slot>/`).
+5. If a claim is still live for your slot, continue in its worktree. If it ended, clean leftovers with `worker reconcile --config <client.json> --repo <repo> --worktrees <repo>/.worktrees --pc <pc> --slot <slot>` (never while a claim is live).
 
-## 3. Re-open your slot
+## 3. Continue work
 
-```bash
-bun run board open --agent <slot> --note "rejoin: <plain task>"
-```
+- **Worker with a live claim:** work only in the printed worktree and only inside the card `write_paths`. Run focused tests and `bun run typecheck`; never the full suite or `bun run check`. Confirm the lease keeper is running (`watch.enabled`); if not, run `worker heartbeat --config <client.json> --claim <claim_id>` before long steps and every few minutes. Run the pre-submit audit before `worker submit`.
+- **Card in `changes`:** read the consolidated gaps, claim the new epoch in a fresh worktree, fix, run the pre-submit audit, commit and submit again. The old approval is void.
+- **Reviewer:** read [reviewer-v5.md](roles/reviewer-v5.md), stay in `reviewer wait` between reviews (heartbeat at least every 5 minutes while online), drain unleased reviews first, then do pool work with `reviewer pool ...`.
+- **No claim:** follow [worker-v5.md](roles/worker-v5.md) or [reviewer-v5.md](roles/reviewer-v5.md), and take the card or review the coordinator announces.
+- If a previous chat left dirty files in the shared checkout, do not commit or revert them blindly; report them to the user and work in your own claim worktree.
 
-- If your account already has 5 open slots, ask the user which chat to close. Do not bypass the limit.
-- An open slot lease is 30 minutes; refresh with `open`, `now` or `heartbeat`. A live line lease is 15 minutes. A claim expires after 90 minutes without a note; refresh with `bun run board note <ID> --agent <slot> --note "<progress>"`.
-- Old lead, worker, chat and advisor names in history cannot claim new cards, open slots or write live lines. Use a current slot name.
+## 4. Before you stop
 
-## 4. Continue work
-
-- **Open claim of yours:** check `git branch --show-current`. If it is not `card/<ID>-<slot>`, run `bun run card:start <ID> --agent <slot> --fetch` (or `--base workflow/v4` for stacked work). Continue edits in `write_paths`, run focused tests, `bun run commit-card`, then `bun run card:submit` with evidence.
-- **Card is `in_review`:** check `gh pr view <n>` and CI. Do not edit the branch unless a taskmaster requested changes. If changes were requested with `card:changes`, fix the gap on the same branch, commit and run `card:submit` again. Otherwise take the next ready card.
-- **Taskmaster:** clear the FIFO In review queue first with `bun run board review <ID> --agent <slot> [--takeover]`, inspect the PR, run the gate and land with `bun run card:land <ID> --agent <slot> --note "<evidence>"`. Request changes with `bun run card:changes <ID> --agent <slot> --note "<gap>"`. Then clear proposals and keep the ready pool full.
-- **No claim:** run `bun run board next --agent <slot> --limit 8`, claim the highest-unlock ready card and follow the role loop.
-- If a previous chat left dirty files in the shared checkout, do not commit or revert them blindly; find the owning card/chat and work in your own worktree.
-
-## 5. Before you stop
-
-1. Finish, submit or release claims; leave PR links and `bun run board handoff --agent <slot> --note "<state, next step, blockers>"`.
-2. Refresh or clear the live line: `bun run board now --agent <slot> --note "<short line>"` or `--clear`.
-3. Close the slot with `bun run board close --agent <slot>` (a slot may close while holding only `in_review` cards).
+1. Workers: submit the claim, or release it with `worker release --config <client.json> --repo <repo> --worktrees <repo>/.worktrees --pc <pc> --slot <slot> --claim <claim_id>`. Stop the lease keeper and heartbeats when the chat ends.
+2. Reviewers: finish with a verdict or let the review lease expire, then stop heartbeats.
+3. Leave handoff state in the submit note, review note or coordinator events; never write per-slot report files.
 4. Clean up processes you started; never stop the shared dev server `http://127.0.0.1:5173/`.
+
+## 5. Links
+
+[AGENTS.md](../../AGENTS.md), [agent-protocol.md](../agent-protocol.md), [GIT_WORKFLOW.md](../GIT_WORKFLOW.md), [roles](roles/README.md), [first-message-v5.md](prompts/first-message-v5.md), [ownership.md](ownership.md), [missions.md](missions.md), [PLAN.md](../workflow-v5/PLAN.md), [PILOT-NOTES.md](../workflow-v5/PILOT-NOTES.md), [archive](../archive/README.md).

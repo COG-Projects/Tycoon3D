@@ -1,27 +1,21 @@
-# Handoff (workflow v4)
+# Handoff (workflow v5)
 
-This guide replaces the old long handoff notes. Current state lives on the live board and in GitHub PRs, not in this file.
+Current state lives in the coordinator database, the board status and GitHub PRs, not in this file. There are no per-slot report files.
 
-## When to leave a handoff
+## Where handoff state goes
 
-- Before a long pause, chat reset, account switch or the end of a session.
-- When a card is waiting in `in_review`, blocked on a decision, or has a parked claim.
-- When a taskmaster returns a PR with `card:changes` or lands it with `card:land`.
+- **Submit note:** the worker's handoff to the reviewer. It starts with `## Pre-submit audit` (`Fixed:` and `Follow-ups:`) and then lists files changed, focused tests and results, skills used and known gaps. The review packet clips notes at 8,000 characters.
+- **Review note:** `reviewer request-changes` sends one consolidated bulleted gap list with the PR close. `reviewer approve` binds the reviewed head SHA, scope digest and manifest digest.
+- **Coordinator events and audit log:** claims, submits, reviews, queue entries, merges, acceptances, pool drafts and sync runs are recorded by the coordinator. Use `reviewer packet` and pool reports for read-back; do not infer state from chat history.
+- **Pool drafts:** replacement cards and follow-up cards carry their own note and `split_of` link.
 
-## How to leave it
+## Before a pause or the end of a chat
 
-1. Put the short live state on the board: `bun run board handoff --agent <slot> --note "<state, next step, blockers>" [--card <ID>]`. Clear it when the work is finished with `bun run board handoff --agent <slot> --clear`.
-2. Set or refresh the live line: `bun run board now --agent <slot> --note "<short line>" [--card <ID>]`; clear it with `--clear`.
-3. Close the slot with `bun run board close --agent <slot>` if the chat ends. A slot can close while holding only `in_review` cards.
-4. Put details in the card PR or submit note: files changed, checks run with results, what still needs review, and open risks.
-
-## What to include
-
-- Card ID, branch, PR URL and current status (`claimed`, `in_review`, `accepted`).
-- Exact checks run and their results; anything not verified.
-- The next concrete step and any blocker or overlap.
-- A taskmaster reopen uses `bun run board reopen <ID> --agent <taskmaster> --note "<gap>"`; a change request uses `bun run card:changes <ID> --agent <taskmaster> --note "<gap>"`.
+1. Workers: finish or submit the claim. If you abandon work, run `worker release --config <client.json> --repo <repo> --worktrees <repo>/.worktrees --pc <pc> --slot <slot> --claim <claim_id>` so the claim, lease keeper and worktree are cleaned. An ended claim reports `already_ended: true` and still removes the worktree.
+2. Reviewers: finish the review with a verdict, or let the 15-minute lease expire; then stop heartbeats. Stay in `reviewer wait` while an unleased review waits, so the coordinator keeps you online.
+3. Stop the lease keeper and heartbeats when the chat ends. Never write per-slot report files.
+4. Do not run `worker reconcile` while a claim is live; use it only for leftover worktrees after claims ended.
 
 ## Recovery
 
-If state or a process was lost, read [docs/agents/REJOIN.md](agents/REJOIN.md) and run `bun run board:doctor [--deep]`. Do not hand-edit state or recreate per-slot report files; restore with `bun run board:restore` or `bun run board:reconcile` when the doctor reports a problem. Archived v3 material is explained in [docs/archive/README.md](archive/README.md).
+Read [docs/agents/REJOIN.md](agents/REJOIN.md) and check coordinator health (`GET /v5/status`). Never hand-edit the coordinator database, card files or runtime state. The operator restarts the one coordinator on PC 1 and restores from the 60-second encrypted backups when needed. [docs/agent-protocol.md](agent-protocol.md) holds the full rules; archived v3 and v4 material is explained in [docs/archive/README.md](archive/README.md).

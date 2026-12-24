@@ -46,6 +46,17 @@ function buildFixture(): string {
   for (const rel of ['scripts', 'packages/board', 'docs', 'tests/e2e', '.github']) {
     cpSync(path.join(ROOT, rel), path.join(repo, rel), { recursive: true });
   }
+  // The v4 cutover script checks the pre-v5 doc layout. The live repo archives
+  // those files, so the fixture restores them at their active paths.
+  for (const rel of [
+    'agents/roles/agent.md',
+    'agents/roles/taskmaster.md',
+    'agents/prompts/account-agent.md',
+    'agents/prompts/account-taskmaster.md',
+    'agents/prompts/first-message.md',
+  ]) {
+    cpSync(path.join(repo, 'docs/archive', rel), path.join(repo, 'docs', rel));
+  }
   for (const rel of ['AGENTS.md', 'README.md', 'package.json', 'playwright.config.ts', '.gitignore']) {
     cpSync(path.join(ROOT, rel), path.join(repo, rel));
   }

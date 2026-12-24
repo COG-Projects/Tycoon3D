@@ -12,7 +12,7 @@ The project runs workflow **v5**. Pilot setup (user decision, 2026-12-21): **2 P
 - Prompts: [account-worker.md](../prompts/account-worker.md), [account-reviewer.md](../prompts/account-reviewer.md), [first-message-v5.md](../prompts/first-message-v5.md).
 - Role files: [worker-v5.md](worker-v5.md), [reviewer-v5.md](reviewer-v5.md).
 - Read the full rules in [AGENTS.md](../../../AGENTS.md) and [docs/agent-protocol.md](../../agent-protocol.md). Ownership: [ownership.md](../ownership.md). Missions: [missions.md](../missions.md). Rejoin: [REJOIN.md](../REJOIN.md). Shared paths: [packages/board/policy.ts](../../../packages/board/policy.ts).
-- Archived v4 roles and prompts: [docs/archive/README.md](../../archive/README.md). Legacy v4 files (`agent.md`, `taskmaster.md`, `account-agent.md`, `account-taskmaster.md`, `first-message.md`) remain for reference until cleanup.
+- Archived v3 and v4 role and prompt files: [docs/archive/README.md](../../archive/README.md). They are history only; do not use them for new work.
 
 ## Baseline
 
@@ -28,6 +28,3 @@ The project runs workflow **v5**. Pilot setup (user decision, 2026-12-21): **2 P
 
 Shared skills live in `.agents/skills/<name>/SKILL.md`; Freebuff offers them in every chat in the project. Load one when it fits the task and name the skills you used in the submit or review note. To add a skill, add its folder and commit it: no registry update is needed. Source commits are pinned in `skills-lock.json`.
 
-## Legacy v4 note
-
-Before this swap, v4 roles, prompts and `AGENTS.md` were in effect. The v4 files remain under `docs/agents/` for reference; do not use them for new work. See [docs/workflow-v5/PILOT-NOTES.md](../../workflow-v5/PILOT-NOTES.md) and [docs/workflow-v5/C7-NOTES.md](../../workflow-v5/C7-NOTES.md).

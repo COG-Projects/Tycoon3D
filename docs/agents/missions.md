@@ -1,40 +1,31 @@
-# Missions (workflow v4)
+# Missions (workflow v5)
 
-Current state lives on the live board (`bun run board status`, `swarm`, `board:doctor`, http://127.0.0.1:5180/) and GitHub PRs, not in this file.
+Current state lives in the coordinator (board status, `worker wait` / `reviewer wait` events and the SQLite database) and GitHub PRs, not in this file.
 
 ## Team
 
-2 accounts x 7 slots (2 taskmasters + 5 agents), max 5 open chats per account. One chat = one main agent = one slot. Read-only auditing subagents are allowed; they must not edit files, run board commands or change state.
+2 PCs, 1 Freebuff client per PC, 10 chats: 2 reviewers + 8 workers. PC 1: `taskmaster-a1` (reviewer) + `agent-a1`..`agent-a4` (workers). PC 2: `taskmaster-b1` (reviewer) + `agent-b1`..`agent-b4` (workers). Growth to 5 PCs / 25 chats is config only (`pcs[]` in `docs/workflow-v5/pilot-roster.json`).
 
-| Account | Taskmasters | Agents |
-|---|---|---|
-| Account A | `taskmaster-a1`, `taskmaster-a2` | `agent-a1` .. `agent-a5` |
-| Account B | `taskmaster-b1`, `taskmaster-b2` | `agent-b1` .. `agent-b5` |
-
-- Open a slot before work (`bun run board open --agent <slot>`); close it when the chat ends (`bun run board close --agent <slot>`). A slot can close while holding only `in_review` cards.
-- Ready cards first: `bun run board next --agent <slot> --limit 8`; claim highest unlock (ties: lower stage, lower ID).
-- One card = branch `card/<ID>-<slot>` = PR. Agent claims, edits `write_paths`, runs focused tests, `commit-card`, then `card:submit` with evidence. Submit enters `in_review` and keeps the lock. A taskmaster lands with `card:land` or returns it with `card:changes`. A card is complete only after merge and acceptance with merge proof; rich dependents unlock then.
-- Direct user work: edit only the needed files, run focused tests, report. The user's prompt overrides all rules.
-- Old lead, worker, chat and advisor names are history only. The repo is public; never commit secrets or `.agents/board/client.json`. No GitHub polling.
-
-## Rules
-
-- Live line: `bun run board now --agent <slot> --note "<short line>" [--card <ID>]` (80 chars, 15-min lease); heartbeat during long steps. Handoff: `bun run board handoff --agent <slot> --note "<line>" [--card <ID>]`; `--clear` removes it.
-- Never hand-edit `.agents/board/state.json` or `docs/backlog/**`. Never push to `main` or force-push. Do not edit another active or parked claim without the user's go-ahead.
-- Shared files, areas, hot files, tooling paths and slow tests are in [packages/board/policy.ts](../../packages/board/policy.ts). Shared/hot cards need `integration: true`. `src/generated/**` is read-only.
-- Parked claim: `bun run board park <ID> --agent <slot> --note "<why>"`; one active + one parked max.
-- Checks: agents run focused tests; taskmasters run focused tests plus `bun run check` for every FND card, shared/hot/integration, board tooling, CI and docs, or `check:fast` for a normal card. Full checks run one at a time.
-- Browser work: show the page with preview tools (`load_tools {group: "preview"}`), close the tab, clean up processes, never stop the shared dev server `http://127.0.0.1:5173/`.
-- Report files, checks and gaps; take the next ready card until none is left. Taskmasters keep the ready pool full.
+- One chat = one main agent = one slot = one token. Read-only auditing subagents are allowed; they must not edit files, call coordinator write routes or change state.
+- Use your local `client.json` outside the repo (`protocol: "5.0"`). Never commit or print it. A config, protocol, TLS or heartbeat failure means stop.
+- Coordinator: one `serve` process on PC 1. Never start a second coordinator, the v4 broker or local state.
 
 ## Shared mission
 
-- Keep protected branches green and the board true.
+- Keep `main` green and the coordinator state true. The required check is `CI gate`; merges go through the merge queue.
 - Finish ready cards in every lane: game logic, world, roads, vehicles, fleet, cargo, industry, towns, economy, render, UI, audio, rivals and QA.
-- Do not change the 160 planned cards or gate dependencies without user approval.
-- Scope: trucks, trains, planes and boats. Multiplayer and mods stay parked.
-- Keep lifecycle v4 honest: submit for review, land only after merge, record merge proof, keep locks through review.
+- Workers: `worker wait`, claim in unlock-first order, edit only the card `write_paths`, run focused tests and `bun run typecheck`, run the pre-submit audit, commit and `worker submit`. A card is complete only when `accepted` with merge proof.
+- Reviewers: reviews first. Never claim code cards while an unleased `in_review` card waits. Use `reviewer wait`, `claim`, `packet`, `heartbeat`, `approve`, `request-changes`. When no review waits, do pool work (`reviewer pool ...`) and keep the ready pool healthy.
+- Scope: trucks, trains, planes and boats. Multiplayer and mods stay parked. The user can override any rule at any time.
+
+## Rules
+
+- Never hand-edit the coordinator database, card files or runtime state. Never push to `main` or force-push.
+- Shared files, areas, hot files, tooling paths, protected gate paths and required checks live in [packages/board/policy.ts](../../packages/board/policy.ts). Cards that touch a shared file or area, a hot file, or overlap another non-integration card need `integration: true`. `src/generated/**` is read-only.
+- No card-named test files (`XXXX-000.test.ts`) and no new tests that read `src/**` as text (QA-059 guard). Never run the full suite or `bun run check` locally; CI runs it.
+- Handoff state goes in submit/review notes and coordinator events; never write per-slot report files. Load `.agents/skills/<name>/SKILL.md` when it fits and name skills in your note.
+- Browser work: show the page with preview tools (`load_tools {group: "preview"}`), close the tab, keep `http://127.0.0.1:5173/` running.
 
 ## Links
 
-[AGENTS.md](../../AGENTS.md), [protocol](../agent-protocol.md), [git workflow](../GIT_WORKFLOW.md), [roles](roles/README.md), [prompts](prompts/first-message.md), [ownership](ownership.md), [REJOIN](REJOIN.md), [policy](../../packages/board/policy.ts), [archive](../archive/README.md).
+[AGENTS.md](../../AGENTS.md), [protocol](../agent-protocol.md), [git workflow](../GIT_WORKFLOW.md), [roles](roles/README.md), [prompts](prompts/first-message-v5.md), [ownership](ownership.md), [REJOIN](REJOIN.md), [PLAN](../workflow-v5/PLAN.md), [policy](../../packages/board/policy.ts), [archive](../archive/README.md).
