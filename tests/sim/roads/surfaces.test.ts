@@ -71,7 +71,7 @@ describe('RD-006 road surfaces and speed limits', () => {
     expect(ROAD_SURFACE_DEFS.map((def) => def.upgradeCostPerTile)).toEqual([0, 250, 450]);
     expect(ROAD_SURFACE_DEFS.map((def) => def.speedLimitTilesPerSec)).toEqual([1.8, 2.8, 3.6]);
     expect(ROAD_SURFACE_DEFS.map((def) => def.maintenancePerTilePerDay)).toEqual([
-      0.4, 1, 2.2,
+      0.05, 0.12, 0.25,
     ]);
     expect(ROAD_SURFACE_DEFS.every((def) => def.name.length > 0)).toBe(true);
 
@@ -140,15 +140,15 @@ describe('RD-006 road surfaces and speed limits', () => {
       'Unknown road surface',
     );
 
-    expect(getSurfaceMaintenancePerTilePerDay('dirt')).toBe(0.4);
-    expect(getSurfaceMaintenancePerTilePerDay('paved')).toBe(1);
-    expect(getSurfaceMaintenancePerTilePerDay('highway')).toBe(2.2);
-    expect(getSurfaceMaintenanceCost('dirt', 10)).toBe(4);
-    expect(getSurfaceMaintenanceCost('paved', 10)).toBe(10);
-    expect(getSurfaceMaintenanceCost('highway', 10)).toBe(22);
-    expect(getSurfaceMaintenanceCost('dirt', 10, 30)).toBe(120);
-    expect(getSurfaceMaintenanceCost('paved', 10, 30)).toBe(300);
-    expect(getSurfaceMaintenanceCost('highway', 10, 30)).toBe(660);
+    expect(getSurfaceMaintenancePerTilePerDay('dirt')).toBe(0.05);
+    expect(getSurfaceMaintenancePerTilePerDay('paved')).toBe(0.12);
+    expect(getSurfaceMaintenancePerTilePerDay('highway')).toBe(0.25);
+    expect(getSurfaceMaintenanceCost('dirt', 10)).toBe(0.5);
+    expect(getSurfaceMaintenanceCost('paved', 10)).toBe(1.2);
+    expect(getSurfaceMaintenanceCost('highway', 10)).toBe(2.5);
+    expect(getSurfaceMaintenanceCost('dirt', 10, 30)).toBe(15);
+    expect(getSurfaceMaintenanceCost('paved', 10, 30)).toBe(36);
+    expect(getSurfaceMaintenanceCost('highway', 10, 30)).toBe(75);
     expect(getSurfaceMaintenanceCost('paved', 0, 30)).toBe(0);
     expect(getSurfaceMaintenanceCost('paved', 10, 0)).toBe(0);
     expect(getSurfaceMaintenanceCost('paved', -1, 5)).toBe(0);

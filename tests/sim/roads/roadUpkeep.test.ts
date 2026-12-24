@@ -26,8 +26,8 @@ const RETUNED_RATES = { dirt: 0.05, paved: 0.12, highway: 0.25 } as const;
 
 describe('ECO-022 road upkeep rates and payback helper', () => {
   test('retuned road upkeep rates are defined in data/roads.ts and applied by the helper', () => {
-    // The data table carries the retuned daily upkeep rates.
-    expect(ROAD_SURFACE_DEFS.map((def) => def.upkeepPerTilePerDay)).toEqual([
+    // The one rate table carries the retuned daily road upkeep rates.
+    expect(ROAD_SURFACE_DEFS.map((def) => def.maintenancePerTilePerDay)).toEqual([
       RETUNED_RATES.dirt,
       RETUNED_RATES.paved,
       RETUNED_RATES.highway,
@@ -37,17 +37,16 @@ describe('ECO-022 road upkeep rates and payback helper', () => {
     // The maintenance helper applies exactly the rates from the data table.
     expect(getRoadUpkeepPerTilePerDay()).toBe(RETUNED_RATES.dirt);
     for (const surface of ROAD_SURFACE_IDS) {
-      expect(getRoadUpkeepPerTilePerDay(surface)).toBe(getRoadSurfaceDef(surface).upkeepPerTilePerDay);
+      expect(getRoadUpkeepPerTilePerDay(surface)).toBe(getRoadSurfaceDef(surface).maintenancePerTilePerDay);
       expect(getRoadUpkeepPerTilePerDay(surface)).toBe(RETUNED_RATES[surface]);
     }
     expect(() => getRoadUpkeepPerTilePerDay('gravel' as never)).toThrow('Unknown road surface');
 
-    // Rates rise from dirt to highway and stay far below the RD-006 maintenance table.
+    // Rates rise from dirt to highway and there is one daily upkeep rate per surface.
     expect(RETUNED_RATES.dirt).toBeLessThan(RETUNED_RATES.paved);
     expect(RETUNED_RATES.paved).toBeLessThan(RETUNED_RATES.highway);
     for (const def of ROAD_SURFACE_DEFS) {
-      expect(def.upkeepPerTilePerDay).toBeLessThan(def.maintenancePerTilePerDay);
-      expect(def.upkeepPerTilePerDay).toBeGreaterThan(0);
+      expect(def.maintenancePerTilePerDay).toBeGreaterThan(0);
     }
   });
 
@@ -96,7 +95,7 @@ describe('ECO-022 road upkeep rates and payback helper', () => {
     });
     expect(quote.surface).toBe('dirt');
     expect(quote.roadTiles).toBe(18);
-    expect(quote.upkeepPerTilePerDay).toBe(RETUNED_RATES.dirt);
+    expect(quote.maintenancePerTilePerDay).toBe(RETUNED_RATES.dirt);
     expect(quote.upkeepPerDay).toBe(0.9);
     expect(quote.dailyRunningCost).toBe(2.9);
     expect(quote.dailyProfit).toBeCloseTo(42.1, 10);
