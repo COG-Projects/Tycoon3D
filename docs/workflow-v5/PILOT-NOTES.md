@@ -102,6 +102,10 @@ This file is the runbook for the pilot.
    `821a87c3b1aed95ae3a926fd5af6c3d96e8574b463023d475032c040bbd4805a`; `doctor`
    ok, `issues: []`, wip 0, `sync_state: idle`, breaker closed,
    `checkout_matches: true`. Repeat only if the gate manifest drifts.
+   **Re-approved 2026-12-24:** after gate-maintenance PR #379 (merge
+   `17ecc28`), digest
+   `748d6e4d9944987474e9461f2e683daf887d984538443fe3e0fd9b2bf1a62363`
+   (32 paths), `doctor` issues empty, `checkout_matches: true`.
 8. **Slots, tokens, clients** (all outside the repo; never commit or print
    tokens). **Done 2026-12-21.** Old files in `~/.tycoon3d/slots/` and
    `~/.tycoon3d/pc2/client.json` belong to the old test DB; do not reuse
@@ -303,10 +307,10 @@ Fix order and status (PLAN 11.4):
 | Reviewer verdict CLI (`claim`, `heartbeat`, `approve`, `request-changes`); `reviewer wait`, `claim` and `heartbeat` refresh the slot session | Done | `packages/coordinator/cli.ts`, `tests/coordinator/c7-reviewer.test.ts`, `AGENTS.md`, v5 prompts/roles |
 | Docs and rules: v5 `ownership.md`, v5 docs active, CI verifies `bun run check`, QA-059 drift-guard notes, worktree root inside the repo, pinned-version line | Done | `docs/agents/**`, `AGENTS.md`, `docs/workflow-v5/**` |
 | 10 ready cards named non-allowlisted card-named test files (ECO-018, UI-038..UI-046) | Done: pool splits → ECO-019, UI-054..UI-062; sync run 5 (PR #307, merge `fe8b86d`); drafts 39 synced | `docs/backlog/**` |
-| Gate-Change PR: archive v4 role files, update `docs-contract.test.ts` | Open: after the pilot (user approval) | `tests/architecture/docs-contract.test.ts` |
+| Gate-Change PR: archive v4 role files, update `docs-contract.test.ts` | Done (2026-12-24): PR #379, merge `17ecc28`; gate manifest re-approved at digest `748d6e4d…` (32 paths); legacy v4 cutover test fixture kept green | `tests/architecture/docs-contract.test.ts`, `tests/scripts/v4-cutover-check.test.ts` |
 | Key isolation on PC1 (App key, coordinator DB, slot clients and `gh` login readable by chats) | Skipped: user accepted the risk for the 2-PC / 10-chat pilot (2026-12-22) | User |
 | Rehearsal: 1 worker + 1 reviewer, deliberate flaw with green CI, changes → fix → approve → merge → accepted; 1 pool split + sync | Skipped: user goes straight to the 10-chat pilot (2026-12-22) | User |
-| Pilot record: served model name and checkpoint; different reviewer model if available | Open | Pilot record |
+| Pilot record: served model name and checkpoint; different reviewer model if available | Not recorded in pilot 1 or pilot 2: model names and checkpoints were not captured; record them in the next run | Pilot record (PILOT-NOTES section 8, PLAN 11.5) |
 
 **Ready for the 2-PC / 10-chat pilot (2026-12-22).** The user skipped key
 isolation and the 2-chat rehearsal and goes straight to the 10-chat pilot.
@@ -498,4 +502,30 @@ approved). The 2 `changes` cards: RD-037 (PR #344 closed by
 request-changes; test `tests/ui/UI-022.test.ts:685` depot order: water road
 tile gives noRoute) and UI-059 (PR #342 closed by request-changes; QA-008
 `@container` in `src/style.css`).
-**Pilot 2 result:** pending.
+**Pilot 2 result: complete; 15 cards accepted (planned 1 h, ran about 3 h 5 min).**
+Window: first claim 2026-12-23 20:00:25Z → last event (`sync.idle` after run
+20) 23:05:07Z. 2 PCs, 10 chats (2 reviewers + 8 workers); coordinator epoch
+10 → 13.
+
+| Metric | Pilot 2 value |
+|---|---|
+| Accepted cards | 15: ECO-020, FLT-056, UI-063, UI-065, UI-067, UI-069, ECO-022, UI-071, FLT-055, UI-059, UI-061, UI-074, UI-072, FND-057, QA-065 |
+| Claims | 30: 15 accepted, 12 released, 1 changes, 1 expired, 1 open at stop (`FLT-059` claim 106; expired in the close-out) |
+| Submits / pushes / PRs | 16 / 16 / 16 (PRs #354–#376; all 16 merged: #363 before its ejection, then #374); queue entries 16; card acceptances 15 |
+| Reviews | 16, all approved (taskmaster-b1 11, taskmaster-a1 5); 0 changes requested; 0 expired |
+| Queue ejections | 1: `UI-072` PR #363, reason `unknown`; the PR had already merged (`54d1f57`); the 30 s recheck did not catch it; the card went `changes`, was redone as epoch 3 (PR #374, `0d12783`) and accepted |
+| Merge proof mismatch | 1 audit row for `UI-072` PR #363; `queue.merge_readback` 1, `queue.removal_recheck` 1 |
+| Claim lease expiries | 1: `ECO-021` claim 100, agent-a4, 22:36:27Z |
+| Push failures | 0 (target 0) |
+| Oldest review wait | 9.4 min: `FND-057` (in_review 22:21:35Z → claimed 22:31:00Z); `QA-065` 7.9 min |
+| `review.no_reviewer` alerts | 2 (target 0): `FND-057` 22:26:36Z, `QA-065` 22:30:07Z; claimed 4.4 min and 2.9 min after their alerts |
+| Locks held by `changes` | 0 at stop (target 0) |
+| Scope-gap / card-gap releases | 12: 8 match the notes (`FLT-040` ×3, `QA-051` ×2, `FND-056` ×2, `UI-072` ×1); 4 early releases with no note (`FLT-046` ×2, `ECO-022` ×2) |
+| Max independent ready | 14 at start, 11 at stop with the stale claim, 12 after the close-out |
+| Sync runs | 8 merged (9, 13, 14, 15, 17, 18, 19, 20), 4 blocked (10, 11, 12, 16); `QA-065` fix PR #376 merged mid-run; run 20 (PR #378) committed at 23:00:36Z |
+| Pool | 466 → 488 cards (+22; drafts synced 58 → 80; 27 proposed, 27 approved, 5 rejected); 415 accepted, 28 ready, 44 blocked, 1 claimed at stop |
+
+Record honestly: the run lasted about 3 h 5 min, not 1 h; the `unknown`
+ejection fault from pilot 1 happened once more (`UI-072` PR #363; the card
+was redone and accepted; a tooling fix is separate work). Reviewer and worker
+model names and checkpoints were not recorded during pilot 1 or 2.
