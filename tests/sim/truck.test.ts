@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { COSTS } from '../../src/data/costs';
 import { SETTINGS } from '../../src/data/settings';
 import { getTruckType } from '../../src/data/truckTypes';
+import { getRoadUpkeepCost } from '../../src/sim/roads/maintenance';
 import { Simulation } from '../../src/sim/simulation';
 import type { TileCoord } from '../../src/sim/types';
 
@@ -139,8 +140,13 @@ describe('Simulation truck buying and running costs', () => {
     const moneyBefore = sim.state.money;
     for (let k = 0; k < SETTINGS.ticksPerDay; k++) sim.tick();
     expect(sim.state.day).toBe(1);
-    expect(sim.state.money).toBe(moneyBefore - type.runningCostPerDay);
+    const upkeep = getRoadUpkeepCost('dirt', 1);
+    expect(upkeep).toBe(0.05);
+    expect(sim.state.money).toBeCloseTo(moneyBefore - type.runningCostPerDay - upkeep, 6);
     expect(truck.runningCostTotal).toBe(type.runningCostPerDay);
+    const upkeepLines = sim.state.ledger.filter((entry) => entry.category === 'maintenance');
+    expect(upkeepLines.length).toBe(1);
+    expect(upkeepLines[0]).toMatchObject({ day: 1, category: 'maintenance', amount: -upkeep, refId: null });
     expect(truck.ticksActive).toBe(SETTINGS.ticksPerDay);
 
     const pose = sim.getTruckPose();

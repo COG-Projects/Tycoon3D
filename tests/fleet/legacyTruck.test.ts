@@ -12,6 +12,7 @@ import {
   syncFleetTruck,
   validateFleetState,
 } from '../../src/sim/fleet/state';
+import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../../src/sim/roads/maintenance';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type {
   GameState,
@@ -727,8 +728,15 @@ describe('FLT-041 legacy single-truck characterization', () => {
     expect(deliveries[0].day).toBe(sim.state.day);
     expect(deliveries[0].id).toBeGreaterThan(0);
 
-    // Cash equals the opening cash plus delivery income minus daily running costs.
-    expect(sim.state.money).toBe(moneyBefore + truck.incomeTotal - truck.runningCostTotal);
+    // Cash equals the opening cash plus delivery income minus daily running costs and the
+    // daily road upkeep charged on each day rollover through the ECO-022 helper (ECO-025).
+    const upkeep = calculateRoadUpkeepCost(getRoadSurfaceCounts(sim.state), sim.state.day);
+    const upkeepLines = sim.state.ledger.filter((entry) => entry.category === 'maintenance');
+    expect(upkeepLines.length).toBe(sim.state.day);
+    expect(upkeepLines.every((entry) => entry.refId === null && entry.amount < 0)).toBe(true);
+    const cents = (value: number): number => Math.round(value * 100) / 100;
+    expect(cents(upkeepLines.reduce((sum, entry) => sum + entry.amount, 0))).toBe(cents(-upkeep));
+    expect(cents(sim.state.money)).toBe(cents(moneyBefore + truck.incomeTotal - truck.runningCostTotal - upkeep));
     expect(sim.state.company.cash).toBe(SETTINGS.startingMoney);
 
     // The mirror route, order states, cargo and counters follow the legacy truck.

@@ -13,6 +13,8 @@ import {
 } from '../cargo/recipes';
 import { accrueLiveLoanInterest } from '../economy/loans';
 import { expireLiveContracts, recordLiveContractDelivery } from '../economy/contracts';
+import { recordMaintenanceExpense } from '../economy/ledger';
+import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../roads/maintenance';
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveRivals } from '../rivals/liveTick';
 import { tickLiveFleet } from '../fleet/liveTick';
@@ -122,6 +124,18 @@ export function tick(ctx: SimContext): void {
       const cost = getTruckType(liveTruck.typeId).runningCostPerDay;
       s.money -= cost;
       liveTruck.runningCostTotal += cost;
+    }
+    // ECO-025: charge one game day of road upkeep on every day rollover through the
+    // ECO-022 helper. No roads or a zero charge leaves cash and ledger unchanged.
+    const roadCounts = getRoadSurfaceCounts(s);
+    const roadUpkeep = calculateRoadUpkeepCost(roadCounts, 1);
+    if (roadUpkeep > 0) {
+      const roadTiles = roadCounts.dirt + roadCounts.paved + roadCounts.highway;
+      recordMaintenanceExpense(s, {
+        amount: roadUpkeep,
+        refId: null,
+        note: `Daily road upkeep for ${roadTiles} tile(s)`,
+      });
     }
     // RIV-016: on the live day rollover once, advance rival companies, market state and
     // scenario goals. The runtime is idempotent per game day and safe for old saves.

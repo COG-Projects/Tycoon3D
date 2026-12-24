@@ -6,6 +6,7 @@ import { addVehicle } from '../../src/sim/fleet/state';
 import type { TransportKind, VehicleState } from '../../src/sim/fleet/types';
 import { buildRailLine, getRailGraph } from '../../src/sim/rail/graph';
 import { buildRailStation } from '../../src/sim/rail/stations';
+import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../../src/sim/roads/maintenance';
 import { detectStopQueueDeadlocks, readStopQueue } from '../../src/sim/roads/queues';
 import type { Route, RouteOrder } from '../../src/sim/routes/types';
 import { Simulation } from '../../src/sim/simulation';
@@ -757,13 +758,21 @@ describe('QA-052 mixed-fleet real-handler soak', () => {
     for (const transport of TRANSPORTS) totalUnits += result.modes[transport].deliveredUnits;
     expect(totalUnits).toBeGreaterThan(0);
 
-    // Ledger integrity: every paid trip has one delivery entry against its vehicle.
-    // Running costs are charged at day rollover on cash and per-vehicle totals but are not
-    // ledger entries, so cash reconciles as opening + ledger net - running costs.
+    // Ledger integrity: every paid trip has one delivery entry against its vehicle and each
+    // of the 365 day rollovers books one road upkeep entry (ECO-025). Running costs are
+    // charged at day rollover on cash and per-vehicle totals but are not ledger entries, so
+    // cash reconciles as opening + ledger net - running costs.
     expect(validateLedger(state.ledger, state.nextId)).toEqual([]);
     const ledger = result.ledger;
-    expect(ledger.count).toBe(totalDeliveries);
-    expect(ledger.expenses).toBe(0);
+    const upkeepLines = state.ledger.filter((entry) => entry.category === 'maintenance');
+    const upkeep = roundCents(-upkeepLines.reduce((sum, entry) => sum + entry.amount, 0));
+    expect(upkeepLines.length).toBe(365);
+    expect(upkeepLines.every((entry) => entry.refId === null && entry.amount < 0)).toBe(true);
+    expect(upkeepLines.map((entry) => entry.day)).toEqual(Array.from({ length: 365 }, (_, i) => i + 1));
+    expect(upkeep).toBe(calculateRoadUpkeepCost(getRoadSurfaceCounts(state), 365));
+    expect(upkeep).toBeGreaterThan(0);
+    expect(ledger.count).toBe(totalDeliveries + upkeepLines.length);
+    expect(roundCents(ledger.expenses)).toBe(upkeep);
     expect(ledger.net).toBe(roundCents(ledger.income - ledger.expenses));
     expect(ledger.income).toBe(roundCents(totalIncome));
     expect(result.runningCosts).toBe(roundCents(totalRunningCosts));
@@ -773,9 +782,13 @@ describe('QA-052 mixed-fleet real-handler soak', () => {
     expect(ledger.income).toBeGreaterThan(result.runningCosts);
     expect(roundCents(state.money)).toBe(result.closingCash);
 
-    // Every vehicle ledger entry matches its own income and running cost totals.
+    // Every delivery ledger entry matches its own vehicle income and running cost totals.
     const ledgerByVehicle = new Map<number, number>();
     for (const entry of state.ledger) {
+      if (entry.category === 'maintenance') {
+        expect(entry.amount).toBeLessThan(0);
+        continue;
+      }
       expect(entry.category).toBe('delivery');
       expect(entry.amount).toBeGreaterThan(0);
       if (entry.refId === null) throw new Error('Delivery ledger entry has no vehicle refId');

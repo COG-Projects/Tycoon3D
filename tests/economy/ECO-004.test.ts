@@ -922,8 +922,13 @@ describe('ECO-004 vehicle resale value and sale ledger entries', () => {
     expect(validateFleetState(sim.fleet, sim.size)).not.toBeNull();
     expect(validateLedger(state.ledger, state.nextId)).toEqual([]);
     expect(validateGameState(state)).not.toBeNull();
+    // The 25 ticks cross one day rollover: the one dirt road tile adds one maintenance entry.
+    const upkeepLines = state.ledger.filter((entry) => entry.category === 'maintenance');
+    expect(upkeepLines.length).toBe(1);
+    expect(upkeepLines[0]).toMatchObject({ day: 1, category: 'maintenance', amount: -0.05, refId: null });
     expect(reconcileCash(state.ledger, opening, state.money).balanced).toBe(true);
-    expect(state.money - opening).toBe(ledgerTotals(state.ledger).net);
+    const cents = (value: number): number => Math.round(value * 100) / 100;
+    expect(cents(state.money - opening)).toBe(cents(ledgerTotals(state.ledger).net));
   });
 
   test('failed sales change nothing: bad requests, wrong depot, bad note, ledger and registry', () => {

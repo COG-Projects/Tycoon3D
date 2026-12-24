@@ -3,6 +3,7 @@ import { COSTS, ECONOMY } from '../../src/data/costs';
 import { getIndustryType, type IndustryType } from '../../src/data/industries';
 import type { Orientation } from '../../src/data/orientation';
 import { SETTINGS } from '../../src/data/settings';
+import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../../src/sim/roads/maintenance';
 import { getTruckType } from '../../src/data/truckTypes';
 import { STAGE1_VEHICLE_TYPES } from '../../src/data/vehicles/stage1';
 import { VEHICLE_STAT_RULES } from '../../src/data/vehicles/stats';
@@ -526,7 +527,15 @@ describe('QA-002 sim regression suite', () => {
     expect(sawCargo).toBe(true);
     expect(truck.trips).toBeGreaterThan(0);
     expect(truck.incomeTotal).toBeGreaterThan(0);
-    expect(sim.state.money).toBe(moneyBefore + truck.incomeTotal - truck.runningCostTotal);
+    // Daily road upkeep is charged once per game day rollover and booked as one
+    // maintenance ledger entry per day (ECO-025).
+    const upkeep = calculateRoadUpkeepCost(getRoadSurfaceCounts(sim.state), sim.state.day);
+    const upkeepLines = sim.state.ledger.filter((entry) => entry.category === 'maintenance');
+    expect(upkeepLines.length).toBe(sim.state.day);
+    expect(upkeepLines.every((entry) => entry.refId === null && entry.amount < 0)).toBe(true);
+    const cents = (value: number): number => Math.round(value * 100) / 100;
+    expect(cents(upkeepLines.reduce((sum, entry) => sum + entry.amount, 0))).toBe(cents(-upkeep));
+    expect(cents(sim.state.money)).toBe(cents(moneyBefore + truck.incomeTotal - truck.runningCostTotal - upkeep));
   });
 
   test('loans: borrow limits, daily interest, repayments, ledger and validation', () => {
@@ -646,13 +655,15 @@ describe('QA-002 sim regression suite', () => {
   test('headless runner reproduces a fixed 5-year summary', () => {
     const first = runHeadless({ seed: 1, years: 5, trucks: 1 });
     const second = runHeadless({ seed: 1, years: 5, trucks: 1 });
+    // ECO-025: the 25 road tiles of the route pay $1.25 daily upkeep over 1,825 days
+    // ($2,281.25), so the fixed ending cash includes the daily road upkeep charge.
     expect(first.summary).toEqual({
       seed: 1,
       years: 5,
       trucks: 1,
       ticks: 36_500,
       days: 1_825,
-      money: 116_249,
+      money: 113_967.75,
       routes: 1,
       deliveries: 159,
       income: 78_299,
