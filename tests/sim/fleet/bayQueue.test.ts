@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { getIndustryType } from '../../../src/data/industries';
+import { getUnitCargoIds } from '../../../src/sim/fleet/classRules';
+import { LIVE_VEHICLE_REGISTRY } from '../../../src/sim/fleet/liveMovement';
 import { addVehicle } from '../../../src/sim/fleet/state';
 import type { TransportKind, VehicleState } from '../../../src/sim/fleet/types';
 import { buildRailLine } from '../../../src/sim/rail/graph';
@@ -10,6 +12,10 @@ import { Simulation } from '../../../src/sim/simulation';
 import type { StationState, TileCoord } from '../../../src/sim/types';
 
 const SEED = 31337;
+const SMALL_TRUCK_CARGO_IDS: readonly string[] = (() => {
+  const truck = LIVE_VEHICLE_REGISTRY.byId.get('small_truck');
+  return truck ? getUnitCargoIds(truck) : [];
+})();
 
 function isFreeLand(sim: Simulation, x: number, y: number): boolean {
   if (!sim.inBounds(x, y)) return false;
@@ -119,6 +125,7 @@ function setupProducerStop(): { sim: Simulation; station: StationState; entry: T
       if (!industry) continue;
       const type = getIndustryType(industry.typeId);
       if (type.kind !== 'producer' || !type.outputCargoId) continue;
+      if (!SMALL_TRUCK_CARGO_IDS.includes(type.outputCargoId)) continue;
       if (!sim.buildStation(x, y, 0).ok) continue;
       const station = sim.stationAt(x, y);
       if (!station || station.industryId === null) continue;

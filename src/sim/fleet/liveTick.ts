@@ -3,7 +3,7 @@ import { AIRPORT_KIND_DEFS } from '../air/airports';
 import type { Orientation } from '../../data/orientation';
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
-import { getSimCargo } from '../cargo/types';
+import { SIM_CARGO_TYPES, getSimCargo } from '../cargo/types';
 import { recordDeliveryIncome } from '../economy/ledger';
 import { recordLiveContractDelivery } from '../economy/contracts';
 import {
@@ -36,18 +36,20 @@ import {
   type StopInfo,
   type StopService,
 } from './stateMachine';
+import { getUnitCargoIds, unitCanCarryCargo } from './classRules';
 import {
   ageHubStoreCargo,
   createTransferWorld,
   serveHubStop,
+  type TransferCargoHold,
   type TransferVehicle,
   type TransferWorld,
 } from './transfer';
 import {
   LIVE_VEHICLE_REGISTRY,
   fleetVehicleRunningCostPerDay,
+  liveVehicleType,
   unitTypeCapacity,
-  vehicleCapacity,
   vehiclePaymentVehicle,
   type LiveRailRuntime,
 } from './liveMovement';
@@ -453,12 +455,51 @@ function aggregateLots(lots: readonly CargoLot[]): { cargoId: string; amount: nu
   return [...totals.entries()].map(([cargoId, amount]) => ({ cargoId, amount }));
 }
 
+function cargoHasTownDemand(cargoId: string): boolean {
+  try {
+    return getSimCargo(cargoId).townDemand !== null;
+  } catch {
+    return false;
+  }
+}
+
+interface VehicleTransferCapabilities {
+  capacity: number;
+  accepts: string[];
+  holds: TransferCargoHold[];
+}
+
+// Cargo a vehicle can carry: one hold per cargo-carrying unit, with that unit's own capacity
+// and the cargo ids its type cargo classes allow. Zero-capacity units add no hold.
+function transferCapabilities(vehicle: VehicleState): VehicleTransferCapabilities {
+  const holds: TransferCargoHold[] = [];
+  let capacity = 0;
+  for (const unit of vehicle.units) {
+    const type = liveVehicleType(unit.typeId);
+    const unitCapacity = unitTypeCapacity(unit.typeId);
+    if (!type || unitCapacity <= 0) continue;
+    holds.push({ capacity: unitCapacity, accepts: getUnitCargoIds(type) });
+    capacity += unitCapacity;
+  }
+  const accepts = SIM_CARGO_TYPES.filter((cargo) =>
+    holds.some((hold) => hold.accepts?.includes(cargo.id) ?? false),
+  ).map((cargo) => cargo.id);
+  return { capacity, accepts, holds };
+}
+
 // Ensure the runtime transfer vehicle for this fleet vehicle exists. Cargo already on the
-// units (for example from a loaded save) is seeded as in-transit lots.
+// units (for example from a loaded save) is seeded as in-transit lots. Capacities and cargo
+// classes follow the current units, so a refit takes effect right away.
 function ensureTransferVehicle(ctx: SimContext, vehicle: VehicleState): TransferVehicle {
   const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(ctx.state));
+  const capabilities = transferCapabilities(vehicle);
   const existing = runtime.transferVehicles.get(vehicle.id);
-  if (existing) return existing;
+  if (existing) {
+    existing.capacity = capabilities.capacity;
+    existing.accepts = capabilities.accepts;
+    existing.holds = capabilities.holds;
+    return existing;
+  }
   const lots: CargoLot[] = [];
   const world = runtime.transferWorld;
   for (const unit of vehicle.units) {
@@ -485,23 +526,41 @@ function ensureTransferVehicle(ctx: SimContext, vehicle: VehicleState): Transfer
   }
   const tv: TransferVehicle = {
     lots,
-    capacity: vehicleCapacity(vehicle),
-    accepts: null,
+    capacity: capabilities.capacity,
+    accepts: capabilities.accepts,
+    holds: capabilities.holds,
   };
   runtime.transferVehicles.set(vehicle.id, tv);
   return tv;
 }
 
-// Copy the transfer vehicle cargo back onto the vehicle units. One cargo type per unit; the
-// first unit with capacity (wagon for a train, unit 0 otherwise) carries the load.
+// Copy the transfer vehicle cargo back onto the vehicle units. Each cargo-carrying unit takes
+// one cargo type up to its own capacity and only cargo its type cargo classes allow.
 function syncVehicleCargo(vehicle: VehicleState, lots: readonly CargoLot[]): void {
   for (const unit of vehicle.units) unit.cargo = null;
   const entries = aggregateLots(lots);
   if (entries.length === 0) return;
-  let carriers = vehicle.units.filter((unit) => unitTypeCapacity(unit.typeId) > 0);
-  if (carriers.length === 0) carriers = vehicle.units.slice(0, 1);
-  for (let i = 0; i < carriers.length && i < entries.length; i++) {
-    carriers[i].cargo = { typeId: entries[i].cargoId, amount: entries[i].amount };
+  const carriers = vehicle.units.filter((unit) => unitTypeCapacity(unit.typeId) > 0);
+  if (carriers.length === 0) return;
+  const loads: Array<{ typeId: string; amount: number } | null> = carriers.map(() => null);
+  for (const entry of entries) {
+    let left = entry.amount;
+    for (let i = 0; i < carriers.length && left > 0; i++) {
+      const type = liveVehicleType(carriers[i].typeId);
+      if (!type || !unitCanCarryCargo(type, entry.cargoId)) continue;
+      const current = loads[i];
+      if (current && current.typeId !== entry.cargoId) continue;
+      const room = unitTypeCapacity(carriers[i].typeId) - (current?.amount ?? 0);
+      if (room <= 0) continue;
+      const take = Math.min(left, room);
+      if (current) current.amount += take;
+      else loads[i] = { typeId: entry.cargoId, amount: take };
+      left -= take;
+    }
+  }
+  for (let i = 0; i < carriers.length; i++) {
+    const load = loads[i];
+    if (load) carriers[i].cargo = { typeId: load.typeId, amount: load.amount };
   }
 }
 
@@ -686,28 +745,35 @@ function serveLiveStopCore(
   }
 
   const worldBeforeService = runtime.transferWorld;
-  let acceptFromVehicle: readonly string[] | null = isDwell ? [] : null;
+  // Stop acceptance: only a linked industry whose recipes take the cargo, or a town-linked
+  // stop that takes town demand for it, buys cargo. Any other stop has no buyer and sells
+  // nothing. Accepted amounts are capped by the room left at the buyer, so payments cover
+  // only the units actually accepted.
+  let acceptFromVehicle: readonly string[] = [];
+  let acceptUnits: Record<string, number> | undefined;
   let deliveryTypeId: string | null = null;
   let townDeliveryTownId: number | null = null;
   if (!isDwell && supply.typeId !== null) {
     const typeId = supply.typeId;
     deliveryTypeId = typeId;
-    const carried = aggregateLots(carriedLots);
-    acceptFromVehicle = carried
-      .filter(
-        (entry) =>
-          runtimeAcceptsCargo(typeId, entry.cargoId) &&
-          runtimeRoom(state, typeId, entry.cargoId) >= entry.amount,
-      )
-      .map((entry) => entry.cargoId);
+    const units: Record<string, number> = {};
+    const acceptedIds: string[] = [];
+    for (const entry of aggregateLots(carriedLots)) {
+      if (!runtimeAcceptsCargo(typeId, entry.cargoId)) continue;
+      const room = runtimeRoom(state, typeId, entry.cargoId);
+      if (room <= 0) continue;
+      acceptedIds.push(entry.cargoId);
+      units[entry.cargoId] = room;
+    }
+    acceptFromVehicle = acceptedIds;
+    acceptUnits = acceptedIds.length > 0 ? units : undefined;
   } else if (!isDwell && townStop !== null) {
     townDeliveryTownId = townStop.acceptsTownDemand ? townStop.townId : null;
-    const carried = aggregateLots(carriedLots);
-    acceptFromVehicle = townStop.acceptsTownDemand
-      ? carried
-          .filter((entry) => getSimCargo(entry.cargoId).townDemand !== null)
-          .map((entry) => entry.cargoId)
-      : [];
+    if (townStop.acceptsTownDemand) {
+      acceptFromVehicle = aggregateLots(carriedLots)
+        .filter((entry) => cargoHasTownDemand(entry.cargoId))
+        .map((entry) => entry.cargoId);
+    }
   }
 
   const hub = hubForStop(stop.id, hubs);
@@ -719,6 +785,7 @@ function serveLiveStopCore(
     hubs,
     leg,
     acceptFromVehicle,
+    acceptUnits,
     paymentVehicle: vehiclePaymentVehicle(vehicle),
     localSupply: supply.entries.map((entry) => entry.lot),
     refill,
@@ -756,22 +823,15 @@ function serveLiveStopCore(
   runtime.transferVehicles.set(vehicle.id, result.vehicle);
   runtime.transferWorld = result.world;
   syncVehicleCargo(vehicle, result.vehicle.lots);
-  // Only lots that drove a real leg pay. Payments follow the carried lot order used by
-  // serveHubStop, which sells every carried lot accepted at this stop.
-  const drivenFlags: boolean[] = [];
-  if (acceptFromVehicle === null || acceptFromVehicle === undefined) {
-    for (let i = 0; i < carriedLots.length; i++) drivenFlags.push(lotHasDriven[i] !== false);
-  } else {
-    for (let i = 0; i < carriedLots.length; i++) {
-      if (acceptFromVehicle.includes(carriedLots[i]?.cargoId ?? '')) {
-        drivenFlags.push(lotHasDriven[i] !== false);
-      }
-    }
+  // Only sold lots that drove a real leg pay. Each payment maps to its sold lot through
+  // paymentLotIds, so cargo that never moved earns nothing.
+  let payable = 0;
+  for (let i = 0; i < result.payments.length; i++) {
+    const lotId = result.paymentLotIds[i];
+    const index = carriedLots.findIndex((lot) => lot.id === lotId);
+    if (index < 0 || lotHasDriven[index] === false) continue;
+    payable += result.payments[i].payment;
   }
-  let payable = result.payments.reduce(
-    (sum, paid, index) => sum + (drivenFlags[index] === false ? 0 : paid.payment),
-    0,
-  );
   // Town deliveries apply the TWN-003 town payment factor to the driven base payment.
   if (townDeliveryTownId !== null && payable > 0) {
     payable = townDemandPayment(state, townDeliveryTownId, payable).payment;

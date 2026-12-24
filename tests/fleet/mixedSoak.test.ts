@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { Orientation } from '../../src/data/orientation';
 import { AIRPORT_KIND_DEFS, buildAirport } from '../../src/sim/air/airports';
 import { ledgerTotals, validateLedger } from '../../src/sim/economy/ledger';
 import { fleetVehicleRunningCostPerDay } from '../../src/sim/fleet/liveMovement';
@@ -10,7 +11,7 @@ import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../../src/sim/roa
 import { detectStopQueueDeadlocks, readStopQueue } from '../../src/sim/roads/queues';
 import type { Route, RouteOrder } from '../../src/sim/routes/types';
 import { Simulation } from '../../src/sim/simulation';
-import type { GameState, TileCoord } from '../../src/sim/types';
+import type { GameState, StationState, TileCoord } from '../../src/sim/types';
 import { buildDock, DOCK_KIND_DEFS, quoteDockPlacement } from '../../src/sim/water/docks';
 import { SETTINGS } from '../../src/data/settings';
 
@@ -24,17 +25,20 @@ import { SETTINGS } from '../../src/data/settings';
 // - every stop uses the live bay queue (FLT-037), live hub/stop service, loading time and
 //   payment, plus the daily running cost, wear and reliability cycle.
 //
-// Cargo supply is seeded as public lots at each mode source stop in the live transfer world,
-// and each vehicle route loads at its source and sells at its sink. The test fails on a
-// silent stuck vehicle (no progress without a live dwell, bay or rail-block wait), a stop
-// queue deadlock, a vehicle that never delivers, or a ledger/cash mismatch. The report lists
-// results per mode.
+// Cargo supply is seeded as public lots at each mode source stop in the live transfer world.
+// Each route loads class-fit cargo and sells it at a stop linked to a real buyer industry. The
+// test fails on a silent stuck vehicle (no progress without a live dwell, bay or rail-block
+// wait), a stop queue deadlock, a vehicle that never delivers, or a ledger/cash mismatch. The
+// report lists results per mode.
 
 const SEED = 31337;
 const TICKS_PER_DAY = SETTINGS.ticksPerDay;
 const TICKS_PER_YEAR = 365 * TICKS_PER_DAY;
 const OPENING_CASH = 500_000;
-const CARGO_ID = 'grain';
+const TRUCK_CARGOS = ['bread', 'goods'] as const;
+const TRAIN_CARGO = 'coal';
+const PLANE_CARGOS = ['mail', 'parcels'] as const;
+const BOAT_CARGO = 'furniture';
 const SUPPLY_UNITS = 5_000_000;
 
 const TRUCK_COUNT = 70;
@@ -138,7 +142,7 @@ function findAirportPair(sim: Simulation, reserved: Set<number>): [TileCoord, Ti
       const dx = source.x - sink.x;
       const dy = source.y - sink.y;
       const distance = Math.sqrt(dx * dx + dy * dy);
-      if (distance < 14 || distance > 24) continue;
+      if (distance < 20 || distance > 26) continue;
       if (Math.abs(dx) < 3 && Math.abs(dy) < 3) continue;
       return [source, sink];
     }
@@ -146,7 +150,13 @@ function findAirportPair(sim: Simulation, reserved: Set<number>): [TileCoord, Ti
   throw new Error('No airstrip pair found at 14-24 tiles distance');
 }
 
-function makeOrder(sim: Simulation, stopId: number, tile: TileCoord, load: RouteOrder['load']): RouteOrder {
+function makeOrder(
+  sim: Simulation,
+  stopId: number,
+  tile: TileCoord,
+  load: RouteOrder['load'],
+  cargoId: string | null = null,
+): RouteOrder {
   return {
     id: sim.state.nextId++,
     stopId: stopId as RouteOrder['stopId'],
@@ -155,7 +165,7 @@ function makeOrder(sim: Simulation, stopId: number, tile: TileCoord, load: Route
     status: 'active',
     ghostTicks: 0,
     waitTicks: 0,
-    cargoId: null,
+    cargoId: load === 'load' ? cargoId : null,
   };
 }
 
@@ -167,13 +177,14 @@ function addRoute(
   sourceTile: TileCoord,
   sinkId: number,
   sinkTile: TileCoord,
+  cargoId: string | null = null,
 ): Route {
   const route: Route = {
     id: sim.state.nextId++,
     name,
     transport,
     orders: [
-      makeOrder(sim, sourceId, sourceTile, 'load'),
+      makeOrder(sim, sourceId, sourceTile, 'load', cargoId),
       makeOrder(sim, sinkId, sinkTile, 'noLoad'),
     ],
     groupId: null,
@@ -291,6 +302,15 @@ function formatModeLine(mode: ModeResult): string {
 function runMixedSoak(): MixedSoakResult {
   const sim = Simulation.newGame(SEED);
   sim.state.money = 1_000_000_000;
+  const buyerByType = (typeId: string) => {
+    const buyer = sim.state.industries.find((industry) => industry.typeId === typeId);
+    if (!buyer) throw new Error(`Missing buyer industry ${typeId}`);
+    return buyer;
+  };
+  const market = buyerByType('market');
+  const powerPlant = buyerByType('power_plant');
+  const sortingHub = buyerByType('sorting_hub');
+  const furnitureStore = buyerByType('furniture_store');
 
   const reserved = new Set<number>();
   const allocated: VehicleState[] = [];
@@ -312,20 +332,25 @@ function runMixedSoak(): MixedSoakResult {
   const truckSource = sim.stationAt(truckRect.x + 2, truckRoadY + 1);
   const truckSink = sim.stationAt(truckRect.x + 20, truckRoadY + 1);
   if (!truckSource || !truckSink) throw new Error('Truck stops were not found');
-  if (truckSource.industryId !== null || truckSink.industryId !== null) {
-    throw new Error('Truck stops unexpectedly linked to an industry');
+  if (truckSource.industryId !== null) {
+    throw new Error('Truck source unexpectedly linked to an industry');
   }
-  const truckRoute = addRoute(
-    sim,
-    'Soak truck line',
-    'truck',
-    truckSource.id,
-    truckSource.tile,
-    truckSink.id,
-    truckSink.tile,
+  truckSink.industryId = market.id;
+  const truckRoutes = TRUCK_CARGOS.map((cargoId) =>
+    addRoute(
+      sim,
+      `Soak truck line ${cargoId}`,
+      'truck',
+      truckSource.id,
+      truckSource.tile,
+      truckSink.id,
+      truckSink.tile,
+      cargoId,
+    ),
   );
   for (let index = 0; index < TRUCK_COUNT; index++) {
     const startX = truckRect.x + 1 + ((index * 7) % 22);
+    const truckRoute = truckRoutes[index % truckRoutes.length]!;
     allocated.push(
       addFleetVehicle(sim, {
         name: `Soak Truck ${index + 1}`,
@@ -343,7 +368,7 @@ function runMixedSoak(): MixedSoakResult {
   // forever. Each soak train gets its own short line with a source and a sink station, which
   // still exercises the live rail handler, path cache, reservations and block occupancy. ---
   const railSourceIds: number[] = [];
-  const TRAIN_LINE_WIDTH = 12;
+  const TRAIN_LINE_WIDTH = 28;
   const TRAIN_LINE_HEIGHT = 4;
   for (let index = 0; index < TRAIN_COUNT; index++) {
     const railRect = findFreeRect(sim, TRAIN_LINE_WIDTH, TRAIN_LINE_HEIGHT, reserved, false);
@@ -351,33 +376,35 @@ function runMixedSoak(): MixedSoakResult {
     flattenRect(sim, railRect, TRAIN_LINE_WIDTH, TRAIN_LINE_HEIGHT, 2);
     const railTrackY = railRect.y + 2;
     const railTrackStart = railRect.x + 1;
-    const railTrackEnd = railRect.x + 9;
+    const railTrackEnd = railRect.x + 25;
+    const railStationY = railRect.y + 1;
+    // Each line has its own source position and a buyer stop on its track, so line lengths
+    // differ and the trains do not reach the buyer in the same tick.
+    const railSourceX = railRect.x + 3;
+    const railBuyerX = railRect.x + 25 - index;
     const railLine = buildRailLine(
       sim.state,
       { x: railTrackStart, y: railTrackY },
       { x: railTrackEnd, y: railTrackY },
     );
     if (!railLine.ok) throw new Error(`Rail line ${index + 1} failed: ${railLine.error}`);
-    const railStationY = railRect.y + 1;
     const railSourceBuilt = buildRailStation(sim.state, {
-      tile: { x: railRect.x + 3, y: railStationY },
+      tile: { x: railSourceX, y: railStationY },
       orientation: 2,
       bays: 1,
       name: `Soak Rail Source ${index + 1}`,
     });
-    const railSinkBuilt = buildRailStation(sim.state, {
-      tile: { x: railRect.x + 7, y: railStationY },
-      orientation: 2,
-      bays: 1,
-      name: `Soak Rail Sink ${index + 1}`,
-    });
-    if (!railSourceBuilt.ok || !railSourceBuilt.station || !railSinkBuilt.ok || !railSinkBuilt.station) {
-      throw new Error(
-        `Rail station build ${index + 1} failed: ${railSourceBuilt.error ?? railSinkBuilt.error ?? 'unknown'}`,
-      );
+    if (!railSourceBuilt.ok || !railSourceBuilt.station) {
+      throw new Error(`Rail source build ${index + 1} failed: ${railSourceBuilt.error ?? 'unknown'}`);
     }
+    const railBuyerBuilt = sim.buildStation(railBuyerX, railStationY, 2);
+    if (!railBuyerBuilt.ok) {
+      throw new Error(`Rail buyer stop build ${index + 1} failed: ${railBuyerBuilt.error ?? 'unknown'}`);
+    }
+    const railBuyer = sim.stationAt(railBuyerX, railStationY);
+    if (!railBuyer) throw new Error(`Rail buyer stop ${index + 1} was not found`);
+    railBuyer.industryId = powerPlant.id;
     const railSource = railSourceBuilt.station;
-    const railSink = railSinkBuilt.station;
     railSourceIds.push(railSource.id);
     const railRoute = addRoute(
       sim,
@@ -385,22 +412,23 @@ function runMixedSoak(): MixedSoakResult {
       'train',
       railSource.id,
       railSource.tile,
-      railSink.id,
-      railSink.tile,
+      railBuyer.id,
+      railBuyer.tile,
+      TRAIN_CARGO,
     );
     allocated.push(
       addFleetVehicle(sim, {
         name: `Soak Train ${index + 1}`,
         transport: 'train',
         typeId: 'yard_shunter',
-        tile: { x: railRect.x + 5, y: railTrackY },
+        tile: { x: railRect.x + 6 + index * 2, y: railTrackY },
         routeId: railRoute.id,
         units: [{ typeId: 'yard_shunter' }, { typeId: 'open_wagon' }],
       }),
     );
   }
 
-  // --- Planes: two airstrips in direct flight range. ---
+  // --- Planes: one airstrip source and a buyer truck stop in direct flight range. ---
   const [planeSourceAnchor, planeSinkAnchor] = findAirportPair(sim, reserved);
   reserveRect(sim, planeSourceAnchor, 3, 3, reserved);
   reserveRect(sim, planeSinkAnchor, 3, 3, reserved);
@@ -409,31 +437,42 @@ function runMixedSoak(): MixedSoakResult {
   const planeSourceBuilt = buildAirport(sim.state, 'airstrip', planeSourceAnchor, {
     name: 'Soak Air Source',
   });
-  const planeSinkBuilt = buildAirport(sim.state, 'airstrip', planeSinkAnchor, {
-    name: 'Soak Air Sink',
-  });
-  if (!planeSourceBuilt.ok || !planeSourceBuilt.airport || !planeSinkBuilt.ok || !planeSinkBuilt.airport) {
-    throw new Error(`Airstrip build failed: ${planeSourceBuilt.error ?? planeSinkBuilt.error ?? 'unknown'}`);
+  if (!planeSourceBuilt.ok || !planeSourceBuilt.airport) {
+    throw new Error(`Airstrip build failed: ${planeSourceBuilt.error ?? 'unknown'}`);
   }
   if (AIRPORT_KIND_DEFS.airstrip.bays < 1) throw new Error('Airstrips must have a bay');
   const planeSource = planeSourceBuilt.airport;
-  const planeSink = planeSinkBuilt.airport;
-  const planeRoute = addRoute(
-    sim,
-    'Soak air link',
-    'plane',
-    planeSource.id,
-    planeSource.tile,
-    planeSink.id,
-    planeSink.tile,
+  const planeBuyerBuilt = sim.buildStation(planeSinkAnchor.x + 1, planeSinkAnchor.y + 1, 0);
+  if (!planeBuyerBuilt.ok) {
+    throw new Error(`Plane buyer stop build failed: ${planeBuyerBuilt.error ?? 'unknown'}`);
+  }
+  const planeBuyer = sim.stationAt(planeSinkAnchor.x + 1, planeSinkAnchor.y + 1);
+  if (!planeBuyer) throw new Error('Plane buyer stop was not found');
+  planeBuyer.industryId = sortingHub.id;
+  const planeRoutes = PLANE_CARGOS.map((cargoId) =>
+    addRoute(
+      sim,
+      `Soak air link ${cargoId}`,
+      'plane',
+      planeSource.id,
+      planeSource.tile,
+      planeBuyer.id,
+      planeBuyer.tile,
+      cargoId,
+    ),
   );
   for (let index = 0; index < PLANE_COUNT; index++) {
+    const planeRoute = planeRoutes[index % planeRoutes.length]!;
     allocated.push(
       addFleetVehicle(sim, {
         name: `Soak Plane ${index + 1}`,
         transport: 'plane',
         typeId: 'sky_hopper',
-        tile: { x: planeSource.tile.x, y: planeSource.tile.y },
+        // Start the planes a little apart so their source arrivals spread across ticks.
+        tile: {
+          x: Math.min(sim.size - 1, planeSource.tile.x + (index % 5) * 2),
+          y: Math.min(sim.size - 1, planeSource.tile.y + Math.floor(index / 5)),
+        },
         routeId: planeRoute.id,
       }),
     );
@@ -477,43 +516,50 @@ function runMixedSoak(): MixedSoakResult {
   const boatSource = boatSourceBuilt.dock;
   if (DOCK_KIND_DEFS.river_dock.role !== 'stop') throw new Error('River docks must be stops');
   const waterDistances = waterDistanceField(sim, boatSource.entry);
-  let boatSink: NonNullable<ReturnType<typeof buildDock>['dock']> | null = null;
+  let boatBuyer: StationState | null = null;
   for (const candidate of dockCandidates) {
     if (candidate.tile.x === boatSourceCandidate.tile.x && candidate.tile.y === boatSourceCandidate.tile.y) {
       continue;
     }
     if (reserved.has(candidate.tile.y * size + candidate.tile.x)) continue;
-    let waterDistance = -1;
-    for (const [dx, dy] of DIRS) {
-      const nx = candidate.tile.x + dx;
-      const ny = candidate.tile.y + dy;
-      if (!sim.inBounds(nx, ny)) continue;
-      const distance = waterDistances[ny * size + nx] ?? -1;
-      if (distance >= 14 && distance <= 35) {
-        waterDistance = distance;
-        break;
-      }
-    }
-    if (waterDistance < 0) continue;
     const quote = quoteDockPlacement(sim.state, 'river_dock', candidate.tile);
     if (!quote.ok || !quote.entry) continue;
     const entryDistance = waterDistances[quote.entry.y * size + quote.entry.x] ?? -1;
-    if (entryDistance < 14 || entryDistance > 35) continue;
-    const built = buildDock(sim.state, 'river_dock', candidate.tile, { name: 'Soak Sea Sink' });
-    if (!built.ok || !built.dock) continue;
-    boatSink = built.dock;
+    if (entryDistance < 22 || entryDistance > 35) continue;
+    const dx = quote.entry.x - candidate.tile.x;
+    const dy = quote.entry.y - candidate.tile.y;
+    const orientation: Orientation | null =
+      dx === 1 && dy === 0
+        ? 1
+        : dx === -1 && dy === 0
+          ? 3
+          : dx === 0 && dy === 1
+            ? 2
+            : dx === 0 && dy === -1
+              ? 0
+              : null;
+    if (orientation === null) continue;
+    const built = sim.buildStation(candidate.tile.x, candidate.tile.y, orientation);
+    if (!built.ok) continue;
+    const station = sim.stationAt(candidate.tile.x, candidate.tile.y);
+    if (!station) continue;
+    const entry = sim.entryTile(candidate.tile, orientation);
+    if (entry.x !== quote.entry.x || entry.y !== quote.entry.y) continue;
+    station.industryId = furnitureStore.id;
+    boatBuyer = station;
     reserved.add(candidate.tile.y * size + candidate.tile.x);
     break;
   }
-  if (!boatSink) throw new Error('No connected river dock sink found');
+  if (!boatBuyer) throw new Error('No connected river buyer stop found');
   const boatRoute = addRoute(
     sim,
     'Soak sea lane',
     'boat',
     boatSource.id,
     boatSource.tile,
-    boatSink.id,
-    boatSink.tile,
+    boatBuyer.id,
+    boatBuyer.tile,
+    BOAT_CARGO,
   );
   for (let index = 0; index < BOAT_COUNT; index++) {
     allocated.push(
@@ -533,15 +579,20 @@ function runMixedSoak(): MixedSoakResult {
   sim.state.ledger = [];
   const openingCash = sim.state.money;
   const runtime = sim.liveFleetRuntime;
-  const sourceStopIds = [truckSource.id, ...railSourceIds, planeSource.id, boatSource.id];
-  for (const stopId of sourceStopIds) {
+  const supplyStops: Array<{ stopId: number; cargoId: string }> = [
+    ...TRUCK_CARGOS.map((cargoId) => ({ stopId: truckSource.id, cargoId })),
+    ...railSourceIds.map((stopId) => ({ stopId, cargoId: TRAIN_CARGO })),
+    ...PLANE_CARGOS.map((cargoId) => ({ stopId: planeSource.id, cargoId })),
+    { stopId: boatSource.id, cargoId: BOAT_CARGO },
+  ];
+  for (const supply of supplyStops) {
     runtime.transferWorld.lots.push({
       id: runtime.transferWorld.nextLotId++,
-      cargoId: CARGO_ID,
+      cargoId: supply.cargoId,
       amount: SUPPLY_UNITS,
       ageTicks: 0,
       sourceId: null,
-      stopId,
+      stopId: supply.stopId,
       ownerCompanyId: null,
     });
   }
@@ -809,5 +860,5 @@ describe('QA-052 mixed-fleet real-handler soak', () => {
     }
     expect(result.report).toContain('1 game year');
     console.log(result.report);
-  }, 180_000);
+  }, 300_000);
 });
