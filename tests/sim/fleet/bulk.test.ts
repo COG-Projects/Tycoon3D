@@ -888,13 +888,13 @@ describe('FLT-022 saved fleet views and save v14', () => {
     expect(normalizeSavedFleetView({ name: '' })).toBeNull();
   });
 
-  test('saved views round-trip through save v14 and v13 and v5 saves migrate to v14', () => {
-    expect(SAVE_VERSION).toBe(14);
+  test('saved views round-trip through save v15 and v13 and v5 saves migrate to v15', () => {
+    expect(SAVE_VERSION).toBe(15);
     const storage = installMemoryStorage();
     try {
       const sim = Simulation.newGame(SEED);
       const state = sim.state;
-      expect(state.version).toBe(14);
+      expect(state.version).toBe(15);
       expect(state.fleetViews).toEqual([]);
       const saved = saveFleetView(state, {
         name: 'Paused trucks',
@@ -911,11 +911,11 @@ describe('FLT-022 saved fleet views and save v14', () => {
       expect(validateGameState(cloneRaw(state))).not.toBeNull();
 
       expect(saveGame(state).ok).toBe(true);
-      expect(storage.store.has('tycoon3d.save.v14')).toBe(true);
+      expect(storage.store.has('tycoon3d.save.v15')).toBe(true);
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state.fleetViews).toEqual(state.fleetViews);
       expect(getFleetViews(loaded.state)).toEqual([
         {
@@ -937,7 +937,7 @@ describe('FLT-022 saved fleet views and save v14', () => {
       const fromV13 = validateGameState(v13);
       expect(fromV13).not.toBeNull();
       if (fromV13) {
-        expect(fromV13.version).toBe(14);
+        expect(fromV13.version).toBe(15);
         expect(fromV13.fleetViews).toEqual([]);
       }
 
@@ -969,7 +969,7 @@ describe('FLT-022 saved fleet views and save v14', () => {
       const fromV5 = validateGameState(v5);
       expect(fromV5).not.toBeNull();
       if (fromV5) {
-        expect(fromV5.version).toBe(14);
+        expect(fromV5.version).toBe(15);
         expect(fromV5.fleetViews).toEqual([]);
         expect(fromV5.industries.length).toBe(state.industries.length);
       }

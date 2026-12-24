@@ -1,4 +1,5 @@
 import { SETTINGS } from '../../data/settings';
+import { TRUCK_TYPES } from '../../data/truckTypes';
 import { createCompanyLivery, validateCompanyLivery } from '../../data/vehicles/liveries';
 import { createIndustryRuntimeMaps } from '../cargo/runtime';
 import { createFleetState, installTruckProjection } from '../fleet/state';
@@ -7,9 +8,9 @@ import { generateIndustries } from '../industryGen';
 import { normalizeSeed } from '../rng';
 import { generateHeights } from '../terrain';
 import { generateTowns } from '../townGen';
-import type { GameState, TileCoord } from '../types';
+import type { GameState, TileCoord, TruckOrder, TruckState } from '../types';
 
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 
 export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -102,10 +103,82 @@ export function createNewGameState(seed?: number): GameState {
   return state;
 }
 
+// Legacy single-truck view built from the fleet truck vehicle. Used when a loaded state
+// has no legacy truck field (a migrated v15 save or a v15 save made from one). A fleet
+// with no truck, more than one truck, or a vehicle that the legacy truck shape cannot hold
+// (non-legacy truck type, non-classic load rules, status outside the legacy set) stays
+// fleet-only and gets no legacy view.
+function legacyTruckFromFleet(state: GameState): TruckState | null {
+  const trucks = state.vehicles.filter((v) => v.transport === 'truck');
+  if (trucks.length !== 1) return null;
+  const vehicle = trucks[0]!;
+  const type = TRUCK_TYPES.find((t) => t.id === vehicle.typeId);
+  if (!type) return null;
+  const status = vehicle.status;
+  if (status !== 'idle' && status !== 'driving' && status !== 'dwelling' && status !== 'waitingForRoute') {
+    return null;
+  }
+  const route = vehicle.routeId !== null ? state.routes.find((r) => r.id === vehicle.routeId) ?? null : null;
+  const routeOrders = route?.orders ?? [];
+  // The legacy truck field only holds the classic load rules and the ghost grace limit.
+  if (
+    routeOrders.some(
+      (o) =>
+        (o.load !== 'load' && o.load !== 'full') ||
+        !Number.isInteger(o.ghostTicks) ||
+        o.ghostTicks < 0 ||
+        o.ghostTicks > SETTINGS.ghostGraceTicks,
+    )
+  ) {
+    return null;
+  }
+  const unit = vehicle.units[0];
+  const cargo = unit?.cargo ? { typeId: unit.cargo.typeId, amount: unit.cargo.amount } : null;
+  if (cargo && cargo.amount > type.capacity) return null;
+  return {
+    // The legacy single-truck field always has id 1 (the save validator enforces it).
+    id: 1,
+    name: vehicle.name,
+    typeId: vehicle.typeId,
+    tile: { x: vehicle.tile.x, y: vehicle.tile.y },
+    lastDir: { dx: vehicle.lastDir.dx, dy: vehicle.lastDir.dy },
+    orders: routeOrders.map((o) => ({
+      // Legacy order ids are separate from the route order ids so both stay unique in a save.
+      id: state.nextId++,
+      stopId: o.stopId,
+      tile: { x: o.tile.x, y: o.tile.y },
+      load: o.load as TruckOrder['load'],
+      status: o.status,
+      ghostTicks: o.ghostTicks,
+    })),
+    currentOrder: vehicle.currentOrder,
+    path: vehicle.path.map((p) => ({ x: p.x, y: p.y })),
+    pathIndex: vehicle.pathIndex,
+    progress: vehicle.progress,
+    status,
+    dwellTicks: vehicle.dwellTicks,
+    dwellReason: vehicle.dwellReason,
+    cargo,
+    tripDistance: vehicle.tripDistance,
+    tripTicks: vehicle.tripTicks,
+    alert: vehicle.alert,
+    ticksActive: vehicle.ticksActive,
+    trips: vehicle.trips,
+    incomeTotal: vehicle.incomeTotal,
+    runningCostTotal: vehicle.runningCostTotal,
+  };
+}
+
 export function loadSimState(ctx: SimContext, state: GameState): void {
   // Older or hand-edited saves without a valid typed livery fall back to company_red.
   if (state.company && !validateCompanyLivery(state.company.livery)) {
     state.company = { ...state.company, livery: createCompanyLivery('company_red') };
+  }
+  // A migrated v15 save has no legacy truck field. Rebuild the legacy view from the fleet
+  // truck vehicle before the projection is installed so the single-truck view stays live.
+  if (!Object.prototype.hasOwnProperty.call(state, 'truck')) {
+    const legacy = legacyTruckFromFleet(state);
+    if (legacy) state.truck = legacy;
   }
   installTruckProjection(state);
   ctx.state = state;

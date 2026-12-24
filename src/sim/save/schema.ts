@@ -3,7 +3,7 @@ import { SAVE_VERSION } from '../simulation';
 import type { CompanyState } from '../types';
 
 // Shared save schema constants and small guards for the migration files.
-// v14 adds saved fleet views (fleetViews) to the save.
+// v14 adds saved fleet views (fleetViews) to the save; v15 removes the legacy truck field.
 
 export const CURRENT_SAVE_VERSION = SAVE_VERSION;
 export const FIRST_SAVE_VERSION = 5;

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { hasSave, loadGame, saveGame, validateGameState } from '../../src/save';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import { migrateSave } from '../../src/sim/save/migrate';
-import { migrateV10ToV11, validateV11GameState } from '../../src/sim/save/v11';
+import { migrateV10ToV11 } from '../../src/sim/save/v11';
 import { buildRailLine, listRailTiles } from '../../src/sim/rail/graph';
 import {
   buildRailStation,
@@ -19,7 +19,7 @@ import type { GameState, TileCoord } from '../../src/sim/types';
 import type { VehicleState } from '../../src/sim/fleet/types';
 
 const SEED = 2024;
-const CURRENT_KEY = 'tycoon3d.save.v14';
+const CURRENT_KEY = 'tycoon3d.save.v15';
 const OLD_KEY = 'tycoon3d.save.v10';
 
 interface MemoryStorage {
@@ -181,10 +181,10 @@ describe('RD-021 rail network and train consists in save v11', () => {
   test('new games start at save v11 and validate and round-trip through localStorage', () => {
     const storage = installMemoryStorage();
     try {
-      expect(SAVE_VERSION).toBe(14);
+      expect(SAVE_VERSION).toBe(15);
       const sim = Simulation.newGame(SEED);
       const state = sim.state;
-      expect(state.version).toBe(14);
+      expect(state.version).toBe(15);
       expect(state.rail).toBeUndefined();
       expect(validateGameState(state)).not.toBeNull();
       expect(validateGameState(cloneRaw(state))).not.toBeNull();
@@ -196,7 +196,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state.seed).toBe(SEED);
       expect(loaded.state.mapSize).toBe(state.mapSize);
       expect(loaded.state.rail).toBeUndefined();
@@ -247,7 +247,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = validateGameState(raw);
       expect(loaded).not.toBeNull();
       if (!loaded) return;
-      expect(loaded.version).toBe(14);
+      expect(loaded.version).toBe(15);
 
       // Rail graph state.
       expect(loaded.rail?.version).toBe(1);
@@ -285,7 +285,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const game = loadGame();
       expect(game.ok).toBe(true);
       if (!game.ok) return;
-      expect(game.state.version).toBe(14);
+      expect(game.state.version).toBe(15);
       expect(game.state.rail).toEqual(state.rail);
       expect(game.state.railStations).toEqual(state.railStations);
       expect(game.state.railDepots).toEqual(state.railDepots);
@@ -311,7 +311,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const migrated = validateGameState(v10);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(14);
+      expect(migrated.version).toBe(15);
       expect(migrated.rail).toBeUndefined();
       expect(migrated.railStations).toBeUndefined();
       expect(migrated.railDepots).toBeUndefined();
@@ -332,7 +332,7 @@ describe('RD-021 rail network and train consists in save v11', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state).toEqual(migrated);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
       expect(storage.store.has(OLD_KEY)).toBe(true);
@@ -351,31 +351,31 @@ describe('RD-021 rail network and train consists in save v11', () => {
 
       const raw = migrateSave(v5);
       expect(raw).not.toBeNull();
-      expect((raw as { version?: unknown }).version).toBe(14);
+      expect((raw as { version?: unknown }).version).toBe(15);
 
       const migrated = validateGameState(v5);
       expect(migrated).not.toBeNull();
       if (!migrated) return;
-      expect(migrated.version).toBe(14);
+      expect(migrated.version).toBe(15);
       expect(migrated.rail).toBeUndefined();
       expect(migrated.railStations).toBeUndefined();
       expect(migrated.railDepots).toBeUndefined();
       expect(migrated.roads).toEqual(state.roads);
       expect(migrated.industries).toEqual(state.industries);
       expect(migrated.money).toBe(state.money);
-      expect(migrated.truck).toEqual(state.truck);
+      expect('truck' in migrated).toBe(false);
       expect(migrated.towns.length).toBe(state.towns.length);
       expect(migrated.towns.map((t) => t.name)).toEqual(state.towns.map((t) => t.name));
       expect(migrated.company.livery).toEqual(state.company.livery);
       expect(migrated.vehicles).toEqual([]);
-      expect(validateV11GameState(migrated)).not.toBeNull();
+      expect(validateGameState(migrated)).not.toBeNull();
 
       // A v5 save under the old key loads and is stored under the v11 key.
       storage.store.set('tycoon3d.save.v5', JSON.stringify(v5));
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(storage.store.has(CURRENT_KEY)).toBe(true);
     } finally {
       storage.restore();
