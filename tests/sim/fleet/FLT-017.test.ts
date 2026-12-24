@@ -17,6 +17,7 @@ import {
 } from '../../../src/sim/fleet/state';
 import { liveVehicleType } from '../../../src/sim/fleet/liveMovement';
 import type { VehicleState } from '../../../src/sim/fleet/types';
+import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../../../src/sim/roads/maintenance';
 import { SAVE_VERSION, Simulation } from '../../../src/sim/simulation';
 import { createUnlockState } from '../../../src/sim/unlocks/registry';
 import type { GameState, IndustryState, StationState, TileCoord } from '../../../src/sim/types';
@@ -436,10 +437,16 @@ describe('FLT-017 fleet state in live Simulation', () => {
     expect(truck.ticksActive).toBe(5);
     expect(validateGameState(sim.state)).not.toBeNull();
 
-    // Finish the day: every vehicle pays its daily running cost once.
+    // Finish the day: every vehicle pays its daily running cost once and the one dirt road
+    // tile pays its daily upkeep (ECO-025).
     for (let k = 5; k < SETTINGS.ticksPerDay; k++) sim.tick();
     expect(sim.state.day).toBe(1);
-    expect(sim.state.money).toBe(moneyBefore - truckCost - secondCost - trainCost);
+    const upkeep = calculateRoadUpkeepCost(getRoadSurfaceCounts(sim.state), 1);
+    expect(upkeep).toBe(0.05);
+    expect(sim.state.money).toBeCloseTo(moneyBefore - truckCost - secondCost - trainCost - upkeep, 6);
+    const upkeepLines = sim.state.ledger.filter((entry) => entry.category === 'maintenance');
+    expect(upkeepLines.length).toBe(1);
+    expect(upkeepLines[0]).toMatchObject({ day: 1, category: 'maintenance', amount: -upkeep, refId: null });
     expect(truck.runningCostTotal).toBe(truckCost);
     expect(mirror.runningCostTotal).toBe(truckCost);
     expect(second.runningCostTotal).toBe(secondCost);

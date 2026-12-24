@@ -28,6 +28,7 @@ import {
 } from '../../src/data/industries/catalog';
 import type { Orientation } from '../../src/data/orientation';
 import { SETTINGS } from '../../src/data/settings';
+import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../../src/sim/roads/maintenance';
 import { getTruckType } from '../../src/data/truckTypes';
 import { RAIL_LOCO_TYPES, RAIL_WAGON_TYPES } from '../../src/data/vehicles/railRoster';
 import { STAGE1_VEHICLE_TYPES } from '../../src/data/vehicles/stage1';
@@ -279,7 +280,15 @@ function driveRoute(producerTypeId: string, buyerTypeId: string, cargoId: string
   expect(Number.isInteger(truck.incomeTotal)).toBe(true);
   expect(truck.incomeTotal).toBeGreaterThanOrEqual(minPay);
   expect(truck.incomeTotal).toBeLessThanOrEqual(maxPay);
-  expect(sim.state.money).toBe(moneyBefore + truck.incomeTotal - truck.runningCostTotal);
+  // Daily road upkeep is charged once per game day rollover through the ECO-022 helper and
+  // booked as one maintenance ledger entry per day (ECO-025).
+  const upkeep = calculateRoadUpkeepCost(getRoadSurfaceCounts(sim.state), sim.state.day);
+  const upkeepLines = sim.state.ledger.filter((entry) => entry.category === 'maintenance');
+  expect(upkeepLines.length).toBe(sim.state.day);
+  expect(upkeepLines.every((entry) => entry.refId === null && entry.amount < 0)).toBe(true);
+  const cents = (value: number): number => Math.round(value * 100) / 100;
+  expect(cents(upkeepLines.reduce((sum, entry) => sum + entry.amount, 0))).toBe(cents(-upkeep));
+  expect(cents(sim.state.money)).toBe(cents(moneyBefore + truck.incomeTotal - truck.runningCostTotal - upkeep));
 }
 
 function industryForRecipe(recipeId: string): (typeof INDUSTRY_CATALOG)[number] | null {

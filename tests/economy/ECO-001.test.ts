@@ -661,15 +661,23 @@ describe('ECO-001 ledger and transaction history', () => {
     expect(purchaseLine.amount).toBe(-3_000);
     expect(purchaseLine.refId).toBe(truck.id);
 
-    // One full game day ticks the daily running cost.
+    // One full game day ticks the daily running cost and charges the one-tile road upkeep.
     before = state.money;
     for (let k = 0; k < SETTINGS.ticksPerDay; k++) sim.tick();
     expect(state.day).toBe(1);
-    const dayDelta = state.money - before;
-    expect(dayDelta).toBe(-2);
+    const cents = (value: number): number => Math.round(value * 100) / 100;
+    const dayDelta = cents(state.money - before);
+    expect(dayDelta).toBe(-2.05);
+    const upkeepLine = state.ledger.find((entry) => entry.category === 'maintenance');
+    expect(upkeepLine).toMatchObject({
+      day: 1,
+      category: 'maintenance',
+      amount: -0.05,
+      refId: null,
+    });
     const runningLine = recordLedgerEntry(state, {
       category: 'running_cost',
-      amount: dayDelta,
+      amount: -2,
       refId: truck.id,
     });
     expect(runningLine).toMatchObject({
@@ -688,21 +696,22 @@ describe('ECO-001 ledger and transaction history', () => {
     expect(deliveryLine.day).toBe(1);
     expect(deliveryLine.amount).toBe(650);
 
-    expect(state.ledger.length).toBe(6);
-    expect(state.money).toBe(opening - 200 - 800 - 200 - 3_000 - 2 + 650);
-    expect(state.money).toBe(46_448);
+    expect(state.ledger.length).toBe(7);
+    expect(cents(state.money)).toBe(opening - 200 - 800 - 200 - 3_000 - 2 - 0.05 + 650);
+    expect(cents(state.money)).toBe(46_447.95);
     const totals = ledgerTotals(state.ledger);
-    expect(totals).toEqual({ count: 6, income: 650, expenses: 4_202, net: -3_552 });
-    expect(state.money - opening).toBe(totals.net);
+    expect(totals.count).toBe(7);
+    expect(totals.income).toBe(650);
+    expect(cents(totals.expenses)).toBe(4_202.05);
+    expect(cents(totals.net)).toBe(-3_552.05);
+    expect(cents(state.money - opening)).toBe(cents(totals.net));
     const reconciled = reconcileCash(state.ledger, opening, state.money);
-    expect(reconciled).toEqual({
-      openingCash: opening,
-      currentCash: 46_448,
-      ledgerTotal: -3_552,
-      expectedCash: 46_448,
-      difference: 0,
-      balanced: true,
-    });
+    expect(reconciled.openingCash).toBe(opening);
+    expect(reconciled.currentCash).toBe(state.money);
+    expect(cents(reconciled.ledgerTotal)).toBe(-3_552.05);
+    expect(reconciled.expectedCash).toBeCloseTo(state.money, 6);
+    expect(cents(reconciled.difference)).toBe(0);
+    expect(reconciled.balanced).toBe(true);
     expect(validateLedger(state.ledger, state.nextId)).toEqual([]);
     expect(validateGameState(state)).not.toBeNull();
   });
