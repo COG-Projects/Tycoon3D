@@ -420,7 +420,7 @@ describe('QA-007 save fuzz and migration tests', () => {
         expect(requiredKeys).toContain(key);
       }
       if (item.version === SAVE_VERSION) {
-        for (const key of ['company', 'ledger', 'unlocks', 'vehicles', 'routes', 'groups', 'towns', 'truck', 'nextId']) {
+        for (const key of ['company', 'ledger', 'unlocks', 'vehicles', 'routes', 'groups', 'towns', 'nextId']) {
           expect(requiredKeys).toContain(key);
         }
       }

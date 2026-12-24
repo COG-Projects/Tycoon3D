@@ -171,9 +171,9 @@ function toV5(state: GameState): Record<string, unknown> {
 
 describe('VEH-014 typed company livery and save v10', () => {
   test('new games start with SAVE_VERSION 10 and the typed company_red livery', () => {
-    expect(SAVE_VERSION).toBe(14);
+    expect(SAVE_VERSION).toBe(15);
     const state = Simulation.newGame(SEED).state;
-    expect(state.version).toBe(14);
+    expect(state.version).toBe(15);
     expect(state.company.livery).toEqual(createCompanyLivery('company_red'));
     expect(state.company.livery).toEqual(createCompanyLivery());
     expect(readCompanyLivery(state)).toEqual(createCompanyLivery('company_red'));
@@ -194,7 +194,7 @@ describe('VEH-014 typed company livery and save v10', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
       expect(loaded.state.company.livery).toEqual(custom);
       expect(readCompanyLivery(loaded.state)).toEqual(custom);
       expect(loaded.state).toEqual(sim.state);
@@ -220,7 +220,7 @@ describe('VEH-014 typed company livery and save v10', () => {
       const migrated = validateGameState(legacy);
       expect(migrated).not.toBeNull();
       if (!migrated) continue;
-      expect(migrated.version).toBe(14);
+      expect(migrated.version).toBe(15);
       expect(migrated.company.livery).toEqual(createCompanyLivery('company_red'));
       expect(migrated.company.name).toBe('Tycoon Transport');
       expect(migrated.company.cash).toBe(fresh.money);
@@ -234,7 +234,7 @@ describe('VEH-014 typed company livery and save v10', () => {
     const migrated = validateGameState(preLivery);
     expect(migrated).not.toBeNull();
     if (!migrated) return;
-    expect(migrated.version).toBe(14);
+    expect(migrated.version).toBe(15);
     expect(migrated.company.livery).toEqual(createCompanyLivery('company_red'));
     expect(migrated.recipes).toEqual(fresh.recipes);
     expect(migrated.consumerDemand).toEqual(fresh.consumerDemand);
@@ -248,7 +248,7 @@ describe('VEH-014 typed company livery and save v10', () => {
     const kept = validateGameState(withLivery);
     expect(kept).not.toBeNull();
     if (!kept) return;
-    expect(kept.version).toBe(14);
+    expect(kept.version).toBe(15);
     expect(kept.company.livery).toEqual(custom);
   });
 
@@ -263,7 +263,7 @@ describe('VEH-014 typed company livery and save v10', () => {
     const migrated = validateGameState(badV9);
     expect(migrated).not.toBeNull();
     if (!migrated) return;
-    expect(migrated.version).toBe(14);
+    expect(migrated.version).toBe(15);
     expect(migrated.company.livery).toEqual(createCompanyLivery('company_red'));
 
     // A current v10 state with invalid livery still reads as company_red.
@@ -281,7 +281,7 @@ describe('VEH-014 typed company livery and save v10', () => {
     (state.company as unknown as { livery: unknown }).livery = invalid;
     loaded.loadState(state);
     expect(loaded.state.company.livery).toEqual(createCompanyLivery('company_red'));
-    expect(loaded.state.version).toBe(14);
+    expect(loaded.state.version).toBe(15);
   });
 
   test('renderer keeps the loaded truck colors on reload without a version regression', () => {
@@ -295,11 +295,11 @@ describe('VEH-014 typed company livery and save v10', () => {
       const loaded = loadGame();
       expect(loaded.ok).toBe(true);
       if (!loaded.ok) return;
-      expect(loaded.state.version).toBe(14);
+      expect(loaded.state.version).toBe(15);
 
       const restored = Simulation.newGame(SEED + 7);
       restored.loadState(loaded.state);
-      expect(restored.state.version).toBe(14);
+      expect(restored.state.version).toBe(15);
       expect(restored.state.company.livery).toEqual(custom);
 
       const renderer = new Renderer(
@@ -312,7 +312,7 @@ describe('VEH-014 typed company livery and save v10', () => {
       expect(truck).toBeDefined();
       if (!truck) return;
       expect(meshColors(truck)).toEqual({ cab: 0x112233, box: 0x445566 });
-      expect(restored.state.version).toBe(14);
+      expect(restored.state.version).toBe(15);
 
       // A pre-livery v9 save migrated and loaded renders the default company_red colors.
       const preLivery = toPreLiveryV9(sim.state);
@@ -331,7 +331,7 @@ describe('VEH-014 typed company livery and save v10', () => {
       expect(oldTruck).toBeDefined();
       if (!oldTruck) return;
       expect(meshColors(oldTruck)).toEqual({ cab: 0xd6493a, box: 0xf1ede2 });
-      expect(oldSim.state.version).toBe(14);
+      expect(oldSim.state.version).toBe(15);
     } finally {
       storage.restore();
       restoreWindow();

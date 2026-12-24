@@ -2,6 +2,7 @@ import { validateRivalWorldSave } from './sim/rivals/runtime';
 import { migrateSave } from './sim/save/migrate';
 import { FIRST_SAVE_VERSION, SAVE_KEY_PREFIX } from './sim/save/schema';
 import { validateV14GameState } from './sim/save/v14';
+import { validateV15GameState } from './sim/save/v15';
 import { SAVE_VERSION } from './sim/simulation';
 import type { GameState } from './sim/types';
 
@@ -14,18 +15,18 @@ export const SAVE_SLOT_COUNT = 3;
 export const SAVE_SLOT_KEY_PREFIX = 'tycoon3d.save.slot.';
 export const AUTOSAVE_KEY = 'tycoon3d.autosave.v1';
 
-// Validate a v14-shaped save plus the optional live rival world root fields
+// Validate a v15-shaped save plus the optional live rival world root fields
 // (difficulty, rivals, rivalMarket and scenarioRun) added by RIV-012. The fields stay
 // optional so older saves still load; malformed values reject the save.
 function validateCurrentGameState(data: unknown): GameState | null {
-  const state = validateV14GameState(data);
+  const state = validateV15GameState(data);
   if (!state) return null;
   if (validateRivalWorldSave(data).length > 0) return null;
   return state;
 }
 
-// Entry point for save validation. Current v14 saves are validated directly.
-// Valid v5 to v13 saves are migrated to v14 first and then validated.
+// Entry point for save validation. Current v15 saves are validated directly.
+// Valid v5 to v14 saves are migrated to v15 first and then validated.
 export function validateGameState(data: unknown): GameState | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const version = (data as { version?: unknown }).version;
@@ -43,7 +44,7 @@ export function validateGameState(data: unknown): GameState | null {
   return null;
 }
 
-export { validateV14GameState };
+export { validateV14GameState, validateV15GameState };
 
 // Older save keys, newest first, used only when the current key is missing.
 function legacyKeys(): string[] {
@@ -89,7 +90,7 @@ export function loadGame(): { ok: true; state: GameState } | { ok: false; error:
     }
   }
 
-  // No current save: look for an older v5 to v13 save and migrate it. A corrupt or
+  // No current save: look for an older v5 to v14 save and migrate it. A corrupt or
   // unreadable newest key must not block a valid older backup, so keep trying older keys.
   let sawInvalidLegacy = false;
   for (const key of legacyKeys()) {
@@ -112,7 +113,7 @@ export function loadGame(): { ok: true; state: GameState } | { ok: false; error:
       sawInvalidLegacy = true;
       continue;
     }
-    // Keep the upgraded save under the v14 key. The old key stays as a backup.
+    // Keep the upgraded save under the v15 key. The old key stays as a backup.
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
