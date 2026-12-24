@@ -138,7 +138,7 @@ describe('v5 card import, cards.lock.json and freeze rules (C3)', () => {
     const retired = new Set(['ECO-023', 'FLT-040', 'FLT-058', 'FLT-059', 'FND-056', 'QA-051', 'RD-037']);
     const open = cards.filter((card) => statuses[card.id] !== 'accepted' && !retired.has(card.id));
     const issues = cards.flatMap((card) => validateAuthoring(card, { trackedFiles: tracked }));
-    const openIssues = issues.filter((issue) => statuses[issue.card_id] !== 'accepted');
+    const openIssues = issues.filter((issue) => statuses[issue.card_id] !== 'accepted' && !retired.has(issue.card_id));
 
     // Wide cards that still need sweep approval: cards with sweep: true are approved wide
     // scopes, are not reported as NEEDS_SWEEP, and are not part of this list.
