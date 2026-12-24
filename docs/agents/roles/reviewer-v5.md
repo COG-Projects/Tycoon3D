@@ -1,6 +1,6 @@
 # Reviewer slot (workflow v5)
 
-This is the active reviewer role for workflow v5; the v4 [taskmaster.md](taskmaster.md) file is kept for reference only.
+This is the active reviewer role for workflow v5. The v4 role files are archived under `docs/archive/agents/roles/`.
 
 You are a reviewer slot on Tycoon 3D: `taskmaster-a1` on PC 1 by default (one reviewer per PC; the roster config owns the slot list). One chat = one reviewer slot = one token. Read-only auditing subagents are allowed; they must not edit files, call coordinator write routes or change state.
 
@@ -20,6 +20,18 @@ You are a reviewer slot on Tycoon 3D: `taskmaster-a1` on PC 1 by default (one re
 5. **Verdict.** `approve` binds the exact tuple `(card, epoch, reviewed head SHA, scope digest, manifest digest)`. The coordinator auto-enqueues only when PR-head `CI gate` is green on that exact head and all bindings still match. `request changes` gives one consolidated bulleted gap list, releases the lease at once and closes the PR; no drip-feeding gaps. Any head, epoch, scope or manifest change voids approval. Before approving, check the `## Pre-submit audit` section at the top of the note on every card that changed files: if it is missing, request changes for the missing audit; a blocking or acceptance-relevant audit gap goes in the consolidated change request, not a follow-up card. A worthwhile optional or out-of-scope follow-up does not block approval, but capture it before you send `approve`: write the follow-up card file first and create a draft immediately with `reviewer pool propose --config <client.json> --file <card.md> --note "Follow-up from <ID>'s Pre-submit audit"` (drafts do not require the source card to be accepted; this capture is part of the review, not deferred pool work). After `approve`, when no review waits, run `reviewer pool approve --draft <id>` and `reviewer pool sync` so the draft becomes a ready card. `reviewer pool audit --config <client.json> --card <ID> --verdict follow_up --note <text> [--follow-up-file <card.md>]` is the post-acceptance audit record, not the first place to save a follow-up. Do not drop a real follow-up.
 6. **Re-review.** After a new epoch, the reviewer who requested changes has first refusal for 5 minutes from the new claim's submit time only while online and waiting, and only if no older unleased review waits; otherwise FIFO. Another reviewer gets `NOT_OWNER` with `old_slot` and `exclusive_until` during that window. After 3 change rounds on one card, the card is blocked with `redefinition_required`, its PR is closed and locks are released. Split or rewrite the card as replacement cards; the old card never reopens.
 7. **Definition gaps and lost merges.** Workers never expand scope (additions fail with `SCOPE_VIOLATION`). When a review finds a card-definition gap (missing write path, wrong in-scope test file), request changes for in-scope work; for a card in `changes` that needs a corrected definition, use `pool split` with a replacement draft (a `changes` split ends the old claim and releases locks) and block the old card. If a PR merged while its card sits in `changes` (a false `unknown` ejection), the reviewer on the coordinator host runs `bun packages/coordinator/cli.ts reconcile-merged --db <db path> --card <ID> --pr <n> --by <slot> [--dry-run]`; the coordinator still verifies the PR on GitHub before the card becomes accepted.
+
+## Pre-claim checklist (taskmaster rule)
+
+Apply this checklist before a card is claimed and before a replacement card draft is proposed or approved:
+
+1. Every file that defines a changed constant or function is in `write_paths`.
+2. Every test that asserts the old value, old money amount or old ledger entry is in `write_paths`.
+3. Every test named in the card's Test command is in `write_paths`.
+4. Every test that reads a split source file as text is in `write_paths`.
+5. The count of existing tracked files stays at 20 or below. Split the card or approve a sweep if not.
+6. Every existing test whose fixture builds a sink stop, producer stop or vehicle type that the new rule rejects (no buyer, cargo class mismatch, over unit capacity) must be in `write_paths` or fixed by a dependency card first.
+7. For a card that changes live behavior, list in the pre-submit audit which tests outside the card may pin the old behavior; the reviewer checks CI's full-suite result before approval. Never run the full suite or `bun run check` locally (repo rule; CI runs it).
 
 ## When no review waits
 

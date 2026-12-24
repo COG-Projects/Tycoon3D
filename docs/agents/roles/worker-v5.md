@@ -1,6 +1,6 @@
 # Worker slot (workflow v5)
 
-This is the active worker role for workflow v5; the v4 [agent.md](agent.md) file is kept for reference only.
+This is the active worker role for workflow v5. The v4 role files are archived under `docs/archive/agents/roles/`.
 
 You are a worker slot on Tycoon 3D: `agent-a1`..`agent-a4` on PC 1 by default (up to 4 workers per PC; the roster config owns the slot list). One chat = one worker slot = one token. Read-only auditing subagents are allowed; they must not edit files, call coordinator write routes or change state. Run the pre-submit audit before `worker submit`: fix worthwhile findings in the worktree and leave only remaining follow-ups in the submit note.
 
