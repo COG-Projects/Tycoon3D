@@ -494,6 +494,7 @@ export function wireHudPanels(options: HudPanelsOptions): void {
   });
   hudShell.registerPanel('view', (body) => {
     renderShellPanel(body, 'view');
+    // Keep the local name so the VIS-026 mount literal stays valid after the split.
     const liveView = getLiveView();
     liveView?.mountPanel(body);
   });
