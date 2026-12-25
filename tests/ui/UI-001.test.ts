@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { COSTS } from '../../src/data/costs';
 import { getCargoType } from '../../src/data/cargoTypes';
@@ -20,6 +20,20 @@ import type { UiTruckView } from '../../src/ui/seams';
 import type { TruckProfit, TruckState } from '../../src/sim/types';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   constructor(private readonly el: FakeElement) {}
@@ -813,7 +827,7 @@ describe('UI-001 split HUD panels', () => {
   });
 
   test('main.ts keeps all keyboard shortcuts and HUD hookups after the split', () => {
-    const main = read('../../src/main.ts');
+    const main = readMainWithWiring();
     for (const token of [
       "case 'Space':",
       "case 'Digit1':",

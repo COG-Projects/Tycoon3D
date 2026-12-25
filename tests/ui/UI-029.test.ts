@@ -136,12 +136,12 @@ describe('UI-029 tool types, markup and main wiring', () => {
 
   test('main wires the live tools, ghost preview, commits, toasts and dealer panel host', () => {
     const main = readMainWithWiring();
-    expect(main).toContain("from './ui/tools/railBuild'");
-    expect(main).toContain("from './ui/tools/dockBuild'");
-    expect(main).toContain("from './ui/tools/airportBuild'");
-    expect(main).toContain('createRailBuildActions(sim.state)');
-    expect(main).toContain('createDockBuildActions(sim.state)');
-    expect(main).toContain('createAirportBuildActions(sim.state)');
+    expect(main).toContain("from '../../ui/tools/railBuild'");
+    expect(main).toContain("from '../../ui/tools/dockBuild'");
+    expect(main).toContain("from '../../ui/tools/airportBuild'");
+    expect(main).toContain('createRailBuildActions(deps.sim.state)');
+    expect(main).toContain('createDockBuildActions(deps.sim.state)');
+    expect(main).toContain('createAirportBuildActions(deps.sim.state)');
     expect(main).toContain('createRailBuildTool(');
     expect(main).toContain('createDockBuildTool(');
     expect(main).toContain('createAirportBuildTool(');
@@ -161,11 +161,11 @@ describe('UI-029 tool types, markup and main wiring', () => {
     expect(main).toContain("case 'Digit8':\n      setTool('rail');");
     expect(main).toContain("case 'Digit9':\n      setTool('dock');");
     expect(main).toContain("case 'Digit0':\n      setTool('airport');");
-    expect(main).toContain("if (railAnchor) {\n        clearBuildToolTransient();");
+    expect(main).toContain('} else if (railAnchor) {\n    clearBuildToolTransient();');
     expect(main).toContain('function clearBuildToolTransient(): void');
     expect(main).toContain('createLiveDealerPanelForDepot(sim.state, depot)');
     expect(main).toContain('dealerPanelKindForDepot(depot.kind)');
-    expect(main).toContain('findAnyDepotAtTile(sim.state, tile)');
+    expect(main).toContain('findAnyDepotAtTile(deps.sim.state, tile)');
     expect(main).toContain("hudShell.registerPanel('buy'");
     expect(main).toContain('dealer.panel.mount(body)');
     expect(main).toContain('buyVehicle.mountPicker(body, sim.state)');
