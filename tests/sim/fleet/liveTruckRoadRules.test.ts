@@ -248,6 +248,33 @@ describe('live truck road rules', () => {
     expect(runtime.planner.stats().replans).toBe(afterFree.replans + 1);
   });
 
+  test('switching worlds on one handler clears traffic and plans from the old world', () => {
+    const size = 6;
+    const firstWorld = makeScene(size, row(size, 1));
+    const secondWorld = makeScene(size, row(size, 1));
+    const handler = createTruckMovementHandler();
+    const runtime = handler.roadRuntime;
+    const target = stopAt({ x: 1, y: 1 });
+    const firstTruck = vehicleAt(1, 'small_truck', { x: 0, y: 1 });
+    const planned = plan(handler, firstTruck, firstWorld.world, target);
+    expect(planned.ok).toBe(true);
+    if (!planned.ok) return;
+
+    beginTruckRoadTick(runtime, 1);
+    const mover = vehicleAt(1, 'small_truck', planned.path[0], planned.path, 0);
+    expect(drive(handler, mover, firstWorld.world, target, 1).arrived).toBe(true);
+    expect(runtime.flow.snapshot().totalTrips).toBe(1);
+    expect(runtime.planner.stats().entries).toBe(1);
+
+    // A different game state is a different world: old flow, congestion and plans are dropped.
+    const secondTruck = vehicleAt(2, 'small_truck', { x: 0, y: 1 });
+    const secondPlan = plan(handler, secondTruck, secondWorld.world, target);
+    expect(secondPlan.ok).toBe(true);
+    expect(runtime.flow.snapshot().totalTrips).toBe(0);
+    expect(runtime.congestion.edges().length).toBe(0);
+    expect(runtime.planner.stats().entries).toBe(1);
+  });
+
   test('graph sync cache invalidates when roads, heights or upkeep are replaced', () => {
     const size = 7;
     const tiles = [...row(size, 0), ...row(size, 1)];

@@ -62,9 +62,10 @@ export interface TruckRoadRuntime {
   readonly surfaceMap: Map<number, RoadSurface>;
   flatSize: number;
   flatHeights: number[];
-  // Last world key whose traffic is in flow/congestion. Default handlers are shared, so a
-  // world change clears old traffic instead of applying it to the new world.
-  worldKey: number | null;
+  // Last world (state or roads identity) whose traffic and plans belong to this runtime.
+  // Default handlers are shared, so a world change clears old traffic and plans instead of
+  // applying them to the new world.
+  worldKey: object | null;
 }
 
 interface GraphSyncKey {
@@ -190,28 +191,20 @@ function ensureRoadGraph(
   return runtime.graph;
 }
 
-const worldIds = new WeakMap<object, number>();
-let nextWorldId = 1;
-
-function roadWorldId(world: object, state: GameState | null): number {
-  const key: object | null =
-    state ?? (Array.isArray((world as { roads?: unknown }).roads) ? ((world as { roads: object }).roads) : world);
-  if (!key || typeof key !== 'object') return 0;
-  let id = worldIds.get(key);
-  if (id === undefined) {
-    id = nextWorldId++;
-    worldIds.set(key, id);
-  }
-  return id;
+function roadWorldKey(world: object, state: GameState | null): object | null {
+  const key: unknown =
+    state ?? (Array.isArray((world as { roads?: unknown }).roads) ? (world as { roads: unknown }).roads : world);
+  return key && typeof key === 'object' ? key : null;
 }
 
-function syncRoadWorld(runtime: TruckRoadRuntime, worldId: number): void {
-  if (runtime.worldKey === worldId) return;
+function syncRoadWorld(runtime: TruckRoadRuntime, worldKey: object | null): void {
+  if (runtime.worldKey === worldKey) return;
   const previous = runtime.worldKey;
-  runtime.worldKey = worldId;
+  runtime.worldKey = worldKey;
   if (previous === null) return;
+  runtime.planner.clear();
   runtime.flow.reset();
-  runtime.congestion.loadFlow(runtime.flow);
+  runtime.congestion.clear();
 }
 
 // Legacy fallback is only for paths that touch existing road tiles on water or too-steep
@@ -338,8 +331,7 @@ export function createTruckMovementHandler(): TruckMovementHandler {
         return { ok: false, alert: 'Vehicle has no tile.' };
       }
       const state = liveStateFromWorld(world);
-      const worldId = roadWorldId(world, state);
-      syncRoadWorld(runtime, worldId);
+      syncRoadWorld(runtime, roadWorldKey(world, state));
       const graph = ensureRoadGraph(runtime, world);
       if (graph) {
         try {
@@ -348,7 +340,7 @@ export function createTruckMovementHandler(): TruckMovementHandler {
           // with the same type, start tile and target share one cached plan.
           const busyTraffic = runtime.congestion.edges().some((edge) => edge.hint !== 'free');
           const planned = runtime.planner.plan({
-            routeId: `truck:${route.id}:${order.id}:${vehicle.typeId}:${vehicle.tile.x},${vehicle.tile.y}>${stop.entryTile.x},${stop.entryTile.y}:${worldId}`,
+            routeId: `truck:${route.id}:${order.id}:${vehicle.typeId}:${vehicle.tile.x},${vehicle.tile.y}>${stop.entryTile.x},${stop.entryTile.y}`,
             graph,
             from: vehicle.tile,
             to: stop.entryTile,
@@ -384,7 +376,7 @@ export function createTruckMovementHandler(): TruckMovementHandler {
 
     drive(request: DriveRequest): DriveResult {
       const { vehicle, world, ticksPerSecond } = request;
-      syncRoadWorld(runtime, roadWorldId(world, liveStateFromWorld(world)));
+      syncRoadWorld(runtime, roadWorldKey(world, liveStateFromWorld(world)));
       const path = vehicle.path;
       const speed = truckSpeed(vehicle);
       const step = speed / (ticksPerSecond > 0 ? ticksPerSecond : SETTINGS.ticksPerSecond);
