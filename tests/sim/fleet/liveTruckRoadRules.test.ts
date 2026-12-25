@@ -211,6 +211,66 @@ describe('live truck road rules', () => {
     expect(handler.roadRuntime.planner.stats().replans).toBe(plansBefore);
   });
 
+  test('graph sync cache invalidates when roads, heights or upkeep are replaced', () => {
+    const size = 7;
+    const tiles = [...row(size, 0), ...row(size, 1)];
+    const surfaces = row(size, 0).map((tile) => ({ ...tile, surface: 'highway' as const }));
+    const { world, state } = makeScene(size, tiles, { surfaces });
+    const handler = createTruckMovementHandler();
+    const target = stopAt({ x: 6, y: 1 });
+    const metro = vehicleAt(1, 'metro_van', { x: 0, y: 1 });
+
+    const first = plan(handler, metro, world, target);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(coordinates(first.path)).toContain('3,0');
+
+    // Replacing the road tile array with the same version still invalidates the sync cache.
+    const graphVersionBefore = handler.roadRuntime.graph.graphVersion;
+    const replacedRoads = [...(world.roads as boolean[])];
+    replacedRoads[index(size, 0, 3)] = true;
+    (world as { roads: readonly boolean[] }).roads = replacedRoads;
+    const afterRoads = plan(handler, metro, world, target);
+    expect(afterRoads.ok).toBe(true);
+    expect(handler.roadRuntime.graph.graphVersion).toBeGreaterThan(graphVersionBefore);
+
+    // Replacing roadUpkeep removes the highway surface and sends the van on the direct road.
+    (state as { roadUpkeep: unknown }).roadUpkeep = { version: 1, surfaces: [], lastMaintenanceDay: 0 };
+    const afterUpkeep = plan(handler, metro, world, target);
+    expect(afterUpkeep.ok).toBe(true);
+    if (!afterUpkeep.ok) return;
+    expect(coordinates(afterUpkeep.path)).toEqual(['0,1', '1,1', '2,1', '3,1', '4,1', '5,1', '6,1']);
+
+    // Replacing the heights array makes the middle tile steep, so a weak truck detours.
+    const replacedHeights = new Array<number>(size * size).fill(1);
+    replacedHeights[index(size, 3, 1)] = 4;
+    (state as { heights: number[] }).heights = replacedHeights;
+    const small = vehicleAt(2, 'small_truck', { x: 0, y: 1 });
+    const detour = plan(handler, small, world, target);
+    expect(detour.ok).toBe(true);
+    if (!detour.ok) return;
+    expect(coordinates(detour.path)).not.toContain('3,1');
+    expect(coordinates(detour.path)).toContain('3,0');
+  });
+
+  test('graph sync is not cached when the world has no numeric version', () => {
+    const size = 6;
+    const { world } = makeScene(size, row(size, 1));
+    (world as { version?: number }).version = undefined;
+    const handler = createTruckMovementHandler();
+    const target = stopAt({ x: 5, y: 1 });
+    const truck = vehicleAt(1, 'small_truck', { x: 0, y: 1 });
+
+    const first = plan(handler, truck, world, target);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const driving = vehicleAt(1, 'small_truck', first.path[0], first.path, 0);
+    (world.roads as boolean[])[index(size, 3, 1)] = false;
+    expect(usable(handler, driving, world, target)).toBe(false);
+    (world.roads as boolean[])[index(size, 3, 1)] = true;
+    expect(usable(handler, driving, world, target)).toBe(true);
+  });
+
   test('one-way tiles route live trucks around and reject blocked paths', () => {
     const size = 7;
     const tiles = [...row(size, 1), ...row(size, 2), ...row(size, 3)];
