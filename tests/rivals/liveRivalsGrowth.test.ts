@@ -160,6 +160,7 @@ describe('RIV-018 live rival deliveries and real-map growth', () => {
       const state = startLiveScenario({ scenarioId, difficulty: 'normal' }).state;
       const rival = state.rivals![0]!;
       const openingCash = rival.cash;
+      const roadsBefore = state.roads;
       const grown = manageRivalFleet(state, rival, { registry: LIVE_VEHICLE_REGISTRY });
       expect(grown.routesAdded).toBe(1);
       expect(grown.bought).toBe(1);
@@ -178,6 +179,10 @@ describe('RIV-018 live rival deliveries and real-map growth', () => {
         // The truck route is a real working route: its path is on road and each stop entry
         // tile carries road, paid by the rival ledger.
         expect(state.roads.filter(Boolean).length).toBeGreaterThan(0);
+        // Road builds replace the roads array instead of editing it in place, so caches
+        // keyed on array identity (the live truck road graph) see the new rival roads.
+        expect(state.roads).not.toBe(roadsBefore);
+        expect(roadsBefore.filter(Boolean)).toHaveLength(0);
         for (const order of route.orders) {
           const index = order.tile.y * state.mapSize + order.tile.x;
           const direction = [
@@ -369,6 +374,10 @@ describe('RIV-018 live rival deliveries and real-map growth', () => {
     expect(elapsed).toBeLessThan(60_000);
     const sorted = Array.from(durations).sort((a, b) => a - b);
     const p95 = sorted[Math.floor(totalTicks * 0.95)]!;
+    const max = sorted[sorted.length - 1]!;
+    console.log(
+      `RIV-018 20-year live tick: ${elapsed.toFixed(1)} ms total, p95 ${p95.toFixed(3)} ms, max ${max.toFixed(3)} ms (${totalTicks} ticks)`,
+    );
     expect(Number.isFinite(p95)).toBe(true);
     expect(p95).toBeLessThanOrEqual(4);
   }, 120_000);
