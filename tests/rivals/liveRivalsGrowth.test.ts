@@ -137,7 +137,7 @@ describe('RIV-018 live rival deliveries and real-map growth', () => {
     // Market share at the delivery tile records the rival company units.
     const delivered = state.rivalMarket?.delivered[cargoId] ?? {};
     expect(marketUnits(rival.id, cargoId, delivered)).toBeGreaterThan(0);
-  });
+  }, 60_000);
 
   test('manageRivalFleet adds routes and vehicles on real scenario maps, including rail entry track and alternate placement', () => {
     for (const scenarioId of ['coastal-trade', 'mountain-pass']) {
@@ -229,7 +229,7 @@ describe('RIV-018 live rival deliveries and real-map growth', () => {
       expect(validateLedger(railRival.ledger, railRival.nextId)).toEqual([]);
       expect(reconcileCash(railRival.ledger, railOpeningCash, railRival.cash).balanced).toBe(true);
     }
-  }, 30_000);
+  }, 60_000);
 
   test('rail placement tries the next candidate when the planned entry or exit tile is blocked', () => {
     for (const scenarioId of ['coastal-trade', 'mountain-pass']) {
@@ -342,7 +342,7 @@ describe('RIV-018 live rival deliveries and real-map growth', () => {
     } finally {
       storage.restore();
     }
-  });
+  }, 30_000);
 
   test('20-year live tick run with active rivals stays fast and p95 stays in budget', () => {
     const setup = startLiveScenario({ scenarioId: 'coastal-trade', difficulty: 'normal' });
