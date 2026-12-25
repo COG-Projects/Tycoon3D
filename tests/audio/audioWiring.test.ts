@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, mock, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AudioEngine } from '../../src/audio/audioEngine';
 import { Director } from '../../src/audio/director';
@@ -7,6 +7,11 @@ import type { MusicEngine } from '../../src/audio/music';
 import type { Simulation } from '../../src/sim/simulation';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  ['../../src/main.ts', '../../src/app/wiring/frameGlue.ts']
+    .filter((rel) => existsSync(fileURLToPath(new URL(rel, import.meta.url))))
+    .map((rel) => read(rel))
+    .join('\n');
 const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
 // The first test mocks installAudio. Restore the real module when the file ends
@@ -57,7 +62,7 @@ describe('audio wiring (AUD-002)', () => {
   });
 
   test('main.ts calls wireAudio once after newGame and has no direct audio hook', () => {
-    const main = stripComments(read('../../src/main.ts'));
+    const main = stripComments(readMainWithWiring());
     expect(main).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
     expect(main.match(/\bwireAudio\s*\(/g)?.length).toBe(1);
     expect(main).toContain('const sim = Simulation.newGame();\nwireAudio(sim);');
