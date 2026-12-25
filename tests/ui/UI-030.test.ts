@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_KEYBINDS,
@@ -14,7 +14,21 @@ import {
 } from '../../src/ui/panels/keybinds';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-const main = read('../../src/main.ts');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
+const main = readMainWithWiring();
 const html = read('../../index.html');
 const css = read('../../src/style.css');
 
@@ -184,7 +198,7 @@ describe('UI-030 markup, styles and live wiring', () => {
 
   test('main.ts wires toggle, arrow movement, apply, cancel and the aria-live readout', () => {
     expect(main).toContain(
-      "import {\n  formatTileCursorReadout,\n  moveTileCursorTile,\n  tileCursorStep,\n  tileTerrainForHeight,\n} from './ui/panels/keybinds';",
+      "import {\n  formatTileCursorReadout,\n  moveTileCursorTile,\n  tileCursorStep,\n  tileTerrainForHeight,\n  type KeybindManager,\n} from '../../ui/panels/keybinds';",
     );
     expect(main).toContain('let tileCursorActive = false;');
     expect(main).toContain('let tileCursorTile: TileCoord | null = null;');
@@ -204,9 +218,9 @@ describe('UI-030 markup, styles and live wiring', () => {
     expect(main).toContain('moveTileCursorTile(tileCursorTile, code, sim.size)');
     expect(main).toContain("case 'Enter':\n    case 'NumpadEnter':");
     expect(main).toContain('if (tileCursorActive) applyTileCursorAction();\n      else togglePause();');
-    expect(main).toContain("announceTileCursor('Road line cancelled.')");
-    expect(main).toContain("announceTileCursor('Rail line cancelled.')");
-    expect(main).toContain('} else if (tileCursorActive) {\n        setTileCursorActive(false);');
+    expect(main).toContain("deps.announceCursor('Road line cancelled.')");
+    expect(main).toContain("deps.announceCursor('Rail line cancelled.')");
+    expect(main).toContain('} else if (deps.cursorActive()) {\n    deps.setCursorActive(false);');
 
     // The readout includes tile, terrain, detail, tool and result.
     expect(main).toContain('formatTileCursorReadout({');
@@ -230,7 +244,7 @@ describe('UI-030 markup, styles and live wiring', () => {
     }
     expect(main).toContain('hud.setTool(tool);');
     expect(main).toContain('function setTool(next: Tool): void');
-    expect(main).toContain("if (tileCursorActive) announceTileCursor();");
+    expect(main).toContain('if (deps.cursorActive()) deps.announceCursor();');
 
     // Every tool has an apply branch at the cursor.
     for (const branch of [
@@ -267,7 +281,7 @@ describe('UI-030 markup, styles and live wiring', () => {
     expect(main).toContain(
       'if (isInteractiveControlEventTarget(event.target) && NATIVE_CONTROL_KEYS.has(event.code)) return;',
     );
-    const keydown = main.slice(main.indexOf("window.addEventListener('keydown', (event) => {"));
+    const keydown = main.slice(main.indexOf('function onKeydown(event: KeyboardEvent): void {'));
     const editableGuard = keydown.indexOf('if (isEditableEventTarget(event.target)) return;');
     const interactiveGuard = keydown.indexOf('if (isInteractiveControlEventTarget(event.target) && NATIVE_CONTROL_KEYS.has(event.code)) return;');
     const resolvedCode = keydown.indexOf('const code = keybinds.resolveCode(event.code);');

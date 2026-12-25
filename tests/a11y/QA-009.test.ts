@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -17,7 +17,20 @@ const read = (relative: string): string => readFileSync(path.join(ROOT, relative
 const html = read('index.html');
 const css = read('src/style.css');
 const polishCss = read('src/ui/panels/polish.css');
-const mainSource = read('src/main.ts');
+const readMainWithWiring = (): string =>
+  [
+    path.join(ROOT, 'src/main.ts'),
+    path.join(ROOT, 'src/app/wiring/hudPanels.ts'),
+    path.join(ROOT, 'src/app/wiring/inputTools.ts'),
+    path.join(ROOT, 'src/app/wiring/buildTools.ts'),
+    path.join(ROOT, 'src/app/wiring/settingsCamera.ts'),
+    path.join(ROOT, 'src/app/wiring/saveMenu.ts'),
+    path.join(ROOT, 'src/app/wiring/frameGlue.ts'),
+  ]
+    .filter((file) => existsSync(file))
+    .map((file) => readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
+const mainSource = readMainWithWiring();
 const toolbarSource = read('src/ui/panels/toolbar.ts');
 const topBarSource = read('src/ui/panels/topBar.ts');
 const settingsSource = read('src/ui/panels/settings.ts');
