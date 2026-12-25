@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { SETTINGS } from '../../src/data/settings';
 import { formatDate } from '../../src/sim/date';
@@ -23,6 +23,20 @@ import {
 } from '../../src/ui/panels/menu';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
@@ -1058,8 +1072,8 @@ describe('UI-010 main menu and save slots', () => {
     expect(css).toContain('.hidden');
     expect((css.match(/\{/g) ?? []).length).toBe((css.match(/\}/g) ?? []).length);
 
-    const main = stripComments(read('../../src/main.ts'));
-    expect(main).toMatch(/import\s*\{\s*MenuController\s*\}\s*from\s*'\.\/ui\/panels\/menu';/);
+    const main = stripComments(readMainWithWiring());
+    expect(main).toMatch(/import\s*\{\s*MenuController\s*\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)ui\/panels\/menu';/);
     expect(main).toContain('new MenuController({');
     for (const token of [
       'onNewGame:',

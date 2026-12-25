@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_KEYBINDS,
@@ -34,6 +34,20 @@ import {
 } from '../../src/ui/panels/settings';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
@@ -1241,10 +1255,10 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     expect(css).toContain('.keybind-change.capturing');
     expect((css.match(/\{/g) ?? []).length).toBe((css.match(/\}/g) ?? []).length);
 
-    const main = stripComments(read('../../src/main.ts'));
+    const main = stripComments(readMainWithWiring());
     expect(main).toMatch(/import\s*\{\s*KeybindManager\s*\}\s*from\s*'\.\/ui\/panels\/keybinds';/);
-    expect(main).toMatch(/import\s*\{[\s\S]*?SettingsController[\s\S]*?\}\s*from\s*'\.\/ui\/panels\/settings';/);
-    expect(main).toMatch(/import\s*\{\s*createLabelOverlay,\s*type LabelOverlay\s*\}\s*from\s*'\.\/render\/layers\/labels';/);
+    expect(main).toMatch(/import\s*\{[\s\S]*?SettingsController[\s\S]*?\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)ui\/panels\/settings';/);
+    expect(main).toMatch(/import\s*\{\s*createLabelOverlay,\s*type LabelOverlay\s*\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)render\/layers\/labels';/);
     for (const token of [
       'new SettingsController({',
       'onApply:',
