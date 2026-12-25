@@ -1257,8 +1257,10 @@ describe('UI-012 settings, keybinds and accessibility', () => {
 
     const main = stripComments(readMainWithWiring());
     expect(main).toMatch(/import\s*\{\s*KeybindManager\s*\}\s*from\s*'\.\/ui\/panels\/keybinds';/);
-    expect(main).toMatch(/import\s*\{[\s\S]*?SettingsController[\s\S]*?\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)ui\/panels\/settings';/);
-    expect(main).toMatch(/import\s*\{\s*createLabelOverlay,\s*type LabelOverlay\s*\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)render\/layers\/labels';/);
+    expect(main).toMatch(/import\s*\{[\s\S]*?SettingsController[\s\S]*?\}\s*from\s*'\.\.\/\.\.\/ui\/panels\/settings';/);
+    expect(main).toContain('wireSettingsCamera({ renderer, keybinds });');
+    expect(main).toContain('export function labelOverlayForFrame(): LabelOverlay | null {');
+    expect(main).toMatch(/import\s*\{\s*createLabelOverlay,\s*type LabelOverlay\s*\}\s*from\s*'\.\.\/\.\.\/render\/layers\/labels';/);
     for (const token of [
       'new SettingsController({',
       'onApply:',

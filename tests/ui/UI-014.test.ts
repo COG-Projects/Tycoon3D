@@ -690,8 +690,10 @@ describe('UI-014 polish markup, styles and wiring', () => {
     expect(main).toContain("import './ui/panels/polish.css';");
     expect(main).toContain("import './ui/panels/tutorial.css';");
     expect(main.indexOf("import './ui/panels/polish.css';")).toBeGreaterThan(main.indexOf("import './style.css';"));
-    expect(main).toMatch(/import \{ OnboardingGuide, PolishController, applyPolishToDocument \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/polish';/);
-    expect(main).toMatch(/import \{ createTutorialPanel, type TutorialPanel \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/tutorial';/);
+    expect(main).toMatch(/import \{ OnboardingGuide, PolishController, applyPolishToDocument \} from '\.\.\/\.\.\/ui\/panels\/polish';/);
+    expect(main).toContain('export let tutorialPanel: TutorialPanel | null = null;');
+    expect(main).toContain('wireSaveMenu({');
+    expect(main).toMatch(/import \{ createTutorialPanel, type TutorialPanel \} from '\.\.\/\.\.\/ui\/panels\/tutorial';/);
     expect(main).toContain('new PolishController();');
     expect(main).toContain('new OnboardingGuide({');
     expect(main).toContain('onboarding.beginNewGame(startNewGame)');
