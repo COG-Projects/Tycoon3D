@@ -425,7 +425,9 @@ interface RivalRailTrackWork {
   cost: number;
 }
 
-function railOccupiedKeys(state: GameState): Set<string> {
+// Tiles that already hold world objects (industry, town, depot, station, dock, airport
+// or rail station). Rival road and rail builds cannot use them.
+function rivalOccupiedKeys(state: GameState): Set<string> {
   const occupied = new Set<string>();
   const add = (tile: { x: number; y: number } | undefined): void => {
     if (tile) occupied.add(`${tile.x},${tile.y}`);
@@ -440,6 +442,12 @@ function railOccupiedKeys(state: GameState): Set<string> {
   for (const station of state.stations ?? []) add(station.tile);
   for (const station of state.railStations?.stations ?? []) {
     for (const tile of station.tiles) add(tile);
+  }
+  for (const dock of state.docks?.docks ?? []) {
+    for (const tile of dock.tiles ?? []) add(tile);
+  }
+  for (const airport of state.airports?.airports ?? []) {
+    for (const tile of airport.tiles ?? []) add(tile);
   }
   return occupied;
 }
@@ -533,7 +541,7 @@ function placeRivalRailStation(
 ): PlacedRivalStop {
   const name = stopNameForWorld(stop);
   const size = state.mapSize;
-  const occupied = railOccupiedKeys(state);
+  const occupied = rivalOccupiedKeys(state);
   let lastError = 'Cannot build the rival rail station.';
   for (const candidate of railStationCandidates(stop)) {
     let layout: ReturnType<typeof getStopLayout>;
@@ -813,21 +821,10 @@ function buildRivalRoads(
   if (plan.transport !== 'truck') return { ok: true, tiles: 0, cost: 0 };
   if (!Array.isArray(state.roads)) return { ok: false, error: 'Game state has no road grid.' };
   const size = state.mapSize;
-  const occupied = new Set<string>();
-  const add = (tile: { x: number; y: number } | undefined): void => {
-    if (tile) occupied.add(`${tile.x},${tile.y}`);
-  };
-  for (const industry of state.industries ?? []) {
-    for (const tile of industry.tiles ?? []) add(tile);
-  }
-  for (const town of state.towns ?? []) {
-    for (const building of town.buildings ?? []) add(building.tile);
-  }
-  for (const depot of state.depots ?? []) add(depot.tile);
-  for (const station of state.stations ?? []) add(station.tile);
-  for (const station of state.railStations?.stations ?? []) {
-    for (const tile of station.tiles) add(tile);
-  }
+  const occupied = rivalOccupiedKeys(state);
+  // Build on a copy and assign it to the state once so road-graph caches that key on
+  // the roads array identity (and world version listeners) see the new rival roads.
+  const roads = state.roads.slice();
   const stopTiles = new Set<string>();
   for (const stop of plan.stops) {
     for (const tile of stop.tiles) stopTiles.add(`${tile.x},${tile.y}`);
@@ -847,17 +844,18 @@ function buildRivalRoads(
     }
     const key = `${tile.x},${tile.y}`;
     const index = tile.y * size + tile.x;
-    if (state.roads[index]) continue;
+    if (roads[index]) continue;
     if (state.heights[index] <= 0) {
       return { ok: false, error: 'Cannot build a rival road on water.' };
     }
     if (stopTiles.has(key) || occupied.has(key)) {
       return { ok: false, error: 'Cannot build a rival road on a blocked tile.' };
     }
-    state.roads[index] = true;
+    roads[index] = true;
     tiles += 1;
     cost += COSTS.roadPerTile;
   }
+  if (tiles > 0) state.roads = roads;
   return { ok: true, tiles, cost };
 }
 
