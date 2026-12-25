@@ -35,5 +35,10 @@ export { ALL_ORDERS_INVALID_ALERT, createMachineStore } from './stateMachine/typ
 export { replanVehicle, setVehicleOrderIndex, tickFleet, tickVehicle } from './stateMachine/core';
 export {
   DEFAULT_MOVEMENT_HANDLERS,
+  beginTruckRoadTick,
   createTruckMovementHandler,
+} from './stateMachine/truckHandler';
+export type {
+  TruckMovementHandler,
+  TruckRoadRuntime,
 } from './stateMachine/truckHandler';
