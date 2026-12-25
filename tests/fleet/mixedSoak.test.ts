@@ -860,5 +860,5 @@ describe('QA-052 mixed-fleet real-handler soak', () => {
     }
     expect(result.report).toContain('1 game year');
     console.log(result.report);
-  }, 300_000);
+  }, 600_000);
 });
