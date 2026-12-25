@@ -24,7 +24,9 @@ import { advanceRefits } from './refit';
 import { applyVehicleWear, getVehicleReliability, runReliabilityCheck } from './service';
 import {
   DEFAULT_MOVEMENT_HANDLERS,
+  beginTruckRoadTick,
   createMachineStore,
+  createTruckMovementHandler,
   tickFleet,
   type MachineStore,
   type StateMachineOptions,
@@ -35,6 +37,8 @@ import {
   type StopDwellRequest,
   type StopInfo,
   type StopService,
+  type TruckMovementHandler,
+  type TruckRoadRuntime,
 } from './stateMachine';
 import { getUnitCargoIds, unitCanCarryCargo } from './classRules';
 import {
@@ -100,6 +104,10 @@ export interface LiveFleetRuntime extends LiveRailRuntime {
   // Stop queue status per vehicle, refreshed once per tick (FLT-037).
   stopQueueCache: Map<number, { stopId: number; status: 'waiting' | 'reserved' | 'servicing' }>;
   queueNormalized: boolean;
+  // Per-simulation road runtime for the live truck handler (RD-038): graded road graph and
+  // path cache, one-way rules and the per-tick flow/congestion views.
+  truckRoad: TruckRoadRuntime;
+  truckMovement: TruckMovementHandler;
 }
 
 function companyIdOf(state: GameState): number {
@@ -108,7 +116,10 @@ function companyIdOf(state: GameState): number {
 }
 
 export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
+  const truckMovement = createTruckMovementHandler();
   return {
+    truckRoad: truckMovement.roadRuntime,
+    truckMovement,
     machines: createMachineStore(),
     transferWorld: createTransferWorld(companyIdOf(state), [], {}, 1),
     transferVehicles: new Map(),
@@ -1075,6 +1086,15 @@ export function tickLiveFleet(
   const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
   const vehicles = state.vehicles.filter((vehicle) => !mirror || vehicle.id !== mirror.id);
 
+  // A new tick clears truck road flow and refreshes the congestion view from it. Truck steps
+  // during this tick feed the new counts. Missing or bad counters still start a fresh flow
+  // tick without throwing.
+  const rawRoadTick = state.day * SETTINGS.ticksPerDay + state.tickInDay;
+  beginTruckRoadTick(
+    runtime.truckRoad,
+    Number.isInteger(rawRoadTick) && rawRoadTick >= 0 ? rawRoadTick : undefined,
+  );
+
   // Rail blocks and trains are per rail version; a road edit does not change it (FLT-036).
   syncRailRuntime(runtime, state);
   reconcileRailBlocks(runtime, vehicles);
@@ -1137,7 +1157,7 @@ export function tickLiveFleet(
   // replan trains. Rail edits bump state.rail.graphVersion.
   const railWorld: StateMachineWorld = { ...roadWorld, version: stateRailVersion(state) };
   const options: StateMachineOptions = {
-    handlers: DEFAULT_MOVEMENT_HANDLERS,
+    handlers: { ...DEFAULT_MOVEMENT_HANDLERS, truck: runtime.truckMovement },
     ticksPerSecond: SETTINGS.ticksPerSecond,
     stopService: createLiveStopService(ctx, definitions),
   };
