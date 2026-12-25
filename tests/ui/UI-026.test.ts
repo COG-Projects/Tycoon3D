@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getOrientation } from '../../src/data/orientation';
 import { buyVehicle } from '../../src/sim/fleet/actions';
@@ -13,6 +13,20 @@ import {
 } from '../../src/ui/panels/selection';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   constructor(private readonly el: FakeElement) {}
@@ -335,8 +349,8 @@ describe('UI-026 selection reads state only', () => {
 
 describe('UI-026 main HUD wiring', () => {
   test('main wires click selection, Escape, live refresh and reset', () => {
-    const main = read('../../src/main.ts');
-    expect(main).toContain("import { SelectionController } from './ui/panels/selection'");
+    const main = readMainWithWiring();
+    expect(main).toMatch(/import \{ SelectionController \} from '(?:\.\.\/\.\.\/|\.\/)ui\/panels\/selection'/);
     expect(main).toContain('selection = new SelectionController({');
     expect(main).toContain('pickVehicle: (_tile, clientX, clientY) => pickVehicleAt(clientX, clientY)');
     expect(main).toContain('onVehicleSelected: (vehicleId) => renderer.setSelectedVehicle(vehicleId)');

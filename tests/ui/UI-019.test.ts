@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   HUD_PANEL_HOTKEYS,
@@ -13,6 +13,20 @@ import {
 } from '../../src/ui/panels/hudShell';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   private tokens = new Set<string>();
@@ -393,7 +407,7 @@ describe('UI-019 single panel host behaviour', () => {
 describe('UI-019 HTML, CSS and main wiring', () => {
   const html = read('../../index.html');
   const css = read('../../src/ui/panels/hudShell.css');
-  const main = read('../../src/main.ts');
+  const main = readMainWithWiring();
 
   test('title, menu subtitle and help text cover trucks, trains, planes and boats', () => {
     const title = html.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? '';
@@ -436,7 +450,7 @@ describe('UI-019 HTML, CSS and main wiring', () => {
   });
 
   test('main wires the shell and keeps the legacy tool shortcuts', () => {
-    expect(main).toContain("from './ui/panels/hudShell'");
+    expect(main).toMatch(/from '(?:\.\.\/\.\.\/|\.\/)ui\/panels\/hudShell'/);
     expect(main).toContain('new HudShell({');
     expect(main).toContain('registerShellPanels(hudShell)');
     expect(main).toContain("isBlocked: () => menu.isOpen || settingsController?.isOpen === true");

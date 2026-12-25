@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { recordDeliveryIncome, recordRunningCost } from '../../src/sim/economy/ledger';
 import { borrowLoan } from '../../src/sim/economy/loans';
@@ -28,6 +28,20 @@ import {
 } from '../../src/ui/panels/keybinds';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 const money = (value: number): string => `$${Math.abs(Math.round(value)).toLocaleString('en-US')}`;
 const signed = (value: number): string => {
@@ -463,7 +477,7 @@ describe('UI-037 finance panel in the one-panel host', () => {
 
 describe('UI-037 HTML, shell and main wiring', () => {
   const html = read('../../index.html');
-  const main = read('../../src/main.ts');
+  const main = readMainWithWiring();
 
   test('index.html adds the Finance button and help text beside the original panels', () => {
     expect(html).toContain('id="btn-finance" data-panel="finance" aria-pressed="false"');
@@ -481,7 +495,7 @@ describe('UI-037 HTML, shell and main wiring', () => {
   });
 
   test('main.ts mounts the live finance panel, updates it while open and maps KeyG to it', () => {
-    expect(main).toContain("import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';");
+    expect(main).toMatch(/import \{ createFinancePanel, type FinancePanel \} from '(?:\.\.\/\.\.\/|\.\/)ui\/panels\/financePanel';/);
     expect(main).toContain("hudShell.registerPanel('finance', (body) => {");
     expect(main).toContain('const panel = financePanel ?? createFinancePanel();');
     expect(main).toContain('panel.mount(body);');
