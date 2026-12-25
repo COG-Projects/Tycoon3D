@@ -1,7 +1,7 @@
 # Workflow v5 — Option A master plan and handoff
 
-Status (2026-12-24): **pilot 1 and pilot 2 are complete; workflow v5 is live
-and the pilot 2 close-out is done.** Pilot 1 ran on 2 PCs / 10 chats: 17
+Status (2026-12-25): **pilot 1, pilot 2 and the post-pilot continuation are
+complete; workflow v5 is live, and the next phase is the pool rewrite.** Pilot 1 ran on 2 PCs / 10 chats: 17
 accepted, 47 claims, 33 submits, 31 reviews, 23 queue entries, 6 ejections.
 Pilot 2 ran on the same 2-PC / 10-chat layout: 15 accepted, 30 claims, 16
 submits/PRs (16 merged), 16 reviews (all approved), 1 ejection (a false
@@ -11,21 +11,28 @@ made the docs contract v5-only; the gate manifest was re-approved
 (`748d6e4d…`, 32 paths); pilot 2 is recorded below. Records: section 11.5,
 section 15 and `docs/workflow-v5/PILOT-NOTES.md` sections 7 and 8.
 
-Last updated: 2026-12-24 (pilot 2 complete; v4 docs cleanup, gate re-approval
-and pilot 2 record).
+Post-pilot continuation (2026-12-25): done. Nine of the 10 continuation cards
+are accepted (`ECO-025`, `ECO-024`, `FLT-061`, `RD-038`, `RIV-018`, `QA-067`,
+`FND-058`, `FND-059`, `FND-060`; `FND-060` merged as `2b9b65b`). `FLT-059`
+was split during the run into `FLT-062`, which is accepted; the split original
+`FLT-059` stays blocked. The test-only scope-fix cards `FND-061`–`FND-065` are
+also accepted. At handoff: 494 cards — 430 accepted, 45 blocked (38 rewrite
+input + 6 retired + `FLT-059`), 19 ready; WIP 0, 0 locks, 0 active reviews;
+`src/main.ts` 220 lines; gate manifest ok (`748d6e4d…`, 32 paths).
+
+Last updated: 2026-12-25 (post-pilot continuation done; pool-rewrite handoff
+state).
 
 Read this file first in any new chat, PC, or agent. It holds the goal, verified
 state, remaining user steps, the full v5 design, bottleneck solutions, build
 slices, C1 test matrix, cutover and pilot gates, and open risks.
 
-**Next action:** finish the post-pilot continuation: the 10 cards `FLT-059`,
-`ECO-025`, `ECO-024`, `FLT-061`, `RD-038`, `RIV-018`, `QA-067`, `FND-058`,
-`FND-059` and `FND-060` in the post-pilot order, with the ready cards that
-share their files held until the related card is accepted. Then rewrite the
-remaining blocked cards through the reviewer pool (44 blocked at the snapshot,
-all `redefinition_required = 1`: 6 retired cards stay blocked, 38 are the
-rewrite input). Card roles, rules and the pre-claim checklist are in the v5
-role and prompt docs; pool commands are in `docs/agents/roles/reviewer-v5.md`.
+**Next action:** start the pool rewrite: rewrite the 38 blocked cards that
+need it (all `redefinition_required = 1`) through the reviewer pool, then work
+the 19 ready cards. The 6 retired cards stay blocked, and `FLT-059` stays
+blocked as the split original replaced by accepted `FLT-062`; do not claim
+them. Card roles, rules and the pre-claim checklist are in the v5 role and
+prompt docs; pool commands are in `docs/agents/roles/reviewer-v5.md`.
 
 ## Quick facts
 
@@ -38,10 +45,10 @@ role and prompt docs; pool commands are in `docs/agents/roles/reviewer-v5.md`.
 | Installation | ID `195392300` on `COG-Projects`; both `Tycoon3D` and `v5-spike` selected |
 | App private key | `%USERPROFILE%\.tycoon3d\github-app.pem` (never in the repo or chat) |
 | PC1 remote | `https://github.com/COG-Projects/Tycoon3D.git` |
-| PC1 `main` | Fast-forwarded to `origin/main` by the coordinator at startup and after each outbox dispatch with completed work (`fastForwardCanonical`); close-out state: `17ecc28` (PR #379, gate `748d6e4d…`) plus the pilot 2 record PR |
+| PC1 `main` | Fast-forwarded to `origin/main` by the coordinator at startup and after each outbox dispatch with completed work (`fastForwardCanonical`); close-out state: `17ecc28` (PR #379, gate `748d6e4d…`) plus the pilot 2 record PR (`656a9fd`); post-pilot continuation through `FND-060` (PR #420, merge `2b9b65b`); handoff main `2b9b65b` |
 | Live protection | Ruleset `v5-main` (id `30155374`, active): required `CI gate`, merge queue (squash, 1–5 entries, 2 builds, 30 min), `bypass_actors: []`, `allow_auto_merge: false`; classic protection deleted on `main` and `workflow/v4` (2026-12-21) |
 | Plan file | `docs/workflow-v5/PLAN.md`; assurance audit in `docs/workflow-v5/AUDIT.md`; C1 results in `docs/workflow-v5/C1-FINDINGS.md`; C2 contract pack in `docs/workflow-v5/CONTRACT.md`; C2 results in `docs/workflow-v5/C2-RESULTS.md`; C3 card contract in `docs/workflow-v5/CARDS.md`; C3 results in `docs/workflow-v5/C3-RESULTS.md`; C4 results in `docs/workflow-v5/C4-RESULTS.md` |
-| Workflow | Live; pilot 1 and pilot 2 complete (2026-12-24); transition workflow and `v5-main` ruleset active; v5 docs active (v4 role and prompt files archived by PR #379); coordinator `serve` on PC 1 (`pc1-coord`), epoch 14, gate `748d6e4d…` (32 paths), WIP 0; canonical `main` == `origin/main` (`17ecc28`); section 11.5 and PILOT-NOTES section 8 hold the pilot 2 record; section 15 holds the start state. `v5-spike` holds C1 scratch only. |
+| Workflow | Live; pilot 1 and pilot 2 complete (2026-12-24), post-pilot continuation done (2026-12-25); transition workflow and `v5-main` ruleset active; v5 docs active (v4 role and prompt files archived by PR #379); coordinator `serve` on PC 1 (`pc1-coord`), epoch 14, gate `748d6e4d…` (32 paths), WIP 0; canonical `main` == `origin/main` (`2b9b65b`); pool 430 accepted, 45 blocked, 19 ready; section 11.5 and PILOT-NOTES section 8 hold the pilot 2 record; section 15 holds the start state. `v5-spike` holds C1 scratch only. |
 
 ## 1. Goal and non-negotiable rules
 
