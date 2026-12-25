@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatMoney } from '../../src/ui/hud';
@@ -73,6 +73,23 @@ function stripComments(source: string): string {
     }
   }
   return out;
+}
+
+const WIRING_CONTROLLERS = [
+  'src/app/wiring/hudPanels.ts',
+  'src/app/wiring/inputTools.ts',
+  'src/app/wiring/buildTools.ts',
+  'src/app/wiring/settingsCamera.ts',
+  'src/app/wiring/saveMenu.ts',
+  'src/app/wiring/frameGlue.ts',
+] as const;
+
+// FND-061: this test pins the live HUD panel wiring. FND-058, FND-059 and FND-060 move that
+// wiring out of src/main.ts into controllers under src/app/wiring/, so read main plus the
+// controllers that exist on this tree.
+function readMainWithWiring(): string {
+  const files = ['src/main.ts', ...WIRING_CONTROLLERS.filter((rel) => existsSync(path.join(ROOT, rel)))];
+  return files.map((rel) => stripComments(readSource(rel))).join('\n');
 }
 
 function blockAt(source: string, openAt: number, label: string): string {
@@ -172,28 +189,32 @@ describe('QA-049 live-wiring guards', () => {
   });
 
   test('live delivery feedback stays wired from simulation events to HUD toast and audio', () => {
-    const main = stripComments(readSource('src/main.ts'));
+    const mainSource = stripComments(readSource('src/main.ts'));
+    const wiring = readMainWithWiring();
     const wiringSteps = [
       'const sim = Simulation.newGame();',
       'wireAudio(sim);',
       'const wiring = wireSim(sim);',
       'const actions = wiring.actions;',
-      'wireHudEvents({ hud: eventHud, sim, events: wiring.ui.events });',
     ];
-    const positions = wiringSteps.map((step) => main.indexOf(step));
+    const positions = wiringSteps.map((step) => mainSource.indexOf(step));
     for (let i = 0; i < wiringSteps.length; i++) {
       expect(positions[i], wiringSteps[i]).toBeGreaterThanOrEqual(0);
       if (i > 0) expect(positions[i]!).toBeGreaterThan(positions[i - 1]!);
     }
-    expect(main).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
-    expect(main).toMatch(/import\s*\{[^}]*wireLiveCamera[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
-    expect(main).toContain('wireLiveCamera(renderer.rig, () => liveView);');
-    expect(main).toContain("import { wireHudEvents } from './ui/appWiring';");
-    expect(main).toContain(
+    const hudEventsAt = wiring.indexOf(
+      'wireHudEvents({ hud: eventHud, sim, events: wiring.ui.events });',
+    );
+    expect(hudEventsAt).toBeGreaterThan(positions[positions.length - 1]!);
+    expect(mainSource).toMatch(/import\s*\{[^}]*wireAudio[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(mainSource).toMatch(/import\s*\{[^}]*wireLiveCamera[^}]*\}\s*from\s*'\.\/app\/wiring\/audio';/);
+    expect(mainSource).toContain('wireLiveCamera(renderer.rig, () => liveView);');
+    expect(wiring).toMatch(/import \{ wireHudEvents \} from '(?:\.\/|\.\.\/\.\.\/)ui\/appWiring';/);
+    expect(wiring).toContain(
       "update: errorBoundary.guard('hud.events.update', (target: Simulation) => hud.update(target))",
     );
-    expect(main).toContain("toast: errorBoundary.guard('hud.events.toast'");
-    expect(main).toContain('hud.toast(text, kind)');
+    expect(wiring).toContain("toast: errorBoundary.guard('hud.events.toast'");
+    expect(wiring).toContain('hud.toast(text, kind)');
 
     const appWiring = stripComments(readSource('src/ui/appWiring.ts'));
     const toastText = extractFunction(appWiring, 'deliveryToastText');
@@ -258,13 +279,13 @@ describe('QA-049 live-wiring guards', () => {
     expect(toasts).toHaveLength(1);
   });
 
-  test('finance and HUD panels stay mounted and live in main.ts', () => {
-    const main = stripComments(readSource('src/main.ts'));
-    expect(main).toContain(
-      "import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';",
+  test('finance and HUD panels stay mounted and live in main.ts and the wiring controllers', () => {
+    const main = readMainWithWiring();
+    expect(main).toMatch(
+      /import \{ HUD_PANEL_IDS, HudShell, type HudPanelId \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/hudShell';/,
     );
-    expect(main).toContain(
-      "import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';",
+    expect(main).toMatch(
+      /import \{ createFinancePanel, type FinancePanel \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/financePanel';/,
     );
     expect(main).toContain('hudShell = new HudShell({');
     expect(main).toContain('registerShellPanels(hudShell);');

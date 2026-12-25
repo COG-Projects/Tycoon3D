@@ -1,9 +1,29 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createErrorBoundary } from '../../src/app/errorBoundary';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+
+const WIRING_CONTROLLERS = [
+  '../../src/app/wiring/hudPanels.ts',
+  '../../src/app/wiring/inputTools.ts',
+  '../../src/app/wiring/buildTools.ts',
+  '../../src/app/wiring/settingsCamera.ts',
+  '../../src/app/wiring/saveMenu.ts',
+  '../../src/app/wiring/frameGlue.ts',
+] as const;
+
+// FND-061: FND-058, FND-059 and FND-060 move the frame and HUD handlers out of src/main.ts
+// into controllers under src/app/wiring/. Read main plus the controllers that exist on this
+// tree so the guard labels stay pinned wherever the wiring lives.
+function readMainWithWiring(): string {
+  const files = [
+    '../../src/main.ts',
+    ...WIRING_CONTROLLERS.filter((rel) => existsSync(fileURLToPath(new URL(rel, import.meta.url)))),
+  ];
+  return files.map(read).join('\n');
+}
 
 describe('live-loop error boundary', () => {
   test('a frame sub-step throw shows one toast, logs once and the other steps keep running', () => {
@@ -123,9 +143,10 @@ describe('live-loop error boundary', () => {
   });
 
   test('main.ts guards the frame sub-steps and HUD handlers with the boundary', () => {
-    const source = read('../../src/main.ts');
-    expect(source).toContain('createLiveErrorBoundary({');
-    expect(source).not.toContain('createErrorBoundary({');
+    const mainSource = read('../../src/main.ts');
+    const source = readMainWithWiring();
+    expect(mainSource).toContain('createLiveErrorBoundary({');
+    expect(mainSource).not.toContain('createErrorBoundary({');
     expect(source).toContain('stepSimTick(actions, errorBoundary);');
     expect(source).not.toContain("errorBoundary.run('frame.tick'");
     expect(source).not.toContain('actions.tick();');
