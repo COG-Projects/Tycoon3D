@@ -417,6 +417,7 @@ describe('VIS-026 wiring in renderer and main', () => {
     expect(source).toContain('liveView.panByPixels(dx, dy, window.innerHeight)');
     expect(source).toContain('liveView.zoomBy(zoomDelta)');
     expect(source).toContain('liveView.toggleIsometric()');
+    expect(source).toContain('startFrameLoop({');
     expect(source).toContain('liveView.update(dt, keys)');
     expect(source).toContain('liveView?.handleWorldReset()');
     expect(source).toContain('U cycles overlays, C toggles top-down, H follows the selected vehicle');

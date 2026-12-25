@@ -1073,7 +1073,9 @@ describe('UI-010 main menu and save slots', () => {
     expect((css.match(/\{/g) ?? []).length).toBe((css.match(/\}/g) ?? []).length);
 
     const main = stripComments(readMainWithWiring());
-    expect(main).toMatch(/import\s*\{\s*MenuController\s*\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)ui\/panels\/menu';/);
+    expect(main).toMatch(/import\s*\{\s*MenuController\s*\}\s*from\s*'\.\.\/\.\.\/ui\/panels\/menu';/);
+    expect(main).toContain('export let menu: MenuController;');
+    expect(main).toContain('wireSaveMenu({');
     expect(main).toContain('new MenuController({');
     for (const token of [
       'onNewGame:',

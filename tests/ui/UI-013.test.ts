@@ -778,7 +778,9 @@ describe('UI-013 wiring and conventions', () => {
     }
 
     const main = readMainWithWiring();
-    expect(main).toMatch(/import \{ SaveUiController \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/saveUi';/);
+    expect(main).toMatch(/import \{ SaveUiController \} from '\.\.\/\.\.\/ui\/panels\/saveUi';/);
+    expect(main).toContain('export let saveUi: SaveUiController | null = null;');
+    expect(main).toContain('wireSaveMenu({');
     expect(main).toContain('new SaveUiController({');
     expect(main).toContain("getElementById('btn-saves')");
     expect(main).toContain('saveUi?.maybeAutosave(sim.state)');

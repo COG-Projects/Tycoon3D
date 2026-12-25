@@ -220,7 +220,10 @@ describe('VIS-024 live wiring for particles and rural props', () => {
   test('main.ts creates one Renderer and drives rebuildWorld, sync and render from the frame loop', () => {
     const main = stripComments(readMainWithWiring());
 
-    expect(main).toMatch(/import\s*\{\s*Renderer[^}]*\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)render\/renderer';/);
+    expect(main).toMatch(/import\s*\{\s*Renderer\s*\}\s*from\s*'\.\.\/\.\.\/render\/renderer';/);
+    expect(main).toContain('export function createRenderer(canvas: HTMLCanvasElement): Renderer {');
+    expect(main).toContain('export function startFrameLoop(next: FrameGlueDeps): void {');
+    expect(main).toContain('startFrameLoop({');
     expect(main.match(/\bnew\s+Renderer\s*\(/g)?.length).toBe(1);
     expect(main).toContain('const renderer = new Renderer(canvas);');
     expect(main).not.toMatch(/createParticlesMesh|createRuralPropsMesh|disposeParticlesMesh|disposeRuralPropsMesh/);
