@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { CameraRig } from '../../src/render/cameraRig';
@@ -12,6 +12,20 @@ import { FleetWiringController } from '../../src/ui/panels/fleetWiring';
 import { SelectionController } from '../../src/ui/panels/selection';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 // Renderer stub that records every fleet selection marker call (VIS-025 / UI-032).
 class MarkerRenderer implements LiveViewRenderer {
@@ -240,7 +254,7 @@ describe('UI-032 fleet panel and selection wiring', () => {
   });
 
   test('main wires focus, follow, map-click selection and resets to the renderer marker', () => {
-    const main = read('../../src/main.ts');
+    const main = readMainWithWiring();
     expect(main).toContain('onVehicleSelected: (vehicleId) => renderer.setSelectedVehicle(vehicleId)');
     expect(main).toContain('renderer.setSelectedVehicle(vehicle.id);');
 
