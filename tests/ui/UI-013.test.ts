@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { SAVE_VERSION, Simulation } from '../../src/sim/simulation';
 import type { GameState } from '../../src/sim/types';
@@ -21,6 +21,20 @@ import {
 import { listSaveSlots, slotStorageKey } from '../../src/ui/panels/menu';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   constructor(private readonly el: FakeElement) {}
@@ -763,8 +777,8 @@ describe('UI-013 wiring and conventions', () => {
       expect(css).toContain(selector);
     }
 
-    const main = read('../../src/main.ts');
-    expect(main).toContain("import { SaveUiController } from './ui/panels/saveUi';");
+    const main = readMainWithWiring();
+    expect(main).toMatch(/import \{ SaveUiController \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/saveUi';/);
     expect(main).toContain('new SaveUiController({');
     expect(main).toContain("getElementById('btn-saves')");
     expect(main).toContain('saveUi?.maybeAutosave(sim.state)');

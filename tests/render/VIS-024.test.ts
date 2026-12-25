@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { tileCenterX, tileCenterZ, tileTopY } from '../../src/render/coords';
@@ -11,6 +11,20 @@ import type { TileCoord } from '../../src/sim/types';
 const SEED = 12345;
 const RURAL_LAYERS = ['rural-fields', 'rural-fences', 'rural-signposts', 'rural-hay-bales'];
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
 interface WindowStub {
@@ -204,9 +218,9 @@ function findFreeLand(sim: Simulation, avoid: TileCoord[] = []): TileCoord {
 
 describe('VIS-024 live wiring for particles and rural props', () => {
   test('main.ts creates one Renderer and drives rebuildWorld, sync and render from the frame loop', () => {
-    const main = stripComments(read('../../src/main.ts'));
+    const main = stripComments(readMainWithWiring());
 
-    expect(main).toMatch(/import\s*\{\s*Renderer\s*,\s*type\s+HoverColor\s*\}\s*from\s*'\.\/render\/renderer';/);
+    expect(main).toMatch(/import\s*\{\s*Renderer[^}]*\}\s*from\s*'(?:\.\/|\.\.\/\.\.\/)render\/renderer';/);
     expect(main.match(/\bnew\s+Renderer\s*\(/g)?.length).toBe(1);
     expect(main).toContain('const renderer = new Renderer(canvas);');
     expect(main).not.toMatch(/createParticlesMesh|createRuralPropsMesh|disposeParticlesMesh|disposeRuralPropsMesh/);
@@ -221,7 +235,7 @@ describe('VIS-024 live wiring for particles and rural props', () => {
 
     // Load path: reload the world from the loaded save state.
     const loadStart = main.indexOf('function handleLoad(): void {');
-    const loadEnd = main.indexOf('\nconst hud = new Hud(', loadStart);
+    const loadEnd = main.indexOf('\n}\n', loadStart);
     expect(loadStart).toBeGreaterThan(-1);
     const loadBody = main.slice(loadStart, loadEnd);
     const loadStateAt = loadBody.indexOf('sim.loadState(res.state);');

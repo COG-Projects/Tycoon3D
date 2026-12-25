@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   applyPolishToDocument,
@@ -14,6 +14,20 @@ import {
 } from '../../src/ui/panels/polish';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   constructor(private readonly el: FakeElement) {}
@@ -672,12 +686,12 @@ describe('UI-014 polish markup, styles and wiring', () => {
   });
 
   test('main.ts wires layout, onboarding and the tutorial panel', () => {
-    const main = read('../../src/main.ts');
+    const main = readMainWithWiring();
     expect(main).toContain("import './ui/panels/polish.css';");
     expect(main).toContain("import './ui/panels/tutorial.css';");
     expect(main.indexOf("import './ui/panels/polish.css';")).toBeGreaterThan(main.indexOf("import './style.css';"));
-    expect(main).toContain("import { OnboardingGuide, PolishController, applyPolishToDocument } from './ui/panels/polish';");
-    expect(main).toContain("import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';");
+    expect(main).toMatch(/import \{ OnboardingGuide, PolishController, applyPolishToDocument \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/polish';/);
+    expect(main).toMatch(/import \{ createTutorialPanel, type TutorialPanel \} from '(?:\.\/|\.\.\/\.\.\/)ui\/panels\/tutorial';/);
     expect(main).toContain('new PolishController();');
     expect(main).toContain('new OnboardingGuide({');
     expect(main).toContain('onboarding.beginNewGame(startNewGame)');
