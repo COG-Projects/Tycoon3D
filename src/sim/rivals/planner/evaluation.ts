@@ -1,6 +1,7 @@
 // Vehicle options, route quotes and lane evaluation for the rival network planner.
 
 import { COSTS } from '../../../data/costs';
+import { getOrientation } from '../../../data/orientation';
 import { SETTINGS } from '../../../data/settings';
 import type {
   BoatVehicleType,
@@ -11,15 +12,24 @@ import type {
   TransportKind,
   VehicleType,
 } from '../../../data/vehicles/types';
-import { catchmentRadius } from '../../cargo/catchment';
+import {
+  CATCHMENT_RULES,
+  catchmentRadius,
+  computeCatchment,
+  stopServesIndustry,
+  stopServesTown,
+} from '../../cargo/catchment';
 import { calculatePayment } from '../../cargo/payments';
 import { FLEET_VEHICLE_REGISTRY } from '../../fleet/actions';
 import { LIVE_VEHICLE_REGISTRY } from '../../fleet/liveMovement';
+import type { Stop } from '../../fleet/types';
+import { checkStructureBuild } from '../../world/slopes';
 import type { TileCoord } from '../../types';
 import {
   PLANNER_RULES,
   clamp,
   copyTile,
+  minManhattanToTiles,
   type Lane,
   type LaneEvaluation,
   type ModeEvaluation,
@@ -30,9 +40,10 @@ import {
   type PlannerSkipReason,
   type StopLookup,
   type StopSite,
+  type Target,
   type VehicleOption,
 } from './model';
-import { landPathBetween, roadPathBetween, waterPathBetween } from './network';
+import { inBounds, isFreeLand, landPathBetween, roadPathBetween, waterPathBetween } from './network';
 import { airportSites, dockSites, railStationSites, truckStopSites } from './stops';
 
 // ---------------------------------------------------------------------------
@@ -390,6 +401,85 @@ function buildPlannedRoute(
   };
 }
 
+// Land-only truck stop sites used when the map has no usable road stops yet. Real maps
+// start without roads, so a rival can still plan a truck line before any road exists.
+// These sites have roadConnected=false and their route runs over free land.
+function truckLandSites(target: Target, ctx: PlannerContext): StopLookup {
+  const failure = {
+    reason: 'catchment' as const,
+    detail: `No truck stop with a valid catchment serves ${target.name}.`,
+  };
+  const radius = CATCHMENT_RULES.baseRadius;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const tile of target.tiles) {
+    minX = Math.min(minX, tile.x - radius);
+    maxX = Math.max(maxX, tile.x + radius);
+    minY = Math.min(minY, tile.y - radius);
+    maxY = Math.max(maxY, tile.y + radius);
+  }
+  minX = Math.max(0, minX);
+  maxX = Math.min(ctx.mapSize - 1, maxX);
+  minY = Math.max(0, minY);
+  maxY = Math.min(ctx.mapSize - 1, maxY);
+
+  const raw: Array<{ x: number; y: number; orientation: 0 | 1 | 2 | 3; distance: number }> = [];
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (!isFreeLand(ctx, x, y)) continue;
+      const distance = minManhattanToTiles(x, y, target.tiles);
+      if (distance > radius) continue;
+      if (!checkStructureBuild(ctx.heights, ctx.mapSize, x, y).ok) continue;
+      for (const orientation of [0, 1, 2, 3] as const) {
+        const direction = getOrientation(orientation);
+        if (!inBounds(ctx, x + direction.dx, y + direction.dy)) continue;
+        if (!isFreeLand(ctx, x + direction.dx, y + direction.dy)) continue;
+        raw.push({ x, y, orientation, distance });
+      }
+    }
+  }
+  raw.sort(
+    (a, b) =>
+      a.distance - b.distance || a.y - b.y || a.x - b.x || a.orientation - b.orientation,
+  );
+
+  const sites: StopSite[] = [];
+  for (const item of raw) {
+    if (sites.length >= PLANNER_RULES.maxStopCandidates) break;
+    const tile = { x: item.x, y: item.y };
+    const stop: Stop = {
+      id: 0,
+      kind: 'truck_stop',
+      name: `${target.name} Truck Stop`,
+      tile: copyTile(tile),
+      orientation: item.orientation,
+      tiles: [copyTile(tile)],
+      bays: 1,
+      industryId: target.kind === 'industry' ? target.id : null,
+    };
+    const catchment = computeCatchment(stop, ctx.world);
+    if (target.kind === 'industry' && target.industry) {
+      if (!stopServesIndustry(catchment, target.industry)) continue;
+    } else if (target.kind === 'town' && target.town) {
+      if (!stopServesTown(catchment, target.town)) continue;
+    } else {
+      continue;
+    }
+    const direction = getOrientation(item.orientation);
+    sites.push({
+      stop,
+      // The fleet builds the road along the planned path before the route opens, so the stop
+      // is road-connected once the route exists.
+      routeTile: { x: item.x + direction.dx, y: item.y + direction.dy },
+      roadConnected: true,
+      tier: 0,
+    });
+  }
+  return { sites, failure: sites.length > 0 ? null : failure };
+}
+
 // ---------------------------------------------------------------------------
 // Lane evaluation per mode
 
@@ -434,16 +524,26 @@ function evaluateMode(
   ): { source: StopLookup; destination: StopLookup } => {
     if (mode === 'truck' || mode === 'train') {
       if (!cachedSourceLookup) {
-        cachedSourceLookup =
-          mode === 'truck'
-            ? truckStopSites(lane.source, ctx)
-            : railStationSites(lane.source, ctx);
+        if (mode === 'truck') {
+          cachedSourceLookup = truckStopSites(lane.source, ctx);
+          if (cachedSourceLookup.sites.length === 0) {
+            const land = truckLandSites(lane.source, ctx);
+            if (land.sites.length > 0) cachedSourceLookup = land;
+          }
+        } else {
+          cachedSourceLookup = railStationSites(lane.source, ctx);
+        }
       }
       if (!cachedDestLookup) {
-        cachedDestLookup =
-          mode === 'truck'
-            ? truckStopSites(lane.destination, ctx)
-            : railStationSites(lane.destination, ctx);
+        if (mode === 'truck') {
+          cachedDestLookup = truckStopSites(lane.destination, ctx);
+          if (cachedDestLookup.sites.length === 0) {
+            const land = truckLandSites(lane.destination, ctx);
+            if (land.sites.length > 0) cachedDestLookup = land;
+          }
+        } else {
+          cachedDestLookup = railStationSites(lane.destination, ctx);
+        }
       }
       return { source: cachedSourceLookup, destination: cachedDestLookup };
     }
@@ -490,35 +590,58 @@ function evaluateMode(
         let returnDistanceTiles: number;
         let path: TileCoord[];
         let trackTiles = 0;
+        let landRoadTiles = 0;
         if (mode === 'truck') {
           const hill = vehicle.hillPower ?? 1;
-          const forward = roadPathBetween(ctx, sourceSite.routeTile, destinationSite.routeTile, hill);
+          const landTruck =
+            !ctx.graph.hasRoad(sourceSite.routeTile.x, sourceSite.routeTile.y) ||
+            !ctx.graph.hasRoad(destinationSite.routeTile.x, destinationSite.routeTile.y);
+          const forward = landTruck
+            ? landPathBetween(ctx, sourceSite.routeTile, destinationSite.routeTile, hill)
+            : roadPathBetween(ctx, sourceSite.routeTile, destinationSite.routeTile, hill);
           if (!forward.path) {
             noteReason(
               reasons,
               forward.reason ?? 'no_path',
               forward.reason === 'grade'
-                ? `No road route within hill power ${hill} for ${vehicle.name}.`
-                : 'No road path between the pickup and delivery stops.',
+                ? `No ${landTruck ? 'land' : 'road'} route within hill power ${hill} for ${vehicle.name}.`
+                : `No ${landTruck ? 'land' : 'road'} path between the pickup and delivery stops.`,
             );
             continue;
           }
-          const back = roadPathBetween(
-            ctx,
-            destinationSite.routeTile,
-            sourceSite.routeTile,
-            hill,
-          );
+          const back = landTruck
+            ? landPathBetween(ctx, destinationSite.routeTile, sourceSite.routeTile, hill)
+            : roadPathBetween(ctx, destinationSite.routeTile, sourceSite.routeTile, hill);
           if (!back.path) {
             const backReason = back.reason ?? 'no_path';
             noteReason(
               reasons,
               backReason,
               backReason === 'grade'
-                ? `The return road route exceeds hill power ${hill} for ${vehicle.name}.`
-                : 'No return road path between the delivery and pickup stops.',
+                ? `The return ${landTruck ? 'land' : 'road'} route exceeds hill power ${hill} for ${vehicle.name}.`
+                : `No return ${landTruck ? 'land' : 'road'} path between the delivery and pickup stops.`,
             );
             continue;
+          }
+          if (landTruck) {
+            const footprintKeys = new Set<string>();
+            for (const tile of [...sourceSite.stop.tiles, ...destinationSite.stop.tiles]) {
+              footprintKeys.add(`${tile.x},${tile.y}`);
+            }
+            if (
+              forward.path.some((tile) => footprintKeys.has(`${tile.x},${tile.y}`)) ||
+              back.path.some((tile) => footprintKeys.has(`${tile.x},${tile.y}`))
+            ) {
+              noteReason(
+                reasons,
+                'placement',
+                `Truck road path would cross a stop footprint for ${vehicle.name}.`,
+              );
+              continue;
+            }
+            const roadTiles = new Set<string>();
+            for (const tile of forward.path) roadTiles.add(`${tile.x},${tile.y}`);
+            landRoadTiles = roadTiles.size;
           }
           path = forward.path;
           distanceTiles = Math.max(1, forward.path.length - 1);
@@ -634,6 +757,8 @@ function evaluateMode(
           pickupCost = PLANNER_RULES.railStationCost;
           deliveryCost = PLANNER_RULES.railStationCost;
           extraBuildCost = trackTiles * PLANNER_RULES.railTrackCostPerTile;
+        } else if (mode === 'truck' && landRoadTiles > 0) {
+          extraBuildCost = landRoadTiles * COSTS.roadPerTile;
         } else if (mode === 'boat') {
           pickupCost = PLANNER_RULES.dockCosts[clamp(vehicle.draft, 0, 2)];
           deliveryCost = pickupCost;

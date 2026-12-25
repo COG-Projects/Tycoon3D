@@ -24,11 +24,17 @@
 import { COSTS } from '../../data/costs';
 import { SETTINGS } from '../../data/settings';
 import { buildAirport, type AirportKind } from '../air/airports';
+import {
+  computeCatchment,
+  stopServesIndustry,
+  stopServesTown,
+} from '../cargo/catchment';
 import { quoteVehicleResale } from '../economy/resale';
 import { FLEET_VEHICLE_REGISTRY } from '../fleet/actions';
-import type { TransportKind, VehicleState } from '../fleet/types';
+import type { Stop, TransportKind, VehicleState } from '../fleet/types';
 import { buildRailTile } from '../rail/graph';
 import { buildRailStation, getRailTrackTiles } from '../rail/stations';
+import { getStopLayout } from '../roads/stops';
 import type { GameState, TileCoord } from '../types';
 import type { VehicleRegistry } from '../unlocks/registry';
 import { buildDock, type DockKind } from '../water/docks';
@@ -413,30 +419,193 @@ function placeRivalStop(state: GameState, plan: PlannedRoute, stop: PlannedStop)
   return { ok: false, error: `Unsupported rival stop kind: ${String(stop.kind)}.` };
 }
 
-function placeRivalRailStation(state: GameState, stop: PlannedStop): PlacedRivalStop {
-  const name = stopNameForWorld(stop);
-  const anchor = railStationAnchor(stop);
-  const built = withWorldBuildFunds(state, () =>
-    buildRailStation(state, {
-      tile: anchor,
-      orientation: stop.orientation,
-      bays: stop.bays,
-      name,
-    }),
-  );
-  if (!built.ok || !built.station) {
-    return { ok: false, error: built.error ?? 'Cannot build the rival rail station.' };
-  }
-  return {
-    ok: true,
-    stop: {
-      id: built.station.id,
-      kind: 'rail_station',
-      name,
-      tile: { ...stop.tile },
-      cost: built.quote?.cost ?? 0,
-    },
+interface RivalRailTrackWork {
+  existing: Set<string>;
+  tiles: number;
+  cost: number;
+}
+
+function railOccupiedKeys(state: GameState): Set<string> {
+  const occupied = new Set<string>();
+  const add = (tile: { x: number; y: number } | undefined): void => {
+    if (tile) occupied.add(`${tile.x},${tile.y}`);
   };
+  for (const industry of state.industries ?? []) {
+    for (const tile of industry.tiles ?? []) add(tile);
+  }
+  for (const town of state.towns ?? []) {
+    for (const building of town.buildings ?? []) add(building.tile);
+  }
+  for (const depot of state.depots ?? []) add(depot.tile);
+  for (const station of state.stations ?? []) add(station.tile);
+  for (const station of state.railStations?.stations ?? []) {
+    for (const tile of station.tiles) add(tile);
+  }
+  return occupied;
+}
+
+function railCandidateServesTarget(
+  state: GameState,
+  plan: PlannedRoute,
+  stopIndex: number,
+  stop: PlannedStop,
+  name: string,
+  candidate: { anchor: TileCoord; orientation: number },
+  layout: ReturnType<typeof getStopLayout>,
+): boolean {
+  const side = stopIndex === 0 ? plan.source : plan.destination;
+  if (side.kind !== 'industry' && side.kind !== 'town') return true;
+  const candidateStop: Stop = {
+    id: 0,
+    kind: 'rail_station',
+    name,
+    tile: { ...candidate.anchor },
+    orientation: candidate.orientation as 0 | 1 | 2 | 3,
+    tiles: layout.tiles.map((tile) => ({ ...tile })),
+    bays: stop.bays,
+    industryId: stop.industryId,
+  };
+  const catchment = computeCatchment(candidateStop, {
+    mapSize: state.mapSize,
+    roads: state.roads,
+  });
+  if (side.kind === 'industry') {
+    const target = (state.industries ?? []).find((industry) => industry.id === side.id);
+    return target ? stopServesIndustry(catchment, target) : true;
+  }
+  const target = (state.towns ?? []).find((town) => town.id === side.id);
+  return target ? stopServesTown(catchment, target) : true;
+}
+
+function ensureRailStationTrack(
+  state: GameState,
+  tile: TileCoord,
+  work: RivalRailTrackWork,
+): boolean {
+  const key = `${tile.x},${tile.y}`;
+  if (work.existing.has(key)) return true;
+  const built = withWorldBuildFunds(state, () => buildRailTile(state, tile.x, tile.y));
+  if (!built.ok) return false;
+  work.existing.add(key);
+  work.tiles += 1;
+  work.cost += built.cost ?? 0;
+  return true;
+}
+
+// Rail station candidate placements: the planned anchor and orientation first, then nearby
+// anchors and the other facing directions. A blocked entry or exit tile moves the placement
+// to the next candidate.
+function railStationCandidates(
+  stop: PlannedStop,
+): Array<{ anchor: TileCoord; orientation: number }> {
+  const base = railStationAnchor(stop);
+  const orientations: number[] = [];
+  for (const orientation of [stop.orientation, (stop.orientation + 2) % 4, 1, 3, 0, 2]) {
+    if (!orientations.includes(orientation)) orientations.push(orientation);
+  }
+  const anchors: TileCoord[] = [];
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (Math.abs(dx) + Math.abs(dy) > 2) continue;
+      anchors.push({ x: base.x + dx, y: base.y + dy });
+    }
+  }
+  anchors.sort(
+    (a, b) =>
+      Math.abs(a.x - base.x) + Math.abs(a.y - base.y) -
+        (Math.abs(b.x - base.x) + Math.abs(b.y - base.y)) ||
+      a.y - b.y ||
+      a.x - b.x,
+  );
+  const out: Array<{ anchor: TileCoord; orientation: number }> = [];
+  for (const anchor of anchors) {
+    for (const orientation of orientations) out.push({ anchor, orientation });
+  }
+  return out;
+}
+
+function placeRivalRailStation(
+  state: GameState,
+  plan: PlannedRoute,
+  stopIndex: number,
+  stop: PlannedStop,
+  work: RivalRailTrackWork,
+): PlacedRivalStop {
+  const name = stopNameForWorld(stop);
+  const size = state.mapSize;
+  const occupied = railOccupiedKeys(state);
+  let lastError = 'Cannot build the rival rail station.';
+  for (const candidate of railStationCandidates(stop)) {
+    let layout: ReturnType<typeof getStopLayout>;
+    try {
+      layout = getStopLayout('rail_station', candidate.anchor, candidate.orientation as 0 | 1 | 2 | 3);
+    } catch {
+      continue;
+    }
+    let valid = true;
+    for (const tile of [...layout.tiles, layout.entry, layout.exit]) {
+      if (tile.x < 0 || tile.y < 0 || tile.x >= size || tile.y >= size) {
+        valid = false;
+        break;
+      }
+      const index = tile.y * size + tile.x;
+      if (state.heights[index] <= 0 || state.roads[index] === true) {
+        valid = false;
+        break;
+      }
+      if (occupied.has(`${tile.x},${tile.y}`)) {
+        valid = false;
+        break;
+      }
+    }
+    if (!valid) continue;
+    if (!railCandidateServesTarget(state, plan, stopIndex, stop, name, candidate, layout)) {
+      continue;
+    }
+    const beforeRail = state.rail === undefined ? undefined : cloneWorldPart(state.rail);
+    const beforeNextId = state.nextId;
+    const beforeExisting = new Set(work.existing);
+    const beforeTiles = work.tiles;
+    const beforeCost = work.cost;
+    const entryKey = `${layout.entry.x},${layout.entry.y}`;
+    const exitKey = `${layout.exit.x},${layout.exit.y}`;
+    if (!work.existing.has(entryKey) && !work.existing.has(exitKey)) {
+      if (!ensureRailStationTrack(state, layout.entry, work)) {
+        if (!ensureRailStationTrack(state, layout.exit, work)) continue;
+      }
+    }
+    const built = withWorldBuildFunds(state, () =>
+      buildRailStation(state, {
+        tile: candidate.anchor,
+        orientation: candidate.orientation,
+        bays: stop.bays,
+        name,
+      }),
+    );
+    if (!built.ok || !built.station) {
+      // Do not keep track built for a candidate that could not place its station.
+      state.nextId = beforeNextId;
+      if (beforeRail === undefined) delete state.rail;
+      else state.rail = beforeRail;
+      work.existing = beforeExisting;
+      work.tiles = beforeTiles;
+      work.cost = beforeCost;
+      lastError = built.error ?? lastError;
+      continue;
+    }
+    return {
+      ok: true,
+      stop: {
+        id: built.station.id,
+        kind: 'rail_station',
+        name,
+        // The built station anchor is the real tile after any candidate retry.
+        tile: { ...candidate.anchor },
+        cost: built.quote?.cost ?? 0,
+      },
+    };
+  }
+  return { ok: false, error: lastError };
 }
 
 function buildRivalRail(
@@ -453,27 +622,27 @@ function buildRivalRail(
   }
   const existing = new Set<string>();
   for (const tile of getRailTrackTiles(state)) existing.add(`${tile.x},${tile.y}`);
-  let trackTiles = 0;
-  let trackCost = 0;
+  const work: RivalRailTrackWork = { existing, tiles: 0, cost: 0 };
   for (const tile of plan.path) {
     const key = `${tile.x},${tile.y}`;
     if (skip.has(key) || existing.has(key)) continue;
     existing.add(key);
     const built = withWorldBuildFunds(state, () => buildRailTile(state, tile.x, tile.y));
     if (!built.ok) return { ok: false, error: built.error ?? 'Cannot build rival rail track.' };
-    trackTiles += 1;
-    trackCost += built.cost ?? 0;
+    work.tiles += 1;
+    work.cost += built.cost ?? 0;
   }
-  // 2. Build both stations next to the fresh track.
-  const pickup = placeRivalRailStation(state, plan.stops[0]);
+  // 2. Build both stations next to the fresh track and make sure their entry or exit
+  // tile carries rail before the station placement check runs.
+  const pickup = placeRivalRailStation(state, plan, 0, plan.stops[0], work);
   if (!pickup.ok) return pickup;
-  const delivery = placeRivalRailStation(state, plan.stops[1]);
+  const delivery = placeRivalRailStation(state, plan, 1, plan.stops[1], work);
   if (!delivery.ok) return delivery;
   return {
     ok: true,
     stops: [pickup.stop, delivery.stop],
-    trackTiles,
-    trackCost,
+    trackTiles: work.tiles,
+    trackCost: work.cost,
   };
 }
 
@@ -500,6 +669,7 @@ export function buildRivalInfrastructure(
     money: state.money,
     buildSpend: state.buildSpend,
     stations: Array.isArray(state.stations) ? state.stations.slice() : [],
+    roads: Array.isArray(state.roads) ? state.roads.slice() : undefined,
     railStations: state.railStations === undefined ? undefined : cloneWorldPart(state.railStations),
     rail: state.rail === undefined ? undefined : cloneWorldPart(state.rail),
     docks: state.docks === undefined ? undefined : cloneWorldPart(state.docks),
@@ -515,6 +685,8 @@ export function buildRivalInfrastructure(
     state.money = world.money;
     state.buildSpend = world.buildSpend;
     state.stations = world.stations;
+    if (world.roads === undefined) delete (state as { roads?: boolean[] }).roads;
+    else state.roads = world.roads;
     if (world.railStations === undefined) delete state.railStations;
     else state.railStations = cloneWorldPart(world.railStations);
     if (world.rail === undefined) delete state.rail;
@@ -531,6 +703,8 @@ export function buildRivalInfrastructure(
   let placed: [RivalBuiltStop, RivalBuiltStop];
   let trackTiles = 0;
   let trackCost = 0;
+  let roadTiles = 0;
+  let roadCost = 0;
   if (plan.transport === 'train') {
     const rail = buildRivalRail(state, plan);
     if (!rail.ok) {
@@ -552,6 +726,15 @@ export function buildRivalInfrastructure(
       return delivery;
     }
     placed = [pickup.stop, delivery.stop];
+    if (plan.transport === 'truck') {
+      const roads = buildRivalRoads(state, plan);
+      if (!roads.ok) {
+        rollback();
+        return roads;
+      }
+      roadTiles = roads.tiles;
+      roadCost = roads.cost;
+    }
   }
 
   let totalCost = 0;
@@ -592,6 +775,18 @@ export function buildRivalInfrastructure(
       return { ok: false, error };
     }
   }
+  if (roadTiles > 0 && roadCost > 0) {
+    const error = charge(
+      'infrastructure',
+      roadCost,
+      placed[0].id,
+      `Built ${roadTiles} rival road tile${roadTiles === 1 ? '' : 's'}`,
+    );
+    if (error) {
+      rollback();
+      return { ok: false, error };
+    }
+  }
 
   let undone = false;
   return {
@@ -609,7 +804,99 @@ export function buildRivalInfrastructure(
   };
 }
 
+// Build real road tiles along a planned truck path when the path is not already on road.
+// The rival pays COSTS.roadPerTile through its own ledger, like the player road action.
+function buildRivalRoads(
+  state: GameState,
+  plan: PlannedRoute,
+): { ok: true; tiles: number; cost: number } | { ok: false; error: string } {
+  if (plan.transport !== 'truck') return { ok: true, tiles: 0, cost: 0 };
+  if (!Array.isArray(state.roads)) return { ok: false, error: 'Game state has no road grid.' };
+  const size = state.mapSize;
+  const occupied = new Set<string>();
+  const add = (tile: { x: number; y: number } | undefined): void => {
+    if (tile) occupied.add(`${tile.x},${tile.y}`);
+  };
+  for (const industry of state.industries ?? []) {
+    for (const tile of industry.tiles ?? []) add(tile);
+  }
+  for (const town of state.towns ?? []) {
+    for (const building of town.buildings ?? []) add(building.tile);
+  }
+  for (const depot of state.depots ?? []) add(depot.tile);
+  for (const station of state.stations ?? []) add(station.tile);
+  for (const station of state.railStations?.stations ?? []) {
+    for (const tile of station.tiles) add(tile);
+  }
+  const stopTiles = new Set<string>();
+  for (const stop of plan.stops) {
+    for (const tile of stop.tiles) stopTiles.add(`${tile.x},${tile.y}`);
+  }
+  let tiles = 0;
+  let cost = 0;
+  for (const tile of plan.path) {
+    if (
+      !Number.isInteger(tile.x) ||
+      !Number.isInteger(tile.y) ||
+      tile.x < 0 ||
+      tile.y < 0 ||
+      tile.x >= size ||
+      tile.y >= size
+    ) {
+      return { ok: false, error: 'Planned rival road is outside the map.' };
+    }
+    const key = `${tile.x},${tile.y}`;
+    const index = tile.y * size + tile.x;
+    if (state.roads[index]) continue;
+    if (state.heights[index] <= 0) {
+      return { ok: false, error: 'Cannot build a rival road on water.' };
+    }
+    if (stopTiles.has(key) || occupied.has(key)) {
+      return { ok: false, error: 'Cannot build a rival road on a blocked tile.' };
+    }
+    state.roads[index] = true;
+    tiles += 1;
+    cost += COSTS.roadPerTile;
+  }
+  return { ok: true, tiles, cost };
+}
+
 // --- Growth ---
+
+// Failed planner scans are cached by company and map/economy state key so a rival that
+// cannot grow now does not repeat the expensive network scan on every expansion interval.
+const failedGrowthScans = new WeakMap<GameState, Map<number, string>>();
+
+function growthScanKey(
+  state: GameState,
+  company: RivalCompanyState,
+  plannerOptions: PlannerOptions,
+  customStopIds: boolean,
+): string {
+  const roadCount = Array.isArray(state.roads) ? state.roads.filter(Boolean).length : 0;
+  const railTiles = (state.rail as { tiles?: unknown[] } | undefined)?.tiles?.length ?? 0;
+  return [
+    company.cash,
+    company.routes.length,
+    company.vehicles.length,
+    plannerOptions.budget ?? '',
+    plannerOptions.maxPlans ?? '',
+    plannerOptions.minProfitPerDay ?? '',
+    (plannerOptions.modes ?? []).join(','),
+    customStopIds ? 'ids' : 'world',
+    state.mapSize,
+    state.nextId,
+    roadCount,
+    railTiles,
+    state.stations?.length ?? 0,
+    state.railStations?.stations?.length ?? 0,
+    state.docks?.docks?.length ?? 0,
+    state.airports?.airports?.length ?? 0,
+    state.depots?.length ?? 0,
+    state.industries?.length ?? 0,
+    state.towns?.length ?? 0,
+  ].join('|');
+}
 
 /**
  * Plan new trade routes with RIV-002 and open one vehicle for each route with the same
@@ -671,7 +958,19 @@ export function growRivalFleet(
   }
   if (options.modes !== undefined) plannerOptions.modes = options.modes;
 
+  const scanKey = growthScanKey(state, company, plannerOptions, Boolean(options.stopIds));
+  if (failedGrowthScans.get(state)?.get(company.id) === scanKey) return report;
   const network = planRivalNetwork(state, company, plannerOptions);
+  if (network.plans.length === 0) {
+    let cache = failedGrowthScans.get(state);
+    if (!cache) {
+      cache = new Map();
+      failedGrowthScans.set(state, cache);
+    }
+    cache.set(company.id, scanKey);
+    return report;
+  }
+  failedGrowthScans.get(state)?.delete(company.id);
   const prefix = options.routeNamePrefix ?? company.name;
 
   for (const plan of network.plans) {
@@ -740,16 +1039,18 @@ export function growRivalFleet(
       infrastructure = built.infrastructure;
       ids = [infrastructure.stops[0].id, infrastructure.stops[1].id];
     }
+    const pickupTile = infrastructure ? infrastructure.stops[0].tile : plan.stops[0].tile;
+    const deliveryTile = infrastructure ? infrastructure.stops[1].tile : plan.stops[1].tile;
     const orders: RivalRouteOrderInput[] = [
       {
         stopId: ids[0],
-        tile: plan.stops[0].tile,
+        tile: pickupTile,
         load: 'load',
         cargoId: plan.cargoId,
       },
       {
         stopId: ids[1],
-        tile: plan.stops[1].tile,
+        tile: deliveryTile,
         load: 'noLoad',
       },
     ];
