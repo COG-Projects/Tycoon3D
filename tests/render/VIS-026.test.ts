@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { CameraRig } from '../../src/render/cameraRig';
@@ -25,6 +25,20 @@ import { buyVehicle } from '../../src/sim/fleet/actions';
 import { Simulation } from '../../src/sim/simulation';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   constructor(private readonly el: FakeElement) {}
@@ -391,7 +405,7 @@ describe('VIS-026 wiring in renderer and main', () => {
   });
 
   test('main wires live overlays, view panel controls and camera hotkeys', () => {
-    const source = read('../../src/main.ts');
+    const source = readMainWithWiring();
     expect(source).toContain("import { LiveViewController } from './render/liveView'");
     expect(source).toContain('liveView = new LiveViewController({');
     expect(source).toContain("hudShell.registerPanel('view'");
