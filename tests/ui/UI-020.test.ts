@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getOrientation } from '../../src/data/orientation';
 import { Simulation } from '../../src/sim/simulation';
@@ -16,6 +16,20 @@ import {
 } from '../../src/ui/panels/buyVehicle';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeClassList {
   constructor(private readonly el: FakeElement) {}
@@ -408,8 +422,8 @@ describe('UI-020 controller and main wiring', () => {
   });
 
   test('main.ts wires the picker, buy tool, cursor cost and toasts', () => {
-    const source = read('../../src/main.ts');
-    expect(source).toContain("import { BuyVehicleController } from './ui/panels/buyVehicle'");
+    const source = readMainWithWiring();
+    expect(source).toMatch(/import \{[^}]*\bBuyVehicleController\b[^}]*\} from '(?:\.\.\/\.\.\/|\.\/)ui\/panels\/buyVehicle'/);
     expect(source).toContain("hudShell.registerPanel('buy'");
     expect(source).toContain('buyVehicle.mountPicker(body, sim.state)');
     expect(source).toContain('buyVehicle.checkAtTile(sim.state');

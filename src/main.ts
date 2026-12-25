@@ -4,6 +4,25 @@ import './ui/panels/tutorial.css';
 import { installTestHooks } from './app/testHooks';
 import { wireAudio, wireLiveCamera } from './app/wiring/audio';
 import { createLiveErrorBoundary, stepSimTick, wireSim } from './app/wiring/sim';
+import {
+  activeDealerTitle,
+  buyVehicle,
+  clearActiveDealer,
+  contractsWiring,
+  financePanel,
+  fleetAlertsPanel,
+  hudShell,
+  openDealerPanel,
+  orderWiring,
+  refreshHudPanelsAfterLoad,
+  refreshLiveFleetAlerts,
+  refreshRivalsPanelForFrame,
+  refreshRouteFinance,
+  refreshRouteTemplates,
+  resetHudPanels,
+  selection,
+  wireHudPanels,
+} from './app/wiring/hudPanels';
 import { COSTS } from './data/costs';
 import { getIndustryType } from './data/industries';
 import { getOrientation, nextOrientation, type Orientation } from './data/orientation';
@@ -17,14 +36,9 @@ import { Simulation } from './sim/simulation';
 import type { Depot } from './sim/fleet/types';
 import { findLandNearCenter } from './sim/terrain';
 import type { ActionResult, GameState, TileCoord } from './sim/types';
-import { Vector3 } from 'three';
 import { wireHudEvents } from './ui/appWiring';
 import { formatMoney, Hud, type RoadMode, type Tool } from './ui/hud';
-import {
-  createLiveDealerPanelForDepot,
-  dealerPanelKindForDepot,
-  type LiveDealerPanelBundle,
-} from './ui/hud';
+import { dealerPanelKindForDepot } from './ui/hud';
 import { findAnyDepotAtTile } from './ui/panels/buyVehicle';
 import { KeybindManager } from './ui/panels/keybinds';
 import {
@@ -37,16 +51,7 @@ import { MenuController } from './ui/panels/menu';
 import { OnboardingGuide, PolishController, applyPolishToDocument } from './ui/panels/polish';
 import { createTutorialPanel, type TutorialPanel } from './ui/panels/tutorial';
 import { SaveUiController } from './ui/panels/saveUi';
-import { HUD_PANEL_IDS, HudShell, type HudPanelId } from './ui/panels/hudShell';
-import { createFinancePanel, type FinancePanel } from './ui/panels/financePanel';
-import { RivalsPanel } from './ui/panels/rivals';
-import { buildLiveRivalsView } from './sim/rivals/leaderboard';
-import { wireContractsPanel, type ContractsPanelWiring } from './ui/panels/contractsPanel';
-import { BuyVehicleController } from './ui/panels/buyVehicle';
 import { setButtonPressed } from './ui/panels/toolbar';
-import { FleetWiringController } from './ui/panels/fleetWiring';
-import { createFleetAlertsPanel, type FleetAlertsPanel } from './ui/panels/fleetAlerts';
-import { buildFleetAlerts, type AlertFix, type FleetAlertGroup } from './sim/fleet/alerts';
 import type { AirportKind } from './sim/air/airports';
 import {
   AIRPORT_BUILD_INFO,
@@ -71,15 +76,6 @@ import {
   type RailBuildMode,
   type RailBuildTool,
 } from './ui/tools/railBuild';
-import { OrderWiringController } from './ui/panels/orderWiring';
-import { buildRouteManagerView, type RouteManagerSource } from './sim/routes/manager';
-import { createRouteFinancePanel, type RouteFinancePanel } from './ui/panels/routeFinance';
-import {
-  createRouteTemplatesPanel,
-  createRouteTemplatesWiring,
-  type RouteTemplatesPanel,
-} from './ui/panels/routeTemplates';
-import { SelectionController } from './ui/panels/selection';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -170,18 +166,6 @@ let orbitDrag: { x: number; y: number } | null = null;
 const keys = new Set<string>();
 const keybinds = new KeybindManager();
 let settingsController: SettingsController | null = null;
-let hudShell: HudShell | null = null;
-let buyVehicle: BuyVehicleController | null = null;
-let fleetWiring: FleetWiringController | null = null;
-let fleetAlertsPanel: FleetAlertsPanel | null = null;
-let financePanel: FinancePanel | null = null;
-let rivalsPanel: RivalsPanel | null = null;
-let lastRivalsDay: number | null = null;
-let contractsWiring: ContractsPanelWiring | null = null;
-let orderWiring: OrderWiringController | null = null;
-let routeFinancePanel: RouteFinancePanel | null = null;
-let routeTemplatesPanel: RouteTemplatesPanel | null = null;
-let selection: SelectionController | null = null;
 let saveUi: SaveUiController | null = null;
 let onboarding: OnboardingGuide | null = null;
 let tutorialPanel: TutorialPanel | null = null;
@@ -192,7 +176,6 @@ let railAnchor: TileCoord | null = null;
 let railTool: RailBuildTool | null = null;
 let dockTool: DockBuildTool | null = null;
 let airportTool: AirportBuildTool | null = null;
-let activeDealer: (LiveDealerPanelBundle & { readonly depotId: number }) | null = null;
 // UI-030 keyboard tile cursor. It does not use Tab; the arrows move it, Enter/Space apply
 // the active tool and the live readout element announces the tile, terrain, tool and result.
 let tileCursorActive = false;
@@ -364,18 +347,6 @@ function dealerDepotAt(tile: TileCoord): Depot | null {
   const depot = findAnyDepotAtTile(sim.state, tile);
   if (!depot) return null;
   return dealerPanelKindForDepot(depot.kind) ? depot : null;
-}
-
-function openDealerPanel(depot: Depot): boolean {
-  const bundle = createLiveDealerPanelForDepot(sim.state, depot);
-  if (!bundle) return false;
-  activeDealer = { ...bundle, depotId: depot.id };
-  buyVehicle?.clearSelection();
-  const opened = hudShell?.open('buy') ?? false;
-  if (opened) {
-    hud.toast(`${bundle.title} opened. Choose a vehicle and buy it.`, 'info');
-  }
-  return opened;
 }
 
 function setRailMode(mode: RailBuildMode): void {
@@ -691,7 +662,7 @@ function resetRoadLine(): void {
 
 function setTool(next: Tool): void {
   if (next === 'buytruck') {
-    activeDealer = null;
+    clearActiveDealer();
     if (tool !== 'buytruck') {
       resetRoadLine();
       clearBuildToolTransient();
@@ -790,7 +761,7 @@ function doBuyTruck(tile: TileCoord): ToolResult {
       !!selection && !!buyVehicle && buyVehicle.checkAtTile(sim.state, tile).ok;
     if (!matchingSelection && openDealerPanel(depot)) {
       updateHoverVisual();
-      const title = activeDealer ? activeDealer.title.toLowerCase() : 'dealer';
+      const title = activeDealerTitle() ?? 'dealer';
       return { ok: true, message: `Opened the ${title} panel.` };
     }
   }
@@ -1010,43 +981,6 @@ function capturePointer(event: PointerEvent): void {
   } catch {
     // Pointer capture is optional. The click still works without it.
   }
-}
-
-const pickPoint = new Vector3();
-// UI-026 vehicle picking: project live fleet vehicle meshes to the screen and take the nearest
-// one to the click point. The legacy single truck mirror has no fleet mesh, so its tile centre
-// stands in for it.
-function pickVehicleAt(clientX: number, clientY: number): number | null {
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width === 0 || rect.height === 0) return null;
-  const vehicles = sim.state.vehicles;
-  if (!Array.isArray(vehicles) || vehicles.length === 0) return null;
-  const camera = renderer.rig.camera;
-  const fleetRenderer = renderer.getFleetVehicleRenderer();
-  const size = sim.size;
-  let bestId: number | null = null;
-  let bestDistance = Infinity;
-  for (const vehicle of vehicles) {
-    const object = fleetRenderer.getVehicleObject(vehicle.id);
-    if (object) object.getWorldPosition(pickPoint);
-    else {
-      if (!sim.state.truck || !vehicle.tile) continue;
-      pickPoint.set(tileCenterX(vehicle.tile.x, size), 0.6, tileCenterZ(vehicle.tile.y, size));
-    }
-    pickPoint.project(camera);
-    if (pickPoint.z < -1 || pickPoint.z > 1) continue;
-    const screenX = rect.left + ((pickPoint.x + 1) / 2) * rect.width;
-    const screenY = rect.top + ((1 - pickPoint.y) / 2) * rect.height;
-    const dx = screenX - clientX;
-    const dy = screenY - clientY;
-    const distance = Math.sqrt(dx * dx + dy * dy);
-    if (distance > 32) continue;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestId = vehicle.id;
-    }
-  }
-  return bestId;
 }
 
 canvas.addEventListener('pointerdown', (event) => {
@@ -1366,13 +1300,10 @@ function handleLoad(): void {
   roadMode = 'build';
   orientation = 0;
   tool = 'view';
-  activeDealer = null;
+  clearActiveDealer();
   railAnchor = null;
   createBuildToolsForState();
-  if (hudShell?.getActivePanel() === 'buy') hudShell.open('buy');
-  if (hudShell?.getActivePanel() === 'finance') hudShell.open('finance');
-  if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');
-  contractsWiring?.refreshAfterLoad();
+  refreshHudPanelsAfterLoad();
   renderer.rebuildWorld(sim);
   const spot = findLandNearCenter(sim.state.heights, sim.size);
   renderer.rig.setTarget(tileCenterX(spot.x, sim.size), tileCenterZ(spot.y, sim.size));
@@ -1467,113 +1398,30 @@ const eventHud = {
 };
 wireHudEvents({ hud: eventHud, sim, events: wiring.ui.events });
 
-buyVehicle = new BuyVehicleController({
-  onSelect: (selection) => onBuyModelSelected(selection),
-});
-
 liveView = new LiveViewController({
   sim,
   renderer,
   onNotify: (text, kind) => hud.toast(text, kind ?? 'info'),
 });
 
-fleetWiring = new FleetWiringController({
+// FND-058: HUD shell, live panels and selection wiring move into the hudPanels controller.
+wireHudPanels({
   sim,
-  notify: (text, kind) => hud.toast(text, kind ?? 'info'),
-  focusVehicle: (vehicle) => {
-    liveView?.stopFollow();
-    // UI-032: a fleet panel focus shows the selection marker on that vehicle.
-    renderer.setSelectedVehicle(vehicle.id);
-    renderer.rig.setTarget(
-      tileCenterX(vehicle.tile.x, sim.size),
-      tileCenterZ(vehicle.tile.y, sim.size),
-    );
-  },
-  followVehicle: (vehicleId) => {
-    if (!liveView) return { ok: false, error: 'Camera follow is not ready.' };
-    if (liveView.following && liveView.followVehicleId === vehicleId) liveView.stopFollow();
-    else liveView.selectVehicle(vehicleId);
-    return { ok: true };
-  },
-  openOrders: (_vehicleId, routeId) => {
-    fleetWiring?.selectRoute(routeId);
-    hudShell?.open('routes');
-  },
-  openRoutes: () => {
-    hudShell?.open('routes');
-  },
-  openBuy: () => {
-    hudShell?.open('buy');
-  },
+  actions,
+  renderer,
+  canvas,
+  hud,
+  errorBoundary,
+  getLiveView: () => liveView,
+  isBlocked: () => menu.isOpen || settingsController?.isOpen === true ||
+    saveUi?.isOpen === true || onboarding?.isOpen === true,
+  onBuyModelSelected: (selection) => onBuyModelSelected(selection),
 });
-
-// UI-022: the full order editor opens for the selected live vehicle or route. Its root lives
-// inside the HUD panel host, next to the panel body, so panel re-renders keep it in place.
-orderWiring = new OrderWiringController({
-  sim,
-  notify: (text, kind) => hud.toast(text, kind ?? 'info'),
-  getSelectedVehicleId: () => fleetWiring?.fleetPanel.getSelectedId() ?? null,
-  getSelectedRouteId: () => fleetWiring?.routePanel.getSelectedRouteId() ?? null,
-  onEdited: () => {
-    fleetWiring?.refreshFleet();
-    fleetWiring?.refreshRoutes();
-  },
-});
-{
-  const hudHostEl = document.getElementById('hud-host');
-  if (hudHostEl) {
-    const orderEditorRootEl = document.createElement('div');
-    orderEditorRootEl.id = 'order-editor-root';
-    orderEditorRootEl.className = 'order-wiring-host hidden';
-    hudHostEl.append(orderEditorRootEl);
-    orderWiring.attach(orderEditorRootEl);
-  }
-}
-
-// UI-026: click selection opens the town, industry or vehicle info panel in the live HUD.
-// TWN-015: the town panel's Plant trees and Fund buildings buttons use the action seam.
-selection = new SelectionController({
-  sim,
-  pickVehicle: (_tile, clientX, clientY) => pickVehicleAt(clientX, clientY),
-  onVehicleSelected: (vehicleId) => renderer.setSelectedVehicle(vehicleId),
-  townPanelActions: {
-    onPlantTrees: (townId) => {
-      const townName = sim.state.towns.find((town) => town.id === townId)?.name ?? `Town ${townId}`;
-      const result = actions.plantTrees(townId);
-      if (result.ok) hud.toast(`Trees planted in ${townName}.`, 'info');
-      else hud.toast(result.error ?? 'Cannot plant trees.', 'error');
-      selection?.refresh();
-      return result;
-    },
-    onFundBuildings: (townId) => {
-      const townName = sim.state.towns.find((town) => town.id === townId)?.name ?? `Town ${townId}`;
-      const result = actions.fundTownBuildings(townId);
-      if (result.ok) hud.toast(`Buildings funded in ${townName}.`, 'info');
-      else hud.toast(result.error ?? 'Cannot fund buildings.', 'error');
-      selection?.refresh();
-      return result;
-    },
-  },
-});
-{
-  const uiRoot = document.getElementById('ui');
-  if (uiRoot) {
-    const selectionRoot = document.createElement('section');
-    selectionRoot.id = 'selection-info-root';
-    selectionRoot.className = 'panel selection-info hidden';
-    uiRoot.append(selectionRoot);
-    selection.attach(selectionRoot);
-  }
-}
 
 function resetViewForState(state: GameState, message: string): void {
   sim.loadState(state);
-  buyVehicle?.clearSelection();
   liveView?.handleWorldReset();
-  fleetWiring?.reset();
-  orderWiring?.reset();
-  selection?.reset();
-  hudShell?.close();
+  resetHudPanels();
   resetInteraction();
   resetTileCursor();
   roadAnchor = null;
@@ -1582,7 +1430,6 @@ function resetViewForState(state: GameState, message: string): void {
   roadMode = 'build';
   orientation = 0;
   tool = 'view';
-  activeDealer = null;
   railAnchor = null;
   createBuildToolsForState();
   keys.clear();
@@ -1636,18 +1483,13 @@ menu = new MenuController({
   },
   onQuitToMenu: () => {
     saveUi?.close();
-    buyVehicle?.clearSelection();
     liveView?.handleWorldReset();
-    fleetWiring?.reset();
-    orderWiring?.reset();
-    selection?.reset();
-    hudShell?.close();
+    resetHudPanels();
     resetInteraction();
     resetTileCursor();
     hoverTile = null;
     lastPointer = null;
     roadAnchor = null;
-    activeDealer = null;
     clearBuildToolTransient();
     keys.clear();
     hud.hideCursorInfo();
@@ -1692,358 +1534,6 @@ onboarding = new OnboardingGuide({
     syncRootStateClasses();
   }
 }
-
-function shellParagraph(body: HTMLElement, className: string, text: string): HTMLElement {
-  const p = document.createElement('p');
-  p.className = className;
-  p.textContent = text;
-  body.append(p);
-  return p;
-}
-
-function shellList(body: HTMLElement, items: readonly string[]): void {
-  const list = document.createElement('ul');
-  list.className = 'hud-shell-list';
-  for (const item of items) {
-    const li = document.createElement('li');
-    li.textContent = item;
-    list.append(li);
-  }
-  body.append(list);
-}
-
-// UI-019 default panel content for the shared HUD host. Live fleet, route, buy and alert
-// wiring replaces these summaries in UI-020, UI-021 and UI-022.
-function renderShellPanel(body: HTMLElement, panelId: HudPanelId): void {
-  const vehicles = wiring.fleet.vehicles;
-  const routes = sim.state.routes ?? [];
-  const vehicleCount = vehicles.length;
-  const routeCount = routes.length;
-  if (panelId === 'fleet') {
-    shellParagraph(
-      body,
-      'hud-shell-summary',
-      `Fleet: ${vehicleCount} vehicle${vehicleCount === 1 ? '' : 's'} across trucks, trains, planes and boats.`,
-    );
-    if (vehicles.length === 0) {
-      shellParagraph(body, 'hud-shell-hint', 'No vehicles yet. Use Buy vehicles (V) to add one.');
-      return;
-    }
-    shellList(
-      body,
-      vehicles.map((vehicle) => {
-        const v = vehicle as unknown as { name?: string; status?: string; alert?: string | null };
-        const alert = v.alert ? ` · ${v.alert}` : '';
-        return `${v.name ?? 'Vehicle'} · ${v.status ?? 'idle'}${alert}`;
-      }),
-    );
-    return;
-  }
-  if (panelId === 'routes') {
-    shellParagraph(
-      body,
-      'hud-shell-summary',
-      `Routes: ${routeCount} · vehicles: ${vehicleCount}.`,
-    );
-    if (routes.length === 0) {
-      shellParagraph(body, 'hud-shell-hint', 'No routes yet. Buy a vehicle, then add stops to its route.');
-      return;
-    }
-    shellList(
-      body,
-      routes.map((route) => {
-        const r = route as unknown as { name?: string; transport?: string };
-        return `${r.name ?? 'Route'}${r.transport ? ` · ${r.transport}` : ''}`;
-      }),
-    );
-    return;
-  }
-  if (panelId === 'buy') {
-    shellParagraph(
-      body,
-      'hud-shell-summary',
-      'Buy vehicles: trucks, trains, planes and boats.',
-    );
-    shellParagraph(
-      body,
-      'hud-shell-hint',
-      'Pick the buy tool (6), then click a road, track, hangar or dock to add a vehicle.',
-    );
-    return;
-  }
-  if (panelId === 'alerts') {
-    const withAlerts = vehicles.filter((vehicle) => !!vehicle.alert);
-    if (withAlerts.length === 0) {
-      shellParagraph(body, 'hud-shell-summary', 'No alerts right now.');
-      return;
-    }
-    shellList(
-      body,
-      withAlerts.map((vehicle) => {
-        const v = vehicle as unknown as { name?: string; alert?: string | null };
-        return `${v.name ?? 'Vehicle'}: ${v.alert}`;
-      }),
-    );
-    return;
-  }
-  shellParagraph(
-    body,
-    'hud-shell-summary',
-    `Tycoon 3D — trucks, trains, planes and boats. Day ${Math.floor(sim.state.day)} · ${formatMoney(sim.state.money)} · ${vehicleCount} vehicle${vehicleCount === 1 ? '' : 's'} · ${routeCount} route${routeCount === 1 ? '' : 's'}.`,
-  );
-  shellParagraph(
-    body,
-    'hud-shell-hint',
-    'Use the toolbar or hotkeys F fleet, L routes, V buy vehicles, N alerts, O overview, G finance. U cycles overlays, C toggles top-down, H follows the selected vehicle. Esc closes this panel.',
-  );
-}
-
-function registerShellPanels(shell: HudShell): void {
-  for (const panelId of HUD_PANEL_IDS) {
-    shell.registerPanel(panelId, (body) => {
-      renderShellPanel(body, panelId);
-    });
-  }
-}
-
-// UI-060: grouped fleet alerts view and recovery actions for the live Alerts panel.
-function buildLiveFleetAlertsReport() {
-  const input = fleetWiring?.alertInput();
-  const source = input?.fleet ?? { vehicles: sim.state.vehicles, routes: sim.state.routes ?? [] };
-  return buildFleetAlerts(source);
-}
-
-function refreshLiveFleetAlerts(): void {
-  if (!fleetAlertsPanel) return;
-  fleetAlertsPanel.update(buildLiveFleetAlertsReport());
-}
-
-function focusLiveAlertGroup(groupId: string): void {
-  const group = fleetAlertsPanel?.getView()?.groups.find((entry) => entry.id === groupId);
-  const vehicleId = group?.vehicleIds[0];
-  if (vehicleId === undefined) return;
-  const outcome = fleetWiring?.focusVehicle(vehicleId);
-  if (outcome && outcome.ok === false) {
-    hud.toast(outcome.error ?? 'Cannot focus the vehicle.', 'error');
-  }
-}
-
-function handleLiveAlertFix(fix: AlertFix, group: FleetAlertGroup): void {
-  const vehicleId = group.vehicleIds[0];
-  if (fix.action === 'change_order_rule' && vehicleId !== undefined && group.routeId !== null) {
-    const outcome = fleetWiring?.openOrders(vehicleId, group.routeId);
-    if (outcome && outcome.ok === false) hud.toast(outcome.error ?? 'Cannot open orders.', 'error');
-    return;
-  }
-  if (fix.action === 'assign_route' || fix.action === 'change_order_rule') {
-    if (vehicleId !== undefined) fleetWiring?.focusVehicle(vehicleId);
-    hud.toast(`${fix.label}: open the Fleet or Routes panel for ${group.title}.`, 'info');
-    return;
-  }
-  if (fix.action === 'send_to_depot' || fix.action === 'sell' || fix.action === 'add_wagon') {
-    if (vehicleId !== undefined) fleetWiring?.focusVehicle(vehicleId);
-    hud.toast(`${fix.label}: use the Fleet panel.`, 'info');
-    return;
-  }
-  hud.toast(`${fix.label} needs a manual step.`, 'info');
-}
-
-hudShell = new HudShell({
-  isBlocked: () => menu.isOpen || settingsController?.isOpen === true ||
-    saveUi?.isOpen === true || onboarding?.isOpen === true,
-  onOpen: errorBoundary.guard('hud.shellOpen', (panelId: HudPanelId) => {
-    orderWiring?.setActivePanel(panelId);
-  }),
-  onClose: errorBoundary.guard('hud.shellClose', (panelId: HudPanelId) => {
-    orderWiring?.setActivePanel(null);
-    if (panelId === 'buy') activeDealer = null;
-  }),
-});
-registerShellPanels(hudShell);
-hudShell.registerPanel('buy', (body) => {
-  const titleEl = document.getElementById('hud-host-title');
-  if (activeDealer) {
-    const dealer = activeDealer;
-    dealer.panel.mount(body);
-    if (titleEl) titleEl.textContent = dealer.title;
-    return () => {
-      dealer.panel.unmount?.();
-    };
-  }
-  if (buyVehicle) buyVehicle.mountPicker(body, sim.state);
-  else renderShellPanel(body, 'buy');
-  if (titleEl) titleEl.textContent = 'Buy vehicles';
-});
-// UI-061: route finance and route template wiring for the live Routes panel.
-function routeFinanceSource(): RouteManagerSource {
-  if (fleetWiring) return fleetWiring.routeSource();
-  return {
-    day: sim.state.day,
-    tickInDay: sim.state.tickInDay,
-    vehicles: sim.state.vehicles,
-    routes: sim.state.routes,
-    groups: sim.state.groups,
-    ledger: sim.state.ledger,
-  };
-}
-
-function refreshRouteFinance(): void {
-  if (!routeFinancePanel) return;
-  try {
-    routeFinancePanel.update(buildRouteManagerView(routeFinanceSource()));
-  } catch {
-    // The live state can be mid-reset; the next frame refresh tries again.
-  }
-}
-
-function refreshRouteTemplates(): void {
-  if (!routeTemplatesPanel) return;
-  routeTemplatesPanel.update(orderWiring?.getTemplates() ?? []);
-}
-
-function selectedRouteIdForTemplates(): number | null {
-  const fromPanel = fleetWiring?.routePanel.getSelectedRouteId() ?? null;
-  if (fromPanel !== null) return fromPanel;
-  const fromFinance = routeFinancePanel?.getSelectedRouteId() ?? null;
-  if (fromFinance !== null) return fromFinance;
-  return orderWiring?.getCurrentRouteId() ?? null;
-}
-
-hudShell.registerPanel('view', (body) => {
-  renderShellPanel(body, 'view');
-  liveView?.mountPanel(body);
-});
-hudShell.registerPanel('fleet', (body) => {
-  fleetWiring?.mountFleet(body);
-});
-hudShell.registerPanel('routes', (body) => {
-  fleetWiring?.mountRoutes(body);
-  routeFinancePanel?.unmount();
-  routeTemplatesPanel?.unmount();
-  const financeHost = document.createElement('section');
-  financeHost.className = 'route-finance-live';
-  const templatesHost = document.createElement('section');
-  templatesHost.className = 'route-templates-live';
-  body.append(financeHost, templatesHost);
-  const financeLive = createRouteFinancePanel({
-    onSelectRoute: (routeId) => {
-      fleetWiring?.selectRoute(routeId);
-      refreshRouteFinance();
-    },
-  });
-  const templatesLive = createRouteTemplatesPanel(
-    createRouteTemplatesWiring({
-      source: () => orderWiring,
-      selectedRouteId: selectedRouteIdForTemplates,
-      selectedGroupId: () => fleetWiring?.routePanel.getSelectedGroupId() ?? null,
-      askTemplateName: (currentName) =>
-        typeof window !== 'undefined' && typeof window.prompt === 'function'
-          ? window.prompt('Route template name', currentName)
-          : null,
-      notify: (text, kind) => hud.toast(text, kind),
-      refresh: () => {
-        refreshRouteFinance();
-        refreshRouteTemplates();
-      },
-    }),
-  );
-  routeFinancePanel = financeLive;
-  routeTemplatesPanel = templatesLive;
-  financeLive.mount(financeHost);
-  templatesLive.mount(templatesHost);
-  refreshRouteFinance();
-  refreshRouteTemplates();
-  return () => {
-    financeLive.unmount();
-    templatesLive.unmount();
-    if (routeFinancePanel === financeLive) routeFinancePanel = null;
-    if (routeTemplatesPanel === templatesLive) routeTemplatesPanel = null;
-  };
-});
-hudShell.registerPanel('alerts', (body) => {
-  const groupedRoot = document.createElement('div');
-  groupedRoot.className = 'fleet-alerts-live';
-  const legacyRoot = document.createElement('div');
-  legacyRoot.className = 'alert-center-live';
-  if (!fleetAlertsPanel) {
-    fleetAlertsPanel = createFleetAlertsPanel({
-      onSelectGroup: (groupId) => {
-        focusLiveAlertGroup(groupId);
-      },
-      onRecoverVehicle: (vehicleId, action) => {
-        if (!fleetWiring) {
-          hud.toast('Fleet recovery is not ready.', 'error');
-          return;
-        }
-        const outcome = fleetWiring.recoverVehicle(vehicleId, action);
-        if (outcome.ok === false) hud.toast(outcome.error ?? 'Recovery failed.', 'error');
-        refreshLiveFleetAlerts();
-      },
-      onRecoverGroup: (vehicleIds, action) => {
-        if (!fleetWiring) {
-          hud.toast('Fleet recovery is not ready.', 'error');
-          return;
-        }
-        let failure = '';
-        for (const vehicleId of vehicleIds) {
-          const outcome = fleetWiring.recoverVehicle(vehicleId, action);
-          if (outcome.ok === false) failure = outcome.error ?? 'Recovery failed.';
-        }
-        if (failure) hud.toast(failure, 'error');
-        refreshLiveFleetAlerts();
-      },
-      onFix: (fix, group) => {
-        handleLiveAlertFix(fix, group);
-      },
-    });
-  }
-  // Keep the existing live alert center working: mount it once through its usual entry point,
-  // then move it into its own wrapper below the grouped view so both stay live.
-  fleetWiring?.mountAlerts(body);
-  if (fleetWiring) {
-    fleetWiring.alertPanel.unmount();
-    fleetWiring.mountAlerts(legacyRoot);
-  }
-  body.append(groupedRoot, legacyRoot);
-  fleetAlertsPanel.mount(groupedRoot);
-  refreshLiveFleetAlerts();
-  return () => {
-    fleetAlertsPanel?.unmount();
-    fleetWiring?.alertPanel.unmount();
-  };
-});
-hudShell.registerPanel('finance', (body) => {
-  const panel = financePanel ?? createFinancePanel();
-  financePanel = panel;
-  panel.mount(body);
-  panel.update({ state: sim.state });
-  return () => {
-    panel.unmount();
-  };
-});
-function buildRivalsUpdateFor(state: GameState) {
-  const view = buildLiveRivalsView(state);
-  return { leaderboards: view.leaderboards, marketShare: view.marketShare, day: view.day };
-}
-hudShell.registerPanel('rivals', (body) => {
-  const panel = rivalsPanel ?? new RivalsPanel();
-  rivalsPanel = panel;
-  lastRivalsDay = Math.floor(sim.state.day);
-  panel.update(buildRivalsUpdateFor(sim.state));
-  panel.mount(body);
-  return () => {
-    panel.unmount();
-  };
-});
-// ECO-014: wireContractsPanel registers the Contracts panel in the shell, accepts offers on the
-// live state and keeps the open panel fresh. tests/ui/contractsPanel.test.ts covers it in the shell.
-contractsWiring = wireContractsPanel({
-  shell: hudShell,
-  getState: () => sim.state,
-  run: (label, fn) => {
-    errorBoundary.run(label, fn);
-  },
-});
 
 createBuildToolsForState();
 bindBuildToolUi();
@@ -2149,11 +1639,7 @@ function frame(now: number): void {
     });
     errorBoundary.run('frame.rivals', () => {
       // RIV-015: refresh the Rivals panel on day rollover only, never every frame.
-      if (hudShell?.getActivePanel() !== 'rivals' || !rivalsPanel) return;
-      const day = Math.floor(sim.state.day);
-      if (day === lastRivalsDay) return;
-      lastRivalsDay = day;
-      rivalsPanel.update(buildRivalsUpdateFor(sim.state));
+      refreshRivalsPanelForFrame();
     });
     errorBoundary.run('frame.fleetAlerts', () => {
       // UI-060: keep the grouped Alerts panel live at two updates per second.

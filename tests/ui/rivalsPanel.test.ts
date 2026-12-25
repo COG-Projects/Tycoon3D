@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { createRivalCompany } from '../../src/sim/rivals/company';
@@ -30,6 +30,20 @@ import {
 } from '../../src/ui/panels/rivals';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 
 class FakeElement {
   readonly tagName: string;
@@ -340,7 +354,7 @@ describe('RIV-015 Rivals panel market share and day refresh', () => {
 
 describe('RIV-015 Rivals mount and refresh wiring', () => {
   const html = read('../../index.html');
-  const main = read('../../src/main.ts');
+  const main = readMainWithWiring();
 
   test('adds the Rivals panel to the HUD shell without changing the original five panels', () => {
     expect([...HUD_PANEL_IDS]).toEqual(['fleet', 'routes', 'buy', 'alerts', 'view']);
@@ -358,8 +372,8 @@ describe('RIV-015 Rivals mount and refresh wiring', () => {
   });
 
   test('main.ts mounts the live Rivals panel and refreshes it on day rollover only', () => {
-    expect(main).toContain("import { RivalsPanel } from './ui/panels/rivals';");
-    expect(main).toContain("import { buildLiveRivalsView } from './sim/rivals/leaderboard';");
+    expect(main).toMatch(/import \{ RivalsPanel \} from '(?:\.\.\/\.\.\/|\.\/)ui\/panels\/rivals';/);
+    expect(main).toMatch(/import \{ buildLiveRivalsView \} from '(?:\.\.\/\.\.\/|\.\/)sim\/rivals\/leaderboard';/);
     expect(main).toContain("hudShell.registerPanel('rivals', (body) => {");
     expect(main).toContain('panel.update(buildRivalsUpdateFor(sim.state));');
     expect(main).toContain("if (hudShell?.getActivePanel() === 'rivals') hudShell.open('rivals');");
