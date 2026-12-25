@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { GameState, TileCoord } from '../../src/sim/types';
 import { buildRailLine } from '../../src/sim/rail/graph';
@@ -30,6 +30,20 @@ import { ShipDealerPanel, boatyardFleet } from '../../src/ui/panels/shipDealer';
 import { AircraftDealerPanel, hangarFleet } from '../../src/ui/panels/aircraftDealer';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+const readMainWithWiring = (): string =>
+  [
+    '../../src/main.ts',
+    '../../src/app/wiring/hudPanels.ts',
+    '../../src/app/wiring/inputTools.ts',
+    '../../src/app/wiring/buildTools.ts',
+    '../../src/app/wiring/settingsCamera.ts',
+    '../../src/app/wiring/saveMenu.ts',
+    '../../src/app/wiring/frameGlue.ts',
+  ]
+    .map((rel) => fileURLToPath(new URL(rel, import.meta.url)))
+    .filter((path) => existsSync(path))
+    .map((path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n'))
+    .join('\n');
 const tile = (x: number, y: number): TileCoord => ({ x, y });
 
 function makeState(
@@ -121,7 +135,7 @@ describe('UI-029 tool types, markup and main wiring', () => {
   });
 
   test('main wires the live tools, ghost preview, commits, toasts and dealer panel host', () => {
-    const main = read('../../src/main.ts');
+    const main = readMainWithWiring();
     expect(main).toContain("from './ui/tools/railBuild'");
     expect(main).toContain("from './ui/tools/dockBuild'");
     expect(main).toContain("from './ui/tools/airportBuild'");
