@@ -18,6 +18,7 @@
 // keep older saves (without these fields) valid.
 
 import { DIFFICULTY_LEVELS, type DifficultyLevel } from '../../data/economy/difficulty';
+import { SETTINGS } from '../../data/settings';
 import { getRivalDifficultyProfile, rivalExpansionIntervalDays } from './difficulty';
 import { getScenarioDef } from '../../data/scenarios/three';
 import type { ScenarioDef } from '../../data/scenarios/framework';
@@ -29,8 +30,12 @@ import {
 } from '../scenarios/framework';
 import { validateDifficulty, getDifficulty } from '../economy/difficulty';
 import type { GameState } from '../types';
+import { FLEET_VEHICLE_REGISTRY } from '../fleet/actions';
+import { fleetVehicleSpeed } from '../fleet/liveMovement';
+import type { VehicleState } from '../fleet/types';
 import {
   advanceRivalDay,
+  recordRivalDelivery,
   validateRivalCompany,
   type RivalCompanyState,
 } from './company';
@@ -38,6 +43,7 @@ import {
   createRivalMarketState,
   defaultMarketRegions,
   loadRivalMarket,
+  recordMarketDeliveryAtTile,
   type MarketCompany,
   type RivalMarketState,
 } from './market';
@@ -205,6 +211,91 @@ function fleetOptionsWithRegistry(options: RivalRuntimeOptions): RivalFleetOptio
   return fleet;
 }
 
+function rivalVehicleCapacity(vehicle: VehicleState, registry: VehicleRegistry): number {
+  let capacity = 0;
+  for (const unit of vehicle.units) {
+    const type = registry.byId.get(unit.typeId);
+    if (!type) continue;
+    const value = (type as { capacity?: number }).capacity;
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) capacity += value;
+  }
+  return Math.floor(capacity);
+}
+
+// Run one abstract trip for every rival vehicle whose timer is due. The trip uses the
+// route orders (cargo, pickup and delivery tiles), the vehicle capacity and speed, and the
+// shared payment engine through recordRivalDelivery. A completed trip books one delivery
+// ledger row and updates the market share at the delivery tile. Rival vehicles store the
+// saved trip timer in vehicle.tripTicks as ticks until the next trip is due (a countdown),
+// unlike player vehicles where tripTicks counts ticks since pickup.
+function advanceRivalDeliveries(
+  state: GameState,
+  company: RivalCompanyState,
+  registry: VehicleRegistry,
+): number {
+  let deliveries = 0;
+  for (const vehicle of company.vehicles) {
+    if (vehicle.status === 'sold') continue;
+    if (vehicle.routeId === null) continue;
+    const route = company.routes.find((item) => item.id === vehicle.routeId);
+    if (!route || route.transport !== vehicle.transport || route.orders.length === 0) continue;
+    const pickup = route.orders.find(
+      (order) => typeof order.cargoId === 'string' && order.cargoId.length > 0,
+    );
+    if (!pickup || pickup.cargoId === null) continue;
+    const delivery = [...route.orders].reverse().find((order) => order !== pickup) ?? pickup;
+    const distanceTiles = Math.max(
+      1,
+      Math.abs(pickup.tile.x - delivery.tile.x) + Math.abs(pickup.tile.y - delivery.tile.y),
+    );
+    const speed = Math.max(0.0001, fleetVehicleSpeed(vehicle));
+    const travelTicks = Math.max(1, Math.ceil((distanceTiles / speed) * SETTINGS.ticksPerSecond));
+    const cycleTicks = Math.max(1, Math.round(travelTicks * 2 + 2 * SETTINGS.stationDwellTicks));
+    const remaining = Math.max(0, Math.floor(vehicle.tripTicks)) - SETTINGS.ticksPerDay;
+    if (remaining > 0) {
+      vehicle.tripTicks = remaining;
+      continue;
+    }
+    const capacity = rivalVehicleCapacity(vehicle, registry);
+    const amount = Math.max(0, Math.min(capacity, SETTINGS.stopCargoCap));
+    let ok = false;
+    if (amount > 0) {
+      const result = recordRivalDelivery(
+        company,
+        {
+          vehicleId: vehicle.id,
+          cargoId: pickup.cargoId,
+          amount,
+          distanceTiles,
+          tripTicks: travelTicks,
+          ageTicks: 0,
+          note: `Delivered ${pickup.cargoId}`,
+        },
+        { registry },
+      );
+      ok = result.ok;
+    }
+    vehicle.tripTicks = cycleTicks;
+    if (!ok) continue;
+    vehicle.tripDistance = 0;
+    if (isRecord(state.rivalMarket)) {
+      try {
+        state.rivalMarket = recordMarketDeliveryAtTile(state.rivalMarket, {
+          companyId: company.id,
+          cargoId: pickup.cargoId,
+          tile: delivery.tile,
+          units: amount,
+          day: company.day,
+        });
+      } catch {
+        // A delivery tile outside every market region still books its delivery income.
+      }
+    }
+    deliveries += 1;
+  }
+  return deliveries;
+}
+
 /**
  * Advance rival companies, scenario goal tracking and market day from the current tick.
  * Deterministic: it reads only the game state and options, uses no clock and no random.
@@ -247,6 +338,9 @@ export function advanceRivalRuntime(
       }
       runningCost += dayResult.totalCost;
       changed = true;
+      if (advanceRivalDeliveries(state, company, registry ?? FLEET_VEHICLE_REGISTRY) > 0) {
+        changed = true;
+      }
       const crossing =
         Math.floor(company.day / interval) > Math.floor(previousDay / interval);
       if (expand && crossing) {
