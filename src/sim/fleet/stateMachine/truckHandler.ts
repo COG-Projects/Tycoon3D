@@ -65,6 +65,14 @@ export interface TruckRoadRuntime {
   // Last world key whose traffic is in flow/congestion. Default handlers are shared, so a
   // world change clears old traffic instead of applying it to the new world.
   worldKey: number | null;
+  // Cache key for the last graph sync so repeated planLeg calls do not rescan the map.
+  graphReady: boolean;
+  graphSize: number;
+  graphVersion: number;
+  graphRoads: readonly boolean[] | null;
+  graphHeights: readonly number[] | null;
+  graphState: GameState | null;
+  graphUpkeep: unknown;
 }
 
 export interface TruckMovementHandler extends MovementHandler {
@@ -90,6 +98,13 @@ function createTruckRoadRuntime(): TruckRoadRuntime {
     flatSize: 0,
     flatHeights: [],
     worldKey: null,
+    graphReady: false,
+    graphSize: 0,
+    graphVersion: -1,
+    graphRoads: null,
+    graphHeights: null,
+    graphState: null,
+    graphUpkeep: null,
   };
 }
 
@@ -105,7 +120,7 @@ function liveStateFromWorld(world: { data?: unknown }): GameState | null {
 // when the road tiles, heights or road surfaces changed, so repeated plans are cheap.
 function ensureRoadGraph(
   runtime: TruckRoadRuntime,
-  world: { mapSize: number; roads?: readonly boolean[]; data?: unknown },
+  world: { mapSize: number; roads?: readonly boolean[]; version?: number; data?: unknown },
 ): RoadGraph | null {
   const size = world.mapSize;
   const roads = world.roads;
@@ -121,8 +136,22 @@ function ensureRoadGraph(
     }
     heights = runtime.flatHeights;
   }
-  runtime.surfaceMap.clear();
+  const version = typeof world.version === 'number' && Number.isFinite(world.version) ? world.version : -1;
   const upkeep = state?.roadUpkeep;
+  // Road edits bump the movement network version; terrain and upkeep actions replace their
+  // state objects. Skip the full graph signature scan while all of them are unchanged.
+  if (
+    runtime.graphReady &&
+    runtime.graphSize === size &&
+    runtime.graphVersion === version &&
+    runtime.graphRoads === roads &&
+    runtime.graphHeights === heights &&
+    runtime.graphState === state &&
+    runtime.graphUpkeep === upkeep
+  ) {
+    return runtime.graph;
+  }
+  runtime.surfaceMap.clear();
   if (
     upkeep &&
     typeof upkeep === 'object' &&
@@ -147,8 +176,16 @@ function ensureRoadGraph(
   try {
     runtime.graph.update();
   } catch {
+    runtime.graphReady = false;
     return null;
   }
+  runtime.graphReady = true;
+  runtime.graphSize = size;
+  runtime.graphVersion = version;
+  runtime.graphRoads = roads;
+  runtime.graphHeights = heights;
+  runtime.graphState = state;
+  runtime.graphUpkeep = upkeep;
   return runtime.graph;
 }
 
