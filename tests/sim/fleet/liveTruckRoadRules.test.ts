@@ -211,6 +211,43 @@ describe('live truck road rules', () => {
     expect(handler.roadRuntime.planner.stats().replans).toBe(plansBefore);
   });
 
+  test('trucks share cached plans and free-flow traffic keeps the cache key stable', () => {
+    const size = 6;
+    const { world } = makeScene(size, row(size, 1));
+    const handler = createTruckMovementHandler();
+    const runtime = handler.roadRuntime;
+    const target = stopAt({ x: 5, y: 1 });
+    const firstTruck = vehicleAt(1, 'small_truck', { x: 0, y: 1 });
+    const secondTruck = vehicleAt(2, 'small_truck', { x: 0, y: 1 });
+
+    const first = plan(handler, firstTruck, world, target);
+    expect(first.ok).toBe(true);
+    const before = runtime.planner.stats();
+    // A second truck at the same tile, of the same type and on the same order, hits the plan.
+    const shared = plan(handler, secondTruck, world, target);
+    expect(shared.ok).toBe(true);
+    if (!shared.ok) return;
+    const afterShared = runtime.planner.stats();
+    expect(afterShared.hits).toBe(before.hits + 1);
+    expect(afterShared.replans).toBe(before.replans);
+
+    // One trip per tick is free flow: the cache key stays stable and the plan is not redone.
+    beginTruckRoadTick(runtime, 1);
+    runtime.congestion.recordTraffic(index(size, 1, 1), index(size, 2, 1), 1);
+    const freeAgain = plan(handler, firstTruck, world, target);
+    expect(freeAgain.ok).toBe(true);
+    expect(coordinates(freeAgain.ok ? freeAgain.path : [])).toEqual(coordinates(shared.path));
+    const afterFree = runtime.planner.stats();
+    expect(afterFree.hits).toBe(afterShared.hits + 1);
+    expect(afterFree.replans).toBe(afterShared.replans);
+
+    // Busy traffic adds cost, so the planner replans with the congestion view.
+    runtime.congestion.recordTraffic(index(size, 1, 1), index(size, 2, 1), 1);
+    const busy = plan(handler, firstTruck, world, target);
+    expect(busy.ok).toBe(true);
+    expect(runtime.planner.stats().replans).toBe(afterFree.replans + 1);
+  });
+
   test('graph sync cache invalidates when roads, heights or upkeep are replaced', () => {
     const size = 7;
     const tiles = [...row(size, 0), ...row(size, 1)];
@@ -540,10 +577,19 @@ describe('live truck road rules', () => {
     expect(runtime.flow.getEdge(fromIndex, toIndex)?.count).toBe(2);
     expect(runtime.congestion.getEdge(fromIndex, toIndex)?.count).toBe(2);
     expect(runtime.congestion.getEdge(fromIndex, toIndex)?.hint).toBe('busy');
+    // Flow and congestion carry the same per-edge counts without a full flow reload.
+    expect(runtime.flow.snapshot().totalTrips).toBe(2);
+    expect(runtime.congestion.snapshot().totalTraffic).toBe(2);
+    for (const edge of runtime.flow.edges()) {
+      expect(runtime.congestion.getTraffic(edge.fromIndex, edge.toIndex)).toBe(edge.count);
+      expect(runtime.congestion.getEdge(edge.fromIndex, edge.toIndex)?.count).toBe(edge.count);
+    }
 
     beginTruckRoadTick(runtime, 8);
     expect(runtime.flow.getEdge(fromIndex, toIndex)).toBeNull();
     expect(runtime.congestion.getEdge(fromIndex, toIndex)).toBeNull();
+    expect(runtime.flow.edges().length).toBe(0);
+    expect(runtime.congestion.edges().length).toBe(0);
     expect(runtime.flow.tick).toBe(8);
   });
 

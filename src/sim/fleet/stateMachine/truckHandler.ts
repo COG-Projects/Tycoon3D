@@ -273,7 +273,6 @@ function recordTraversedEdges(
   endIndex: number,
 ): void {
   const size = world.mapSize;
-  let recorded = false;
   for (let i = Math.max(0, startIndex); i < endIndex && i + 1 < path.length; i++) {
     const from = path[i];
     const to = path[i + 1];
@@ -299,17 +298,18 @@ function recordTraversedEdges(
       to: { x: to.x, y: to.y },
       ...(direction ? { direction } : {}),
     });
-    recorded = true;
+    // Keep the congestion counts equal to the flow counts for this tick without rebuilding
+    // the whole congestion model from a flow snapshot on every step.
+    runtime.congestion.recordTraffic(fromIndex, toIndex, 1);
   }
-  if (recorded) runtime.congestion.loadFlow(runtime.flow);
 }
 
-// Start a new flow tick: clear the per-tick edge counts and refresh the congestion view so
-// only the new tick's truck steps count as live traffic.
+// Start a new flow tick: clear the per-tick edge counts and the congestion view so only the
+// new tick's truck steps count as live traffic.
 export function beginTruckRoadTick(runtime: TruckRoadRuntime, tick?: number): void {
   if (typeof tick === 'number' && Number.isInteger(tick) && tick >= 0) runtime.flow.beginTick(tick);
   else runtime.flow.beginTick();
-  runtime.congestion.loadFlow(runtime.flow);
+  runtime.congestion.clear();
 }
 
 // Truck movement on the road network: plans with the RD-036 road-rule helper (graded graph,
@@ -343,15 +343,19 @@ export function createTruckMovementHandler(): TruckMovementHandler {
       const graph = ensureRoadGraph(runtime, world);
       if (graph) {
         try {
+          // Free flow adds no path cost, so only pass the congestion view when an edge is busy
+          // or jammed. That keeps the plan cache key stable in free traffic and lets trucks
+          // with the same type, start tile and target share one cached plan.
+          const busyTraffic = runtime.congestion.edges().some((edge) => edge.hint !== 'free');
           const planned = runtime.planner.plan({
-            routeId: `${route.id}:${order.id}:${vehicle.id}:${worldId}`,
+            routeId: `truck:${route.id}:${order.id}:${vehicle.typeId}:${vehicle.tile.x},${vehicle.tile.y}>${stop.entryTile.x},${stop.entryTile.y}:${worldId}`,
             graph,
             from: vehicle.tile,
             to: stop.entryTile,
             vehicleType: truckTypeOf(vehicle),
             oneWay: state?.oneWay ?? null,
             state: state ?? null,
-            congestion: runtime.congestion,
+            congestion: busyTraffic ? runtime.congestion : null,
           });
           if (planned.path && planned.path.path.length > 0) {
             return { ok: true, path: planned.path.path.map(copyTile) };
