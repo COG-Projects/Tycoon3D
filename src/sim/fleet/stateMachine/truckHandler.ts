@@ -59,21 +59,25 @@ export interface TruckRoadRuntime {
   readonly congestion: CongestionModel;
   readonly graph: RoadGraph;
   readonly graphHost: TruckRoadHost;
-  readonly   surfaceMap: Map<number, RoadSurface>;
+  readonly surfaceMap: Map<number, RoadSurface>;
   flatSize: number;
   flatHeights: number[];
   // Last world key whose traffic is in flow/congestion. Default handlers are shared, so a
   // world change clears old traffic instead of applying it to the new world.
   worldKey: number | null;
-  // Cache key for the last graph sync so repeated planLeg calls do not rescan the map.
-  graphReady: boolean;
-  graphSize: number;
-  graphVersion: number;
-  graphRoads: readonly boolean[] | null;
-  graphHeights: readonly number[] | null;
-  graphState: GameState | null;
-  graphUpkeep: unknown;
 }
+
+interface GraphSyncKey {
+  size: number;
+  version: number;
+  roads: readonly boolean[];
+  heights: readonly number[];
+  state: GameState | null;
+  upkeep: unknown;
+}
+
+// Internal cache key for the last graph sync so repeated planLeg calls do not rescan the map.
+const graphSyncKeys = new WeakMap<TruckRoadRuntime, GraphSyncKey>();
 
 export interface TruckMovementHandler extends MovementHandler {
   readonly roadRuntime: TruckRoadRuntime;
@@ -98,13 +102,6 @@ function createTruckRoadRuntime(): TruckRoadRuntime {
     flatSize: 0,
     flatHeights: [],
     worldKey: null,
-    graphReady: false,
-    graphSize: 0,
-    graphVersion: -1,
-    graphRoads: null,
-    graphHeights: null,
-    graphState: null,
-    graphUpkeep: null,
   };
 }
 
@@ -117,7 +114,8 @@ function liveStateFromWorld(world: { data?: unknown }): GameState | null {
 }
 
 // Build or update the graded road graph for the current world. graph.update() rebuilds only
-// when the road tiles, heights or road surfaces changed, so repeated plans are cheap.
+// when the road tiles, heights or road surfaces changed. When the world has a finite movement
+// version, remember the inputs so unchanged maps skip the full signature scan.
 function ensureRoadGraph(
   runtime: TruckRoadRuntime,
   world: { mapSize: number; roads?: readonly boolean[]; version?: number; data?: unknown },
@@ -136,20 +134,25 @@ function ensureRoadGraph(
     }
     heights = runtime.flatHeights;
   }
-  const version = typeof world.version === 'number' && Number.isFinite(world.version) ? world.version : -1;
+  const version = typeof world.version === 'number' && Number.isFinite(world.version) ? world.version : null;
   const upkeep = state?.roadUpkeep;
   // Road edits bump the movement network version; terrain and upkeep actions replace their
   // state objects. Skip the full graph signature scan while all of them are unchanged.
-  if (
-    runtime.graphReady &&
-    runtime.graphSize === size &&
-    runtime.graphVersion === version &&
-    runtime.graphRoads === roads &&
-    runtime.graphHeights === heights &&
-    runtime.graphState === state &&
-    runtime.graphUpkeep === upkeep
-  ) {
-    return runtime.graph;
+  // Worlds without a numeric movement version are never cached, so direct in-place edits
+  // that do not carry a version still rescan.
+  if (version !== null) {
+    const cached = graphSyncKeys.get(runtime);
+    if (
+      cached &&
+      cached.size === size &&
+      cached.version === version &&
+      cached.roads === roads &&
+      cached.heights === heights &&
+      cached.state === state &&
+      cached.upkeep === upkeep
+    ) {
+      return runtime.graph;
+    }
   }
   runtime.surfaceMap.clear();
   if (
@@ -176,16 +179,14 @@ function ensureRoadGraph(
   try {
     runtime.graph.update();
   } catch {
-    runtime.graphReady = false;
+    graphSyncKeys.delete(runtime);
     return null;
   }
-  runtime.graphReady = true;
-  runtime.graphSize = size;
-  runtime.graphVersion = version;
-  runtime.graphRoads = roads;
-  runtime.graphHeights = heights;
-  runtime.graphState = state;
-  runtime.graphUpkeep = upkeep;
+  if (version !== null) {
+    graphSyncKeys.set(runtime, { size, version, roads, heights, state, upkeep });
+  } else {
+    graphSyncKeys.delete(runtime);
+  }
   return runtime.graph;
 }
 
