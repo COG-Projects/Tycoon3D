@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolveSimActions, wireSim } from '../../src/app/wiring/sim';
 import { connectSimEvents, getSimActions } from '../../src/audio/eventHooks';
 import { SETTINGS } from '../../src/data/settings';
@@ -56,6 +56,28 @@ function installFakeStorage(): {
 
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+}
+
+const WIRING_CONTROLLERS = [
+  'src/app/wiring/hudPanels.ts',
+  'src/app/wiring/inputTools.ts',
+  'src/app/wiring/buildTools.ts',
+  'src/app/wiring/settingsCamera.ts',
+  'src/app/wiring/saveMenu.ts',
+  'src/app/wiring/frameGlue.ts',
+] as const;
+
+// FND-061: FND-058, FND-059 and FND-060 move the action, save and HUD wiring out of
+// src/main.ts into controllers under src/app/wiring/. Read main plus the controllers that
+// exist on this tree.
+function readMainWithWiring(): string {
+  const rels = [
+    'src/main.ts',
+    ...WIRING_CONTROLLERS.filter((rel) => existsSync(new URL(`../../${rel}`, import.meta.url))),
+  ];
+  return rels
+    .map((rel) => stripComments(readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8')))
+    .join('\n');
 }
 
 describe('FND-013 app wiring', () => {
@@ -346,15 +368,16 @@ describe('FND-013 app wiring', () => {
   });
 
   test('main.ts uses the wiring, action seam, fleet state and event-driven HUD', () => {
-    const source = stripComments(
+    const mainSource = stripComments(
       readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8'),
     );
+    const source = readMainWithWiring();
 
-    expect(source).toContain("from './app/wiring/sim'");
-    expect(source).toContain("from './ui/appWiring'");
-    expect(source).toContain('wireAudio(sim)');
-    expect(source).toContain('wireSim(sim)');
-    expect(source).toContain('const actions = wiring.actions');
+    expect(mainSource).toContain("from './app/wiring/sim'");
+    expect(source).toMatch(/from '(?:\.\/|\.\.\/\.\.\/)ui\/appWiring'/);
+    expect(mainSource).toContain('wireAudio(sim)');
+    expect(mainSource).toContain('wireSim(sim)');
+    expect(mainSource).toContain('const actions = wiring.actions');
     expect(source).toContain('wireHudEvents({');
     expect(source).toContain('wiring.ui.events');
     expect(source).toContain('wiring.fleet');
