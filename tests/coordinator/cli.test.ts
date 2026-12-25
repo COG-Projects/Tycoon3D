@@ -142,15 +142,22 @@ describe('v5 coordinator admin CLI (C2)', () => {
         (issue: { card_id: string }) => issue.card_id in baseline.tasks && baseline.tasks[issue.card_id] !== 'accepted',
       ),
     ).toBe(true);
-    expect(verified.authoring.wide_open.map((entry: { card_id: string }) => entry.card_id).sort()).toEqual([
-      'AUD-045',
-      'FLT-042',
-      'FLT-043',
-      'FLT-044',
-      'FND-055',
-      'QA-057',
-      'UI-047',
-    ]);
+    expect(
+      verified.authoring.wide_open.map((entry: { card_id: string }) => entry.card_id).sort(),
+    ).toEqual(
+      expect.arrayContaining([
+        'AUD-045',
+        'FLT-042',
+        'FLT-043',
+        'FLT-044',
+        'FND-055',
+        'QA-057',
+        'UI-047',
+      ]),
+    );
+    expect(
+      verified.authoring.wide_open.every((entry: { covered_files: number }) => entry.covered_files > 20),
+    ).toBe(true);
     expect(verified.authoring.forbidden_globs_open.map((entry: { card_id: string }) => entry.card_id)).toEqual(
       expect.arrayContaining([
         'AUD-045',
