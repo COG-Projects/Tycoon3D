@@ -540,7 +540,7 @@ function customSettings(): GameSettings {
     graphics: { quality: 'low', reducedMotion: true, highContrast: true },
     camera: { zoomSpeed: 1.5, invertZoom: true, fieldOfView: 60 },
     labels: { visible: false, showDistant: false },
-    keybinds: { ...createDefaultKeybinds(), rotateBuilding: 'KeyT' },
+    keybinds: { ...createDefaultKeybinds(), rotateBuilding: 'KeyP' },
   };
 }
 
@@ -668,14 +668,14 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     expect(raw.version).toBe(SETTINGS_VERSION);
     expect(raw.settings.sound).toEqual(settings.sound);
     expect(raw.settings.graphics.quality).toBe('low');
-    expect(raw.settings.keybinds.rotateBuilding).toBe('KeyT');
+    expect(raw.settings.keybinds.rotateBuilding).toBe('KeyP');
 
     const loaded = readSettings();
     expect(loaded.sound).toEqual(settings.sound);
     expect(loaded.graphics).toEqual(settings.graphics);
     expect(loaded.camera).toEqual(settings.camera);
     expect(loaded.labels).toEqual(settings.labels);
-    expect(loaded.keybinds.rotateBuilding).toBe('KeyT');
+    expect(loaded.keybinds.rotateBuilding).toBe('KeyP');
     expect(loaded.keybinds.pause).toBe('Space');
     expect(readStoredSettings()).toEqual(loaded);
 
@@ -736,12 +736,12 @@ describe('UI-012 settings, keybinds and accessibility', () => {
 
     expect(Object.isFrozen(DEFAULT_KEYBINDS)).toBe(true);
     const normalized = normalizeKeybinds({
-      rotateBuilding: 'KeyT',
-      roadBuild: 'KeyT',
+      rotateBuilding: 'KeyP',
+      roadBuild: 'KeyP',
       pause: 'Tab',
       cameraPanUp: 'ArrowUp',
     });
-    expect(normalized.roadBuild).toBe('KeyT');
+    expect(normalized.roadBuild).toBe('KeyP');
     expect(normalized.rotateBuilding).toBe('KeyR');
     expect(normalized.pause).toBe('Space');
     expect(normalized.cameraPanUp).toBe('ArrowUp');
@@ -759,15 +759,20 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     expect(manager.resolveCode('ArrowUp')).toBe('ArrowUp');
     expect(manager.resolveCode('F5')).toBe('F5');
     expect(manager.actionFor('KeyR')).toBe('rotateBuilding');
-    expect(manager.actionFor('KeyT')).toBeNull();
+    expect(manager.actionFor('KeyT')).toBe('openContracts');
+    expect(manager.actionFor('KeyJ')).toBe('openRivals');
 
-    const res = manager.setBinding('rotateBuilding', 'KeyT');
+    const contractConflict = manager.setBinding('rotateBuilding', 'KeyT');
+    expect(contractConflict.ok).toBe(false);
+    if (!contractConflict.ok) expect(contractConflict.error).toBe('T is already bound to Contracts panel.');
+
+    const res = manager.setBinding('rotateBuilding', 'KeyP');
     expect(res.ok).toBe(true);
-    expect(manager.codeFor('rotateBuilding')).toBe('KeyT');
-    expect(manager.resolveCode('KeyT')).toBe('KeyR');
+    expect(manager.codeFor('rotateBuilding')).toBe('KeyP');
+    expect(manager.resolveCode('KeyP')).toBe('KeyR');
     expect(manager.resolveCode('KeyR')).toBe(KEYBIND_UNBOUND_CODE);
     expect(manager.actionFor('KeyR')).toBeNull();
-    expect(manager.actionFor('KeyT')).toBe('rotateBuilding');
+    expect(manager.actionFor('KeyP')).toBe('rotateBuilding');
 
     const conflict = manager.setBinding('rotateBuilding', 'Digit2');
     expect(conflict.ok).toBe(false);
@@ -775,19 +780,19 @@ describe('UI-012 settings, keybinds and accessibility', () => {
       expect(conflict.error).toContain('Road tool');
       expect(conflict.error).toContain('2');
     }
-    expect(manager.codeFor('rotateBuilding')).toBe('KeyT');
+    expect(manager.codeFor('rotateBuilding')).toBe('KeyP');
     expect(manager.setBinding('rotateBuilding', 'Tab')).toEqual({
       ok: false,
       error: 'Tab is reserved for keyboard navigation.',
     });
     expect(manager.setBinding('rotateBuilding', 'ShiftLeft').ok).toBe(false);
-    expect(manager.setBinding('rotateBuilding', 'KeyT').ok).toBe(true);
+    expect(manager.setBinding('rotateBuilding', 'KeyP').ok).toBe(true);
 
     expect(manager.setBinding('roadBuild', 'KeyR').ok).toBe(true);
     const resetConflict = manager.resetAction('rotateBuilding');
     expect(resetConflict.ok).toBe(false);
     if (!resetConflict.ok) expect(resetConflict.error).toContain('Road build mode');
-    expect(manager.codeFor('rotateBuilding')).toBe('KeyT');
+    expect(manager.codeFor('rotateBuilding')).toBe('KeyP');
     expect(manager.resetAction('roadBuild').ok).toBe(true);
     expect(manager.codeFor('roadBuild')).toBe('KeyB');
     expect(manager.resetAction('rotateBuilding').ok).toBe(true);
@@ -1084,14 +1089,14 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     expect(dom.el('settings-keybind-message').textContent).toContain('Rotate building');
     expect(dom.doc.activeElement).toBe(keybindControl(dom, 'rotateBuilding', 'change'));
 
-    const captureEvent = dom.doc.dispatchKeydown('KeyT');
+    const captureEvent = dom.doc.dispatchKeydown('KeyP');
     expect(captureEvent.defaultPrevented).toBe(true);
     expect(controller.captureActionId).toBeNull();
-    expect(controller.keybinds.codeFor('rotateBuilding')).toBe('KeyT');
-    expect(controller.currentSettings.keybinds.rotateBuilding).toBe('KeyT');
-    expect(readSettings().keybinds.rotateBuilding).toBe('KeyT');
-    expect(dom.el('settings-keybind-message').textContent).toBe('Rotate building: T.');
-    expect(keybindRow(dom, 'rotateBuilding').querySelectorAll('.keybind-key')[0]!.textContent).toBe('T');
+    expect(controller.keybinds.codeFor('rotateBuilding')).toBe('KeyP');
+    expect(controller.currentSettings.keybinds.rotateBuilding).toBe('KeyP');
+    expect(readSettings().keybinds.rotateBuilding).toBe('KeyP');
+    expect(dom.el('settings-keybind-message').textContent).toBe('Rotate building: P.');
+    expect(keybindRow(dom, 'rotateBuilding').querySelectorAll('.keybind-key')[0]!.textContent).toBe('P');
     expect(keybindControl(dom, 'rotateBuilding', 'reset').disabled).toBe(false);
     expect(applications.at(-1)?.changed).toEqual(['keybinds']);
     expect(controller.isOpen).toBe(true);
@@ -1100,8 +1105,8 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     keybindControl(dom, 'rotateBuilding', 'change').click();
     dom.doc.dispatchKeydown('Digit2');
     expect(controller.captureActionId).toBeNull();
-    expect(controller.keybinds.codeFor('rotateBuilding')).toBe('KeyT');
-    expect(readSettings().keybinds.rotateBuilding).toBe('KeyT');
+    expect(controller.keybinds.codeFor('rotateBuilding')).toBe('KeyP');
+    expect(readSettings().keybinds.rotateBuilding).toBe('KeyP');
     expect(dom.el('settings-keybind-message').textContent).toContain('Road tool');
     expect(dom.el('settings-keybind-message').textContent).toContain('2');
     expect(keybindControl(dom, 'rotateBuilding', 'change').textContent).toBe('Change');
@@ -1114,7 +1119,7 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     expect(controller.captureActionId).toBeNull();
     expect(controller.isOpen).toBe(true);
     expect(dom.el('settings-keybind-message').textContent).toBe('Key change cancelled.');
-    expect(controller.keybinds.codeFor('rotateBuilding')).toBe('KeyT');
+    expect(controller.keybinds.codeFor('rotateBuilding')).toBe('KeyP');
 
     // Single reset and reset all.
     keybindControl(dom, 'rotateBuilding', 'reset').click();
@@ -1168,7 +1173,7 @@ describe('UI-012 settings, keybinds and accessibility', () => {
     dom.el('settings-labels-visible').checked = false;
     dom.el('settings-labels-visible').trigger('change');
     keybindControl(dom, 'rotateBuilding', 'change').click();
-    dom.doc.dispatchKeydown('KeyT');
+    dom.doc.dispatchKeydown('KeyP');
     expect(dom.doc.documentElement.classList.contains('high-contrast')).toBe(true);
     expect(dom.doc.documentElement.classList.contains('reduce-motion')).toBe(true);
 

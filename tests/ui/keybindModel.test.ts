@@ -31,7 +31,7 @@ const NEW_ACTIONS: ReadonlyArray<readonly [KeybindActionId, string, KeybindGroup
   ['toggleFollowSelected', 'KeyH', 'View'],
 ];
 // A bindable key that no default action uses.
-const NEW_KEY = 'KeyJ';
+const NEW_KEY = 'KeyY';
 
 function expectReject(
   manager: KeybindManager,
@@ -52,7 +52,7 @@ describe('UI-069 KeybindManager coverage for rail, dock, airport, panel and view
     }
 
     // Existing actions keep their groups and defaults next to the new coverage.
-    expect(getKeybindAction('openFinance').group).toBe('Game');
+    expect(getKeybindAction('openFinance').group).toBe('Panels');
     expect(DEFAULT_KEYBINDS.openFinance).toBe('KeyG');
     expect(getKeybindAction('tileCursor').group).toBe('Game');
     expect(getKeybindAction('toggleIsometric').group).toBe('Game');
@@ -155,27 +155,29 @@ describe('UI-069 KeybindManager coverage for rail, dock, airport, panel and view
 
   test('resetAll restores every new action and clears custom bindings', () => {
     const manager = new KeybindManager({
-      toolRail: 'KeyY',
+      toolRail: 'F7',
       toolAirport: 'KeyP',
       openFleet: NEW_KEY,
-      openView: 'KeyT',
+      openView: 'F6',
       toggleTopDown: 'F5',
     });
 
-    expect(manager.resolveCode('KeyY')).toBe('Digit8');
+    expect(manager.resolveCode('F7')).toBe('Digit8');
     expect(manager.resolveCode('Digit8')).toBe(KEYBIND_UNBOUND_CODE);
     expect(manager.resolveCode(NEW_KEY)).toBe('KeyF');
     expect(manager.resolveCode('KeyF')).toBe(KEYBIND_UNBOUND_CODE);
-    expect(manager.resolveCode('KeyT')).toBe('KeyO');
+    expect(manager.resolveCode('F6')).toBe('KeyO');
     expect(manager.resolveCode('F5')).toBe('KeyC');
 
     const all = manager.resetAll();
     expect(all).toEqual(DEFAULT_KEYBINDS);
+    expect(all.openContracts).toBe('KeyT');
+    expect(all.openRivals).toBe('KeyJ');
     for (const [action, defaultCode] of NEW_ACTIONS) {
       expect(all[action]).toBe(defaultCode);
       expect(manager.resolveCode(defaultCode)).toBe(defaultCode);
     }
-    for (const custom of [NEW_KEY, 'KeyP', 'KeyT', 'KeyY', 'F5']) {
+    for (const custom of [NEW_KEY, 'KeyP', 'F6', 'F7', 'F5']) {
       expect(manager.resolveCode(custom)).toBe(custom);
     }
   });
@@ -225,5 +227,99 @@ describe('UI-069 KeybindManager coverage for rail, dock, airport, panel and view
     expect(replaced.resolveCode('KeyV')).toBe(KEYBIND_UNBOUND_CODE);
     expect(replaced.codeFor('toggleFollowSelected')).not.toBe('KeyY');
     expect(new Set(Object.values(replaced.bindings)).size).toBe(KEYBIND_ACTIONS.length);
+  });
+
+  test('Rivals and Contracts actions, Panels grouping, conflicts, reset and old-save defaults', () => {
+    expect(KEYBIND_ACTION_IDS).toContain('openContracts');
+    expect(KEYBIND_ACTION_IDS).toContain('openRivals');
+    expect(DEFAULT_KEYBINDS.openContracts).toBe('KeyT');
+    expect(DEFAULT_KEYBINDS.openRivals).toBe('KeyJ');
+    expect(DEFAULT_KEYBINDS.rotateBuilding).toBe('KeyR');
+    expect(KEYBIND_RESOLVED_CODE.openContracts).toBe('KeyT');
+    expect(KEYBIND_RESOLVED_CODE.openRivals).toBe('KeyJ');
+    expect(getKeybindAction('openContracts').group).toBe('Panels');
+    expect(getKeybindAction('openRivals').group).toBe('Panels');
+    expect(getKeybindAction('openFinance').group).toBe('Panels');
+    expect(KEYBIND_ACTIONS.filter((action) => action.group === 'Panels').map((action) => action.id)).toEqual([
+      'openFinance',
+      'openFleet',
+      'openRoutes',
+      'openBuy',
+      'openAlerts',
+      'openView',
+      'openContracts',
+      'openRivals',
+    ]);
+
+    const manager = new KeybindManager();
+    expect(manager.actionFor('KeyT')).toBe('openContracts');
+    expect(manager.actionFor('KeyJ')).toBe('openRivals');
+    expect(manager.actionFor('KeyR')).toBe('rotateBuilding');
+    expect(manager.resolveCode('KeyT')).toBe('KeyT');
+    expect(manager.resolveCode('KeyJ')).toBe('KeyJ');
+
+    const contractsConflict = manager.setBinding('rotateBuilding', 'KeyT');
+    expect(contractsConflict.ok).toBe(false);
+    if (!contractsConflict.ok) expect(contractsConflict.error).toBe('T is already bound to Contracts panel.');
+    const rivalsConflict = manager.setBinding('toolRail', 'KeyJ');
+    expect(rivalsConflict.ok).toBe(false);
+    if (!rivalsConflict.ok) expect(rivalsConflict.error).toBe('J is already bound to Rivals panel.');
+    expect(manager.bindings).toEqual(DEFAULT_KEYBINDS);
+
+    expect(manager.setBinding('openContracts', 'KeyP').ok).toBe(true);
+    expect(manager.actionFor('KeyT')).toBeNull();
+    expect(manager.resolveCode('KeyT')).toBe(KEYBIND_UNBOUND_CODE);
+    expect(manager.resolveCode('KeyP')).toBe('KeyT');
+    expect(manager.setBinding('openRivals', 'F5').ok).toBe(true);
+    expect(manager.actionFor('KeyJ')).toBeNull();
+    expect(manager.resolveCode('KeyJ')).toBe(KEYBIND_UNBOUND_CODE);
+    expect(manager.resolveCode('F5')).toBe('KeyJ');
+
+    expect(manager.setBinding('openRivals', 'KeyT').ok).toBe(true);
+    const blockedReset = manager.resetAction('openContracts');
+    expect(blockedReset.ok).toBe(false);
+    if (!blockedReset.ok) expect(blockedReset.error).toBe('T is already bound to Rivals panel.');
+    expect(manager.resetAll()).toEqual(DEFAULT_KEYBINDS);
+
+    for (const [action, defaultCode] of [
+      ['openContracts', 'KeyT'],
+      ['openRivals', 'KeyJ'],
+    ] as const) {
+      const single = new KeybindManager();
+      const conflict = single.setBinding(action, 'Digit1');
+      expect(conflict.ok).toBe(false);
+      if (!conflict.ok) expect(conflict.error).toBe('1 is already bound to View tool.');
+      expect(single.setBinding(action, 'KeyP').ok).toBe(true);
+      expect(single.codeFor(action)).toBe('KeyP');
+      expect(single.actionFor('KeyP')).toBe(action);
+      expect(single.actionFor(defaultCode)).toBeNull();
+      expect(single.resolveCode('KeyP')).toBe(KEYBIND_RESOLVED_CODE[action]);
+      expect(single.resolveCode(defaultCode)).toBe(KEYBIND_UNBOUND_CODE);
+      expect(single.resetAction(action).ok).toBe(true);
+      expect(single.codeFor(action)).toBe(defaultCode);
+      expect(single.actionFor(defaultCode)).toBe(action);
+      expect(single.resolveCode('KeyP')).toBe('KeyP');
+      expect(single.bindings).toEqual(DEFAULT_KEYBINDS);
+    }
+
+    const oldSave = normalizeKeybinds({ toolRoad: 'KeyP' });
+    expect(oldSave.openContracts).toBe('KeyT');
+    expect(oldSave.openRivals).toBe('KeyJ');
+    expect(oldSave.openFinance).toBe('KeyG');
+    expect(oldSave.rotateBuilding).toBe('KeyR');
+    expect(new Set(Object.values(oldSave)).size).toBe(KEYBIND_ACTIONS.length);
+
+    // An old save that already used KeyT keeps it; the new default moves to a free key.
+    const legacyRotate = normalizeKeybinds({ rotateBuilding: 'KeyT' });
+    expect(legacyRotate.rotateBuilding).toBe('KeyT');
+    expect(legacyRotate.openContracts).not.toBe('KeyT');
+    expect(isBindableCode(legacyRotate.openContracts)).toBe(true);
+    expect(new Set(Object.values(legacyRotate)).size).toBe(KEYBIND_ACTIONS.length);
+
+    const legacyRail = normalizeKeybinds({ toolRail: 'KeyJ' });
+    expect(legacyRail.toolRail).toBe('KeyJ');
+    expect(legacyRail.openRivals).not.toBe('KeyJ');
+    expect(isBindableCode(legacyRail.openRivals)).toBe(true);
+    expect(new Set(Object.values(legacyRail)).size).toBe(KEYBIND_ACTIONS.length);
   });
 });
