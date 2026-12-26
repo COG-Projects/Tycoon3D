@@ -771,7 +771,7 @@ function buildScenarioChoice(def: ScenarioDef): NewGameScenarioChoice {
 function buildDifficultyChoice(profile: DifficultyProfile): NewGameDifficultyChoice {
   const limits = profile.loanLimits;
   const summary =
-    `Start cash ${formatWholeDollars(profile.startingMoney)} · ` +
+    `Difficulty profile starting money ${formatWholeDollars(profile.startingMoney)} · ` +
     `Loans ${formatWholeDollars(limits.minLoan)} to ${formatWholeDollars(limits.maxLoan)} · ` +
     `Max debt ${formatWholeDollars(limits.maxDebt)} · Up to ${limits.maxActiveLoans} active loans · ` +
     `Rivals ${formatMultiplier(profile.rivalStrength)} · Events ${formatMultiplier(profile.eventPressure)}`;
@@ -1421,7 +1421,8 @@ export class NewGamePickerPanel {
     }
     if (this.optionsSummary) {
       this.optionsSummary.textContent =
-        `${scenario.name} · ${this.options.mapSize} × ${this.options.mapSize} · ` +
+        `${scenario.name} · Start cash ${formatWholeDollars(scenario.startMoney)} · ` +
+        `${this.options.mapSize} × ${this.options.mapSize} · ` +
         `Seed ${this.options.seed} · ${difficulty.name} difficulty`;
     }
 

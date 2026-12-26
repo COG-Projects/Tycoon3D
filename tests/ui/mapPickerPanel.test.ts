@@ -328,7 +328,8 @@ describe('UI-072 New Game picker choices', () => {
       rivalStrength: 0.75,
       eventPressure: 0.75,
     });
-    expect(easy.summary).toContain('Start cash $75,000');
+    expect(easy.summary).toContain('Difficulty profile starting money $75,000');
+    expect(easy.summary).not.toContain('Start cash');
     expect(easy.summary).toContain('Loans $500 to $20,000');
     expect(easy.summary).toContain('Max debt $50,000');
     expect(easy.summary).toContain('Up to 5 active loans');
@@ -346,7 +347,8 @@ describe('UI-072 New Game picker choices', () => {
       rivalStrength: 1,
       eventPressure: 1,
     });
-    expect(normal.summary).toContain('Start cash $50,000');
+    expect(normal.summary).toContain('Difficulty profile starting money $50,000');
+    expect(normal.summary).not.toContain('Start cash');
     expect(normal.summary).toContain('Loans $500 to $10,000');
     expect(normal.summary).toContain('Max debt $20,000');
     expect(normal.summary).toContain('Up to 3 active loans');
@@ -364,7 +366,8 @@ describe('UI-072 New Game picker choices', () => {
       rivalStrength: 1.25,
       eventPressure: 1.25,
     });
-    expect(hard.summary).toContain('Start cash $25,000');
+    expect(hard.summary).toContain('Difficulty profile starting money $25,000');
+    expect(hard.summary).not.toContain('Start cash');
     expect(hard.summary).toContain('Loans $500 to $5,000');
     expect(hard.summary).toContain('Max debt $8,000');
     expect(hard.summary).toContain('Up to 2 active loans');
@@ -531,7 +534,8 @@ describe('UI-072 New Game picker panel', () => {
 
     const difficultySummary = byRole(el, 'difficulty-summary').textContent;
     expect(difficultySummary).toContain('Normal');
-    expect(difficultySummary).toContain('Start cash $50,000');
+    expect(difficultySummary).toContain('Difficulty profile starting money $50,000');
+    expect(difficultySummary).not.toContain('Start cash');
     expect(difficultySummary).toContain('Loans $500 to $10,000');
     expect(difficultySummary).toContain('Max debt $20,000');
     expect(difficultySummary).toContain('Up to 3 active loans');
@@ -540,6 +544,7 @@ describe('UI-072 New Game picker panel', () => {
 
     const optionsSummary = byRole(el, 'options-summary').textContent;
     expect(optionsSummary).toContain('Sandbox');
+    expect(optionsSummary).toContain('Start cash $250,000');
     expect(optionsSummary).toContain('256 × 256');
     expect(optionsSummary).toContain('Seed 90909');
     expect(optionsSummary).toContain('Normal difficulty');
@@ -581,6 +586,7 @@ describe('UI-072 New Game picker panel', () => {
     expect(scenarioButton(el, 'sandbox').classList.contains('selected')).toBe(false);
     expect(byRole(el, 'seed-input').value).toBe('60606');
     expect(byRole(el, 'options-summary').textContent).toContain('River Basin');
+    expect(byRole(el, 'options-summary').textContent).toContain('Start cash $90,000');
 
     const riverSummary = byRole(el, 'scenario-summary').textContent;
     expect(riverSummary).toContain('River Basin');
@@ -619,7 +625,8 @@ describe('UI-072 New Game picker panel', () => {
     expect(hardButton.classList.contains('selected')).toBe(true);
     expect(difficultyButton(el, 'normal').classList.contains('selected')).toBe(false);
     const hardSummary = byRole(el, 'difficulty-summary').textContent;
-    expect(hardSummary).toContain('Start cash $25,000');
+    expect(hardSummary).toContain('Difficulty profile starting money $25,000');
+    expect(hardSummary).not.toContain('Start cash');
     expect(hardSummary).toContain('Loans $500 to $5,000');
     expect(hardSummary).toContain('Max debt $8,000');
     expect(hardSummary).toContain('Up to 2 active loans');
@@ -920,6 +927,56 @@ describe('UI-072 New Game picker panel', () => {
     panel.randomizeSeed();
     expect(panel.getOptions().seed).toBe(2024);
     expect(() => new NewGamePickerPanel().mount(null as never)).toThrow('root element');
+  });
+
+  test('options summary shows each scenario real start cash and the difficulty summary labels profile money', () => {
+    const dollars = (amount: number): string => `$${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+    const { el, panel } = makePanel();
+
+    // Every scenario choice shows the start cash that startLiveScenario really pays.
+    for (const choice of NEW_GAME_SCENARIO_CHOICES) {
+      const started = startLiveScenario({
+        scenarioId: choice.scenarioId,
+        difficulty: 'normal',
+        mapSize: choice.mapSize,
+        seed: choice.seed,
+      });
+      expect(started.startMoney).toBe(choice.startMoney);
+      expect(panel.selectScenario(choice.scenarioId)).toBe(true);
+      const expectedCash = `Start cash ${dollars(started.startMoney)}`;
+      const summary = byRole(el, 'options-summary').textContent;
+      expect(summary).toContain(`${choice.name} · ${expectedCash}`);
+      expect(summary).toContain(`${choice.mapSize} × ${choice.mapSize}`);
+      expect(summary).toContain(`Seed ${choice.seed}`);
+      expect(summary).toContain('Normal difficulty');
+      // The scenario summary and the options summary agree on the start cash.
+      expect(byRole(el, 'scenario-summary').textContent).toContain(expectedCash);
+    }
+
+    panel.selectScenario('sandbox');
+    expect(byRole(el, 'options-summary').textContent).toContain('Sandbox · Start cash $250,000');
+    panel.selectScenario('coastal-trade');
+    expect(byRole(el, 'options-summary').textContent).toContain('Coastal Trade · Start cash $65,000');
+
+    // The difficulty summary labels its own profile starting money, not the scenario cash.
+    for (const level of DIFFICULTY_LEVELS) {
+      const profile = DIFFICULTY_PROFILES[level];
+      expect(panel.selectDifficulty(level)).toBe(true);
+      const summary = byRole(el, 'difficulty-summary').textContent;
+      expect(summary).toContain(
+        `${profile.name}: Difficulty profile starting money ${dollars(profile.startingMoney)}`,
+      );
+      expect(summary).not.toContain('Start cash');
+      expect(summary).toContain(
+        `Loans ${dollars(profile.loanLimits.minLoan)} to ${dollars(profile.loanLimits.maxLoan)}`,
+      );
+      expect(summary).toContain(`Max debt ${dollars(profile.loanLimits.maxDebt)}`);
+      expect(summary).toContain(`Rivals ×${profile.rivalStrength}`);
+      expect(summary).toContain(`Events ×${profile.eventPressure}`);
+    }
+    // Changing the difficulty keeps the chosen scenario's real start cash in the options summary.
+    expect(byRole(el, 'options-summary').textContent).toContain('Start cash $65,000');
+    expect(byRole(el, 'options-summary').textContent).toContain('Hard difficulty');
   });
 
   test('chosen options feed the live scenario start with matching numbers', () => {
