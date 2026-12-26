@@ -162,8 +162,13 @@ class FakeElement {
 
   private dispatch(type: string): void {
     const event: FakeEvent = { type, target: this, currentTarget: this };
-    for (const listener of [...this.listeners]) {
-      if (listener.type === type) listener.fn(event);
+    let node: FakeElement | null = this;
+    while (node) {
+      event.currentTarget = node;
+      for (const listener of [...node.listeners]) {
+        if (listener.type === type) listener.fn(event);
+      }
+      node = node.parentElement;
     }
   }
 }
@@ -255,7 +260,11 @@ function makeFakeDom(): { doc: FakeDocument; el: (id: string) => FakeElement } {
   const mainView = doc.add('menu-main', 'section', 'menu-view');
   const slotsView = doc.add('menu-slots', 'section', 'menu-view hidden');
   const settingsView = doc.add('menu-settings-panel', 'section', 'menu-view hidden');
-  root.append(mainView, slotsView, settingsView);
+  const pickerView = doc.add('menu-picker', 'section', 'menu-view hidden');
+  const pickerRoot = doc.add('menu-picker-root', 'div');
+  pickerView.append(pickerRoot);
+  doc.add('menu-goals', 'p', 'menu-status hidden');
+  root.append(mainView, slotsView, settingsView, pickerView);
   const resume = doc.add('menu-resume', 'button', 'menu-button hidden');
   resume.type = 'button';
   const newGame = doc.add('menu-new-game', 'button', 'menu-button primary');
@@ -919,6 +928,13 @@ describe('UI-010 main menu and save slots', () => {
     expect(dom.el('menu-slots').classList.contains('hidden')).toBe(true);
     expect(dom.el('menu-main').classList.contains('hidden')).toBe(false);
     dom.el('menu-new-game').click();
+    // UI-086: New game opens the picker view inside the menu; Start game starts the game.
+    expect(menu.currentView).toBe('newgame');
+    expect(dom.el('menu-picker').classList.contains('hidden')).toBe(false);
+    expect(dom.el('menu-main').classList.contains('hidden')).toBe(true);
+    expect(calls.newGame).toBe(0);
+    expect(menu.isOpen).toBe(true);
+    findButton(dom.el('menu-picker-root'), 'start-game')!.click();
     expect(calls.newGame).toBe(1);
     expect(menu.isOpen).toBe(false);
     expect(menu.hasActiveGame).toBe(true);
@@ -1011,8 +1027,10 @@ describe('UI-010 main menu and save slots', () => {
     expect(menu.currentView).toBe('main');
     expect(dom.doc.activeElement).toBe(dom.el('menu-new-game'));
 
-    // Start a game, reopen via Menu, then Escape resumes and restores focus to Menu.
+    // Start a game through the picker, reopen via Menu, then Escape resumes and restores focus.
     dom.el('menu-new-game').click();
+    expect(menu.currentView).toBe('newgame');
+    findButton(dom.el('menu-picker-root'), 'start-game')!.click();
     expect(menu.isOpen).toBe(false);
     expect(menu.hasActiveGame).toBe(true);
     dom.el('btn-menu').click();
@@ -1042,6 +1060,9 @@ describe('UI-010 main menu and save slots', () => {
       'id="menu-settings-panel"',
       'id="menu-settings-back"',
       'id="menu-setting-help"',
+      'id="menu-picker"',
+      'id="menu-picker-root"',
+      'id="menu-goals"',
       'id="btn-menu"',
       'src="/src/main.ts"',
     ]) {
@@ -1088,7 +1109,9 @@ describe('UI-010 main menu and save slots', () => {
       'menu.close();',
       'menu.currentView',
       'menu.backToMain();',
-      'Simulation.newGame().state',
+      'startLiveScenario({',
+      'createLiveNewGameStart(options)',
+      'menu.setScenarioGoals(scenarioGoalsText(state));',
       'resetViewForState(',
     ]) {
       expect(main).toContain(token);

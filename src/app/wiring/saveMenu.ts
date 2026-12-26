@@ -2,10 +2,13 @@ import type { LiveViewController } from '../../render/liveView';
 import { tileCenterX, tileCenterZ } from '../../render/coords';
 import type { Renderer } from '../../render/renderer';
 import { hasSave, loadGame, saveGame } from '../../save';
+import { findScenarioDef } from '../../sim/rivals/runtime';
+import { startLiveScenario, type LiveScenarioSetup } from '../../sim/scenarios/live';
 import { Simulation } from '../../sim/simulation';
 import { findLandNearCenter } from '../../sim/terrain';
 import type { GameState } from '../../sim/types';
 import type { Hud } from '../../ui/hud';
+import type { NewGamePickerOptions } from '../../ui/panels/mapPicker';
 import { MenuController } from '../../ui/panels/menu';
 import { OnboardingGuide, PolishController, applyPolishToDocument } from '../../ui/panels/polish';
 import { SaveUiController } from '../../ui/panels/saveUi';
@@ -42,6 +45,35 @@ export let menu: MenuController;
 export let saveUi: SaveUiController | null = null;
 export let onboarding: OnboardingGuide | null = null;
 export let tutorialPanel: TutorialPanel | null = null;
+
+// UI-086: goals line for the menu and HUD from the scenario run stored on the game state.
+export function scenarioGoalsText(state: GameState): string | null {
+  const run = state.scenarioRun;
+  if (!run) return null;
+  const def = findScenarioDef(run.scenarioId);
+  const names = new Map<string, string>();
+  for (const goal of def?.goals ?? []) names.set(goal.id, goal.name);
+  const goals = run.goals.map((goal) => `${names.get(goal.id) ?? goal.id} (target ${goal.target})`);
+  const scenarioName = def?.name ?? run.scenarioId;
+  if (goals.length === 0) return `Scenario: ${scenarioName}. No goals.`;
+  return `Scenario: ${scenarioName}. Goals: ${goals.join('; ')}.`;
+}
+
+// UI-086: build the live new game through UI-071 startLiveScenario from the UI-072 choices.
+export function createLiveNewGameStart(options: NewGamePickerOptions): {
+  readonly state: GameState;
+  readonly message: string;
+} {
+  const setup: LiveScenarioSetup = startLiveScenario({
+    scenarioId: options.scenarioId,
+    difficulty: options.difficulty,
+    mapSize: options.mapSize,
+    seed: options.seed,
+  });
+  const goals = scenarioGoalsText(setup.state);
+  const message = goals ? `New game started. ${goals}` : 'New game started.';
+  return { state: setup.state, message };
+}
 
 export function saveGameFromHud(): void {
   const { sim, hud, getFleetCount } = deps;
@@ -94,6 +126,7 @@ export function handleLoad(): void {
   syncRootStateClasses();
   applyPolishToDocument(document);
   menu.setInGame(true);
+  menu.setScenarioGoals(scenarioGoalsText(sim.state));
   menu.close();
 }
 
@@ -133,6 +166,7 @@ export function resetViewForState(state: GameState, message: string): void {
   syncRootStateClasses();
   applyPolishToDocument(document);
   menu.setInGame(true);
+  menu.setScenarioGoals(scenarioGoalsText(state));
   menu.close();
   updateHoverVisual();
   if (message) {
@@ -146,9 +180,10 @@ export function wireSaveMenu(next: SaveMenuDeps): void {
   const { sim, renderer, hud, errorBoundary, keys, getLiveView } = deps;
   new PolishController();
   menu = new MenuController({
-    onNewGame: () => {
+    onNewGame: (options) => {
       const startNewGame = (): void => {
-        resetViewForState(Simulation.newGame().state, 'New game started.');
+        const start = createLiveNewGameStart(options);
+        resetViewForState(start.state, start.message);
       };
       if (onboarding) onboarding.beginNewGame(startNewGame);
       else startNewGame();

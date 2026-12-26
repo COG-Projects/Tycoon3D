@@ -8,6 +8,11 @@ import {
 import { formatDate } from '../../sim/date';
 import type { GameState } from '../../sim/types';
 import { formatMoney } from '../core/widgets';
+import {
+  createNewGamePickerPanel,
+  type NewGamePickerOptions,
+  type NewGamePickerPanel,
+} from './mapPicker';
 
 // UI-010 main menu and save slots.
 //
@@ -55,11 +60,11 @@ export interface MenuSettings {
 
 export const DEFAULT_MENU_SETTINGS: MenuSettings = Object.freeze({ showHelp: true });
 
-export type MenuView = 'main' | 'slots' | 'settings';
+export type MenuView = 'main' | 'slots' | 'settings' | 'newgame';
 export type SlotViewMode = 'load' | 'save';
 
 export interface MenuCallbacks {
-  readonly onNewGame: () => void;
+  readonly onNewGame: (options: NewGamePickerOptions) => void;
   readonly onLoadGame: (state: GameState, slot: number) => void;
   readonly onSaveSlot: (slot: number) => GameState | null;
   readonly onSaved?: () => void;
@@ -280,6 +285,9 @@ export class MenuController {
   private readonly mainView: HTMLElement;
   private readonly slotsView: HTMLElement;
   private readonly settingsView: HTMLElement;
+  private readonly pickerView: HTMLElement;
+  private readonly pickerRoot: HTMLElement;
+  private readonly picker: NewGamePickerPanel;
   private readonly resumeBtn: HTMLButtonElement;
   private readonly newGameBtn: HTMLButtonElement;
   private readonly loadGameBtn: HTMLButtonElement;
@@ -295,12 +303,14 @@ export class MenuController {
   private readonly menuButton: HTMLButtonElement;
   private readonly helpEl: HTMLElement | null;
   private readonly statusEl: HTMLElement | null;
+  private readonly goalsEl: HTMLElement | null;
 
   private settings: MenuSettings;
   private view: MenuView = 'main';
   private slotMode: SlotViewMode = 'load';
   private inGame = false;
   private lastFocused: HTMLElement | null = null;
+  private pickerMounted = false;
 
   constructor(callbacks: MenuCallbacks) {
     this.callbacks = callbacks;
@@ -309,6 +319,8 @@ export class MenuController {
     this.mainView = this.byId<HTMLElement>('menu-main');
     this.slotsView = this.byId<HTMLElement>('menu-slots');
     this.settingsView = this.byId<HTMLElement>('menu-settings-panel');
+    this.pickerView = this.byId<HTMLElement>('menu-picker');
+    this.pickerRoot = this.byId<HTMLElement>('menu-picker-root');
     this.resumeBtn = this.byId<HTMLButtonElement>('menu-resume');
     this.newGameBtn = this.byId<HTMLButtonElement>('menu-new-game');
     this.loadGameBtn = this.byId<HTMLButtonElement>('menu-load-game');
@@ -324,6 +336,17 @@ export class MenuController {
     this.menuButton = this.byId<HTMLButtonElement>('btn-menu');
     this.helpEl = this.doc.getElementById('help');
     this.statusEl = this.doc.getElementById('menu-status');
+    this.goalsEl = this.doc.getElementById('menu-goals');
+
+    // UI-086: the New Game picker view uses the UI-072 choices inside the main menu overlay.
+    this.picker = createNewGamePickerPanel({
+      onStart: (options) => {
+        this.startNewGame(options);
+      },
+      onCancel: () => {
+        this.backToMain();
+      },
+    });
 
     this.settings = readMenuSettings();
     this.settingsHelp.checked = this.settings.showHelp;
@@ -399,9 +422,18 @@ export class MenuController {
     this.setView('main');
   }
 
+  // Show the scenario goals line in the main menu. Null hides it (plain saves without goals).
+  setScenarioGoals(text: string | null): void {
+    const next = typeof text === 'string' && text.trim().length > 0 ? text.trim() : null;
+    if (this.goalsEl) {
+      this.goalsEl.textContent = next ?? '';
+      this.goalsEl.classList.toggle('hidden', next === null);
+    }
+  }
+
   private bind(): void {
     this.newGameBtn.addEventListener('click', () => {
-      this.startNewGame();
+      this.openNewGame();
     });
     this.resumeBtn.addEventListener('click', () => {
       this.resumeGame();
@@ -441,6 +473,7 @@ export class MenuController {
     this.mainView.classList.toggle('hidden', view !== 'main');
     this.slotsView.classList.toggle('hidden', view !== 'slots');
     this.settingsView.classList.toggle('hidden', view !== 'settings');
+    this.pickerView.classList.toggle('hidden', view !== 'newgame');
     if (view === 'main') {
       this.slotsMessage.textContent = '';
       this.settingsMessage.textContent = '';
@@ -471,7 +504,14 @@ export class MenuController {
       if (this.inGame && this.focusElement(this.resumeBtn)) return;
       if (this.focusElement(this.newGameBtn)) return;
     }
-    const viewEl = this.view === 'slots' ? this.slotsView : this.view === 'settings' ? this.settingsView : this.mainView;
+    const viewEl =
+      this.view === 'slots'
+        ? this.slotsView
+        : this.view === 'settings'
+          ? this.settingsView
+          : this.view === 'newgame'
+            ? this.pickerView
+            : this.mainView;
     const [first] = this.focusableElements(viewEl);
     this.focusElement(first ?? null);
   }
@@ -549,11 +589,21 @@ export class MenuController {
     this.settingsMessage.textContent = saved ? 'Settings saved.' : 'Settings changed for this session.';
   }
 
-  private startNewGame(): void {
+  // UI-086: New game opens the UI-072 picker view inside the main menu overlay.
+  private openNewGame(): void {
+    if (!this.pickerMounted) {
+      this.picker.mount(this.pickerRoot);
+      this.pickerMounted = true;
+    }
+    this.picker.open();
+    this.setView('newgame');
+  }
+
+  private startNewGame(options: NewGamePickerOptions): void {
     this.setInGame(true);
     this.setView('main');
     this.close();
-    this.callbacks.onNewGame();
+    this.callbacks.onNewGame(options);
   }
 
   private quitToMenu(): void {
