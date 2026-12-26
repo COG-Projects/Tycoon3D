@@ -367,7 +367,7 @@ describe('RIV-015 Rivals mount and refresh wiring', () => {
 
   test('index.html has a Rivals button that opens the shared panel host', () => {
     expect(html).toContain('id="btn-rivals" data-panel="rivals" aria-pressed="false"');
-    expect(html).toContain('title="Rivals leaderboard and market share">Rivals</button>');
+    expect(html).toContain('title="Rivals leaderboard and market share (J)">Rivals</button>');
     expect(html).toContain('id="hud-host"');
   });
 

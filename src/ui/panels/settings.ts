@@ -9,6 +9,7 @@ import {
   type KeybindActionId,
   type KeybindMap,
 } from './keybinds';
+import { applyLiveKeybinds } from './hudShell';
 
 // UI-012 settings and accessibility.
 //
@@ -463,6 +464,8 @@ export class SettingsController {
     this.applyDocumentPreferences();
     this.applySoundToDom();
     this.watchLayout();
+    // UI-085: show the live keybinds on the toolbar badges, titles and help text at start.
+    applyLiveKeybinds(this.keybinds, this.doc);
     this.callbacks.onApply?.(this.snapshotSettings(), SETTINGS_SECTIONS, true);
   }
 

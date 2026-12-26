@@ -1,4 +1,5 @@
 import './hudShell.css';
+import { formatKeyCode, type KeybindActionId, type KeybindManager } from './keybinds';
 
 // UI-019 live HUD shell and panel navigation. Plain TypeScript and DOM APIs only.
 //
@@ -52,6 +53,203 @@ export const HUD_PANEL_KEY_LABELS: Readonly<Record<HudPanelId, string>> = {
 
 export function isHudPanelId(value: unknown): value is HudPanelId {
   return typeof value === 'string' && (HUD_ALL_PANEL_IDS as readonly string[]).includes(value);
+}
+
+// UI-085 live keybind labels. Toolbar badges, panel titles, help text and button titles
+// read from the shared KeybindManager so a rebind or reset shows up in the live DOM.
+const TOOL_KEYBIND_ACTIONS: Readonly<Record<string, KeybindActionId>> = Object.freeze({
+  view: 'toolView',
+  road: 'toolRoad',
+  bulldoze: 'toolBulldoze',
+  depot: 'toolDepot',
+  station: 'toolStation',
+  buytruck: 'toolBuyTruck',
+  orders: 'toolOrders',
+  rail: 'toolRail',
+  dock: 'toolDock',
+  airport: 'toolAirport',
+});
+
+const TOOL_KEYBIND_SUFFIX: Readonly<Record<string, string>> = Object.freeze({
+  view: '',
+  road: ' — builds or removes a straight road line',
+  bulldoze: ' — removes a road, depot or truck stop',
+  depot: ' — {rotate} rotates before you place it',
+  station: ' — {rotate} rotates before you place it',
+  buytruck: ' — click a road tile or a matching depot (road depot, rail depot, boatyard or hangar)',
+  orders: ' — click a truck stop to add it to the orders',
+  rail: ' — build rail track, bridges, tunnels, stations and depots',
+  dock: ' — build docks and boatyards on the shore',
+  airport: ' — build airports and hangars on flat land',
+});
+
+const PANEL_BAR_ACTIONS: Readonly<Partial<Record<HudPanelId, KeybindActionId>>> = Object.freeze({
+  fleet: 'openFleet',
+  routes: 'openRoutes',
+  buy: 'openBuy',
+  alerts: 'openAlerts',
+  view: 'openView',
+});
+
+const TOP_BAR_PANEL_BUTTONS: Readonly<
+  Record<string, { readonly base: string; readonly action: KeybindActionId }>
+> = Object.freeze({
+  'btn-panels': { base: 'Open the overview panel', action: 'openView' },
+  'btn-finance': { base: 'Finance ledger and graphs', action: 'openFinance' },
+  'btn-rivals': { base: 'Rivals leaderboard and market share', action: 'openRivals' },
+  'btn-contracts': { base: 'Contracts: offers, progress and deadlines', action: 'openContracts' },
+});
+
+interface KeybindElement {
+  textContent?: string | null;
+  title?: string;
+  dataset?: Record<string, string | undefined>;
+  classList?: { contains?: (token: string) => boolean };
+  children?: ArrayLike<KeybindElement>;
+  setAttribute?: (name: string, value: string) => void;
+  querySelector?: (selector: string) => KeybindElement | null;
+  querySelectorAll?: (selector: string) => ArrayLike<KeybindElement>;
+}
+
+function keybindElementById(doc: Document | null, id: string): KeybindElement | null {
+  if (!doc) return null;
+  const get = (doc as unknown as { getElementById?: (id: string) => KeybindElement | null }).getElementById;
+  return typeof get === 'function' ? get.call(doc, id) : null;
+}
+
+function keybindQueryAll(root: KeybindElement | null, selector: string): KeybindElement[] {
+  if (!root || typeof root.querySelectorAll !== 'function') return [];
+  return Array.from(root.querySelectorAll(selector));
+}
+
+function setKeybindTitle(el: KeybindElement, title: string): void {
+  if (typeof el.setAttribute === 'function') el.setAttribute('title', title);
+  else el.title = title;
+}
+
+function findKeyBadge(button: KeybindElement): KeybindElement | null {
+  if (typeof button.querySelector === 'function') {
+    const badge = button.querySelector('.key');
+    if (badge) return badge;
+  }
+  for (const child of Array.from(button.children ?? [])) {
+    if (child.classList?.contains?.('key')) return child;
+  }
+  return null;
+}
+
+// Build the help keybind sentence from the live bindings. Default bindings keep the
+// familiar compact form ("1-7: tools.", "8: rail.", "9: dock.", "0: airport.").
+export function buildHelpKeybindText(keybinds: KeybindManager): string {
+  const key = (action: KeybindActionId): string => formatKeyCode(keybinds.codeFor(action));
+  // WASD order when the pan keys are the defaults.
+  const panLabels = [
+    key('cameraPanUp'),
+    key('cameraPanLeft'),
+    key('cameraPanDown'),
+    key('cameraPanRight'),
+  ];
+  const pan = panLabels.every((part) => part.length === 1) ? panLabels.join('') : panLabels.join(' / ');
+  const toolLabels = [
+    key('toolView'),
+    key('toolRoad'),
+    key('toolBulldoze'),
+    key('toolDepot'),
+    key('toolStation'),
+    key('toolBuyTruck'),
+    key('toolOrders'),
+  ];
+  const toolDigits = toolLabels.map((part) => (/^[0-9]$/.test(part) ? Number(part) : Number.NaN));
+  const contiguousTools = toolDigits.every(
+    (value, index) => Number.isInteger(value) && (index === 0 || value === (toolDigits[index - 1] ?? Number.NaN) + 1),
+  );
+  const tools = contiguousTools
+    ? `${toolLabels[0]}-${toolLabels[toolLabels.length - 1]}: tools.`
+    : `${key('toolView')}: view. ${key('toolRoad')}: road. ${key('toolBulldoze')}: bulldoze. ${key('toolDepot')}: build depot. ${key('toolStation')}: build truck stop. ${key('toolBuyTruck')}: buy truck. ${key('toolOrders')}: add order.`;
+  return [
+    `${pan} / arrows: pan (arrows move the tile cursor when it is on).`,
+    `${key('cameraRotateLeft')} / ${key('cameraRotateRight')}: rotate.`,
+    `${key('cameraTiltUp')} / ${key('cameraTiltDown')}: tilt.`,
+    'Wheel: zoom.',
+    `${key('toggleIsometric')}: isometric.`,
+    `${key('pause')}: pause (places at the tile cursor when it is on).`,
+    `${key('tileCursor')}: keyboard tile cursor.`,
+    `${key('tileCursorApply')}: place at the tile cursor.`,
+    tools,
+    `${key('toolRail')}: rail.`,
+    `${key('toolDock')}: dock.`,
+    `${key('toolAirport')}: airport.`,
+    `${key('roadBuild')}: road build.`,
+    `${key('roadRemove')}: road remove.`,
+    `${key('rotateBuilding')}: rotate building.`,
+    `${key('openFleet')}: fleet.`,
+    `${key('openRoutes')}: routes.`,
+    `${key('openBuy')}: buy vehicles.`,
+    `${key('openAlerts')}: alerts.`,
+    `${key('openView')}: overview.`,
+    `${key('openFinance')}: finance.`,
+    `${key('openContracts')}: contracts.`,
+    `${key('openRivals')}: rivals.`,
+    `${key('cancel')}: cancel or close.`,
+  ].join(' ');
+}
+
+// Update badges, button titles and the help keybind line from the live KeybindManager.
+export function applyLiveKeybinds(keybinds: KeybindManager, doc?: Document): void {
+  const target = doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!keybinds || !target) return;
+  const label = (action: KeybindActionId): string => formatKeyCode(keybinds.codeFor(action));
+  const rotateLabel = label('rotateBuilding');
+
+  const updateToolButton = (button: KeybindElement, tool: string): void => {
+    const action = TOOL_KEYBIND_ACTIONS[tool];
+    if (!action) return;
+    const keyLabel = label(action);
+    const badge = findKeyBadge(button);
+    if (badge) badge.textContent = keyLabel;
+    const suffix = (TOOL_KEYBIND_SUFFIX[tool] ?? '').replace('{rotate}', rotateLabel);
+    setKeybindTitle(button, `Shortcut: ${keyLabel}${suffix}`);
+  };
+
+  for (const toolbarId of ['toolbar', 'transport-toolbar']) {
+    for (const button of keybindQueryAll(keybindElementById(target, toolbarId), '[data-tool]')) {
+      const tool = button.dataset?.tool;
+      if (typeof tool === 'string') updateToolButton(button, tool);
+    }
+  }
+
+  const roadBuild = keybindElementById(target, 'road-mode-build');
+  if (roadBuild) setKeybindTitle(roadBuild, `Shortcut: ${label('roadBuild')}`);
+  const roadRemove = keybindElementById(target, 'road-mode-remove');
+  if (roadRemove) setKeybindTitle(roadRemove, `Shortcut: ${label('roadRemove')}`);
+  const orderAdd = keybindElementById(target, 'btn-order-add');
+  if (orderAdd) setKeybindTitle(orderAdd, `Shortcut: ${label('toolOrders')}`);
+
+  for (const button of keybindQueryAll(keybindElementById(target, 'speed-controls'), '[data-speed="0"]')) {
+    setKeybindTitle(button, `Pause (${label('pause')})`);
+  }
+
+  for (const button of keybindQueryAll(keybindElementById(target, 'panel-bar'), '[data-panel]')) {
+    const panelId = button.dataset?.panel;
+    if (!isHudPanelId(panelId)) continue;
+    const action = PANEL_BAR_ACTIONS[panelId];
+    if (!action) continue;
+    const keyLabel = label(action);
+    const badge = findKeyBadge(button);
+    if (badge) badge.textContent = keyLabel;
+    setKeybindTitle(button, `${HUD_PANEL_TITLES[panelId]} (${keyLabel})`);
+  }
+
+  for (const [id, info] of Object.entries(TOP_BAR_PANEL_BUTTONS)) {
+    const button = keybindElementById(target, id);
+    if (button) setKeybindTitle(button, `${info.base} (${label(info.action)})`);
+  }
+
+  const closeBtn = keybindElementById(target, 'hud-host-close');
+  if (closeBtn) setKeybindTitle(closeBtn, `Close panel (${label('cancel')})`);
+
+  const help = keybindElementById(target, 'help-keybinds');
+  if (help) help.textContent = buildHelpKeybindText(keybinds);
 }
 
 export type HudPanelRenderer = (body: HTMLElement, panelId: HudPanelId) => void | (() => void);
