@@ -17,7 +17,7 @@ import { recordMaintenanceExpense } from '../economy/ledger';
 import { calculateRoadUpkeepCost, getRoadSurfaceCounts } from '../roads/maintenance';
 import { advanceLiveTownDemand } from '../towns/demand';
 import { tickLiveRivals } from '../rivals/liveTick';
-import { tickLiveFleet } from '../fleet/liveTick';
+import { forceSellVehicleForInsolvency, tickLiveFleet } from '../fleet/liveTick';
 import { findTruckMirror, getLiveTruckView } from '../fleet/state';
 import { isStationActive } from './queries';
 import type { SimContext } from './state';
@@ -119,20 +119,35 @@ export function tick(ctx: SimContext): void {
     s.tickInDay = 0;
     s.day++;
     dayRolled = true;
+    // ECO-011 insolvency rule: forced sale, with daily costs stopping at zero. When cash can
+    // cover a vehicle's daily running cost it is charged normally. When cash cannot cover it,
+    // the vehicle is sold at its wear-based resale value without needing a depot, the resale
+    // is credited to cash through a vehicle_sale ledger entry, and the running cost is waived.
+    // The resale cash is the recovery path: the player can rebuild, and cash never drains into
+    // a dead end. Without a fleet mirror or a resale value the cost is waived as well.
     const liveTruck = getLiveTruckView(s);
     if (liveTruck) {
       const cost = getTruckType(liveTruck.typeId).runningCostPerDay;
-      s.money -= cost;
-      liveTruck.runningCostTotal += cost;
+      if (cost > 0) {
+        if (s.money < cost) {
+          const mirror = findTruckMirror(s);
+          if (mirror) forceSellVehicleForInsolvency(s, mirror);
+        } else {
+          s.money -= cost;
+          liveTruck.runningCostTotal += cost;
+        }
+      }
     }
     // ECO-025: charge one game day of road upkeep on every day rollover through the
     // ECO-022 helper. No roads or a zero charge leaves cash and ledger unchanged.
+    // ECO-011: upkeep stops at zero, so it never takes cash below zero.
     const roadCounts = getRoadSurfaceCounts(s);
     const roadUpkeep = calculateRoadUpkeepCost(roadCounts, 1);
-    if (roadUpkeep > 0) {
+    const upkeepCharge = Math.min(roadUpkeep, Math.max(0, s.money));
+    if (upkeepCharge > 0) {
       const roadTiles = roadCounts.dirt + roadCounts.paved + roadCounts.highway;
       recordMaintenanceExpense(s, {
-        amount: roadUpkeep,
+        amount: upkeepCharge,
         refId: null,
         note: `Daily road upkeep for ${roadTiles} tile(s)`,
       });

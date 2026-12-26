@@ -4,7 +4,8 @@ import type { Orientation } from '../../data/orientation';
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { SIM_CARGO_TYPES, getSimCargo } from '../cargo/types';
-import { recordDeliveryIncome } from '../economy/ledger';
+import { recordDeliveryIncome, recordVehicleSale } from '../economy/ledger';
+import { quoteVehicleResale } from '../economy/resale';
 import { recordLiveContractDelivery } from '../economy/contracts';
 import {
   recordRuntimeDelivery,
@@ -22,6 +23,13 @@ import type { AlertStopInfo } from './alerts';
 import type { SimContext } from '../core/state';
 import { advanceRefits } from './refit';
 import { applyVehicleWear, getVehicleReliability, runReliabilityCheck } from './service';
+import {
+  findTruckMirror,
+  getFleetFromGameState,
+  getLiveTruckView,
+  removeVehicle,
+  setLiveTruckView,
+} from './state';
 import {
   DEFAULT_MOVEMENT_HANDLERS,
   beginTruckRoadTick,
@@ -1091,6 +1099,33 @@ function createLiveStopService(ctx: SimContext, definitions: readonly Stop[]): S
   };
 }
 
+// ECO-011 insolvency rule: forced sale. When cash cannot cover a vehicle's daily running cost,
+// the vehicle is sold at its wear-based resale value without needing a depot. The resale value
+// is credited to cash through one vehicle_sale ledger entry, the vehicle leaves the fleet and
+// its groups, and its running cost is waived. The resale cash is the recovery path: the player
+// can rebuild, and daily costs never drain cash into a dead end. Returns true when the vehicle
+// was sold; returns false when it has no resale value, in which case the cost is waived too.
+export function forceSellVehicleForInsolvency(state: GameState, vehicle: VehicleState): boolean {
+  const quote = quoteVehicleResale(vehicle, LIVE_VEHICLE_REGISTRY);
+  if (!quote.ok || quote.resale <= 0) return false;
+  // Clear the legacy truck view first so the next sync does not bring the truck back.
+  const mirror = getLiveTruckView(state) !== null ? findTruckMirror(state) : null;
+  if (mirror !== null && mirror.id === vehicle.id) setLiveTruckView(state, null);
+  const removed = removeVehicle(getFleetFromGameState(state), vehicle.id);
+  if (!removed) return false;
+  try {
+    recordVehicleSale(state, {
+      amount: quote.resale,
+      refId: removed.id,
+      note: `Forced sale ${removed.name}`.slice(0, 200),
+    });
+  } catch {
+    // A state without a valid ledger still gets the cash so the player can recover.
+    state.money += quote.resale;
+  }
+  return true;
+}
+
 // Advance the live fleet by one tick. The legacy truck mirror is ticked by advanceTruck and is
 // skipped here.
 export function tickLiveFleet(
@@ -1130,8 +1165,15 @@ export function tickLiveFleet(
       const baseCost = fleetVehicleRunningCostPerDay(vehicle);
       const cost = vehicle.status === 'paused' ? baseCost / 2 : baseCost;
       if (cost > 0) {
-        state.money -= cost;
-        vehicle.runningCostTotal += cost;
+        if (state.money < cost) {
+          // ECO-011 insolvency rule: forced sale. Cash cannot cover the running cost, so the
+          // vehicle is sold at resale value without a depot and the cost is waived.
+          forceSellVehicleForInsolvency(state, vehicle);
+          if (!state.vehicles.includes(vehicle)) continue;
+        } else {
+          state.money -= cost;
+          vehicle.runningCostTotal += cost;
+        }
       }
       const distance = runtime.dayDistance.get(vehicle.id) ?? 0;
       runtime.dayDistance.set(vehicle.id, 0);
@@ -1145,7 +1187,7 @@ export function tickLiveFleet(
     // is checked on its own so malformed data or an unknown type never skips the check for
     // the rest of the fleet.
     for (const vehicle of vehicles) {
-      if (vehicle.status === 'sold') continue;
+      if (vehicle.status === 'sold' || !state.vehicles.includes(vehicle)) continue;
       try {
         const checked = { ...state, vehicles: [vehicle] } as GameState;
         runReliabilityCheck(checked, state.day, { registry: LIVE_VEHICLE_REGISTRY });
@@ -1178,15 +1220,17 @@ export function tickLiveFleet(
     stopService: createLiveStopService(ctx, definitions),
   };
 
+  // A vehicle force-sold at the day rollover is gone and takes no action this tick.
+  const liveVehicles = vehicles.filter((vehicle) => state.vehicles.includes(vehicle));
   const beforeTiles = new Map<number, TileCoord>();
   runtime.arrivedThisTick.clear();
-  for (const vehicle of vehicles) {
+  for (const vehicle of liveVehicles) {
     beforeTiles.set(vehicle.id, { x: vehicle.tile.x, y: vehicle.tile.y });
     runtime.tickStartTile.set(vehicle.id, { x: vehicle.tile.x, y: vehicle.tile.y });
   }
 
   const fleet = { routes: state.routes as readonly Route[], groups: state.groups };
-  for (const vehicle of vehicles) {
+  for (const vehicle of liveVehicles) {
     const world = vehicle.transport === 'train' ? railWorld : roadWorld;
     tickFleet([vehicle], fleet, runtime.machines, world, options);
   }
@@ -1194,7 +1238,7 @@ export function tickLiveFleet(
   // Mileage follows real tile movement; it feeds daily wear. Real driven tiles also add up to
   // the next stop leg (FLT-029). A vehicle served at a stop this tick already counted its
   // arrival tick in the leg, so it is not added a second time.
-  for (const vehicle of vehicles) {
+  for (const vehicle of liveVehicles) {
     const before = beforeTiles.get(vehicle.id);
     if (!before) continue;
     const distance = Math.abs(vehicle.tile.x - before.x) + Math.abs(vehicle.tile.y - before.y);
