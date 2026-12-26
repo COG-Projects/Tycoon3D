@@ -25,7 +25,7 @@ import {
 
 function draftContent(
   id: string,
-  opts: { deps?: string[]; write_paths?: string[]; title?: string; sweep?: boolean } = {},
+  opts: { deps?: string[]; write_paths?: string[]; title?: string; sweep?: boolean; integration?: boolean } = {},
 ): string {
   return renderCardContent({
     card_id: id,
@@ -37,6 +37,7 @@ function draftContent(
     write_paths: opts.write_paths ?? [`src/pool/${id}.ts`],
     acceptance: ['checks pass'],
     ...(opts.sweep ? { sweep: true } : {}),
+    ...(opts.integration ? { integration: true } : {}),
   });
 }
 
@@ -161,6 +162,135 @@ describe('v5 reviewer pool work and card sync (C7)', () => {
       scope_digest: env.c.cardView('POOL-001').scope_digest,
     });
     expect(lock.cards['POOL-002']).toEqual({ sha256: draft.sha256, scope_digest: draft.scope_digest });
+    env.close();
+  });
+
+  test('pool approve rejects a non-integration draft that overlaps a non-integration board card in any status', () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    const cases = [
+      { card: 'OVR-001', draft: 'DRF-101', status: 'ready', path: 'src/pool/ready-overlap.ts' },
+      { card: 'OVR-002', draft: 'DRF-102', status: 'blocked', path: 'src/pool/blocked-overlap.ts' },
+      { card: 'OVR-003', draft: 'DRF-103', status: 'accepted', path: 'src/pool/accepted-overlap.ts' },
+    ] as const;
+    for (const entry of cases) {
+      env.c.addCard({ id: entry.card, scope: [entry.path], status: entry.status });
+      const draft = env.c.proposeCard(REVIEWER, { content: draftContent(entry.draft, { write_paths: [entry.path] }) });
+      const error = expectCoordinatorError(() => env.c.approveDraft(REVIEWER, draft.draft_id), 'SCOPE_VIOLATION');
+      expect(error.message).toContain(entry.card);
+      expect(error.message).toContain(entry.path);
+      expect(env.c.getDraft(REVIEWER, draft.draft_id).state).toBe('proposed');
+    }
+    env.close();
+  });
+
+  test('pool approve rejects literal parent/child write-path coverage in both directions', () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'OVR-401', scope: ['src/pool/dir'] });
+    const child = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-501', { write_paths: ['src/pool/dir/file.ts'] }) });
+    const childError = expectCoordinatorError(() => env.c.approveDraft(REVIEWER, child.draft_id), 'SCOPE_VIOLATION');
+    expect(childError.message).toContain('OVR-401');
+    expect(childError.message).toContain('src/pool/dir/file.ts');
+
+    env.c.addCard({ id: 'OVR-402', scope: ['src/pool/tree/file.ts'] });
+    const parent = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-502', { write_paths: ['src/pool/tree'] }) });
+    const parentError = expectCoordinatorError(() => env.c.approveDraft(REVIEWER, parent.draft_id), 'SCOPE_VIOLATION');
+    expect(parentError.message).toContain('OVR-402');
+    expect(parentError.message).toContain('src/pool/tree/file.ts');
+
+    const draftParent = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-503', { write_paths: ['src/pool/drafts-dir'] }) });
+    const draftChild = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-504', { write_paths: ['src/pool/drafts-dir/child.ts'] }) });
+    const draftError = expectCoordinatorError(() => env.c.approveDraft(REVIEWER, draftChild.draft_id), 'SCOPE_VIOLATION');
+    expect(draftError.message).toContain('DRF-503');
+    expect(draftError.message).toContain('src/pool/drafts-dir/child.ts');
+    expect(env.c.getDraft(REVIEWER, draftParent.draft_id).state).toBe('proposed');
+    expect(env.c.getDraft(REVIEWER, draftChild.draft_id).state).toBe('proposed');
+    env.close();
+  });
+
+  test('pool approve rejects a non-integration draft that overlaps a proposed or approved draft', () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    const proposed = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-201', { write_paths: ['src/pool/proposed-shared.ts'] }) });
+    const overlapping = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-202', { write_paths: ['src/pool/proposed-shared.ts'] }) });
+    const proposedError = expectCoordinatorError(() => env.c.approveDraft(REVIEWER, overlapping.draft_id), 'SCOPE_VIOLATION');
+    expect(proposedError.message).toContain('DRF-201');
+    expect(proposedError.message).toContain(`draft ${proposed.draft_id}`);
+    expect(proposedError.message).toContain('src/pool/proposed-shared.ts');
+    expect(env.c.getDraft(REVIEWER, overlapping.draft_id).state).toBe('proposed');
+
+    const approved = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-203', { write_paths: ['src/pool/approved-shared.ts'] }) });
+    expect(env.c.approveDraft(REVIEWER, approved.draft_id).state).toBe('approved');
+    const later = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-204', { write_paths: ['src/pool/approved-shared.ts'] }) });
+    const approvedError = expectCoordinatorError(() => env.c.approveDraft(REVIEWER, later.draft_id), 'SCOPE_VIOLATION');
+    expect(approvedError.message).toContain('DRF-203');
+    expect(approvedError.message).toContain(`draft ${approved.draft_id}`);
+    expect(approvedError.message).toContain('src/pool/approved-shared.ts');
+    expect(env.c.getDraft(REVIEWER, later.draft_id).state).toBe('proposed');
+    env.close();
+  });
+
+  test('pool approve allows overlapping drafts with integration: true and non-overlapping drafts', () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'OVR-301', scope: ['src/pool/card-shared.ts'] });
+    const cardDraft = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-301', { write_paths: ['src/pool/card-shared.ts'] }) });
+    expectCoordinatorError(() => env.c.approveDraft(REVIEWER, cardDraft.draft_id), 'SCOPE_VIOLATION');
+    const integrationDraft = env.c.proposeCard(REVIEWER, {
+      content: draftContent('DRF-302', { write_paths: ['src/pool/card-shared.ts'], integration: true }),
+    });
+    expect(env.c.approveDraft(REVIEWER, integrationDraft.draft_id).state).toBe('approved');
+
+    const openDraft = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-303', { write_paths: ['src/pool/draft-shared.ts'] }) });
+    const integrationOverDraft = env.c.proposeCard(REVIEWER, {
+      content: draftContent('DRF-304', { write_paths: ['src/pool/draft-shared.ts'], integration: true }),
+    });
+    expect(env.c.approveDraft(REVIEWER, integrationOverDraft.draft_id).state).toBe('approved');
+    expect(env.c.getDraft(REVIEWER, openDraft.draft_id).state).toBe('proposed');
+
+    const freeDraft = env.c.proposeCard(REVIEWER, { content: draftContent('DRF-305', { write_paths: ['src/pool/free.ts'] }) });
+    expect(env.c.approveDraft(REVIEWER, freeDraft.draft_id).state).toBe('approved');
+
+    // A board card whose card file says integration: true does not block an overlapping draft.
+    const repoDir = tempDir('v5-integration-repo-');
+    mkdirSync(join(repoDir, 'docs', 'backlog'), { recursive: true });
+    writeFileSync(
+      join(repoDir, 'docs', 'backlog', 'INT-001.md'),
+      draftContent('INT-001', { integration: true, write_paths: ['src/pool/integrated.ts'] }),
+      'utf8',
+    );
+    const env2 = makeEnv({ repoDir });
+    seedSlots(env2.c);
+    seedManifest(env2.c);
+    env2.c.addCard({ id: 'INT-001', scope: ['src/pool/integrated.ts'] });
+    env2.c.addCard({ id: 'INT-002', scope: ['src/main.ts'] });
+    const overIntegration = env2.c.proposeCard(REVIEWER, { content: draftContent('DRF-401', { write_paths: ['src/pool/integrated.ts'] }) });
+    expect(env2.c.approveDraft(REVIEWER, overIntegration.draft_id).state).toBe('approved');
+    // A hot-path card without a card file (tests) is inferred integration as well.
+    const overHot = env2.c.proposeCard(REVIEWER, { content: draftContent('DRF-402', { write_paths: ['src/main.ts'] }) });
+    expect(env2.c.approveDraft(REVIEWER, overHot.draft_id).state).toBe('approved');
+    env2.close();
+    env.close();
+  });
+
+  test('split can create integration: true drafts that share src/main.ts with each other and their source card', () => {
+    const env = makeEnv();
+    seedSlots(env.c);
+    seedManifest(env.c);
+    env.c.addCard({ id: 'SPL-201', scope: ['src/main.ts'] });
+    const split = env.c.splitCard(REVIEWER, 'SPL-201', {
+      drafts: [
+        { content: draftContent('SPL-202', { write_paths: ['src/main.ts'], integration: true }) },
+        { content: draftContent('SPL-203', { write_paths: ['src/main.ts', 'src/pool/part.ts'], integration: true }) },
+      ],
+    });
+    expect(env.c.approveDraft(REVIEWER, split.drafts[0].draft_id).state).toBe('approved');
+    expect(env.c.approveDraft(REVIEWER, split.drafts[1].draft_id).state).toBe('approved');
     env.close();
   });
 

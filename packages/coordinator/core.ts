@@ -45,6 +45,7 @@ import {
 import { cardBranchName } from './worktrees';
 import {
   foldPath,
+  isGlob,
   manifestDigest,
   pathMatches,
   pathsOverlap,
@@ -56,10 +57,12 @@ import {
   validateScopePattern,
 } from './paths';
 import { redactSecrets } from './redact';
-import { loadCardDefinitions, parseCardDefinition } from './cards';
+import { loadCardDefinitions, parseCardDefinition, type CardDefinition } from './cards';
+import { isIntegrationV5 } from './conflicts';
 import {
   DRAFT_STATES,
   buildLockText,
+  findWritePathOverlap,
   renderCardContent,
   unlockCounts,
   validateDraftContent,
@@ -3413,6 +3416,72 @@ export class Coordinator {
     return this.draftView(row);
   }
 
+  /**
+   * Card-file integration flags from the canonical checkout, when available.
+   * Without readable card files (tests, missing checkout), the caller falls
+   * back to scope shape and hot paths.
+   */
+  private cardIntegrationFlagsLocked(): Map<string, boolean> {
+    const flags = new Map<string, boolean>();
+    if (!this.repoDir) return flags;
+    try {
+      for (const definition of loadCardDefinitions(path.join(this.repoDir, 'docs', 'backlog'))) {
+        flags.set(definition.id, definition.integration);
+      }
+    } catch {
+      // No readable docs/backlog directory; use the scope inference instead.
+    }
+    return flags;
+  }
+
+  /**
+   * Reject a non-integration draft whose write paths overlap a non-integration
+   * card on the board (any status) or another open (proposed/approved) draft.
+   * Mirrors the board verify rule so a bad draft fails at approve time, not in
+   * the sync PR. Integration drafts and integration targets are exempt.
+   */
+  private assertDraftNoNonIntegrationOverlapLocked(draftId: number, definition: CardDefinition): void {
+    if (definition.integration) return;
+    const otherDrafts = this.db
+      .query("SELECT id, card_id, content FROM card_drafts WHERE state IN ('proposed', 'approved') AND id != ? ORDER BY id ASC")
+      .all(draftId) as Array<{ id: number; card_id: string; content: string }>;
+    for (const other of otherDrafts) {
+      let otherDefinition: CardDefinition;
+      try {
+        otherDefinition = parseCardDefinition(other.content, `${other.card_id}.md`);
+      } catch {
+        continue;
+      }
+      if (otherDefinition.integration) continue;
+      const overlap = findWritePathOverlap(definition.writePaths, otherDefinition.writePaths);
+      if (!overlap) continue;
+      throw new CoordinatorError(
+        'SCOPE_VIOLATION',
+        `draft ${definition.id} overlaps non-integration draft ${other.id} (${other.card_id}) at ${overlap.shared}; set integration: true or change the write paths`,
+        { draft_id: other.id, card_id: other.card_id, path: overlap.shared, draft_path: overlap.mine, other_path: overlap.theirs },
+      );
+    }
+    const fileFlags = this.cardIntegrationFlagsLocked();
+    const cards = this.db.query('SELECT id, scope FROM cards ORDER BY id').all() as Array<{ id: string; scope: string }>;
+    for (const card of cards) {
+      const scope = parseJson<string[]>(card.scope, []);
+      let integration = fileFlags.get(card.id);
+      if (integration === undefined) {
+        integration =
+          scope.some((pattern) => isGlob(foldPath(pattern))) ||
+          isIntegrationV5({ integration: false, writePaths: scope });
+      }
+      if (integration) continue;
+      const overlap = findWritePathOverlap(definition.writePaths, scope);
+      if (!overlap) continue;
+      throw new CoordinatorError(
+        'SCOPE_VIOLATION',
+        `draft ${definition.id} overlaps non-integration card ${card.id} at ${overlap.shared}; set integration: true or change the write paths`,
+        { card_id: card.id, path: overlap.shared, draft_path: overlap.mine, card_path: overlap.theirs },
+      );
+    }
+  }
+
   approveDraft(slotId: string, draftId: number, input: { note?: string } = {}): any {
     return this.writeTx(() => {
       this.requireReviewerSlot(slotId);
@@ -3422,7 +3491,8 @@ export class Coordinator {
       if (this.cardRow(row.card_id)) throw new CoordinatorError('CARD_STATE', `card ${row.card_id} already exists`);
       const other = this.openDraftForCardLocked(row.card_id, draftId);
       if (other) throw new CoordinatorError('CARD_STATE', `card ${row.card_id} already has open draft ${other.id}`);
-      validateDraftContent(row.content, []);
+      const validated = validateDraftContent(row.content, []);
+      this.assertDraftNoNonIntegrationOverlapLocked(draftId, validated.definition);
       const nowV = this.now();
       const note = typeof input.note === 'string' ? input.note.slice(0, 2000) : null;
       this.db
