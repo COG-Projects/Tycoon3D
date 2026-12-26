@@ -16,6 +16,7 @@ import {
   hudShell,
   orderWiring,
   refreshLiveFleetAlerts,
+  refreshOverviewPanel,
   refreshRivalsPanelForFrame,
   refreshRouteFinance,
   refreshRouteTemplates,
@@ -51,6 +52,7 @@ let lastTutorialUpdate = 0;
 let lastFinanceUpdate = 0;
 let lastRouteFinanceUpdate = 0;
 let lastFleetAlertsUpdate = 0;
+let lastOverviewUpdate = 0;
 
 function updateTutorialPanel(): void {
   const tutorialPanel = deps.getTutorialPanel();
@@ -141,6 +143,13 @@ function frame(now: number): void {
       if (now - lastFleetAlertsUpdate < 500) return;
       lastFleetAlertsUpdate = now;
       refreshLiveFleetAlerts();
+    });
+    errorBoundary.run('frame.overview', () => {
+      // UI-082: keep the open Overview minimap and map mode row live at two updates per second.
+      if (hudShell?.getActivePanel() !== 'view') return;
+      if (now - lastOverviewUpdate < 500) return;
+      lastOverviewUpdate = now;
+      refreshOverviewPanel();
     });
     // ECO-014: keep the open Contracts panel live for delivery progress and deadlines.
     contractsWiring?.refreshFrame(now);
