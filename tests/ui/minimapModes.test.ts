@@ -455,4 +455,97 @@ describe('UI-063 minimap camera pan callback', () => {
       expect(root.children.length).toBe(0);
     });
   });
+
+  test('CSS-scaled canvas clicks map through the bounding rect', () => {
+    withFakeDocument(() => {
+      const sim = minimapSim();
+      const size = sim.state.mapSize;
+      const pans: TileCoord[] = [];
+      const navigations: TileCoord[] = [];
+      const controller = createMinimapController({
+        canvasSize: 160,
+        onPan: (tile) => pans.push(tile),
+        onNavigate: (tile) => navigations.push(tile),
+      });
+      const root = fakeEl();
+      controller.mount(root as unknown as HTMLElement);
+      controller.update({ sim });
+
+      const canvas = controller.getCanvas() as unknown as FakeElement;
+      expect(canvas.width).toBe(160);
+      expect(canvas.height).toBe(160);
+      // The Overview panel styles the 160 pixel canvas at 320 x 320 CSS px, offset from
+      // the viewport corner. offsetX/offsetY (CSS pixels) would pick the wrong tile.
+      canvas.getBoundingClientRect = () => ({ left: 20, top: 10, width: 320, height: 320 });
+
+      const center = { x: Math.floor((80 / 160) * size), y: Math.floor((80 / 160) * size) };
+      canvas.click({ clientX: 20 + 160, clientY: 10 + 160, offsetX: 160, offsetY: 160 });
+      expect(pans).toEqual([center]);
+      expect(navigations).toEqual([center]);
+
+      const quarter = {
+        x: Math.floor((40 / 160) * size),
+        y: Math.floor((120 / 160) * size),
+      };
+      canvas.click({ clientX: 20 + 80, clientY: 10 + 240, offsetX: 40, offsetY: 120 });
+      expect(pans).toEqual([center, quarter]);
+      expect(navigations).toEqual([center, quarter]);
+
+      // One callback pair per valid click.
+      expect(pans.length).toBe(2);
+      expect(navigations.length).toBe(2);
+
+      controller.unmount();
+      expect(root.children.length).toBe(0);
+    });
+  });
+
+  test('offsetX and offsetY clicks still work when the bounding rect is missing or has no size', () => {
+    withFakeDocument(() => {
+      const sim = minimapSim();
+      const size = sim.state.mapSize;
+      const pans: TileCoord[] = [];
+      const navigations: TileCoord[] = [];
+      const controller = createMinimapController({
+        canvasSize: 160,
+        onPan: (tile) => pans.push(tile),
+        onNavigate: (tile) => navigations.push(tile),
+      });
+      const root = fakeEl();
+      controller.mount(root as unknown as HTMLElement);
+      controller.update({ sim });
+
+      const canvas = controller.getCanvas() as unknown as FakeElement;
+      const expected = {
+        x: Math.floor((80 / 160) * size),
+        y: Math.floor((40 / 160) * size),
+      };
+
+      // A rect with no size (hidden canvas) keeps mapping offset pixels.
+      canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 });
+      canvas.click({ clientX: 5, clientY: 5, offsetX: 80, offsetY: 40 });
+      expect(pans).toEqual([expected]);
+      expect(navigations).toEqual([expected]);
+
+      // A missing rect keeps mapping offset pixels too.
+      canvas.getBoundingClientRect = () => null as unknown as DOMRect;
+      canvas.click({ clientX: 5, clientY: 5, offsetX: 80, offsetY: 40 });
+      expect(pans).toEqual([expected, expected]);
+      expect(navigations).toEqual([expected, expected]);
+
+      // A meaningful rect still works as the fallback when offset pixels are absent.
+      canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 160, height: 160 });
+      canvas.click({ clientX: 80, clientY: 40 });
+      expect(pans).toEqual([expected, expected, expected]);
+      expect(navigations).toEqual([expected, expected, expected]);
+
+      // A click with no usable position does nothing.
+      canvas.click({});
+      expect(pans.length).toBe(3);
+      expect(navigations.length).toBe(3);
+
+      controller.unmount();
+      expect(root.children.length).toBe(0);
+    });
+  });
 });
