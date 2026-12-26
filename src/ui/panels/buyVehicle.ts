@@ -3,6 +3,7 @@ import { SETTINGS } from '../../data/settings';
 import { dateFromDay } from '../../sim/date';
 import { listAirports } from '../../sim/air/airports';
 import { buyVehicle } from '../../sim/fleet/actions';
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Depot, DepotKind, TransportKind } from '../../sim/fleet/types';
 import { listRailDepots } from '../../sim/rail/depots';
 import type { GameState, TileCoord, ActionResult } from '../../sim/types';
@@ -298,7 +299,7 @@ export function checkBuyAtTile(
     };
   }
   if (selection.transport === 'truck' && hasRoadAt(state, tile.x, tile.y)) {
-    if (state.truck) {
+    if (getLiveTruckView(state)) {
       return {
         ok: false,
         error: 'You already have a truck. Click a road depot to add another vehicle.',

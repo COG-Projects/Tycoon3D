@@ -5,7 +5,7 @@ import {
   updateGroupOrder,
 } from '../../sim/fleet/groups';
 import type { GroupActionResult } from '../../sim/fleet/groups';
-import { findTruckMirror } from '../../sim/fleet/state';
+import { findTruckMirror, getLiveTruckView } from '../../sim/fleet/state';
 import type { VehicleState } from '../../sim/fleet/types';
 import {
   addPlanOrder,
@@ -64,8 +64,9 @@ import {
 // the panel shows it and keeps the old plan.
 //
 // The legacy single truck mirror route also exists in the fleet. Its edits are mirrored back to
-// state.truck.orders so the legacy single-truck order list keeps working. The legacy truck only
-// knows the load and full rules, so other rules are refused with a clear message on that route.
+// the live truck view's order list so the legacy single-truck order list keeps working. The legacy
+// truck only knows the load and full rules, so other rules are refused with a clear message on
+// that route.
 
 export interface OrderWiringHost {
   readonly sim: Simulation;
@@ -778,8 +779,8 @@ export class OrderWiringController {
 
   // Validate and commit a replacement order list for one route's own plan: legacy truck mirror,
   // conditional rules, vehicle order indexes and the host edit callback. The legacy truck mirror
-  // must change first: reading the live fleet syncs the mirror route from state.truck.orders,
-  // so both lists change before any fleet access.
+  // must change first: reading the live fleet syncs the mirror route from the live truck view's
+  // orders, so both lists change before any fleet access.
   private applyRouteOrders(
     route: Route,
     nextOrders: RouteOrder[],
@@ -803,7 +804,7 @@ export class OrderWiringController {
       else delete (route as unknown as { conditionalOrders?: unknown }).conditionalOrders;
     }
     if (truckOrders !== null) {
-      const truck = this.sim.state.truck;
+      const truck = getLiveTruckView(this.sim.state);
       if (truck) {
         truck.orders = truckOrders;
         truck.currentOrder = reconcileOrderIndex(previousOrders, route.orders, truck.currentOrder);
@@ -817,7 +818,7 @@ export class OrderWiringController {
   // Truck order list for the legacy single truck mirror route, or an error when a rule does not
   // fit the legacy list, or null when this route is not the mirror route.
   private legacyTruckOrdersFor(route: Route, nextOrders: readonly RouteOrder[]): TruckOrder[] | string | null {
-    if (!this.sim.state.truck) return null;
+    if (!getLiveTruckView(this.sim.state)) return null;
     if (this.truckMirrorRouteId() !== route.id) return null;
     const mapped: TruckOrder[] = [];
     for (const order of nextOrders) {

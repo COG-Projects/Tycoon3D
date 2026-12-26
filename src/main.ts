@@ -44,6 +44,7 @@ import { createLiveErrorBoundary, wireSim } from './app/wiring/sim';
 import { tileCenterX, tileCenterZ } from './render/coords';
 import { LiveViewController } from './render/liveView';
 import { hasSave } from './save';
+import { getLiveTruckView } from './sim/fleet/state';
 import { Simulation } from './sim/simulation';
 import { findLandNearCenter } from './sim/terrain';
 import { wireHudEvents } from './ui/appWiring';
@@ -87,7 +88,7 @@ const hud = new Hud({
     }),
   onOrderAdd: () =>
     errorBoundary.run('hud.onOrderAdd', () => {
-      if (!sim.state.truck) return;
+      if (!getLiveTruckView(sim.state)) return;
       if (tool !== 'orders') setTool('orders');
       else hud.toast('Click a truck stop (or its road entry tile) to add an order.', 'info');
     }),

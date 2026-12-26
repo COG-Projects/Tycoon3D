@@ -1,3 +1,4 @@
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { DepotKind } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
 import type { DwellReason } from '../../sim/types';
@@ -38,7 +39,7 @@ export function readHudSnapshot(sim: Simulation): HudSnapshot {
   const snapshot = readUiState(sim);
   return Object.freeze({
     ...snapshot,
-    truckDwellReason: snapshot.truck ? (sim.state.truck?.dwellReason ?? null) : null,
+    truckDwellReason: snapshot.truck ? (getLiveTruckView(sim.state)?.dwellReason ?? null) : null,
   });
 }
 
