@@ -83,6 +83,38 @@ export function isWaterTile(
   return isWaterHeight(heights[y * mapSize + x]);
 }
 
+// Private fast-path helpers. Callers must validate the terrain once with
+// isValidWaterTerrain first; these helpers skip the whole-map check, so a map build
+// validates the terrain once instead of once per tile and per neighbour.
+function isLandAtValid(heights: readonly number[], mapSize: number, x: number, y: number): boolean {
+  if (!inBounds(mapSize, x, y)) return false;
+  const height = heights[y * mapSize + x];
+  return typeof height === 'number' && Number.isFinite(height) && height > 0;
+}
+
+function waterDepthAtValid(
+  heights: readonly number[],
+  mapSize: number,
+  x: number,
+  y: number,
+): number {
+  if (!inBounds(mapSize, x, y)) return WATER_DEPTH_RULES.landDepth;
+  if (!isWaterHeight(heights[y * mapSize + x])) return WATER_DEPTH_RULES.landDepth;
+  // Depth 0: land next to this water tile (4-neighbour).
+  for (const [dx, dy] of NEIGHBORS_4) {
+    if (isLandAtValid(heights, mapSize, x + dx, y + dy)) return WATER_DEPTH_RULES.shoreDepth;
+  }
+  // Depth 1: land within 2 tiles (Chebyshev distance).
+  const range = WATER_DEPTH_RULES.coastalRange;
+  for (let dy = -range; dy <= range; dy++) {
+    for (let dx = -range; dx <= range; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (isLandAtValid(heights, mapSize, x + dx, y + dy)) return WATER_DEPTH_RULES.coastalDepth;
+    }
+  }
+  return WATER_DEPTH_RULES.deepDepth;
+}
+
 /**
  * Water depth at a tile: 0 shore, 1 coastal, 2 deep, -1 for land or outside the map.
  * Returns -1 when the height map is invalid.
@@ -94,32 +126,13 @@ export function waterDepthAt(
   y: number,
 ): number {
   if (!isValidWaterTerrain(heights, mapSize)) return WATER_DEPTH_RULES.landDepth;
-  if (!inBounds(mapSize, x, y)) return WATER_DEPTH_RULES.landDepth;
-  if (!isWaterHeight(heights[y * mapSize + x])) return WATER_DEPTH_RULES.landDepth;
-  // Depth 0: land next to this water tile (4-neighbour).
-  for (const [dx, dy] of NEIGHBORS_4) {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (!inBounds(mapSize, nx, ny)) continue;
-    if (isLandTile(heights, mapSize, nx, ny)) return WATER_DEPTH_RULES.shoreDepth;
-  }
-  // Depth 1: land within 2 tiles (Chebyshev distance).
-  const range = WATER_DEPTH_RULES.coastalRange;
-  for (let dy = -range; dy <= range; dy++) {
-    for (let dx = -range; dx <= range; dx++) {
-      if (dx === 0 && dy === 0) continue;
-      const nx = x + dx;
-      const ny = y + dy;
-      if (!inBounds(mapSize, nx, ny)) continue;
-      if (isLandTile(heights, mapSize, nx, ny)) return WATER_DEPTH_RULES.coastalDepth;
-    }
-  }
-  return WATER_DEPTH_RULES.deepDepth;
+  return waterDepthAtValid(heights, mapSize, x, y);
 }
 
 /**
  * Build the full depth map for a height map. Length is mapSize * mapSize: depth 0, 1 or 2
  * for water tiles and -1 for land tiles. Returns an empty list for an invalid height map.
+ * Validates the terrain once, then uses the private fast path for every tile.
  */
 export function buildWaterDepthMap(heights: readonly number[], mapSize: number): number[] {
   if (!isValidWaterTerrain(heights, mapSize)) return [];
@@ -128,7 +141,7 @@ export function buildWaterDepthMap(heights: readonly number[], mapSize: number):
     for (let x = 0; x < mapSize; x++) {
       const index = y * mapSize + x;
       if (!isWaterHeight(heights[index])) continue;
-      depths[index] = waterDepthAt(heights, mapSize, x, y);
+      depths[index] = waterDepthAtValid(heights, mapSize, x, y);
     }
   }
   return depths;
