@@ -1124,14 +1124,21 @@ export function tickLiveFleet(
   }
 
   // Day rollover: running costs, wear and one reliability check per vehicle.
+  // ECO-011 insolvency rule: daily costs stop at zero; there is no forced sale. When cash
+  // cannot cover a vehicle's daily running cost, only the cash on hand is charged (and only
+  // that amount is added to runningCostTotal), so running costs never take cash below zero.
+  // The vehicle stays in the fleet; new income adds to cash as usual and the player recovers.
   if (dayRolled) {
     for (const vehicle of vehicles) {
       if (vehicle.status === 'sold') continue;
       const baseCost = fleetVehicleRunningCostPerDay(vehicle);
       const cost = vehicle.status === 'paused' ? baseCost / 2 : baseCost;
       if (cost > 0) {
-        state.money -= cost;
-        vehicle.runningCostTotal += cost;
+        const charge = Math.min(cost, Math.max(0, state.money));
+        if (charge > 0) {
+          state.money -= charge;
+          vehicle.runningCostTotal += charge;
+        }
       }
       const distance = runtime.dayDistance.get(vehicle.id) ?? 0;
       runtime.dayDistance.set(vehicle.id, 0);
