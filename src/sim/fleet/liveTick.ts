@@ -5,6 +5,7 @@ import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
 import { SIM_CARGO_TYPES, getSimCargo } from '../cargo/types';
 import { recordDeliveryIncome } from '../economy/ledger';
+import { cycleCargoPayment } from '../economy/cycles';
 import { recordLiveContractDelivery } from '../economy/contracts';
 import {
   recordRuntimeDelivery,
@@ -863,6 +864,9 @@ function serveLiveStopCore(
   if (townDeliveryTownId !== null && payable > 0) {
     payable = townDemandPayment(state, townDeliveryTownId, payable).payment;
   }
+  // ECO-019: the economic cycle price multiplier for the current game day scales the
+  // delivery payment: a boom pays more, a downturn pays less, a normal day pays the base.
+  if (payable > 0) payable = cycleCargoPayment(payable, state.day);
   bookDelivery(state, vehicle, payable, stop);
   // A booked delivery updates company milestone counters and applies unlocks right away.
   if (payable > 0) applyLiveDeliveryMilestones(state, runtime.milestones);
