@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { getLiveTruckView } from '../../src/sim/fleet/state';
 import { Simulation } from '../../src/sim/simulation';
 import type { GameState, TileCoord } from '../../src/sim/types';
 import {
@@ -312,6 +313,32 @@ describe('UI-011 tutorial steps and view builder', () => {
     expect(view.completedCount).toBe(6);
     expect(view.progressText).toBe('6 of 6 done');
     expect(view.summary).toContain('Tutorial complete');
+  });
+
+  test('truck and orders steps complete from fleet vehicles and routes without a live truck view', () => {
+    const sim = freshSim();
+    const state = sim.state;
+    expect(getLiveTruckView(state)).toBeNull();
+    expect(hasBoughtTruck(state)).toBe(false);
+    expect(hasAnyOrders(state)).toBe(false);
+
+    // Fleet trucks live in state.vehicles; the tutorial reads fleet state, not a live truck field.
+    state.vehicles.push({ id: 51, transport: 'truck' } as never);
+    expect(getLiveTruckView(state)).toBeNull();
+    expect(hasBoughtTruck(state)).toBe(true);
+    expect(buildTutorialView(state).steps[3]?.complete).toBe(true);
+
+    state.routes.push({
+      id: 78,
+      name: 'Fleet Route',
+      transport: 'truck',
+      orders: [fullRouteOrder()],
+      groupId: null,
+    });
+    expect(hasAnyOrders(state)).toBe(true);
+    const view = buildTutorialView(state);
+    expect(view.steps[4]?.complete).toBe(true);
+    expect(view.completedCount).toBe(2);
   });
 
   test('first unlock also comes from milestones, contracts or a completed contract', () => {
