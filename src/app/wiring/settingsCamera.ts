@@ -1,6 +1,7 @@
 import { createLabelOverlay, type LabelOverlay } from '../../render/layers/labels';
 import type { Renderer } from '../../render/renderer';
 import type { KeybindManager } from '../../ui/panels/keybinds';
+import { applyLiveKeybinds } from '../../ui/panels/hudShell';
 import {
   DEFAULT_GAME_SETTINGS,
   SettingsController,
@@ -64,6 +65,8 @@ export function wireSettingsCamera(options: {
         if (changed.includes('graphics')) applyGraphicsSettings(settings.graphics);
         if (changed.includes('camera')) applyCameraSettings(settings.camera);
         if (changed.includes('labels')) applyLabelSettings(settings.labels);
+        // UI-085: rebinding or resetting a shortcut updates badges, titles and help text at once.
+        if (changed.includes('keybinds')) applyLiveKeybinds(options.keybinds, document);
       },
     },
   });
