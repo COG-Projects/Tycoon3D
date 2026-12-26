@@ -1,3 +1,4 @@
+import { getLiveTruckView } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import type { AudioEngine } from './audioEngine';
 import {
@@ -398,7 +399,7 @@ export class Director {
     const truckLoaded = snap.cargoAmount > 0;
     const truckLoad = snap.capacity > 0 ? clampUnit(snap.cargoAmount / snap.capacity) : truckLoaded ? 1 : 0;
     const truckDriving = !!(snap.truck && snap.status === 'driving' && !paused);
-    const truckSpeed = truckDriving ? truckSpeedFactor(this.sim.state?.truck?.typeId) : 0;
+    const truckSpeed = truckDriving ? truckSpeedFactor(getLiveTruckView(this.sim.state)?.typeId) : 0;
     this.engine.setEngine(truckDriving, truckLoaded, truckSpeed, truckLoad);
 
     // Transport voices follow live vehicle state every frame (AUD-027).
@@ -608,7 +609,7 @@ export class Director {
     }> = [];
     const seen = new Set<number>();
 
-    const truck = this.sim.state?.truck;
+    const truck = getLiveTruckView(this.sim.state);
     if (truck) {
       const id = num(truck.id) ?? 0;
       const status = text(truck.status) ?? '';
@@ -711,16 +712,16 @@ export class Director {
   }
 
   private hasTruck(): boolean {
-    return !!this.sim.state?.truck;
+    return !!getLiveTruckView(this.sim.state);
   }
 
   private currentTruckId(): number | null {
-    const t = this.sim.state?.truck;
+    const t = getLiveTruckView(this.sim.state);
     return t ? num((t as { id?: unknown }).id) : null;
   }
 
   private currentOrderIds(): number[] {
-    const orders = this.sim.state?.truck?.orders;
+    const orders = getLiveTruckView(this.sim.state)?.orders;
     if (!Array.isArray(orders)) return [];
     const ids: number[] = [];
     for (const order of orders) {
@@ -731,7 +732,7 @@ export class Director {
   }
 
   private paidBack(): boolean {
-    const t = this.sim.state?.truck;
+    const t = getLiveTruckView(this.sim.state);
     if (!t) return false;
     try {
       return this.sim.getTruckProfit(t)?.paidBack === true;

@@ -3,8 +3,9 @@ import type { AudioEngine } from '../../src/audio/audioEngine';
 import { Director } from '../../src/audio/director';
 import type { MusicEngine, MusicState } from '../../src/audio/music';
 import type { SoundName, SoundPlayOptions } from '../../src/audio/synth';
+import { getTruckType, TRUCK_TYPES } from '../../src/data/truckTypes';
 import { unitTypeCapacity } from '../../src/sim/fleet/liveMovement';
-import { addVehicle } from '../../src/sim/fleet/state';
+import { addVehicle, getLiveTruckView } from '../../src/sim/fleet/state';
 import type { Route, RouteOrder } from '../../src/sim/routes/types';
 import { Simulation } from '../../src/sim/simulation';
 import type { VehicleState } from '../../src/sim/fleet/types';
@@ -311,5 +312,145 @@ describe('AUD-038 Director fleet tracking', () => {
     b.units[1]!.cargo = { typeId: 'grain', amount: 2 };
     both.director.update(false);
     expect(both.count('cargoLoad')).toBe(2);
+  });
+});
+
+function buyLiveTruck(sim: Simulation): void {
+  sim.state.money = 500_000;
+  let built = false;
+  for (let y = 1; y < sim.size && !built; y++) {
+    for (let x = 1; x < sim.size && !built; x++) {
+      const i = sim.index(x, y);
+      if (sim.state.heights[i] <= 0 || sim.state.roads[i]) continue;
+      if (sim.industryAt(x, y) || sim.townBuildingAt(x, y)) continue;
+      if (sim.buildRoad(x, y).ok && sim.buyTruck(x, y).ok) built = true;
+    }
+  }
+  expect(built).toBe(true);
+}
+
+describe('FLT-063 live truck view in the audio director callers', () => {
+  test('live truck engine loop speed, driving state, load and transport snapshot follow the live truck view', () => {
+    const sim = Simulation.newGame(11);
+    buyLiveTruck(sim);
+    const liveTruck = getLiveTruckView(sim.state);
+    if (!liveTruck) throw new Error('Live truck missing');
+
+    const engineCalls: Array<[boolean, boolean, number, number]> = [];
+    const plays: SoundName[] = [];
+    const engine = {
+      play: (name: SoundName) => {
+        plays.push(name);
+      },
+      setEngine: (active: boolean, loaded: boolean, speed = 1, load = 0) => {
+        engineCalls.push([active, loaded, speed, load]);
+      },
+      isMuted: () => false,
+      isHidden: () => false,
+    };
+    const music = { setState: () => {}, setPaused: () => {}, playStinger: () => {} };
+    const director = new Director(
+      sim,
+      engine as unknown as AudioEngine,
+      music as unknown as MusicEngine,
+    );
+
+    // Parked live truck: engine off, no road loop voice in the transport snapshot list.
+    director.update(false);
+    expect(engineCalls.at(-1)).toEqual([false, false, 0, 0]);
+    expect(director.getTransportVoiceState().loops).toEqual([]);
+
+    // Cargo load feeds the engine load ratio.
+    liveTruck.cargo = { typeId: 'grain', amount: 3 };
+    director.update(false);
+    expect(engineCalls.at(-1)).toEqual([false, true, 0, 0.3]);
+
+    // Driving live truck: speed comes from its type, load from its cargo ratio.
+    plays.length = 0;
+    liveTruck.status = 'driving';
+    director.update(false);
+    const maxSpeed = Math.max(...TRUCK_TYPES.map((type) => type.speedTilesPerSec));
+    const expectedSpeed = getTruckType(liveTruck.typeId).speedTilesPerSec / maxSpeed;
+    expect(expectedSpeed).toBeGreaterThan(0);
+    expect(expectedSpeed).toBeLessThanOrEqual(1);
+    expect(engineCalls.at(-1)).toEqual([true, true, expectedSpeed, 0.3]);
+    expect(plays).toEqual(['truckStart']);
+    expect(director.getTransportVoiceState().loops).toEqual([]);
+
+    // Paused: engine stops while the load stays reported.
+    director.update(true);
+    expect(engineCalls.at(-1)).toEqual([false, true, 0, 0.3]);
+  });
+
+  test('a live truck plus a train keeps truck cues and a train loop with no road loop voice', () => {
+    const sim = Simulation.newGame(12);
+    buyLiveTruck(sim);
+    const liveTruck = getLiveTruckView(sim.state);
+    if (!liveTruck) throw new Error('Live truck missing');
+    const train = addFleetTrain(sim);
+    const h = makeHarness(sim);
+    h.director.update(false);
+    h.plays.length = 0;
+
+    liveTruck.status = 'driving';
+    train.status = 'driving';
+    h.director.update(false);
+    expect(h.count('truckStart')).toBe(1);
+    const loops = h.director.getTransportVoiceState().loops;
+    expect(loops.some((voice) => voice.profile.family === 'train')).toBe(true);
+    expect(loops.some((voice) => voice.profile.family === ('road' as never))).toBe(false);
+  });
+
+  test('live truck delivery, payback, alert and route events read the live truck view', () => {
+    const sim = Simulation.newGame(13);
+    buyLiveTruck(sim);
+    const liveTruck = getLiveTruckView(sim.state);
+    if (!liveTruck) throw new Error('Live truck missing');
+    const h = makeHarness(sim);
+
+    // First delivery and payback resolve the live truck id, trips, capacity and profit.
+    liveTruck.trips = 1;
+    liveTruck.incomeTotal = 1_000_000;
+    liveTruck.runningCostTotal = 0;
+    h.plays.length = 0;
+    h.director.handleSimEvent({
+      type: 'deliveryPaid',
+      tick: 1,
+      payload: {
+        vehicleId: liveTruck.id,
+        cargoTypeId: 'grain',
+        amount: 4,
+        payment: 100,
+        orderId: 7,
+      },
+    });
+    expect(h.count('coin')).toBe(1);
+    expect(h.stingers).toEqual(['first', 'payback']);
+    // The frame diff shares the delivery claim and the stinger flags; no replay.
+    h.director.update(false);
+    expect(h.count('coin')).toBe(1);
+    expect(h.stingers).toEqual(['first', 'payback']);
+
+    // Alert without payload text falls back to the live truck alert and status.
+    h.plays.length = 0;
+    liveTruck.status = 'waitingForRoute';
+    liveTruck.alert = 'No route to stop.';
+    h.director.handleSimEvent({
+      type: 'alertRaised',
+      tick: 2,
+      payload: { vehicleId: liveTruck.id },
+    });
+    expect(h.count('alert')).toBe(1);
+
+    // Route cleared resolves the live truck id from currentTruckId and its orders.
+    h.plays.length = 0;
+    liveTruck.status = 'idle';
+    liveTruck.alert = null;
+    h.director.handleSimEvent({
+      type: 'routeCleared',
+      tick: 3,
+      payload: { routeId: 'route-1' },
+    });
+    expect(h.names()).toEqual(['ordersClear']);
   });
 });

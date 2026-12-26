@@ -1,3 +1,4 @@
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Simulation } from '../../sim/simulation';
 import type { AudioEngine } from '../audioEngine';
 import {
@@ -45,7 +46,7 @@ export class EventCues {
     const truckId = this.host.currentTruckId();
     if (truckId === null || vehicleId === truckId) {
       // A new truck starts with fresh first-delivery and payback flags.
-      this.host.setFirstCelebrated((num(this.host.sim.state?.truck?.trips) ?? 0) >= 1);
+      this.host.setFirstCelebrated((num(getLiveTruckView(this.host.sim.state)?.trips) ?? 0) >= 1);
       this.host.setPaybackCelebrated(this.host.paidBack());
     }
     this.host.engine.play('buyTruck');
@@ -195,14 +196,14 @@ export class EventCues {
   onDelivery(p: Record<string, unknown>, stamp: number): void {
     const amount = Math.max(0, Math.floor(num(p.amount) ?? 0));
     if (amount <= 0) return;
-    const stateTruck = this.host.sim.state?.truck ?? null;
-    const truckId = stateTruck ? num(stateTruck.id) : null;
+    const liveTruck = getLiveTruckView(this.host.sim.state);
+    const truckId = liveTruck ? num(liveTruck.id) : null;
     const vehicleId = num(p.vehicleId) ?? truckId ?? 0;
-    const isTruckVehicle = stateTruck !== null && truckId !== null && vehicleId === truckId;
+    const isTruckVehicle = liveTruck !== null && truckId !== null && vehicleId === truckId;
     const orderId = num(p.orderId);
     const payloadTrips = num(p.trips);
     const trips =
-      payloadTrips ?? (isTruckVehicle && stateTruck ? num(stateTruck.trips) : null);
+      payloadTrips ?? (isTruckVehicle && liveTruck ? num(liveTruck.trips) : null);
     // Shared claim with the frame path: vehicle and trip count identify one
     // paid delivery. Other vehicles use an event-local key.
     const sharedKey =
@@ -216,7 +217,7 @@ export class EventCues {
       0,
       Math.floor(
         num(p.capacity) ??
-          (isTruckVehicle && stateTruck ? this.host.capacityForType(stateTruck.typeId) : 0),
+          (isTruckVehicle && liveTruck ? this.host.capacityForType(liveTruck.typeId) : 0),
       ),
     );
     const cue: CargoCueEvent = {
@@ -232,7 +233,7 @@ export class EventCues {
     this.host.cargoCues.play([cue], this.host.isPaused());
 
     if (isTruckVehicle) {
-      const tripCount = trips ?? num(stateTruck.trips) ?? 0;
+      const tripCount = trips ?? num(liveTruck.trips) ?? 0;
       if (tripCount >= 1 && !this.host.isFirstCelebrated()) {
         this.host.setFirstCelebrated(true);
         this.host.music.playStinger('first');
@@ -245,7 +246,7 @@ export class EventCues {
   }
 
   onAlert(p: Record<string, unknown>, stamp: number): void {
-    const stateTruck = this.host.sim.state?.truck ?? null;
+    const liveTruck = getLiveTruckView(this.host.sim.state);
     const vehicleId = num(p.vehicleId) ?? this.host.currentTruckId() ?? 0;
     let alertKey =
       text(p.alert) ??
@@ -254,12 +255,12 @@ export class EventCues {
       text(p.reason);
     if (alertKey === null) {
       const sameTruck =
-        stateTruck !== null &&
-        (num(p.vehicleId) === null || num(p.vehicleId) === num(stateTruck.id));
+        liveTruck !== null &&
+        (num(p.vehicleId) === null || num(p.vehicleId) === num(liveTruck.id));
       if (sameTruck) {
         alertKey =
-          text(stateTruck.alert) ??
-          (stateTruck.status === 'waitingForRoute' ? 'waitingForRoute' : 'alert');
+          text(liveTruck.alert) ??
+          (liveTruck.status === 'waitingForRoute' ? 'waitingForRoute' : 'alert');
       } else {
         alertKey = 'alert';
       }
