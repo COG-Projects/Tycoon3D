@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "card_count": 501,
+  "card_count": 502,
   "cards": {
     "AUD-001": {
       "sha256": "56df48c23acfe8d13dbd41a5eaec63f2a6d4061e68daaabc5ad3eec60f140f9d",
@@ -369,6 +369,10 @@
     "ECO-025": {
       "sha256": "3b420ab8f163e42b7d2b939c00b7eba4dd8899ee875aa4bebebb161bc8662140",
       "scope_digest": "2087321324bf069ed2e61d6de32372cbebb3ef3ccb077448ea1e5c5cb8a39f9f"
+    },
+    "ECO-026": {
+      "sha256": "1eee8205672859d11fc3ec8807d40e5d88ad3bcead2c1dff6a4f8a6ddcac6151",
+      "scope_digest": "af0e0dc310f6009a629a1e051fd68c1b2c5835ff420d16f8887165ee02c72e3b"
     },
     "FLT-001": {
       "sha256": "2174a83ff2fe1aac8d0735c5486da899005c24cac620ddf260bc7c05bf93ac19",
