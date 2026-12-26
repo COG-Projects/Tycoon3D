@@ -11,6 +11,7 @@ import {
   progressPerTick,
   runRecipe,
 } from '../cargo/recipes';
+import { cycleDemand } from '../economy/cycles';
 import { accrueLiveLoanInterest } from '../economy/loans';
 import { expireLiveContracts, recordLiveContractDelivery } from '../economy/contracts';
 import { recordMaintenanceExpense } from '../economy/ledger';
@@ -85,8 +86,10 @@ function tickRatedIndustryRuntime(state: GameState, tick: number): void {
     if (!runtime) continue;
     const multiplier = industrySupplyMultiplier(state, typeId, servedStopIds, tick);
     for (const recipe of productionRecipesFor(typeId)) {
-      let progress =
-        (runtime.progress[recipe.id] ?? 0) + Math.round(progressPerTick(recipe) * multiplier);
+      // ECO-019: the economic cycle demand multiplier for the current game day scales
+      // industry output: a boom makes more, a downturn makes less, a normal day the base.
+      const rate = cycleDemand(Math.round(progressPerTick(recipe) * multiplier), state.day);
+      let progress = (runtime.progress[recipe.id] ?? 0) + rate;
       while (progress >= PROGRESS_PER_BATCH) {
         if (!canRunRecipe(runtime, recipe)) {
           progress = PROGRESS_PER_BATCH;
