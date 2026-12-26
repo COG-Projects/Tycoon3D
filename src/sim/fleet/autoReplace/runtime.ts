@@ -73,11 +73,10 @@ function planReplace(
   }
 
   // The legacy single truck is driven by the old truck simulation; fleet vehicles replace cleanly.
-  if (state.truck !== null && state.truck !== undefined) {
-    const mirror = findTruckMirror(state);
-    if (mirror !== null && mirror.id === vehicle.id) {
-      return fail('The legacy truck cannot be auto-replaced; sell it and buy a fleet truck.');
-    }
+  // FLT-065: read the live truck mirror from fleet state, never the legacy truck field.
+  const mirror = findTruckMirror(state);
+  if (mirror !== null && mirror.id === vehicle.id) {
+    return fail('The legacy truck cannot be auto-replaced; sell it and buy a fleet truck.');
   }
 
   // Only a stationary vehicle that is not in service or sold can be replaced.
