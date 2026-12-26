@@ -40,10 +40,14 @@ import { createVehicleRegistry, type VehicleRegistry } from '../../sim/unlocks/r
 // UI-074 mounts the VEH-012 dealership filters and comparison in the panel:
 // - setFilters narrows the registry the cards panel renders, using
 //   filterDealershipVehicles with the live unlock state and the current game year, so cards,
-//   tab counts and availability all follow the filter and unlock progress;
+//   tab counts and availability all follow the filter and unlock progress; the train consist
+//   builder validates, shows and buys picks against the full live registry, so a filter
+//   never drops a chosen locomotive or wagon;
 // - getFilteredTypes lists the matching vehicle types for the current unlock state and year;
 // - compareVehicles compares two types with compareDealershipVehicles and renders the real
-//   stat rows under the mounted cards until the next update, tab change or clear.
+//   stat rows under the mounted cards until the next update, tab change, filter change or
+//   clear. The block sits next to the cards panel's stable node, so cards-panel consist and
+//   buy clicks keep it mounted and in step with getComparison();
 
 export * from './dealershipCards';
 
@@ -111,6 +115,9 @@ export class DealershipPanel {
     this.cards = new DealershipCardsPanel({
       onBuy: (request) => this.dispatchBuy(request),
       onTabChange: (transport) => {
+        // Tab changes from cards clicks or direct calls clear the comparison, so the state
+        // and the mounted block stay in step.
+        this.clearComparison();
         this.callbacks.onTabChange?.(transport);
       },
       onConsistChange: (builder) => {
@@ -133,9 +140,9 @@ export class DealershipPanel {
 
   update(input: DealershipPanelInput): void {
     this.comparison = null;
-    this.cards.update(this.cardsInput(input));
-    this.input = input;
     this.clearComparisonDom();
+    this.refreshCards(input);
+    this.input = input;
   }
 
   getTab(): TransportKind {
@@ -196,6 +203,14 @@ export class DealershipPanel {
     return { ...input, registry: createVehicleRegistry(types) };
   }
 
+  // Refresh the cards panel. The cards may render a registry narrowed by the active filter,
+  // while the consist builder keeps validating and showing picks against the full live
+  // registry passed alongside it.
+  private refreshCards(input: DealershipPanelInput): void {
+    this.cards.setConsistRegistry(this.baseRegistry(input));
+    this.cards.update(this.cardsInput(input));
+  }
+
   getFilters(): DealershipFilterCriteria {
     return { ...this.filters };
   }
@@ -207,7 +222,7 @@ export class DealershipPanel {
     this.filters = normalized;
     this.comparison = null;
     if (this.input) {
-      this.cards.update(this.cardsInput(this.input));
+      this.refreshCards(this.input);
     }
     this.clearComparisonDom();
     return this.getFilters();
@@ -245,8 +260,9 @@ export class DealershipPanel {
   }
 
   // Compare two vehicle types of the live registry by id. Rows use the real stats and better
-  // flags from dealershipFilters. Unknown ids throw. The comparison is rendered under the
-  // mounted cards until the next update, tab change or clear.
+  // flags from dealershipFilters. Unknown ids throw. The comparison is rendered in a block
+  // next to the mounted cards until the next update, tab change, filter change or clear;
+  // cards-panel consist and buy clicks keep the block mounted and getComparison() set.
   compareVehicles(leftId: unknown, rightId: unknown): DealershipComparison {
     const types = this.baseRegistry().types;
     const left = findDealershipType(types, leftId);

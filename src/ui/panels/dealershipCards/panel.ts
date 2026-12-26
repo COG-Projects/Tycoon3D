@@ -36,6 +36,14 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+// True when node is a direct child of root. Works for a real HTMLCollection and for the array
+// children of test DOMs.
+function isAttachedTo(root: HTMLElement, node: HTMLElement | null): node is HTMLElement {
+  if (!node) return false;
+  const children = root.children;
+  return !!children && Array.prototype.indexOf.call(children, node) >= 0;
+}
+
 // Dealership cards panel: transport tabs, available and locked cards with stats and unlock
 // needs, and a consist builder on the train tab. It reads a view built from the unlock state
 // and calls the buy/tab/consist callbacks. It never changes the game state or unlock state.
@@ -49,6 +57,11 @@ export class DealershipCardsPanel {
   private tab: TransportKind = 'truck';
   private consist: ConsistBuilderState = createConsistBuilder(null);
   private message: DealershipMessage | null = null;
+  // The stable rendered node while mounted. Rebuilding only its content keeps nodes that a
+  // parent panel appends next to it (for example the dealership comparison block) in place.
+  private panelEl: HTMLElement | null = null;
+  // Full live registry for the train consist when a filter narrows the cards registry.
+  private consistRegistryOverride: VehicleRegistry | null = null;
 
   constructor(callbacks: DealershipCallbacks = {}) {
     this.callbacks = { ...callbacks };
@@ -70,6 +83,7 @@ export class DealershipCardsPanel {
       }
       this.root.replaceChildren();
     }
+    this.panelEl = null;
     this.root = root;
     root.addEventListener('click', this.onClick);
     this.render();
@@ -83,6 +97,7 @@ export class DealershipCardsPanel {
       this.root.replaceChildren();
     }
     this.root = null;
+    this.panelEl = null;
   }
 
   // New unlock state or year from the game. The panel copies nothing from it and never changes it.
@@ -96,8 +111,14 @@ export class DealershipCardsPanel {
       throw new TypeError('Dealership panel needs an unlock state and a finite year.');
     }
     this.input = input;
-    // Drop picks that are no longer unlocked, for example after a new game starts.
-    this.consist = sanitizeConsistBuilder(this.consist, input.unlockState, input.year, this.registry());
+    // Drop picks that are no longer unlocked, for example after a new game starts. The
+    // consist validates against the full live registry, not a registry narrowed by a filter.
+    this.consist = sanitizeConsistBuilder(
+      this.consist,
+      input.unlockState,
+      input.year,
+      this.consistRegistry(),
+    );
     this.message = null;
     this.render();
   }
@@ -132,7 +153,7 @@ export class DealershipCardsPanel {
 
   selectLoco(typeId: string): void {
     if (!this.availableForConsist(typeId)) return;
-    const result = setConsistLoco(this.consist, typeId, this.registry());
+    const result = setConsistLoco(this.consist, typeId, this.consistRegistry());
     if (!result.ok) {
       this.fail(result.error);
       return;
@@ -145,7 +166,7 @@ export class DealershipCardsPanel {
 
   addWagon(typeId: string): void {
     if (!this.availableForConsist(typeId)) return;
-    const result = addConsistWagon(this.consist, typeId, this.registry());
+    const result = addConsistWagon(this.consist, typeId, this.consistRegistry());
     if (!result.ok) {
       this.fail(result.error);
       return;
@@ -162,7 +183,7 @@ export class DealershipCardsPanel {
       this.fail('Dealership has no game data.');
       return false;
     }
-    const type = this.registry().byId.get(typeId);
+    const type = this.consistRegistry().byId.get(typeId);
     if (!type) {
       this.fail(`Unknown vehicle type: ${String(typeId)}.`);
       return false;
@@ -201,13 +222,14 @@ export class DealershipCardsPanel {
       return;
     }
     if (this.tab === 'train') {
+      const consistRegistry = this.consistRegistry();
       const recipe = sanitizeConsistBuilder(
         this.consist,
         this.input.unlockState,
         this.input.year,
-        this.registry(),
+        consistRegistry,
       );
-      const consist = buildConsistView(recipe, this.registry());
+      const consist = buildConsistView(recipe, consistRegistry);
       if (!consist) {
         this.fail('Choose a locomotive before buying a train.');
         return;
@@ -277,6 +299,19 @@ export class DealershipCardsPanel {
     return this.input?.registry ?? DEALERSHIP_VEHICLE_REGISTRY;
   }
 
+  // Registry for the train consist builder: the full live registry when a filter narrows the
+  // registry used for the rendered cards, so filters never drop or refuse a valid pick.
+  private consistRegistry(): VehicleRegistry {
+    return this.consistRegistryOverride ?? this.registry();
+  }
+
+  // The dealership panel passes the full live registry here when a filter narrows the
+  // registry used for the cards, so the consist builder validates, shows and buys picks
+  // against the live registry. Null falls back to the cards registry.
+  setConsistRegistry(registry: VehicleRegistry | null): void {
+    this.consistRegistryOverride = registry ?? null;
+  }
+
   private fail(text: string): void {
     this.message = { kind: 'error', text };
     this.render();
@@ -303,15 +338,34 @@ export class DealershipCardsPanel {
     this.render();
   }
 
+  // Cards, tab counts and unlock needs follow the cards registry (narrowed when a filter is
+  // active). The consist builder stays on the full live registry, so a filter that hides the
+  // chosen locomotive or wagons keeps every pick and its live stats.
+  private withLiveConsist(view: DealershipView): DealershipView {
+    const input = this.input;
+    const registry = this.consistRegistry();
+    if (!input || registry === this.registry()) return view;
+    const consistBuilder = sanitizeConsistBuilder(
+      this.consist,
+      input.unlockState,
+      input.year,
+      registry,
+    );
+    const consist = view.transport === 'train' ? buildConsistView(consistBuilder, registry) : null;
+    return { ...view, consistBuilder, consist };
+  }
+
   private render(): void {
     const root = this.root;
     if (!root) return;
-    root.replaceChildren();
     if (!this.input) {
+      const previous = this.panelEl;
+      if (previous !== null && isAttachedTo(root, previous)) root.removeChild(previous);
+      this.panelEl = null;
       this.view = null;
       return;
     }
-    const view = buildDealershipView({
+    const built = buildDealershipView({
       unlockState: this.input.unlockState,
       year: this.input.year,
       registry: this.input.registry,
@@ -319,9 +373,20 @@ export class DealershipCardsPanel {
       transport: this.tab,
       consist: this.consist,
     });
+    const view = this.withLiveConsist(built);
     this.view = view;
 
-    const panel = el('div', 'dealership-panel');
+    // Rebuild only this panel's own node so nodes a parent appends next to it stay in place.
+    // A node detached by an external clear of the root is replaced with a fresh one.
+    const previous = this.panelEl;
+    let panel = previous !== null && isAttachedTo(root, previous) ? previous : null;
+    if (panel) {
+      panel.replaceChildren();
+    } else {
+      panel = el('div', 'dealership-panel');
+      this.panelEl = panel;
+      root.append(panel);
+    }
     panel.append(this.renderTabs(view));
     panel.append(this.renderTabSummary(view));
     if (this.message) {
@@ -331,7 +396,6 @@ export class DealershipCardsPanel {
     }
     panel.append(this.renderCards(view));
     if (view.transport === 'train') panel.append(this.renderConsist(view));
-    root.append(panel);
   }
 
   private renderTabs(view: DealershipView): HTMLElement {

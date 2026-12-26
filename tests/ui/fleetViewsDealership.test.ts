@@ -21,7 +21,7 @@ import {
 } from '../../src/sim/unlocks/registry';
 import { advanceMilestone } from '../../src/sim/unlocks/state';
 import { BuyVehicleController, gameYear } from '../../src/ui/panels/buyVehicle';
-import { DealershipPanel } from '../../src/ui/panels/dealership';
+import { DealershipPanel, type DealershipBuyRequest } from '../../src/ui/panels/dealership';
 import { FleetPanel, buildFleetManagerView } from '../../src/ui/panels/fleetPanel';
 import {
   cloneSavedFleetView,
@@ -896,5 +896,160 @@ describe('dealership filters in the dealership panel', () => {
     expect(controller.getFilters()).toEqual({});
     expect(controller.getFilteredTypes()).toHaveLength(5);
     expect(cardIds(root)).toEqual(['alpha_truck', 'beta_van', 'gamma_tipper']);
+  });
+
+  test('keeps the mounted comparison in step with cards panel clicks and keeps consist picks through filters', () => {
+    const buys: DealershipBuyRequest[] = [];
+    const panel = new DealershipPanel({
+      onBuy: (request) => {
+        buys.push(request);
+      },
+    });
+    const root = fakeEl();
+    panel.mount(root as unknown as HTMLElement);
+    const unlock = advanceMilestone(createUnlockState(), 'vehiclesOwned', 4);
+    panel.update({ unlockState: unlock, year: 2000 });
+    const comparisonBox = () =>
+      findElement(root, (node) => node.dataset.role === 'comparison');
+    const comparisonInStep = () =>
+      (comparisonBox() !== null) === (panel.getComparison() !== null);
+
+    // Compare two trucks: the block is mounted under the cards.
+    panel.compareVehicles('small_truck', 'city_van');
+    expect(comparisonBox()).not.toBeNull();
+    expect(root.children).toHaveLength(2);
+
+    // A cards-panel buy click re-renders the cards and keeps the block and the state.
+    const truckBuy = actionButton(root, 'buy', { typeId: 'small_truck' });
+    expect(truckBuy).not.toBeNull();
+    truckBuy!.click();
+    expect(buys).toEqual([{ transport: 'truck', typeId: 'small_truck' }]);
+    expect(panel.getComparison()?.leftId).toBe('small_truck');
+    expect(comparisonBox()).not.toBeNull();
+    expect(comparisonInStep()).toBe(true);
+    expect(root.children).toHaveLength(2);
+
+    // A cards-panel tab click clears both the mounted block and getComparison().
+    const trainTab = actionButton(root, 'tab', { transport: 'train' });
+    expect(trainTab).not.toBeNull();
+    trainTab!.click();
+    expect(panel.getTab()).toBe('train');
+    expect(panel.getComparison()).toBeNull();
+    expect(comparisonBox()).toBeNull();
+    expect(comparisonInStep()).toBe(true);
+    expect(root.children).toHaveLength(1);
+
+    // A fresh comparison stays mounted through consist clicks and a consist buy click.
+    panel.compareVehicles('small_truck', 'city_van');
+    expect(comparisonBox()).not.toBeNull();
+    actionButton(root, 'select-loco', { typeId: 'yard_shunter' })!.click();
+    expect(panel.getConsist()).toEqual({ locoTypeId: 'yard_shunter', wagonTypeIds: [] });
+    expect(panel.getComparison()).not.toBeNull();
+    expect(comparisonBox()).not.toBeNull();
+    expect(comparisonInStep()).toBe(true);
+    actionButton(root, 'add-wagon', { typeId: 'open_wagon' })!.click();
+    actionButton(root, 'add-wagon', { typeId: 'van_wagon' })!.click();
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(comparisonInStep()).toBe(true);
+    expect(comparisonBox()).not.toBeNull();
+    const buyConsist = findElement(root, (node) => node.classList.contains('dealership-buy-consist'));
+    expect(buyConsist).not.toBeNull();
+    buyConsist!.click();
+    expect(buys).toHaveLength(2);
+    expect(buys[1]).toEqual({
+      transport: 'train',
+      typeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(panel.getComparison()).not.toBeNull();
+    expect(comparisonBox()).not.toBeNull();
+    expect(comparisonInStep()).toBe(true);
+
+    // A filter that hides the chosen locomotive and wagons keeps every consist pick.
+    panel.setFilters({ transport: 'truck' });
+    expect(panel.getComparison()).toBeNull();
+    expect(comparisonBox()).toBeNull();
+    expect(root.children).toHaveLength(1);
+    // Cards, tab counts and unlock needs follow the filtered view: no train cards remain.
+    expect(panel.getFilteredTypes().every((type) => type.transport === 'truck')).toBe(true);
+    expect(panel.getView()?.cards.map((card) => card.typeId)).toEqual([]);
+    expect(allText(root)).toContain('No train types yet.');
+    expect(allText(root)).toContain('Train (0/0)');
+    // Every pick is kept and the consist shows live stats from the full live registry.
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(panel.getView()?.consistBuilder).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(panel.getView()?.consist?.locoName).toBe('Yard Shunter');
+    expect(panel.getView()?.consist?.wagonTypeIds).toEqual(['open_wagon', 'van_wagon']);
+    expect(panel.getView()?.consist?.purchaseCost).toBe(12_600);
+    expect(allText(root)).toContain('Yard Shunter + 2 of 3 wagons');
+    expect(allText(root)).toContain('Box Wagon (34, general, heavy)');
+    // The consist buy validates against the live registry, not the narrowed filter view.
+    const filteredBuyConsist = findElement(root, (node) =>
+      node.classList.contains('dealership-buy-consist'),
+    );
+    expect(filteredBuyConsist).not.toBeNull();
+    filteredBuyConsist!.click();
+    expect(buys).toHaveLength(3);
+    expect(buys[2]).toEqual({
+      transport: 'train',
+      typeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(panel.getMessage()).toBeNull();
+    // An update with the filter still active keeps the picks as well.
+    panel.update({ unlockState: unlock, year: 2000 });
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(panel.getFilteredTypes().every((type) => type.transport === 'truck')).toBe(true);
+
+    // A filter that hides only the chosen wagons (not the locomotive) keeps them too.
+    panel.setFilters({ query: 'shunter' });
+    expect(panel.getFilteredTypes().map((type) => type.id)).toContain('yard_shunter');
+    expect(panel.getFilteredTypes().map((type) => type.id)).not.toContain('open_wagon');
+    expect(panel.getView()?.cards.map((card) => card.typeId)).toContain('yard_shunter');
+    expect(panel.getView()?.cards.map((card) => card.typeId)).not.toContain('open_wagon');
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(panel.getView()?.consist?.wagonTypeIds).toEqual(['open_wagon', 'van_wagon']);
+    expect(allText(root)).toContain('Yard Shunter + 2 of 3 wagons');
+    // Picks hidden by the filter still validate against the full live registry.
+    panel.addWagon('reefer_wagon');
+    expect(panel.getMessage()).toBeNull();
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon', 'reefer_wagon'],
+    });
+    expect(panel.getView()?.consist?.wagonCount).toBe(3);
+    expect(allText(root)).toContain('Yard Shunter + 3 of 3 wagons');
+
+    // Locked picks still drop against the live unlock state while the filter is active.
+    panel.update({ unlockState: createUnlockState(), year: 2000 });
+    expect(panel.getConsist()).toEqual({ locoTypeId: null, wagonTypeIds: [] });
+    expect(panel.getView()?.consist).toBeNull();
+
+    // After an external clear of the shared root, mounting again restores cards and comparison.
+    panel.compareVehicles('small_truck', 'city_van');
+    root.replaceChildren();
+    expect(root.children).toHaveLength(0);
+    panel.mount(root as unknown as HTMLElement);
+    expect(root.children).toHaveLength(2);
+    expect(root.children[0].classList.contains('dealership-panel')).toBe(true);
+    expect(root.children[1].dataset.role).toBe('comparison');
+    expect(panel.getComparison()).not.toBeNull();
+    expect(comparisonInStep()).toBe(true);
+    expect(panel.getTab()).toBe('train');
   });
 });
