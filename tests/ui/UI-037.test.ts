@@ -444,7 +444,7 @@ describe('UI-037 finance panel in the one-panel host', () => {
     expect(DEFAULT_KEYBINDS.openFinance).toBe('KeyG');
     expect(getKeybindAction('openFinance').defaultCode).toBe('KeyG');
     expect(getKeybindAction('openFinance').label).toBe('Finance panel');
-    expect(getKeybindAction('openFinance').group).toBe('Game');
+    expect(getKeybindAction('openFinance').group).toBe('Panels');
     expect(new Set(HUD_ALL_PANEL_IDS.map((id) => HUD_PANEL_HOTKEYS[id])).size).toBe(
       HUD_ALL_PANEL_IDS.length,
     );
@@ -463,13 +463,13 @@ describe('UI-037 finance panel in the one-panel host', () => {
     dom.win.dispatchKey('KeyG');
     expect(shell.isOpen()).toBe(false);
 
-    const rebound = keybinds.setBinding('openFinance', 'KeyT');
+    const rebound = keybinds.setBinding('openFinance', 'KeyP');
     expect(rebound.ok).toBe(true);
     expect(keybinds.resolveCode('KeyG')).toBe(KEYBIND_UNBOUND_CODE);
-    expect(keybinds.resolveCode('KeyT')).toBe('KeyG');
+    expect(keybinds.resolveCode('KeyP')).toBe('KeyG');
     dom.win.dispatchKey('KeyG');
     expect(shell.isOpen()).toBe(false);
-    dom.win.dispatchKey('KeyT');
+    dom.win.dispatchKey('KeyP');
     expect(shell.getActivePanel()).toBe('finance');
     expect(keybinds.resetAll().openFinance).toBe('KeyG');
   });
