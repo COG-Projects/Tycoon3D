@@ -30,7 +30,9 @@ import {
   handleEscapeKey,
   handlePointerToolDown,
   hoverTile,
+  isLandscapingActive,
   isSameTile,
+  landscapingCursorLabel,
   orientation,
   type BuildToolPreview,
   type RoadPreview,
@@ -228,6 +230,7 @@ function tileTerrainAt(tile: TileCoord) {
 }
 
 function activeCursorToolLabel(): string {
+  if (isLandscapingActive()) return landscapingCursorLabel();
   if (tool === 'road') return `Road (${roadMode})`;
   if (tool === 'rail') return `Rail (${RAIL_BUILD_INFO[railMode].label.toLowerCase()})`;
   if (tool === 'dock') return `Dock (${DOCK_KIND_DEFS[dockKind].label})`;
@@ -370,7 +373,7 @@ function onPointerDown(event: PointerEvent): void {
   if (tileCursorActive) setTileCursorActive(false);
   setHoverTile(tile);
   if (tile) handlePointerToolDown(tile);
-  if (tool === 'view') {
+  if (tool === 'view' && !isLandscapingActive()) {
     selection?.handleClick(tile, event.clientX, event.clientY);
   }
   updateHoverVisual();

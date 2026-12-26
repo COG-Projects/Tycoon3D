@@ -80,6 +80,11 @@
           </div>
         </nav>
 
+        <nav id="landscaping-toolbar" class="panel" aria-label="Landscaping tools">
+          <h2>Landscaping</h2>
+          <button type="button" id="btn-landscaping" aria-pressed="false" title="Raise, lower or level terrain tiles">Landscaping</button>
+        </nav>
+
         <nav id="panel-bar" class="panel" aria-label="Game panels">
           <h2>Panels</h2>
           <div class="panel-bar-grid">
@@ -132,6 +137,11 @@
             <button type="button" data-airport-kind="hangar" aria-pressed="false" title="A 2x2 hangar that sells aircraft">Hangar</button>
           </div>
           <p id="airport-hint"></p>
+        </section>
+
+        <section id="landscaping-panel" class="panel hidden" aria-label="Landscaping">
+          <h2>Landscaping</h2>
+          <div id="landscaping-body"></div>
         </section>
 
         <section id="chains-panel" class="panel">

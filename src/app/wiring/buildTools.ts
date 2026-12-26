@@ -7,7 +7,19 @@ import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Depot } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
 import type { ActionResult, TileCoord } from '../../sim/types';
+import {
+  terraformLevel,
+  terraformLower,
+  terraformRaise,
+  type TerraformPreview,
+  type TerraformResult,
+} from '../../sim/world/actions';
 import { formatMoney, dealerPanelKindForDepot, type Hud, type RoadMode, type Tool } from '../../ui/hud';
+import {
+  TERRAFORM_TOOL_INFO,
+  createLandscapingPanel,
+  type LandscapingPanel,
+} from '../../ui/panels/buildTools';
 import { findAnyDepotAtTile } from '../../ui/panels/buyVehicle';
 import { setButtonPressed } from '../../ui/panels/toolbar';
 import {
@@ -78,6 +90,8 @@ export let railAnchor: TileCoord | null = null;
 let railTool: RailBuildTool | null = null;
 let dockTool: DockBuildTool | null = null;
 let airportTool: AirportBuildTool | null = null;
+let landscapingPanel: LandscapingPanel | null = null;
+let landscapingActive = false;
 // UI-033: Firefox 114-120 ignores :has(). Mirror the tutorial panel and Road tool panel
 // visibility as classes on <html>; polish.css and style.css use these class selectors
 // beside the :has() rules so the help, chains panel and left column collapse the same way.
@@ -89,12 +103,147 @@ export function syncRootStateClasses(): void {
   root.classList.toggle('tutorial-visible', !!tutorialEl && !tutorialEl.classList.contains('hidden'));
 }
 
+function ensureLandscapingPanel(): LandscapingPanel {
+  if (!landscapingPanel) {
+    landscapingPanel = createLandscapingPanel({
+      onAction: handleLandscapingChange,
+      onTargetHeight: handleLandscapingChange,
+    });
+  }
+  return landscapingPanel;
+}
+
+function handleLandscapingChange(): void {
+  if (!deps) return;
+  const panel = ensureLandscapingPanel();
+  if (landscapingActive) refreshLandscapingPreview();
+  else panel.clearPreview();
+  deps.refreshVisual();
+  syncLandscapingUi();
+  if (deps.cursorActive()) deps.announceCursor();
+}
+
+function syncLandscapingUi(): void {
+  const toggle = document.getElementById('btn-landscaping');
+  if (toggle) {
+    toggle.classList.toggle('active', landscapingActive);
+    setButtonPressed(toggle as HTMLButtonElement, landscapingActive);
+  }
+  const panel = document.getElementById('landscaping-panel');
+  if (panel) panel.classList.toggle('hidden', !landscapingActive);
+}
+
+function refreshLandscapingPreview(): TerraformPreview | null {
+  const panel = ensureLandscapingPanel();
+  if (!landscapingActive || !hoverTile) {
+    panel.clearPreview();
+    return null;
+  }
+  const { x, y } = hoverTile;
+  const size = deps.sim.state.mapSize;
+  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= size || y >= size) {
+    panel.clearPreview();
+    return null;
+  }
+  return panel.showPreview(deps.sim, x, y);
+}
+
+export function isLandscapingActive(): boolean {
+  return landscapingActive;
+}
+
+export function getLandscapingPreview(): TerraformPreview | null {
+  return ensureLandscapingPanel().getPreview();
+}
+
+export function landscapingCursorLabel(): string {
+  const action = ensureLandscapingPanel().getAction();
+  return `Landscaping (${TERRAFORM_TOOL_INFO[action].label.toLowerCase()})`;
+}
+
+export function toggleLandscaping(): void {
+  setLandscapingActive(!landscapingActive);
+}
+
+// UI-083: the Landscaping toggle opens the live panel and switches the pointer, hover and
+// keyboard cursor paths to terraform previews and applies. Other tools close it.
+export function setLandscapingActive(active: boolean): void {
+  const next = active === true;
+  if (next === landscapingActive) return;
+  const panel = ensureLandscapingPanel();
+  if (next) {
+    if (tool !== 'view') setTool('view');
+    else {
+      resetRoadLine();
+      clearBuildToolTransient();
+    }
+    landscapingActive = true;
+    panel.clearPreview();
+    syncLandscapingUi();
+    deps.refreshVisual();
+    const info = TERRAFORM_TOOL_INFO[panel.getAction()];
+    deps.hud.toast(`Landscaping: ${info.label} selected. ${info.hint}`, 'info');
+    if (deps.cursorActive()) deps.announceCursor();
+    return;
+  }
+  landscapingActive = false;
+  panel.clearPreview();
+  syncLandscapingUi();
+  deps.refreshVisual();
+  if (deps.cursorActive()) deps.announceCursor('Landscaping off.');
+}
+
+export function setLandscapingAction(action: unknown): boolean {
+  const result = ensureLandscapingPanel().setAction(action);
+  if (result) syncLandscapingUi();
+  return result;
+}
+
+export function setLandscapingTargetHeight(height: unknown): boolean {
+  const result = ensureLandscapingPanel().setTargetHeight(height);
+  if (result) syncLandscapingUi();
+  return result;
+}
+
+function applyLandscapingAt(tile: TileCoord): ToolResult {
+  const sim = deps.sim;
+  const panel = ensureLandscapingPanel();
+  const action = panel.getAction();
+  let res: TerraformResult;
+  if (action === 'raise') res = terraformRaise(sim, tile.x, tile.y);
+  else if (action === 'lower') res = terraformLower(sim, tile.x, tile.y);
+  else res = terraformLevel(sim, tile.x, tile.y, panel.getTargetHeight());
+  if (!res.ok) {
+    const message = res.error ?? 'Cannot terraform this tile.';
+    panel.setMessage('error', message);
+    deps.hud.toast(message, 'error');
+    deps.refreshVisual();
+    return { ok: false, message };
+  }
+  const info = TERRAFORM_TOOL_INFO[action];
+  const removed = res.removedRoads ?? [];
+  let message = `${info.label} done for ${formatMoney(res.cost ?? 0)}.`;
+  if (removed.length > 0) {
+    message += ` Removed ${removed.length} road tile${removed.length === 1 ? '' : 's'}.`;
+  }
+  panel.clearPreview();
+  panel.setMessage('info', message);
+  deps.hud.toast(message, 'info');
+  deps.refreshVisual();
+  return { ok: true, message };
+}
+
 export function selectedBuy() {
   return buyVehicle?.getSelection() ?? null;
 }
 
 // Selecting a model in the buy panel switches to the buy tool; the next valid map click buys it.
 export function onBuyModelSelected(selection: NonNullable<ReturnType<typeof selectedBuy>>): void {
+  if (landscapingActive) {
+    landscapingActive = false;
+    ensureLandscapingPanel().clearPreview();
+    syncLandscapingUi();
+  }
   resetRoadLine();
   clearBuildToolTransient();
   tool = 'buytruck';
@@ -194,6 +343,15 @@ export function clearBuildToolTransient(): void {
 // tile the overlay is cleared so nothing is drawn.
 export function buildToolPreview(): BuildToolPreview | null {
   const sim = deps.sim;
+  if (landscapingActive) {
+    const terraform = refreshLandscapingPreview();
+    if (!terraform || !hoverTile) return null;
+    return {
+      tiles: [{ x: hoverTile.x, y: hoverTile.y }],
+      valid: terraform.ok,
+      message: ensureLandscapingPanel().getStatusText(),
+    };
+  }
   if (tool !== 'rail' && tool !== 'dock' && tool !== 'airport') return null;
   if (!hoverTile) return null;
   const { x, y } = hoverTile;
@@ -399,6 +557,17 @@ export function bindBuildToolUi(): void {
       if (isAirportBuildMode(kind)) setAirportKind(kind);
     });
   }
+  const landscapingBody = document.getElementById('landscaping-body');
+  if (landscapingBody) ensureLandscapingPanel().mount(landscapingBody as HTMLElement);
+  const landscapingToggle = document.getElementById('btn-landscaping');
+  if (landscapingToggle) {
+    const toggle = landscapingToggle as HTMLButtonElement;
+    toggle.addEventListener('click', () => {
+      toggle.blur?.();
+      toggleLandscaping();
+    });
+  }
+  syncLandscapingUi();
 }
 
 export function syncBuildToolUi(): void {
@@ -441,6 +610,7 @@ export function syncBuildToolUi(): void {
   if (airportHint) {
     airportHint.textContent = `${AIRPORT_BUILD_INFO[airportKind].label}: ${AIRPORT_BUILD_INFO[airportKind].hint}`;
   }
+  syncLandscapingUi();
 }
 
 function resetRoadLine(): void {
@@ -452,6 +622,11 @@ function resetRoadLine(): void {
 
 export function setTool(next: Tool): void {
   const hud = deps.hud;
+  if (landscapingActive) {
+    landscapingActive = false;
+    ensureLandscapingPanel().clearPreview();
+    syncLandscapingUi();
+  }
   if (next === 'buytruck') {
     clearActiveDealer();
     if (tool !== 'buytruck') {
@@ -629,6 +804,7 @@ function addOrderAtTile(tile: TileCoord): ToolResult {
 export function applyCursorTool(tile: TileCoord): ToolResult {
   hoverTile = { x: tile.x, y: tile.y };
   lastPointer = null;
+  if (landscapingActive) return applyLandscapingAt(tile);
   if (tool === 'road') {
     if (roadAnchor) {
       const start = roadAnchor;
@@ -707,6 +883,10 @@ export function updateHoverTileFromPointer(tile: TileCoord | null): boolean {
 }
 
 export function handlePointerToolDown(tile: TileCoord): void {
+  if (landscapingActive) {
+    applyLandscapingAt(tile);
+    return;
+  }
   if (tool === 'road') {
     if (roadAnchor && !roadPressing) {
       // Second click of the click-click flow.
@@ -753,6 +933,8 @@ export function handleEscapeKey(): void {
     resetRoadLine();
     deps.refreshVisual();
     if (deps.cursorActive()) deps.announceCursor('Road line cancelled.');
+  } else if (landscapingActive) {
+    setLandscapingActive(false);
   } else if (railAnchor) {
     clearBuildToolTransient();
     deps.refreshVisual();
@@ -775,6 +957,9 @@ export function resetBuildToolsForWorld(): void {
   orientation = 0;
   tool = 'view';
   railAnchor = null;
+  landscapingActive = false;
+  ensureLandscapingPanel().reset();
+  syncLandscapingUi();
   createBuildToolsForState();
 }
 
@@ -782,5 +967,10 @@ export function clearBuildToolsForQuit(): void {
   hoverTile = null;
   lastPointer = null;
   roadAnchor = null;
+  if (landscapingActive) {
+    landscapingActive = false;
+    ensureLandscapingPanel().reset();
+    syncLandscapingUi();
+  }
   clearBuildToolTransient();
 }

@@ -632,3 +632,247 @@ export class BuildToolsPanel {
 export function createBuildToolsPanel(callbacks: BuildToolsCallbacks = {}): BuildToolsPanel {
   return new BuildToolsPanel(callbacks);
 }
+
+export interface LandscapingPanelCallbacks {
+  onAction?: (action: TerraformAction) => void;
+  onTargetHeight?: (height: number) => void;
+}
+
+function terraformPreviewFor(
+  host: TerraformHost,
+  action: TerraformAction,
+  x: number,
+  y: number,
+  targetHeight: number,
+): TerraformPreview {
+  if (action === 'raise') return previewRaise(host, x, y);
+  if (action === 'lower') return previewLower(host, x, y);
+  return previewLevel(host, x, y, targetHeight);
+}
+
+// UI-083 live Landscaping panel: Raise, Lower and Level with a target height field. It shows
+// the UI-065 terraform preview cost and blocked reason for the hovered tile before a click.
+export class LandscapingPanel {
+  private readonly callbacks: LandscapingPanelCallbacks;
+  private action: TerraformAction = 'raise';
+  private targetHeight = 1;
+  private preview: TerraformPreview | null = null;
+  private message: BuildToolMessage | null = null;
+  private root: HTMLElement | null = null;
+  private actionButtons: HTMLButtonElement[] = [];
+  private targetInput: HTMLInputElement | null = null;
+  private statusEl: HTMLElement | null = null;
+  private detailEl: HTMLElement | null = null;
+
+  constructor(callbacks: LandscapingPanelCallbacks = {}) {
+    this.callbacks = { ...callbacks };
+  }
+
+  mount(root: HTMLElement): void {
+    if (!root || typeof root.addEventListener !== 'function') {
+      throw new TypeError('Landscaping panel needs a root element.');
+    }
+    if (this.root === root) {
+      this.refresh();
+      return;
+    }
+    if (this.root) this.unmount();
+    this.root = root;
+    this.buildDom();
+    this.refresh();
+  }
+
+  unmount(): void {
+    if (this.root) this.root.replaceChildren();
+    this.root = null;
+    this.actionButtons = [];
+    this.targetInput = null;
+    this.statusEl = null;
+    this.detailEl = null;
+  }
+
+  private buildDom(): void {
+    const container = el('div', 'build-tools landscaping-tools');
+    const actionRow = el('div', 'terraform-actions');
+    this.actionButtons = [];
+    for (const action of TERRAFORM_TOOL_ACTIONS) {
+      const info = TERRAFORM_TOOL_INFO[action];
+      const button = el('button', 'terraform-action-btn');
+      button.type = 'button';
+      button.dataset.landscapingAction = action;
+      button.textContent = info.label;
+      button.title = info.hint;
+      button.addEventListener('click', () => {
+        this.setAction(action);
+      });
+      actionRow.append(button);
+      this.actionButtons.push(button);
+    }
+    const targetField = el('label', 'terraform-target-field');
+    const targetLabel = el('span', 'terraform-target-label');
+    targetLabel.textContent = 'Target height';
+    const targetInput = el('input', 'terraform-target');
+    targetInput.type = 'number';
+    targetInput.dataset.role = 'target-height';
+    targetInput.min = String(TERRAFORM_RULES.minHeight);
+    targetInput.max = String(TERRAFORM_RULES.maxHeight);
+    targetInput.step = '1';
+    targetInput.value = String(this.targetHeight);
+    targetInput.addEventListener('change', () => {
+      const value = Number(targetInput.value);
+      if (!this.setTargetHeight(value) && this.targetInput) {
+        this.targetInput.value = String(this.targetHeight);
+      }
+    });
+    this.targetInput = targetInput;
+    targetField.append(targetLabel, targetInput);
+    const status = el('div', 'build-tool-status');
+    status.dataset.role = 'status';
+    const detail = el('div', 'build-tool-detail');
+    detail.dataset.role = 'detail';
+    this.statusEl = status;
+    this.detailEl = detail;
+    container.append(actionRow, targetField, status, detail);
+    this.root?.append(container);
+  }
+
+  getAction(): TerraformAction {
+    return this.action;
+  }
+
+  getTargetHeight(): number {
+    return this.targetHeight;
+  }
+
+  getPreview(): TerraformPreview | null {
+    return this.preview;
+  }
+
+  getMessage(): BuildToolMessage | null {
+    return this.message ? { ...this.message } : null;
+  }
+
+  setAction(action: unknown): boolean {
+    if (!isTerraformToolAction(action)) return false;
+    if (action === this.action) return true;
+    this.action = action;
+    this.preview = null;
+    this.message = null;
+    this.refresh();
+    this.callbacks.onAction?.(action);
+    return true;
+  }
+
+  setTargetHeight(height: unknown): boolean {
+    if (
+      typeof height !== 'number' ||
+      !Number.isInteger(height) ||
+      height < TERRAFORM_RULES.minHeight ||
+      height > TERRAFORM_RULES.maxHeight
+    ) {
+      return false;
+    }
+    if (height === this.targetHeight) {
+      this.refresh();
+      return true;
+    }
+    this.targetHeight = height;
+    this.preview = null;
+    this.message = null;
+    this.refresh();
+    this.callbacks.onTargetHeight?.(height);
+    return true;
+  }
+
+  // Preview the terraform cost and blocked reason for the hovered tile before a click.
+  showPreview(host: TerraformHost | null, x: number, y: number): TerraformPreview | null {
+    if (!host || !Number.isInteger(x) || !Number.isInteger(y)) {
+      this.preview = null;
+      this.message = null;
+      this.refresh();
+      return null;
+    }
+    this.preview = terraformPreviewFor(host, this.action, x, y, this.targetHeight);
+    this.message = null;
+    this.refresh();
+    return this.preview;
+  }
+
+  clearPreview(): void {
+    this.preview = null;
+    this.message = null;
+    this.refresh();
+  }
+
+  setMessage(kind: 'info' | 'error', text: string): void {
+    this.message = { kind, text };
+    this.refresh();
+  }
+
+  reset(): void {
+    this.action = 'raise';
+    this.targetHeight = 1;
+    this.preview = null;
+    this.message = null;
+    this.refresh();
+  }
+
+  getStatusText(): string {
+    if (this.message) return this.message.text;
+    if (this.preview) {
+      if (this.preview.ok) {
+        return `${TERRAFORM_TOOL_INFO[this.preview.action].label} ready: ${formatMoney(this.preview.cost)}`;
+      }
+      return this.preview.error ?? 'Cannot terraform this tile.';
+    }
+    return TERRAFORM_TOOL_INFO[this.action].hint;
+  }
+
+  getDetailText(): string {
+    const preview = this.preview;
+    if (!preview) return '';
+    const info = TERRAFORM_TOOL_INFO[preview.action];
+    const removed = preview.removedRoads.length;
+    let detail = `${preview.fromHeight} → ${preview.toHeight} · ${info.hint}`;
+    if (preview.roadEffect === 'removed') {
+      detail = `${removed} road tile${removed === 1 ? '' : 's'} removed · ${detail}`;
+    } else if (preview.roadEffect === 'kept') {
+      detail = `Roads kept · ${detail}`;
+    }
+    return detail;
+  }
+
+  private refresh(): void {
+    for (const button of this.actionButtons) {
+      const active = button.dataset.landscapingAction === this.action;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    if (this.targetInput) {
+      this.targetInput.value = String(this.targetHeight);
+      this.targetInput.disabled = this.action !== 'level';
+    }
+    if (this.statusEl) {
+      const state = this.message
+        ? this.message.kind
+        : this.preview
+          ? this.preview.ok
+            ? 'valid'
+            : 'invalid'
+          : 'idle';
+      this.statusEl.textContent = this.getStatusText();
+      this.statusEl.dataset.state = state;
+      this.statusEl.classList.toggle('valid', state === 'valid');
+      this.statusEl.classList.toggle('invalid', state === 'invalid' || state === 'error');
+    }
+    if (this.detailEl) {
+      const detail = this.getDetailText();
+      this.detailEl.textContent = detail;
+      this.detailEl.classList.toggle('hidden', detail.length === 0);
+    }
+  }
+}
+
+export function createLandscapingPanel(callbacks: LandscapingPanelCallbacks = {}): LandscapingPanel {
+  return new LandscapingPanel(callbacks);
+}
