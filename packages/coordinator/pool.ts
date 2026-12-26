@@ -12,7 +12,7 @@ import {
   type CardsLock,
 } from './cards';
 import { CoordinatorError } from './contract';
-import { scopeDigest } from './paths';
+import { foldPath, globToRegExp, isGlob, scopeDigest } from './paths';
 
 export const DRAFT_STATES = ['proposed', 'approved', 'rejected', 'synced', 'withdrawn'] as const;
 
@@ -47,6 +47,75 @@ export interface LockEntry {
   card_id: string;
   sha256: string;
   scope_digest: string;
+}
+
+export interface WritePathOverlap {
+  mine: string;
+  theirs: string;
+  /** The concrete shared path, or both patterns when both sides are globs. */
+  shared: string;
+}
+
+function scopePathCovers(pattern: string, file: string): boolean {
+  const foldedPattern = foldPath(pattern);
+  const foldedFile = foldPath(file);
+  if (!isGlob(foldedPattern)) return foldedFile === foldedPattern || foldedFile.startsWith(`${foldedPattern}/`);
+  return globToRegExp(pattern).test(foldedFile);
+}
+
+function scopeStaticPrefix(pattern: string): string {
+  const folded = foldPath(pattern);
+  const wildcard = folded.search(/[*?]/);
+  const prefix = wildcard === -1 ? folded : folded.slice(0, wildcard);
+  return prefix.replace(/\/+$/, '');
+}
+
+/** Same overlap rule as board verify: equal paths, one path covering the other, or glob coverage. */
+function scopePathsOverlap(a: string, b: string): boolean {
+  const pa = foldPath(a);
+  const pb = foldPath(b);
+  if (pa === pb) return true;
+  const ga = isGlob(pa);
+  const gb = isGlob(pb);
+  if (!ga && !gb) return pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`);
+  if (ga && !gb) {
+    if (scopePathCovers(pa, pb)) return true;
+    const sa = scopeStaticPrefix(pa);
+    return sa === pb || sa.startsWith(`${pb}/`);
+  }
+  if (!ga && gb) {
+    if (scopePathCovers(pb, pa)) return true;
+    const sb = scopeStaticPrefix(pb);
+    return sb === pa || sb.startsWith(`${pa}/`);
+  }
+  const sa = scopeStaticPrefix(pa);
+  const sb = scopeStaticPrefix(pb);
+  if (sa === sb) return true;
+  if (sa.startsWith(`${sb}/`) || sb.startsWith(`${sa}/`)) return true;
+  return scopePathCovers(pa, sb) || scopePathCovers(pb, sa);
+}
+
+/**
+ * First overlapping write-path pair between two scopes, using the board verify
+ * overlap rule (equal path, one path covering the other, or glob coverage).
+ * Used by pool approve to reject a non-integration draft that overlaps a
+ * non-integration card or open draft.
+ */
+export function findWritePathOverlap(mine: readonly string[], theirs: readonly string[]): WritePathOverlap | null {
+  for (const a of mine) {
+    for (const b of theirs) {
+      if (!scopePathsOverlap(a, b)) continue;
+      const aGlob = isGlob(foldPath(a));
+      const bGlob = isGlob(foldPath(b));
+      let shared: string;
+      if (!aGlob && !bGlob) shared = a.length >= b.length ? a : b;
+      else if (!aGlob) shared = a;
+      else if (!bGlob) shared = b;
+      else shared = a === b ? a : `${a} and ${b}`;
+      return { mine: a, theirs: b, shared };
+    }
+  }
+  return null;
 }
 
 function textField(value: unknown, name: string): string {
