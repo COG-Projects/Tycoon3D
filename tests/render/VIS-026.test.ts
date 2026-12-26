@@ -409,7 +409,14 @@ describe('VIS-026 wiring in renderer and main', () => {
     expect(source).toContain("import { LiveViewController } from './render/liveView'");
     expect(source).toContain('liveView = new LiveViewController({');
     expect(source).toContain("hudShell.registerPanel('view'");
-    expect(source).toContain('liveView?.mountPanel(body)');
+    expect(source).toContain('liveView?.mountPanel(liveViewHost)');
+    expect(source).toContain('mountOverviewPanel(body');
+    expect(source).toContain('mountOverviewMap(overviewHost');
+    expect(source).toContain('createMinimapController');
+    expect(source).toContain('createMapModesPanel');
+    expect(source).toContain('modes.syncFromOverlay(liveView.mode)');
+    expect(source).toContain('rig.setTarget(tileCenterX(tile.x, size), tileCenterZ(tile.y, size))');
+    expect(source).toContain('refreshOverviewPanel();');
     expect(source).toContain("case 'KeyU':\n      liveView?.cycleOverlay();");
     expect(source).toContain("case 'KeyC':\n      liveView?.toggleTopDown();");
     expect(source).toContain("case 'KeyH':\n      liveView?.toggleFollowSelected();");

@@ -9,7 +9,7 @@ import type { Depot } from '../../sim/fleet/types';
 import { buildLiveRivalsView } from '../../sim/rivals/leaderboard';
 import { buildRouteManagerView, type RouteManagerSource } from '../../sim/routes/manager';
 import type { Simulation } from '../../sim/simulation';
-import type { GameState } from '../../sim/types';
+import type { GameState, TileCoord } from '../../sim/types';
 import {
   createLiveDealerPanelForDepot,
   formatMoney,
@@ -25,6 +25,11 @@ import { createFinancePanel, type FinancePanel } from '../../ui/panels/financePa
 import { createFleetAlertsPanel, type FleetAlertsPanel } from '../../ui/panels/fleetAlerts';
 import { FleetWiringController } from '../../ui/panels/fleetWiring';
 import { HUD_PANEL_IDS, HudShell, type HudPanelId } from '../../ui/panels/hudShell';
+import {
+  createMapModesPanel,
+  mapModeForOverlay,
+} from '../../ui/panels/mapModes';
+import { createMinimapController } from '../../ui/panels/minimap';
 import { OrderWiringController } from '../../ui/panels/orderWiring';
 import { createRouteFinancePanel, type RouteFinancePanel } from '../../ui/panels/routeFinance';
 import {
@@ -78,6 +83,7 @@ let lastRivalsDay: number | null = null;
 let routeFinancePanel: RouteFinancePanel | null = null;
 let routeTemplatesPanel: RouteTemplatesPanel | null = null;
 let activeDealer: (LiveDealerPanelBundle & { readonly depotId: number }) | null = null;
+let overviewMap: OverviewMapHandle | null = null;
 
 const pickPoint = new Vector3();
 
@@ -359,6 +365,72 @@ export function refreshRivalsPanelForFrame(): void {
   rivalsPanel.update(buildRivalsUpdateFor(sim.state));
 }
 
+// UI-082: live Overview wiring for the UI-063 minimap and map mode row. Clicking the minimap
+// stops follow and pans the camera to the clicked tile. The mode row drives the live overlay
+// and follows overlay changes made elsewhere (the U hotkey and the live view overlay buttons).
+export interface OverviewMapWiring {
+  sim: Simulation;
+  renderer: Renderer;
+  getLiveView: () => LiveViewController | null;
+}
+
+export interface OverviewMapHandle {
+  refresh(): void;
+  unmount(): void;
+}
+
+// Mount the live view controls and the UI-063 overview map in their own hosts, so a live view
+// re-render (overlay or camera button click) never replaces the minimap or the map mode row.
+export function mountOverviewPanel(body: HTMLElement, wiring: OverviewMapWiring): OverviewMapHandle {
+  const doc = body.ownerDocument ?? document;
+  const liveViewHost = doc.createElement('div');
+  liveViewHost.className = 'live-view-host';
+  const overviewHost = doc.createElement('div');
+  overviewHost.className = 'overview-map-host';
+  body.append(liveViewHost, overviewHost);
+  const liveView = wiring.getLiveView();
+  liveView?.mountPanel(liveViewHost);
+  return mountOverviewMap(overviewHost, wiring);
+}
+
+export function mountOverviewMap(root: HTMLElement, wiring: OverviewMapWiring): OverviewMapHandle {
+  const liveSim = wiring.sim;
+  const liveRenderer = wiring.renderer;
+  const readLiveView = wiring.getLiveView;
+  const panCamera = (tile: TileCoord): void => {
+    const size = liveSim.state.mapSize;
+    readLiveView()?.stopFollow();
+    liveRenderer.rig.setTarget(tileCenterX(tile.x, size), tileCenterZ(tile.y, size));
+  };
+  const minimap = createMinimapController({ canvasSize: 160, onPan: panCamera });
+  const modes = createMapModesPanel({
+    mode: mapModeForOverlay(readLiveView()?.mode ?? 'none'),
+    setOverlayMode: (overlay) => {
+      readLiveView()?.setOverlayMode(overlay);
+    },
+  });
+  minimap.mount(root);
+  modes.mount(root);
+  const refresh = (): void => {
+    const liveView = readLiveView();
+    if (liveView && mapModeForOverlay(liveView.mode) !== modes.getMode()) {
+      modes.syncFromOverlay(liveView.mode);
+    }
+    minimap.update({ sim: liveSim });
+    modes.update(liveSim);
+  };
+  const unmount = (): void => {
+    minimap.unmount();
+    modes.unmount();
+  };
+  refresh();
+  return { refresh, unmount };
+}
+
+export function refreshOverviewPanel(): void {
+  overviewMap?.refresh();
+}
+
 export function wireHudPanels(options: HudPanelsOptions): void {
   sim = options.sim;
   actions = options.actions;
@@ -371,6 +443,7 @@ export function wireHudPanels(options: HudPanelsOptions): void {
   onBuyModelSelected = options.onBuyModelSelected;
   lastRivalsDay = null;
   activeDealer = null;
+  overviewMap = null;
 
   buyVehicle = new BuyVehicleController({
     onSelect: (selection) => onBuyModelSelected(selection),
@@ -494,9 +567,18 @@ export function wireHudPanels(options: HudPanelsOptions): void {
   });
   hudShell.registerPanel('view', (body) => {
     renderShellPanel(body, 'view');
-    // Keep the local name so the VIS-026 mount literal stays valid after the split.
-    const liveView = getLiveView();
-    liveView?.mountPanel(body);
+    // UI-082: the live view controls and the UI-063 overview map live in their own hosts so a
+    // live view re-render never replaces the minimap or the map mode row.
+    const handle = mountOverviewPanel(body, {
+      sim,
+      renderer,
+      getLiveView: () => getLiveView(),
+    });
+    overviewMap = handle;
+    return () => {
+      if (overviewMap === handle) overviewMap = null;
+      handle.unmount();
+    };
   });
   hudShell.registerPanel('fleet', (body) => {
     fleetWiring?.mountFleet(body);
