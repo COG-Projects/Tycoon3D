@@ -414,16 +414,33 @@ export class MinimapController {
 
   private handleCanvasClick(event: Event): void {
     if (!this.canvas) return;
-    const withOffset = event as Event & { offsetX?: number; offsetY?: number };
-    let px = typeof withOffset.offsetX === 'number' ? withOffset.offsetX : null;
-    let py = typeof withOffset.offsetY === 'number' ? withOffset.offsetY : null;
-    if ((px === null || py === null) && typeof this.canvas.getBoundingClientRect === 'function') {
-      const mouse = event as Event & { clientX?: number; clientY?: number };
+    const mouse = event as Event & {
+      clientX?: number;
+      clientY?: number;
+      offsetX?: number;
+      offsetY?: number;
+    };
+    let px: number | null = null;
+    let py: number | null = null;
+    // CSS-scaled canvases (for example the Overview panel) need the bounding rect to map
+    // client pixels to canvas pixels. Prefer it when it has a positive size.
+    if (typeof this.canvas.getBoundingClientRect === 'function') {
       const rect = this.canvas.getBoundingClientRect();
-      if (typeof mouse.clientX === 'number' && typeof mouse.clientY === 'number' && rect.width > 0 && rect.height > 0) {
+      if (
+        rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        typeof mouse.clientX === 'number' &&
+        typeof mouse.clientY === 'number'
+      ) {
         px = ((mouse.clientX - rect.left) / rect.width) * this.canvasSize;
         py = ((mouse.clientY - rect.top) / rect.height) * this.canvasSize;
       }
+    }
+    // Fall back to canvas offset pixels when the rect is missing or not meaningful.
+    if (px === null || py === null) {
+      px = typeof mouse.offsetX === 'number' ? mouse.offsetX : null;
+      py = typeof mouse.offsetY === 'number' ? mouse.offsetY : null;
     }
     if (px === null || py === null) return;
     const tile = this.tileAtPixel(px, py);
