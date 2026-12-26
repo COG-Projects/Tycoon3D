@@ -1694,6 +1694,128 @@ describe('VEH-004 dealership panel', () => {
     expect(root.children).toHaveLength(0);
   });
 
+  test('consist builder keeps and validates picks against the live registry when the cards registry is filtered', () => {
+    const buys: DealershipBuyRequest[] = [];
+    const panel = new DealershipCardsPanel({
+      onBuy: (request) => {
+        buys.push(request);
+      },
+    });
+    const root = fakeEl();
+    panel.mount(root);
+    const unlock = advanceMilestone(createUnlockState(), 'vehiclesOwned', 4);
+    // The cards registry holds trucks only: every train type is hidden from the cards.
+    const trucksOnly = createVehicleRegistry(STAGE1_VEHICLE_TYPES);
+    panel.setConsistRegistry(REGISTRY);
+    panel.update({ unlockState: unlock, year: 2000, registry: trucksOnly });
+    panel.setTab('train');
+    expect(byClass(root, 'dealership-card')).toHaveLength(0);
+    expect(one(root, 'dealership-empty').textContent).toBe('No train types yet.');
+    expect(one(root, 'dealership-consist-hint').textContent).toBe(
+      'Choose an available locomotive to build a train.',
+    );
+
+    // Programmatic picks validate against the live registry, not the narrowed cards registry.
+    panel.selectLoco('yard_shunter');
+    panel.addWagon('open_wagon');
+    panel.addWagon('van_wagon');
+    expect(panel.getMessage()).toBeNull();
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    // Cards stay filtered, while the consist builder shows the live picks and stats.
+    const view = panel.getView()!;
+    expect(view.transport).toBe('train');
+    expect(view.cards).toHaveLength(0);
+    expect(view.tabs[1]).toMatchObject({ transport: 'train', totalCount: 0, availableCount: 0 });
+    expect(view.consistBuilder).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(view.consist?.locoName).toBe('Yard Shunter');
+    expect(view.consist?.wagonTypeIds).toEqual(['open_wagon', 'van_wagon']);
+    expect(view.consist?.purchaseCost).toBe(12_600);
+    expect(one(root, 'dealership-consist-summary').textContent).toBe(
+      'Yard Shunter + 2 of 3 wagons',
+    );
+    expect(one(root, 'dealership-buy-consist').textContent).toBe('Buy train ($12,600)');
+
+    // An update with the narrowed registry keeps every pick (sanitize uses the live registry).
+    panel.update({ unlockState: unlock, year: 2000, registry: trucksOnly });
+    expect(panel.getConsist()).toEqual({
+      locoTypeId: 'yard_shunter',
+      wagonTypeIds: ['open_wagon', 'van_wagon'],
+    });
+    expect(one(root, 'dealership-consist-summary').textContent).toBe(
+      'Yard Shunter + 2 of 3 wagons',
+    );
+
+    // Buying the consist uses the live registry too.
+    one(root, 'dealership-buy-consist').click();
+    expect(buys).toEqual([
+      { transport: 'train', typeId: 'yard_shunter', wagonTypeIds: ['open_wagon', 'van_wagon'] },
+    ]);
+    expect(byClass(root, 'dealership-message')).toHaveLength(0);
+
+    // Locked picks still drop against the live unlock state.
+    panel.update({ unlockState: createUnlockState(), year: 2000, registry: trucksOnly });
+    expect(panel.getConsist()).toEqual({ locoTypeId: null, wagonTypeIds: [] });
+    expect(one(root, 'dealership-consist-hint').textContent).toBe(
+      'Choose an available locomotive to build a train.',
+    );
+
+    // Without the live registry the cards registry is the consist registry again.
+    panel.setConsistRegistry(null);
+    panel.update({ unlockState: unlock, year: 2000, registry: trucksOnly });
+    panel.selectLoco('yard_shunter');
+    expect(panel.getMessage()).toEqual({ kind: 'error', text: 'Unknown vehicle type: yard_shunter.' });
+    expect(panel.getConsist()).toEqual({ locoTypeId: null, wagonTypeIds: [] });
+    panel.unmount();
+    expect(root.children).toHaveLength(0);
+  });
+
+  test('mounting again on the same root after an external clear renders the cards and consist again', () => {
+    const buys: DealershipBuyRequest[] = [];
+    const panel = new DealershipCardsPanel({
+      onBuy: (request) => {
+        buys.push(request);
+      },
+    });
+    const root = fakeEl();
+    const unlock = advanceMilestone(createUnlockState(), 'vehiclesOwned', 4);
+    panel.mount(root);
+    panel.update({ unlockState: unlock, year: 2000, registry: REGISTRY });
+    panel.setTab('train');
+    panel.selectLoco('yard_shunter');
+    panel.addWagon('open_wagon');
+    expect(one(root, 'dealership-consist-summary').textContent).toBe('Yard Shunter + 1 of 3 wagons');
+
+    // The HUD shell clears its shared body between panels; mounting again must re-attach the panel.
+    root.replaceChildren();
+    expect(root.children).toHaveLength(0);
+    panel.mount(root);
+    expect(root.children).toHaveLength(1);
+    expect(root.children[0].classList.contains('dealership-panel')).toBe(true);
+    expect(cardEl(root, 'yard_shunter').classList.contains('available')).toBe(true);
+    expect(one(root, 'dealership-consist-summary').textContent).toBe('Yard Shunter + 1 of 3 wagons');
+    expect(panel.getConsist()).toEqual({ locoTypeId: 'yard_shunter', wagonTypeIds: ['open_wagon'] });
+    one(root, 'dealership-buy-consist').click();
+    expect(buys).toEqual([
+      { transport: 'train', typeId: 'yard_shunter', wagonTypeIds: ['open_wagon'] },
+    ]);
+
+    // An update after an external clear also re-attaches the panel.
+    root.replaceChildren();
+    panel.update({ unlockState: unlock, year: 2000, registry: REGISTRY });
+    expect(root.children).toHaveLength(1);
+    expect(root.children[0].classList.contains('dealership-panel')).toBe(true);
+    expect(cardEl(root, 'yard_shunter').classList.contains('available')).toBe(true);
+    expect(one(root, 'dealership-consist-summary').textContent).toBe('Yard Shunter + 1 of 3 wagons');
+    panel.unmount();
+    expect(root.children).toHaveLength(0);
+  });
+
   test('a panel without a buy callback or with a throwing callback reports the outcome safely', () => {
     const root = fakeEl();
     const bare = new DealershipCardsPanel();
