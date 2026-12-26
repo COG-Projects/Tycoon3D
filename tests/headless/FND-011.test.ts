@@ -9,13 +9,77 @@ import {
   runHeadless,
   ticksForYears,
   type HeadlessResult,
+  type HeadlessSummary,
 } from '../../src/sim/headless';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+interface SharedCliRun {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  summary: HeadlessSummary;
+}
+
+// One five-year seed 1, 100-truck run in process and one through the CLI script, shared by
+// the acceptance test, the determinism check and the CLI test. The determinism check then
+// compares two separate runs: the in-process summary and the CLI run result.
+let sharedInProcessRun: HeadlessResult | null = null;
+let sharedCliRun: SharedCliRun | null = null;
+
+function fiveYearInProcessRun(): HeadlessResult {
+  if (sharedInProcessRun === null) {
+    sharedInProcessRun = runHeadless({ seed: 1, years: 5, trucks: 100 });
+  }
+  return sharedInProcessRun;
+}
+
+// Parse the CLI field lines into a summary with the same key order as runHeadless().summary,
+// so the JSON string determinism check compares equal for equal values.
+function parseCliSummary(stdout: string): HeadlessSummary {
+  const fields = new Map<string, string>();
+  for (const line of stdout.split('\n')) {
+    const match = /^([a-z]+)\s+(-?\d+(?:\.\d+)?)$/.exec(line.trim());
+    if (match) fields.set(match[1]!, match[2]!);
+  }
+  const numberField = (name: keyof HeadlessSummary): number => {
+    const raw = fields.get(name);
+    if (raw === undefined) throw new Error(`CLI output is missing the ${name} field.`);
+    return Number(raw);
+  };
+  return {
+    seed: numberField('seed'),
+    years: numberField('years'),
+    trucks: numberField('trucks'),
+    ticks: numberField('ticks'),
+    days: numberField('days'),
+    money: numberField('money'),
+    routes: numberField('routes'),
+    deliveries: numberField('deliveries'),
+    income: numberField('income'),
+  };
+}
+
+function fiveYearCliRun(): SharedCliRun {
+  if (sharedCliRun === null) {
+    const run = Bun.spawnSync(
+      ['bun', 'scripts/headless.ts', '--seed', '1', '--years', '5', '--trucks', '100'],
+      { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
+    );
+    const stdout = run.stdout.toString();
+    sharedCliRun = {
+      exitCode: run.exitCode,
+      stdout,
+      stderr: run.stderr.toString(),
+      summary: parseCliSummary(stdout),
+    };
+  }
+  return sharedCliRun;
+}
+
 describe('FND-011 headless simulation runner', () => {
   test('acceptance command runs five years with 100 trucks and reports all fields', () => {
-    const result = runHeadless({ seed: 1, years: 5, trucks: 100 });
+    const result = fiveYearInProcessRun();
     const s = result.summary;
     expect(s.seed).toBe(1);
     expect(s.years).toBe(5);
@@ -40,10 +104,13 @@ describe('FND-011 headless simulation runner', () => {
   }, 300_000);
 
   test('same seed and actions produce the same summary twice', () => {
-    const a = runHeadless({ seed: 1, years: 5, trucks: 100 });
-    const b = runHeadless({ seed: 1, years: 5, trucks: 100 });
-    expect(a.summary).toEqual(b.summary);
-    expect(JSON.stringify(a.summary)).toBe(JSON.stringify(b.summary));
+    const a = fiveYearInProcessRun();
+    const cli = fiveYearCliRun();
+    expect(cli.exitCode).toBe(0);
+    expect(cli.stderr).toBe('');
+    const b = cli.summary;
+    expect(a.summary).toEqual(b);
+    expect(JSON.stringify(a.summary)).toBe(JSON.stringify(b));
     expect(a.summary.deliveries).toBeGreaterThan(0);
   }, 300_000);
 
@@ -109,13 +176,10 @@ describe('FND-011 headless simulation runner', () => {
   }, 30_000);
 
   test('CLI runs the full acceptance command without a browser', () => {
-    const run = Bun.spawnSync(
-      ['bun', 'scripts/headless.ts', '--seed', '1', '--years', '5', '--trucks', '100'],
-      { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
-    );
-    const stdout = run.stdout.toString();
+    const run = fiveYearCliRun();
+    const stdout = run.stdout;
     expect(run.exitCode).toBe(0);
-    expect(run.stderr.toString()).toBe('');
+    expect(run.stderr).toBe('');
     for (const label of ['money', 'trucks', 'routes', 'deliveries', 'tick timing']) {
       expect(stdout).toContain(label);
     }
