@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "card_count": 499,
+  "card_count": 501,
   "cards": {
     "AUD-001": {
       "sha256": "56df48c23acfe8d13dbd41a5eaec63f2a6d4061e68daaabc5ad3eec60f140f9d",
@@ -1746,6 +1746,10 @@
       "sha256": "f281750f529e34580456644cc28f331d729326714626de8e7e854d637fd729b2",
       "scope_digest": "ad7535ad57221bb8f91423efb6a7e511ba4d71fe04b890e1582189b7d4ec83af"
     },
+    "UI-081": {
+      "sha256": "71973aee9162083b873da2ea5c12966fd7231f38c4ef9776ed7ac03bd8eb7cb0",
+      "scope_digest": "69cab7509b7cb826e1b85a4a862ea345f1ea3379d0d8654ffdaa849701b5e458"
+    },
     "VEH-001": {
       "sha256": "4a79819af2a1c629752dda7cf1fa35dab1165280a3097330aac1f725ff7bc1a1",
       "scope_digest": "2b7110eb198ab914605c4eb3f037e57e17a781d85e0e6a2558cc7a03f3c1751e"
@@ -1957,6 +1961,10 @@
     "VIS-032": {
       "sha256": "642b4e2e9d4af428c192a4baea433389cfdb97751b3a6924a720ebaa919790f1",
       "scope_digest": "63de04f9da01f9ab5fc9655c03ef05b5de8847b1aac04583c409d107eb731c4f"
+    },
+    "VIS-033": {
+      "sha256": "8132791b2eb5f0cbaf7823a1a3245cdc41e81cfe605bf0a2eda3223c50620f30",
+      "scope_digest": "541af4ceb6cbc829b48414bd97ce5ee0abddcce65e179806a567eb79428eae6a"
     },
     "WLD-001": {
       "sha256": "c0880b77e59313681038e8797169f89f7e1c31a424ed403595e53e85aa71d4ba",
