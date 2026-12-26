@@ -119,20 +119,29 @@ export function tick(ctx: SimContext): void {
     s.tickInDay = 0;
     s.day++;
     dayRolled = true;
+    // ECO-011 insolvency rule: daily costs stop at zero; there is no forced sale.
+    // When cash cannot cover the truck's daily running cost, only the cash on hand is charged
+    // (and only that amount is added to runningCostTotal), so running costs never take cash
+    // below zero. The truck stays; new income adds to cash as usual and the player recovers.
     const liveTruck = getLiveTruckView(s);
     if (liveTruck) {
       const cost = getTruckType(liveTruck.typeId).runningCostPerDay;
-      s.money -= cost;
-      liveTruck.runningCostTotal += cost;
+      const charge = Math.min(cost, Math.max(0, s.money));
+      if (charge > 0) {
+        s.money -= charge;
+        liveTruck.runningCostTotal += charge;
+      }
     }
     // ECO-025: charge one game day of road upkeep on every day rollover through the
     // ECO-022 helper. No roads or a zero charge leaves cash and ledger unchanged.
+    // ECO-011: road upkeep is capped at the cash on hand, so daily costs stop at zero.
     const roadCounts = getRoadSurfaceCounts(s);
     const roadUpkeep = calculateRoadUpkeepCost(roadCounts, 1);
-    if (roadUpkeep > 0) {
+    const upkeepCharge = Math.min(roadUpkeep, Math.max(0, s.money));
+    if (upkeepCharge > 0) {
       const roadTiles = roadCounts.dirt + roadCounts.paved + roadCounts.highway;
       recordMaintenanceExpense(s, {
-        amount: roadUpkeep,
+        amount: upkeepCharge,
         refId: null,
         note: `Daily road upkeep for ${roadTiles} tile(s)`,
       });
