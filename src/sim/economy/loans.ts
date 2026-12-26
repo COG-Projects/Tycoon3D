@@ -10,6 +10,9 @@
 // - A loan starts on the current game day. accrueDailyInterest(state) charges each active loan
 //   for every full day since its last interest day, so it is safe to call every tick on day
 //   rollover or less often: a second call on the same day charges nothing.
+// - The cash part of a daily interest charge stops at the whole dollars on hand; the unpaid
+//   part is added to the loan balance (capitalized), so cash never goes below zero and no
+//   interest is lost.
 //
 // Save shape: v8 GameState has no typed loans field yet. The loan book is stored on the state
 // as the optional extra root field `loans` (Loan[]), and every loan ID comes from
@@ -65,7 +68,8 @@ export interface Loan {
   id: number;
   // Amount borrowed, whole dollars.
   principal: number;
-  // Outstanding principal, whole dollars. 0 when paid.
+  // Outstanding balance, whole dollars: remaining principal plus capitalized unpaid interest.
+  // 0 when paid.
   balance: number;
   // Interest per game day as a fraction of the balance, fixed when the loan is taken.
   dailyRate: number;
@@ -75,7 +79,8 @@ export interface Loan {
   lastInterestDay: number;
   // Total interest paid so far, whole dollars.
   interestPaid: number;
-  // Total principal repaid so far, whole dollars.
+  // Total repaid so far, whole dollars. Each repayment lowers the balance, so after
+  // capitalized interest it can pass the original principal.
   principalRepaid: number;
   status: LoanStatus;
   // Game day the loan was fully repaid, or null while active.
@@ -108,7 +113,7 @@ export interface LoanInterestCharge {
   loanId: number;
   // Game days of interest in this charge.
   days: number;
-  // Whole dollars paid.
+  // Whole dollars paid; 0 when the whole charge is capitalized.
   amount: number;
 }
 
@@ -494,8 +499,11 @@ export function getDailyInterest(balance: number, dailyRate: number): number {
 }
 
 // Charge daily interest for every full day since each active loan's last interest day.
-// Each loan gets one loan_interest ledger entry at the current game day and one charge in the
-// result. Calling it again on the same day charges nothing. Paid loans are skipped.
+// The cash payment stops at the whole dollars on hand (fractional cents stay in cash); the
+// unpaid part joins the loan balance (capitalized). Each loan with a positive paid part gets
+// one loan_interest ledger entry at the current game day and one charge in the result; a fully
+// capitalized charge books no entry. Calling it again on the same day charges nothing. Paid
+// loans are skipped.
 export function accrueDailyInterest(state: GameState): LoanAccrualResult {
   const result: LoanAccrualResult = { charges: [], totalInterest: 0, entries: [] };
   const stateError = checkStateReady(state, 'accrue loan interest');
@@ -517,14 +525,23 @@ export function accrueDailyInterest(state: GameState): LoanAccrualResult {
       continue;
     }
     const amount = perDay * days;
+    // ECO-026: pay only whole dollars that cash on hand can cover; the rest is capitalized.
+    const cash = Math.max(0, state.money);
+    const paid = Math.min(amount, Math.floor(cash));
+    const unpaid = amount - paid;
     const note = days === 1 ? 'Daily loan interest' : `Loan interest for ${days} days`;
-    const entry = recordLoanInterest(state, { amount, refId: loan.id, note });
-    loan.interestPaid += amount;
+    if (paid > 0) {
+      const entry = recordLoanInterest(state, { amount: paid, refId: loan.id, note });
+      result.entries.push(entry);
+    }
+    if (unpaid > 0) loan.balance += unpaid;
+    loan.interestPaid += paid;
     loan.lastInterestDay = state.day;
-    result.charges.push({ loanId: loan.id, days, amount });
-    result.totalInterest += amount;
-    result.entries.push(entry);
+    result.charges.push({ loanId: loan.id, days, amount: paid });
+    result.totalInterest += paid;
   }
+  // Capitalized interest raises the active balances, so company debt mirrors the new total.
+  syncCompanyDebt(state);
   return result;
 }
 
@@ -636,6 +653,14 @@ export function validateLoans(state: unknown): string[] {
     const closedDay = loan.closedDay;
     const status = loan.status;
     const day = state.day;
+    // ECO-026: capitalized interest can raise the balance above the principal and
+    // principalRepaid plus balance above the principal, but only after at least one interest
+    // day was charged (lastInterestDay past takenDay). Before that, any excess is corruption.
+    const accruedInterestDays =
+      isWholeNumber(takenDay) &&
+      takenDay >= 0 &&
+      isWholeNumber(lastInterestDay) &&
+      lastInterestDay > takenDay;
 
     if (!isPositiveInt(id)) {
       errors.push(`${label} needs a positive integer id.`);
@@ -652,7 +677,7 @@ export function validateLoans(state: unknown): string[] {
     }
     if (!isWholeNumber(balance) || balance < 0) {
       errors.push(`${label} balance must be a whole number of dollars.`);
-    } else if (isPositiveInt(principal) && balance > principal) {
+    } else if (isPositiveInt(principal) && balance > principal && !accruedInterestDays) {
       errors.push(`${label} balance cannot be higher than the principal.`);
     }
     if (typeof dailyRate !== 'number' || !Number.isFinite(dailyRate) || dailyRate < 0) {
@@ -678,13 +703,13 @@ export function validateLoans(state: unknown): string[] {
     }
     if (!isWholeNumber(principalRepaid) || principalRepaid < 0) {
       errors.push(`${label} principalRepaid must be a non-negative whole number.`);
-    } else if (
-      isPositiveInt(principal) &&
-      isWholeNumber(balance) &&
-      balance >= 0 &&
-      principalRepaid + balance !== principal
-    ) {
-      errors.push(`${label} principalRepaid plus balance must equal the principal.`);
+    } else if (isPositiveInt(principal) && isWholeNumber(balance) && balance >= 0) {
+      const covered = principalRepaid + balance;
+      if (covered < principal) {
+        errors.push(`${label} principalRepaid plus balance cannot be lower than the principal.`);
+      } else if (covered > principal && !accruedInterestDays) {
+        errors.push(`${label} principalRepaid plus balance must equal the principal.`);
+      }
     }
     if (closedDay !== null && (!isWholeNumber(closedDay) || closedDay < 0)) {
       errors.push(`${label} closedDay must be a non-negative whole number or null.`);
