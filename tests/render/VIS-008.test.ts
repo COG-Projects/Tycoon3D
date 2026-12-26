@@ -17,6 +17,7 @@ import {
   type LabelItem,
   type LabelKind,
 } from '../../src/render/layers/labels';
+import { findTruckMirror } from '../../src/sim/fleet/state';
 import { Simulation } from '../../src/sim/simulation';
 import type {
   IndustryState,
@@ -188,6 +189,9 @@ describe('VIS-008 decluttered labels and nameplates', () => {
     const { sim, spot, industry, station } = makeLabelWorld();
     const size = sim.state.mapSize;
     const truck = sim.state.truck!;
+    const fleetTruck = findTruckMirror(sim.state);
+    expect(fleetTruck).not.toBeNull();
+    expect(fleetTruck!.id).not.toBe(truck.id);
     const before = JSON.stringify({
       truck,
       stations: sim.state.stations,
@@ -204,7 +208,7 @@ describe('VIS-008 decluttered labels and nameplates', () => {
     expect(new Set(items.map((i) => i.id)).size).toBe(3);
 
     const truckItem = items.find((i) => i.kind === 'truck')!;
-    expect(truckItem.id).toBe('truck:7');
+    expect(truckItem.id).toBe(`truck:${fleetTruck!.id}`);
     expect(truckItem.text).toBe('Truck 7');
     expect(truckItem.priority).toBe(LABEL_KIND_PRIORITY.truck);
     expect(truckItem.tile).toEqual(spot.c);
@@ -254,8 +258,12 @@ describe('VIS-008 decluttered labels and nameplates', () => {
       pathIndex: 0,
       progress: 0.5,
     });
+    const movedVehicle = findTruckMirror(sim.state);
+    expect(movedVehicle).not.toBeNull();
+    expect(movedVehicle!.id).toBe(fleetTruck!.id);
     const moved = collectLabelItems(sim).find((i) => i.kind === 'truck')!;
-    expect(moved.id).toBe('truck:8');
+    expect(moved.id).toBe(`truck:${movedVehicle!.id}`);
+    expect(moved.id).not.toBe('truck:8');
     expect(moved.text).toBe('Truck');
     expect(moved.x).toBeCloseTo(tileCenterX(spot.c.x + 0.5, size), 6);
     expect(moved.z).toBeCloseTo(tileCenterZ(spot.c.y, size), 6);
@@ -423,6 +431,8 @@ describe('VIS-008 decluttered labels and nameplates', () => {
   test('labels toggle off and on and LabelLayer keeps state across frames', () => {
     const { sim, spot } = makeLabelWorld();
     const size = sim.state.mapSize;
+    const fleetTruck = findTruckMirror(sim.state);
+    expect(fleetTruck).not.toBeNull();
     const camera = topDownCamera(
       tileCenterX(spot.a.x, size),
       tileCenterZ(spot.a.y, size),
@@ -442,7 +452,7 @@ describe('VIS-008 decluttered labels and nameplates', () => {
     expect(layer.items.map((i) => i.id).sort()).toEqual([
       'industry:501',
       'stop:601',
-      'truck:7',
+      `truck:${fleetTruck!.id}`,
     ]);
     expect(on.visibleLabels).toHaveLength(3);
 
