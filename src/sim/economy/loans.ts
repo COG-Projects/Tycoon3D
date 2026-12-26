@@ -108,7 +108,7 @@ export interface LoanInterestCharge {
   loanId: number;
   // Game days of interest in this charge.
   days: number;
-  // Whole dollars paid.
+  // Whole dollars paid (0 when the charge is fully capitalized).
   amount: number;
 }
 
@@ -494,8 +494,11 @@ export function getDailyInterest(balance: number, dailyRate: number): number {
 }
 
 // Charge daily interest for every full day since each active loan's last interest day.
-// Each loan gets one loan_interest ledger entry at the current game day and one charge in the
-// result. Calling it again on the same day charges nothing. Paid loans are skipped.
+// The cash payment is capped at the cash on hand; unpaid interest joins the loan balance
+// (capitalized) so cash never goes below zero and no interest is lost. Each loan with a
+// positive paid part gets one loan_interest ledger entry at the current game day; a fully
+// capitalized charge books no entry. Calling it again on the same day charges nothing. Paid
+// loans are skipped.
 export function accrueDailyInterest(state: GameState): LoanAccrualResult {
   const result: LoanAccrualResult = { charges: [], totalInterest: 0, entries: [] };
   const stateError = checkStateReady(state, 'accrue loan interest');
@@ -517,14 +520,22 @@ export function accrueDailyInterest(state: GameState): LoanAccrualResult {
       continue;
     }
     const amount = perDay * days;
+    // The loan_interest charge stops at the cash on hand; the unpaid part is added to
+    // the balance so cash never goes below zero and no interest is lost.
+    const paid = Math.min(amount, Math.max(0, state.money));
+    const unpaid = amount - paid;
     const note = days === 1 ? 'Daily loan interest' : `Loan interest for ${days} days`;
-    const entry = recordLoanInterest(state, { amount, refId: loan.id, note });
-    loan.interestPaid += amount;
+    if (paid > 0) {
+      const entry = recordLoanInterest(state, { amount: paid, refId: loan.id, note });
+      result.entries.push(entry);
+    }
+    if (unpaid > 0) loan.balance += unpaid;
+    loan.interestPaid += paid;
     loan.lastInterestDay = state.day;
-    result.charges.push({ loanId: loan.id, days, amount });
-    result.totalInterest += amount;
-    result.entries.push(entry);
+    result.charges.push({ loanId: loan.id, days, amount: paid });
+    result.totalInterest += paid;
   }
+  syncCompanyDebt(state);
   return result;
 }
 
