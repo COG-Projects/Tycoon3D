@@ -6,6 +6,7 @@ import {
   validateGameState,
 } from '../../save';
 import { formatDate } from '../../sim/date';
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { GameState } from '../../sim/types';
 import { formatMoney } from '../core/widgets';
 
@@ -129,7 +130,7 @@ export function createSaveSlotMetadata(state: GameState): SaveSlotMetadata {
       }
     }
   }
-  const trucks = fleetTrucks > 0 ? fleetTrucks : state.truck ? 1 : 0;
+  const trucks = fleetTrucks > 0 ? fleetTrucks : getLiveTruckView(state) ? 1 : 0;
   return Object.freeze({
     company,
     date: formatDate(state.day, SETTINGS.startYear),
