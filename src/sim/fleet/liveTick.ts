@@ -1,5 +1,5 @@
 import { getIndustryType } from '../../data/industries';
-import { AIRPORT_KIND_DEFS } from '../air/airports';
+import { AIRPORT_KIND_DEFS, listAirports } from '../air/airports';
 import type { Orientation } from '../../data/orientation';
 import { getOrientation } from '../../data/orientation';
 import { SETTINGS } from '../../data/settings';
@@ -16,19 +16,30 @@ import {
 } from '../cargo/runtime';
 import { recordLiveStationVisit } from '../cargo/rating';
 import { deriveHubs, hubForStop, hubStoreTotals, type RouteHub } from '../routes/hubs';
-import { DOCK_KIND_DEFS } from '../water/docks';
-import type { Route } from '../routes/types';
+import { DOCK_KIND_DEFS, listDocks } from '../water/docks';
+import { listRailDepots } from '../rail/depots';
+import type { Route, RouteOrder } from '../routes/types';
 import type { GameState, StationState, TileCoord } from '../types';
 import type { AlertStopInfo } from './alerts';
 import type { SimContext } from '../core/state';
 import { advanceRefits } from './refit';
-import { applyVehicleWear, getVehicleReliability, runReliabilityCheck } from './service';
+import { runAutoReplace, runMaintainCount, type AutoReplaceOptions } from './autoReplace';
+import {
+  applyServiceReset,
+  applyVehicleWear,
+  findNearestServiceDepot,
+  getVehicleReliability,
+  isPastServiceThreshold,
+  runReliabilityCheck,
+} from './service';
 import {
   DEFAULT_MOVEMENT_HANDLERS,
   beginTruckRoadTick,
   createMachineStore,
   createTruckMovementHandler,
+  setVehicleOrderIndex,
   tickFleet,
+  tickVehicleOnTemporaryOrders,
   type MachineStore,
   type StateMachineOptions,
   type StateMachineWorld,
@@ -75,7 +86,7 @@ import { recordTownService } from '../towns/rating';
 import { deliverToTownStop, liveTownStopInfo } from '../towns/stops';
 import { STOP_KIND_FOR_TRANSPORT } from './drafts';
 import { MilestoneUnlockHooks, applyLiveDeliveryMilestones } from './milestoneHooks';
-import type { CargoLot, Stop, VehicleState } from './types';
+import type { CargoLot, Depot, Stop, VehicleState } from './types';
 
 // FLT-025 live fleet tick. Every non-mirror fleet vehicle runs the FLT-003 order state machine
 // with real movement handlers (truck, train, boat, plane), stop service through serveHubStop,
@@ -113,7 +124,30 @@ export interface LiveFleetRuntime extends LiveRailRuntime {
   // path cache, one-way rules and the per-tick flow/congestion views.
   truckRoad: TruckRoadRuntime;
   truckMovement: TruckMovementHandler;
+  // FLT-054: live service intervals. A due vehicle either heads to a depot on a temporary
+  // depot order or keeps a no-depot service alert while it runs its normal route. Runtime only.
+  serviceTrips: Map<number, ServiceTrip>;
+  // Next temporary service depot order ID. Negative so it never collides with saved order IDs.
+  nextServiceOrderId: number;
 }
+
+// FLT-054 service interval trip state for one live vehicle.
+export interface ServiceHeadingTrip {
+  kind: 'heading';
+  depot: Depot;
+  entryTile: TileCoord;
+  // Temporary depot order the state machine follows until the vehicle parks at the depot.
+  order: RouteOrder;
+  // Route order index the vehicle resumes when service finishes.
+  resumeOrder: number;
+}
+
+export interface ServiceNoDepotTrip {
+  kind: 'noDepot';
+  message: string;
+}
+
+export type ServiceTrip = ServiceHeadingTrip | ServiceNoDepotTrip;
 
 function companyIdOf(state: GameState): number {
   const id = state.company?.id;
@@ -145,6 +179,8 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     railBlocksVersion: null,
     stopQueueCache: new Map(),
     queueNormalized: false,
+    serviceTrips: new Map(),
+    nextServiceOrderId: -1,
   };
 }
 
@@ -1095,6 +1131,290 @@ function createLiveStopService(ctx: SimContext, definitions: readonly Stop[]): S
   };
 }
 
+// --- FLT-054: live day-rollover fleet maintenance (auto-replace, maintain-count, service) ---
+
+function sameServiceTile(a: TileCoord, b: TileCoord): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
+function tileAtServiceDepot(tile: TileCoord, depot: Depot, entryTile: TileCoord): boolean {
+  if (sameServiceTile(tile, entryTile) || sameServiceTile(tile, depot.tile)) return true;
+  return Array.isArray(depot.tiles) && depot.tiles.some((point) => sameServiceTile(point, tile));
+}
+
+function serviceAlertMessage(error: string): string {
+  return `Service needed: ${error}`;
+}
+
+// Live depots for rail, boat and air transport outside the legacy road depot list. The
+// auto-replace and maintain-count runtime reads these through AutoReplaceOptions.fleetDepots.
+function liveExtraFleetDepots(state: GameState): Depot[] {
+  const depots: Depot[] = [];
+  const copyTiles = (raw: unknown, anchor: TileCoord): TileCoord[] => {
+    const tiles: TileCoord[] = [{ x: anchor.x, y: anchor.y }];
+    if (!Array.isArray(raw)) return tiles;
+    for (const point of raw) {
+      if (
+        !point ||
+        typeof point !== 'object' ||
+        !Number.isInteger((point as TileCoord).x) ||
+        !Number.isInteger((point as TileCoord).y)
+      ) {
+        continue;
+      }
+      const tile = point as TileCoord;
+      if (!tiles.some((entry) => sameServiceTile(entry, tile))) {
+        tiles.push({ x: tile.x, y: tile.y });
+      }
+    }
+    return tiles;
+  };
+  try {
+    for (const record of listRailDepots(state)) {
+      const tiles = copyTiles(record.tiles, record.tile);
+      // The track tile counts as depot parking too, so a train on it is seen as at the depot.
+      for (const point of record.trackTiles ?? []) {
+        if (!point || !Number.isInteger(point.x) || !Number.isInteger(point.y)) continue;
+        if (!tiles.some((entry) => sameServiceTile(entry, point))) {
+          tiles.push({ x: point.x, y: point.y });
+        }
+      }
+      depots.push({
+        id: record.id,
+        kind: 'rail_depot',
+        tile: { x: record.tile.x, y: record.tile.y },
+        orientation: 0,
+        tiles,
+      });
+    }
+    for (const dock of listDocks(state)) {
+      if (dock.kind !== 'boatyard') continue;
+      depots.push({
+        id: dock.id,
+        kind: 'boatyard',
+        tile: { x: dock.tile.x, y: dock.tile.y },
+        orientation: 0,
+        tiles: copyTiles(dock.tiles, dock.tile),
+      });
+    }
+    for (const airport of listAirports(state)) {
+      if (airport.kind !== 'hangar') continue;
+      depots.push({
+        id: airport.id,
+        kind: 'hangar',
+        tile: { x: airport.tile.x, y: airport.tile.y },
+        orientation: 0,
+        tiles: copyTiles(airport.tiles, airport.tile),
+      });
+    }
+  } catch {
+    // Malformed depot records never stop the day rollover.
+  }
+  return depots;
+}
+
+function copyServiceDepot(depot: Depot): Depot {
+  const tiles: TileCoord[] = [{ x: depot.tile.x, y: depot.tile.y }];
+  if (Array.isArray(depot.tiles)) {
+    for (const tile of depot.tiles) {
+      if (!tiles.some((entry) => sameServiceTile(entry, tile))) tiles.push({ x: tile.x, y: tile.y });
+    }
+  }
+  return {
+    id: depot.id,
+    kind: depot.kind,
+    tile: { x: depot.tile.x, y: depot.tile.y },
+    orientation: depot.orientation,
+    tiles,
+  };
+}
+
+function serviceResumeOrder(vehicle: VehicleState): number {
+  return Number.isInteger(vehicle.currentOrder) && vehicle.currentOrder >= -1 ? vehicle.currentOrder : -1;
+}
+
+// Clamp a saved route order index to the vehicle's current route plan, so a route edit during a
+// service trip can never leave an out-of-range currentOrder on the vehicle.
+function resumeOrderForRoute(state: GameState, vehicle: VehicleState, resumeOrder: number): number {
+  if (vehicle.routeId === null) return -1;
+  const route = Array.isArray(state.routes)
+    ? state.routes.find((entry) => entry.id === vehicle.routeId)
+    : undefined;
+  const count = route && Array.isArray(route.orders) ? route.orders.length : 0;
+  if (count <= 0) return -1;
+  const value = Number.isInteger(resumeOrder) ? resumeOrder : -1;
+  return Math.min(Math.max(-1, value), count - 1);
+}
+
+function startServiceHeading(
+  runtime: LiveFleetRuntime,
+  vehicle: VehicleState,
+  depot: Depot,
+  entryTile: TileCoord,
+  resumeOrder: number,
+): ServiceHeadingTrip {
+  const order: RouteOrder = {
+    id: runtime.nextServiceOrderId,
+    stopId: depot.id,
+    tile: { x: depot.tile.x, y: depot.tile.y },
+    target: 'depot',
+    load: 'noLoad',
+    status: 'active',
+    ghostTicks: 0,
+    waitTicks: 0,
+    cargoId: null,
+  };
+  runtime.nextServiceOrderId -= 1;
+  const trip: ServiceHeadingTrip = {
+    kind: 'heading',
+    depot: copyServiceDepot(depot),
+    entryTile: { x: entryTile.x, y: entryTile.y },
+    order,
+    resumeOrder: Math.max(-1, Math.trunc(resumeOrder)),
+  };
+  runtime.serviceTrips.set(vehicle.id, trip);
+  return trip;
+}
+
+// Put a vehicle that was heading to a depot back on its route at the saved order index.
+function restoreServiceRoute(
+  state: GameState,
+  runtime: LiveFleetRuntime,
+  vehicle: VehicleState,
+  trip: ServiceHeadingTrip,
+): void {
+  if (vehicle.routeId === null) return;
+  setVehicleOrderIndex(vehicle, runtime.machines, resumeOrderForRoute(state, vehicle, trip.resumeOrder));
+}
+
+function clearServiceTrip(
+  state: GameState,
+  runtime: LiveFleetRuntime,
+  vehicle: VehicleState,
+  trip: ServiceTrip | null,
+  restoreRoute: boolean,
+): void {
+  if (!trip) return;
+  runtime.serviceTrips.delete(vehicle.id);
+  if (trip.kind === 'heading') {
+    if (restoreRoute) restoreServiceRoute(state, runtime, vehicle, trip);
+  } else if (vehicle.alert === trip.message) {
+    vehicle.alert = null;
+  }
+}
+
+// Show a service alert unless a more urgent alert (breakdown or a route issue) is visible.
+function setNoDepotAlert(vehicle: VehicleState, message: string, previous: ServiceTrip | null): void {
+  if (
+    vehicle.alert === null ||
+    (previous !== null && previous.kind === 'noDepot' && vehicle.alert === previous.message)
+  ) {
+    vehicle.alert = message;
+  }
+}
+
+// FLT-054: on the day rollover, a vehicle past its service threshold heads to the nearest
+// reachable depot of its transport kind through a temporary depot order. A vehicle with no
+// reachable depot keeps its route and gets a service alert, so it never softlocks.
+function markServiceIntervals(
+  ctx: SimContext,
+  runtime: LiveFleetRuntime,
+  vehicles: readonly VehicleState[],
+): void {
+  const state = ctx.state;
+  const present = new Set<number>();
+  for (const vehicle of vehicles) present.add(vehicle.id);
+  for (const id of [...runtime.serviceTrips.keys()]) {
+    if (!present.has(id)) runtime.serviceTrips.delete(id);
+  }
+  for (const vehicle of vehicles) {
+    if (vehicle.status === 'sold') {
+      runtime.serviceTrips.delete(vehicle.id);
+      continue;
+    }
+    const existing = runtime.serviceTrips.get(vehicle.id) ?? null;
+    if (vehicle.status === 'paused' || vehicle.status === 'servicing' || vehicle.status === 'queued') {
+      // Parked, in a depot job or waiting for a bay: leave the vehicle and its trip alone.
+      continue;
+    }
+    if (!isPastServiceThreshold(vehicle)) {
+      clearServiceTrip(state, runtime, vehicle, existing, true);
+      continue;
+    }
+    const resumeOrder =
+      existing !== null && existing.kind === 'heading'
+        ? existing.resumeOrder
+        : resumeOrderForRoute(state, vehicle, serviceResumeOrder(vehicle));
+    const found = findNearestServiceDepot(state, vehicle);
+    if (!found.ok) {
+      if (existing !== null && existing.kind === 'heading') {
+        clearServiceTrip(state, runtime, vehicle, existing, true);
+      }
+      const message = serviceAlertMessage(found.error);
+      runtime.serviceTrips.set(vehicle.id, { kind: 'noDepot', message });
+      setNoDepotAlert(vehicle, message, existing);
+      continue;
+    }
+    if (vehicle.routeId === null) {
+      // A vehicle with no route cannot drive to a depot. Reset it in place when it is already
+      // parked at one; otherwise keep a clear service alert without touching its state.
+      if (tileAtServiceDepot(vehicle.tile, found.depot, found.entryTile)) {
+        clearServiceTrip(state, runtime, vehicle, existing, true);
+        applyServiceReset(vehicle);
+      } else {
+        const message = `Service needed: ${vehicle.name} has no route to reach depot ${found.depot.id}.`;
+        runtime.serviceTrips.set(vehicle.id, { kind: 'noDepot', message });
+        setNoDepotAlert(vehicle, message, existing);
+      }
+      continue;
+    }
+    if (
+      existing !== null &&
+      existing.kind === 'heading' &&
+      existing.depot.id === found.depot.id &&
+      sameServiceTile(existing.entryTile, found.entryTile)
+    ) {
+      // Still heading to the same reachable depot.
+      continue;
+    }
+    if (existing !== null && existing.kind === 'noDepot' && vehicle.alert === existing.message) {
+      vehicle.alert = null;
+    }
+    startServiceHeading(
+      runtime,
+      vehicle,
+      found.depot,
+      found.entryTile,
+      resumeOrderForRoute(state, vehicle, resumeOrder),
+    );
+  }
+}
+
+// FLT-054: after a live tick, finish a service trip when the vehicle parked at the depot, or
+// keep the no-depot service alert visible while the vehicle runs its normal route.
+function advanceServiceTrips(state: GameState, runtime: LiveFleetRuntime, vehicle: VehicleState): void {
+  const trip = runtime.serviceTrips.get(vehicle.id);
+  if (!trip) return;
+  if (vehicle.status === 'sold') {
+    runtime.serviceTrips.delete(vehicle.id);
+    return;
+  }
+  if (trip.kind === 'heading') {
+    if (vehicle.status === 'idle' && tileAtServiceDepot(vehicle.tile, trip.depot, trip.entryTile)) {
+      runtime.serviceTrips.delete(vehicle.id);
+      applyServiceReset(vehicle);
+      restoreServiceRoute(state, runtime, vehicle, trip);
+    }
+    return;
+  }
+  if (!isPastServiceThreshold(vehicle)) {
+    runtime.serviceTrips.delete(vehicle.id);
+    if (vehicle.alert === trip.message) vehicle.alert = null;
+    return;
+  }
+  if (vehicle.alert === null || vehicle.alert === trip.message) vehicle.alert = trip.message;
+}
+
 // Advance the live fleet by one tick. The legacy truck mirror is ticked by advanceTruck and is
 // skipped here.
 export function tickLiveFleet(
@@ -1104,7 +1424,7 @@ export function tickLiveFleet(
 ): void {
   const state = ctx.state;
   const runtime = ctx.fleet ?? (ctx.fleet = createLiveFleetRuntime(state));
-  const vehicles = state.vehicles.filter((vehicle) => !mirror || vehicle.id !== mirror.id);
+  let vehicles = state.vehicles.filter((vehicle) => !mirror || vehicle.id !== mirror.id);
 
   // A new tick clears truck road flow and refreshes the congestion view from it. Truck steps
   // during this tick feed the new counts. Missing or bad counters still start a fresh flow
@@ -1164,6 +1484,24 @@ export function tickLiveFleet(
         // Malformed vehicle data never breaks the tick.
       }
     }
+    // FLT-054: once per day rollover, run auto-replace rules and maintain-count on the live
+    // fleet. A malformed rule book or a failed action never stops the tick.
+    const autoOptions: AutoReplaceOptions = { fleetDepots: liveExtraFleetDepots(state) };
+    try {
+      runAutoReplace(state, autoOptions);
+    } catch {
+      // Malformed auto-replace data never breaks the tick.
+    }
+    try {
+      runMaintainCount(state, autoOptions);
+    } catch {
+      // Malformed maintain-count data never breaks the tick.
+    }
+    // Rules and maintain-count can replace, sell or buy vehicles: tick today's live fleet.
+    vehicles = state.vehicles.filter((vehicle) => !mirror || vehicle.id !== mirror.id);
+    // Service intervals: a vehicle past its service threshold starts heading to the nearest
+    // reachable depot; a vehicle with no reachable depot gets an alert and keeps its route.
+    markServiceIntervals(ctx, runtime, vehicles);
   }
 
   // Hub store cargo ages by one tick.
@@ -1199,7 +1537,20 @@ export function tickLiveFleet(
   const fleet = { routes: state.routes as readonly Route[], groups: state.groups };
   for (const vehicle of vehicles) {
     const world = vehicle.transport === 'train' ? railWorld : roadWorld;
-    tickFleet([vehicle], fleet, runtime.machines, world, options);
+    const trip = runtime.serviceTrips.get(vehicle.id);
+    const heading = trip !== undefined && trip.kind === 'heading' ? trip : null;
+    const onServiceTrip =
+      heading !== null
+        ? tickVehicleOnTemporaryOrders(vehicle, [heading.order], runtime.machines, world, options)
+        : false;
+    if (onServiceTrip && heading !== null) {
+      // The temporary order runs at index 0; keep the saved route order index on the vehicle
+      // while it heads to the depot, so save validation and a reload see its real route progress.
+      vehicle.currentOrder = resumeOrderForRoute(state, vehicle, heading.resumeOrder);
+    } else {
+      tickFleet([vehicle], fleet, runtime.machines, world, options);
+    }
+    advanceServiceTrips(state, runtime, vehicle);
   }
 
   // Mileage follows real tile movement; it feeds daily wear. Real driven tiles also add up to
