@@ -2,6 +2,7 @@ import { SETTINGS } from '../../data/settings';
 import { getTruckType } from '../../data/truckTypes';
 import { dateFromDay } from '../../sim/date';
 import { unitTypeCapacity } from '../../sim/fleet/liveMovement';
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Simulation } from '../../sim/simulation';
 import type { DwellReason, OrderStatus } from '../../sim/types';
 import {
@@ -74,7 +75,7 @@ function vehicleCapacity(vehicle: Record<string, unknown>): number {
 // Snapshot every non-mirror, non-sold vehicle in state.vehicles plus its route orders.
 function captureFleet(
   sim: Simulation,
-  truck: Simulation['state']['truck'],
+  truck: ReturnType<typeof getLiveTruckView>,
   legacyMirrorIds: Set<number>,
 ): FleetVehicleSnap[] {
   const raw = vehicleList(sim);
@@ -139,7 +140,7 @@ function captureFleet(
 
 export function captureSnapshot(sim: Simulation, legacyMirrorIds: Set<number>): Snapshot {
   const s = sim.state;
-  const t = s.truck;
+  const t = getLiveTruckView(s);
   const fleet = captureFleet(sim, t, legacyMirrorIds);
   return {
     roadVersion: sim.roadVersion,
