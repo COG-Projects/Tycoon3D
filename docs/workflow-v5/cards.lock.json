@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "card_count": 511,
+  "card_count": 513,
   "cards": {
     "AUD-001": {
       "sha256": "56df48c23acfe8d13dbd41a5eaec63f2a6d4061e68daaabc5ad3eec60f140f9d",
@@ -637,6 +637,10 @@
     "FLT-066": {
       "sha256": "821f2601537a6edfd5f8282c7695dacc634c0b27eacfd5f201f5f24beb5f3449",
       "scope_digest": "ebcabcc8f8be436104f66a1f9e901e58657f42fc787ce7f8a27868e3a9866400"
+    },
+    "FLT-067": {
+      "sha256": "3851b9a79a172531be05e6e09e149925cb56240657720c179a88ad59928b631c",
+      "scope_digest": "7465b1b547f505117f64b62c8d9134f8d1e460b644253be1148a7cb507d33713"
     },
     "FND-001": {
       "sha256": "cfec61f1b7b702f8b7d31de0a78958e39e3fceb0ab219fa135f8c4463fa99a87",
@@ -1789,6 +1793,10 @@
     "UI-087": {
       "sha256": "24e6755ad5236ef8949f6bf1af78d076eff0e1828d3b6f7746c46ed5e45ff94e",
       "scope_digest": "0763e80d4df6fb1338b0e4489306c811a1c3ca98a788a77661da74864bc074ea"
+    },
+    "UI-088": {
+      "sha256": "63c9417dfad7a45938a6935c3fb6c93607e48a887f52b5fcd0dbc2d856b90054",
+      "scope_digest": "5a0a10d96a648139fe82da34177c84ef36c1f1d968abc8ea99339df64b76ddfc"
     },
     "VEH-001": {
       "sha256": "4a79819af2a1c629752dda7cf1fa35dab1165280a3097330aac1f725ff7bc1a1",
