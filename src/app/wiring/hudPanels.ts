@@ -5,6 +5,7 @@ import type { LiveViewController } from '../../render/liveView';
 import type { Renderer } from '../../render/renderer';
 import type { SimActions } from '../../sim/core/actions';
 import { buildFleetAlerts, type AlertFix, type FleetAlertGroup } from '../../sim/fleet/alerts';
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Depot } from '../../sim/fleet/types';
 import { buildLiveRivalsView } from '../../sim/rivals/leaderboard';
 import { buildRouteManagerView, type RouteManagerSource } from '../../sim/routes/manager';
@@ -104,7 +105,7 @@ function pickVehicleAt(clientX: number, clientY: number): number | null {
     const object = fleetRenderer.getVehicleObject(vehicle.id);
     if (object) object.getWorldPosition(pickPoint);
     else {
-      if (!sim.state.truck || !vehicle.tile) continue;
+      if (!getLiveTruckView(sim.state) || !vehicle.tile) continue;
       pickPoint.set(tileCenterX(vehicle.tile.x, size), 0.6, tileCenterZ(vehicle.tile.y, size));
     }
     pickPoint.project(camera);

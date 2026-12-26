@@ -3,6 +3,7 @@ import { getOrientation, nextOrientation, type Orientation } from '../../data/or
 import type { Renderer } from '../../render/renderer';
 import type { AirportKind } from '../../sim/air/airports';
 import type { SimActions } from '../../sim/core/actions';
+import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Depot } from '../../sim/fleet/types';
 import type { Simulation } from '../../sim/simulation';
 import type { ActionResult, TileCoord } from '../../sim/types';
@@ -473,7 +474,7 @@ export function setTool(next: Tool): void {
     return;
   }
   if (tool === 'buytruck') buyVehicle?.clearSelection();
-  if (next === 'orders' && !deps.sim.state.truck) {
+  if (next === 'orders' && !getLiveTruckView(deps.sim.state)) {
     hud.toast('Buy a truck first.', 'error');
     if (deps.cursorActive()) deps.announceCursor('Buy a truck first.');
     return;

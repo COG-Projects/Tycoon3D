@@ -5,6 +5,7 @@ import { SHIP_VEHICLE_TYPES } from '../../data/vehicles/ships';
 import { ALL_TRUCK_TYPES } from '../../data/vehicles/stage3';
 import type { VehicleType } from '../../data/vehicles/types';
 import { dateFromDay } from '../../sim/date';
+import { getLiveTruckView } from '../../sim/fleet/state';
 import { computeUnlockProgress } from '../../sim/unlocks/registry';
 import type { GameState } from '../../sim/types';
 
@@ -57,12 +58,12 @@ export function hasBuiltDepot(state: Pick<GameState, 'depots'>): boolean {
 }
 
 export function hasBoughtTruck(state: Pick<GameState, 'truck' | 'vehicles'>): boolean {
-  if (state?.truck) return true;
+  if (state && getLiveTruckView(state as GameState)) return true;
   return asArray<unknown>(state?.vehicles).length > 0;
 }
 
 export function hasAnyOrders(state: Pick<GameState, 'truck' | 'routes'>): boolean {
-  const truck = state?.truck ?? null;
+  const truck = state ? getLiveTruckView(state as GameState) : null;
   if (truck && asArray<unknown>(truck.orders).length > 0) return true;
   return asArray<{ orders?: unknown }>(state?.routes).some(
     (route) => route && asArray<unknown>(route.orders).length > 0,

@@ -7,6 +7,7 @@ import type { Orientation } from '../data/orientation';
 import { SETTINGS } from '../data/settings';
 import { getTruckType } from '../data/truckTypes';
 import type { SimActions } from '../sim/core/actions';
+import { getLiveTruckView } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import type { GameState, IndustryState, TileCoord } from '../sim/types';
 import { loadGameFromSlot, saveGameToSlot } from '../ui/panels/menu';
@@ -274,7 +275,7 @@ function outcome(result: { ok: boolean; error?: string }): TestActionOutcome {
 
 function snapshot(deps: TestHookDeps): TestSnapshot {
   const state = deps.sim.state;
-  const truck = state.truck;
+  const truck = getLiveTruckView(state);
   const deliveryIncome = state.ledger.reduce(
     (sum, entry) => (entry.category === 'delivery' ? sum + entry.amount : sum),
     0,
