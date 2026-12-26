@@ -58,6 +58,7 @@ import {
   type LiveRailRuntime,
 } from './liveMovement';
 import { RailBlockController, RailPathCache } from '../rail/path';
+import { RailReservationQueue } from '../rail/reservations';
 import {
   abandonBay,
   beginService,
@@ -101,6 +102,9 @@ export interface LiveFleetRuntime extends LiveRailRuntime {
   milestones: MilestoneUnlockHooks;
   // Rail block id space the block controller was last reset for (FLT-036).
   railBlocksVersion: number | null;
+  // RD-035: the live tick runtime owns the rail tile reservation queue and graph version.
+  railReservations: RailReservationQueue;
+  railReservationVersion: number | null;
   // Stop queue status per vehicle, refreshed once per tick (FLT-037).
   stopQueueCache: Map<number, { stopId: number; status: 'waiting' | 'reserved' | 'servicing' }>;
   queueNormalized: boolean;
@@ -131,6 +135,8 @@ export function createLiveFleetRuntime(state: GameState): LiveFleetRuntime {
     milestones: new MilestoneUnlockHooks(),
     railBlocks: new RailBlockController(),
     railPaths: new RailPathCache(),
+    railReservations: new RailReservationQueue(),
+    railReservationVersion: null,
     railHeld: new Map(),
     railTrains: new Set(),
     railGridVersion: null,
@@ -157,13 +163,18 @@ function syncRailRuntime(runtime: LiveFleetRuntime, state: GameState): void {
   runtime.railBlocks.clear();
   runtime.railHeld.clear();
   runtime.railTrains.clear();
+  if (runtime.railReservationVersion !== version) {
+    runtime.railReservations.clear();
+    runtime.railReservationVersion = version;
+  }
   runtime.railGrid = null;
   runtime.railGridVersion = null;
   runtime.railPaths.syncVersion(version);
 }
 
-// Release blocks held or queued by trains that are not driving a live leg (sold, paused,
-// dwelling, waiting or removed). Keeps a stale claim from blocking the line.
+// Release blocks and tile reservations held or queued by trains that are not driving a live
+// leg (sold, paused, dwelling, loading, waiting or removed). Keeps a stale claim from blocking
+// the line and promotes waiting trains in FIFO order when tiles free up.
 function reconcileRailBlocks(runtime: LiveFleetRuntime, vehicles: readonly VehicleState[]): void {
   const active = new Set<number>();
   for (const vehicle of vehicles) {
@@ -172,16 +183,21 @@ function reconcileRailBlocks(runtime: LiveFleetRuntime, vehicles: readonly Vehic
       vehicle.status === 'driving' &&
       Array.isArray(vehicle.path) &&
       vehicle.path.length >= 2 &&
+      vehicle.pathIndex >= 0 &&
       vehicle.pathIndex < vehicle.path.length - 1
     ) {
       active.add(vehicle.id);
     }
   }
+  const queue = runtime.railReservations;
   const known = new Set<number>();
   for (const id of runtime.railTrains) known.add(id);
   for (const id of runtime.railHeld.keys()) known.add(id);
+  for (const reservation of queue.table.reservations()) known.add(reservation.trainId);
+  for (const waitingId of queue.waiting()) known.add(waitingId);
   for (const id of known) {
     if (active.has(id)) continue;
+    queue.release(id);
     runtime.railBlocks.abandon(id);
     runtime.railHeld.delete(id);
     runtime.railTrains.delete(id);
