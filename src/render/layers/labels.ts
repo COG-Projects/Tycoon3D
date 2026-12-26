@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getIndustryType } from '../../data/industries';
-import { findTruckMirror, getLiveTruckView } from '../../sim/fleet/state';
+import { findTruckMirror } from '../../sim/fleet/state';
 import type { Simulation } from '../../sim/simulation';
 import type { TileCoord } from '../../sim/types';
 import { tileCenterX, tileCenterZ, tileTopY } from '../coords';
@@ -229,12 +229,10 @@ export function collectLabelItems(sim: Simulation): readonly LabelItem[] {
       ground = tileGround(heights, size, truck.tile) ?? 0;
     }
     const text = truck.name && truck.name.trim().length > 0 ? truck.name : 'Truck';
-    // Label keys keep the legacy truck view id while that view exists so existing label
-    // ids stay unchanged (tests/render/VIS-008.test.ts); fleet-only games use the vehicle id.
-    const legacyId = getLiveTruckView(sim.state)?.id;
+    // The truck label key uses the fleet vehicle id from state.vehicles.
     items.push(
       Object.freeze({
-        id: `truck:${legacyId ?? truck.id}`,
+        id: `truck:${truck.id}`,
         kind: 'truck' as const,
         text,
         x,

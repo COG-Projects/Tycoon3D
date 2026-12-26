@@ -50,7 +50,7 @@ describe('VIS-032 live truck label from fleet state', () => {
     const item = collectLabelItems(sim).find((i) => i.kind === 'truck');
     expect(item).toBeDefined();
     if (!item) return;
-    expect(item.id).toStartWith('truck:');
+    expect(item.id).toBe(`truck:${vehicle.id}`);
     expect(item.text).toBe(vehicle.name);
     expect(item.text).toBe('Truck 1');
     expect(item.tile).toEqual({ x: 2, y: 2 });
@@ -103,6 +103,7 @@ describe('VIS-032 live truck label from fleet state', () => {
     vehicle.name = '   ';
     const fallback = collectLabelItems(sim).find((i) => i.kind === 'truck');
     expect(fallback).toBeDefined();
+    expect(fallback?.id).toBe(`truck:${vehicle.id}`);
     expect(fallback?.text).toBe('Truck');
 
     // Removing the fleet vehicle removes the truck label.
@@ -123,6 +124,7 @@ describe('VIS-032 live truck label from fleet state', () => {
     });
     const beforeTruck = before.labels.find((l) => l.item.kind === 'truck');
     expect(beforeTruck?.visible).toBe(true);
+    expect(beforeTruck?.item.id).toBe(`truck:${vehicle.id}`);
     expect(beforeTruck?.item.text).toBe('Truck 1');
     expect(beforeTruck?.reason).toBeNull();
 
