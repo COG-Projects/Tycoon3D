@@ -5,10 +5,21 @@ import type { AirportKind } from '../../sim/air/airports';
 import type { SimActions } from '../../sim/core/actions';
 import { getLiveTruckView } from '../../sim/fleet/state';
 import type { Depot } from '../../sim/fleet/types';
+import {
+  ROAD_TOOL_INFO,
+  applyRoadTool,
+  createRoadToolActions,
+  isRoadToolMode,
+  previewRoadTool,
+  type RoadToolActions,
+  type RoadToolApplyResult,
+  type RoadToolMode,
+} from '../../sim/roads/buildTools';
 import type { Simulation } from '../../sim/simulation';
 import type { ActionResult, TileCoord } from '../../sim/types';
 import { formatMoney, dealerPanelKindForDepot, type Hud, type RoadMode, type Tool } from '../../ui/hud';
 import { findAnyDepotAtTile } from '../../ui/panels/buyVehicle';
+import { createRoadToolsPanel, type RoadToolsPanel } from '../../ui/panels/roadTools';
 import { setButtonPressed } from '../../ui/panels/toolbar';
 import {
   AIRPORT_BUILD_INFO,
@@ -64,6 +75,10 @@ export let speed = 1;
 export let lastRunSpeed = 1;
 export let tool: Tool = 'view';
 export let roadMode: RoadMode = 'build';
+// UI-084: Road / Ramp / Bridge / Tunnel span mode for the live road tool. It stays 'road'
+// for the straight road and Remove flows; Ramp, Bridge and Tunnel build through the
+// RoadToolsPanel explicit-span ghost and commit flow with the live road actions.
+export let roadToolMode: RoadToolMode = 'road';
 export let orientation: Orientation = 0;
 export let hoverTile: TileCoord | null = null;
 export let lastPointer: { x: number; y: number } | null = null;
@@ -78,6 +93,9 @@ export let railAnchor: TileCoord | null = null;
 let railTool: RailBuildTool | null = null;
 let dockTool: DockBuildTool | null = null;
 let airportTool: AirportBuildTool | null = null;
+let roadTool: RoadToolsPanel | null = null;
+let roadToolRoot: HTMLElement | null = null;
+let roadActions: RoadToolActions | null = null;
 // UI-033: Firefox 114-120 ignores :has(). Mirror the tutorial panel and Road tool panel
 // visibility as classes on <html>; polish.css and style.css use these class selectors
 // beside the :has() rules so the help, chains panel and left column collapse the same way.
@@ -139,8 +157,70 @@ export interface RoadPreview {
   message: string;
 }
 
+// UI-084: the RoadToolsPanel mounted in the HUD road panel owns the Road / Ramp / Bridge /
+// Tunnel buttons and the ghost status line. Live previews and commits use its explicit-span
+// setGhost/commit flow with the live road actions.
+export function roadToolsPanel(): RoadToolsPanel | null {
+  return roadTool;
+}
+
+export function mountRoadToolsPanel(): RoadToolsPanel | null {
+  const root = document.getElementById('road-modes');
+  if (!root) return null;
+  if (!roadTool) {
+    roadTool = createRoadToolsPanel({
+      onMode: (mode) => applyRoadPanelMode(mode, true),
+    });
+  }
+  if (roadToolRoot !== root) {
+    roadTool.mount(root);
+    roadToolRoot = root;
+  }
+  syncRoadPanelMode();
+  return roadTool;
+}
+
+function syncRoadPanelMode(clearGhost = false): void {
+  if (!roadTool) return;
+  if (roadTool.getMode() !== roadToolMode) roadTool.setMode(roadToolMode);
+  if (clearGhost) roadTool.setGhost(null, null, null);
+}
+
+function applyRoadPanelMode(mode: RoadToolMode, notify: boolean): void {
+  if (!isRoadToolMode(mode)) return;
+  const changed = roadToolMode !== mode;
+  roadToolMode = mode;
+  if (mode !== 'road' && roadMode !== 'build') {
+    roadMode = 'build';
+    deps.hud.setRoadMode('build');
+  }
+  if (changed) {
+    resetRoadLine();
+    syncRoadPanelMode(true);
+  }
+  deps.refreshVisual();
+  if (notify && changed) {
+    const info = ROAD_TOOL_INFO[mode];
+    deps.hud.toast(`${info.label}: ${info.hint}`, 'info');
+    if (deps.cursorActive()) deps.announceCursor();
+  }
+}
+
 export function roadPreview(): RoadPreview | null {
   if (tool !== 'road' || !roadAnchor || !hoverTile) return null;
+  if (roadToolMode !== 'road') {
+    if (roadTool && roadTool.getMode() !== roadToolMode) syncRoadPanelMode();
+    const preview = roadTool
+      ? roadTool.setGhost(deps.sim.state, roadAnchor, hoverTile)
+      : previewRoadTool(deps.sim.state, roadToolMode, roadAnchor, hoverTile);
+    if (!preview) return null;
+    const info = ROAD_TOOL_INFO[preview.mode];
+    const tiles = preview.tiles ? preview.tiles.map((tile) => ({ x: tile.x, y: tile.y })) : [];
+    const message = preview.ok
+      ? `${info.label} ready: ${formatMoney(preview.cost ?? 0)}. Click the end tile (or release) to build. Esc cancels.`
+      : preview.error ?? `Cannot build this ${info.label.toLowerCase()}.`;
+    return { tiles, valid: preview.ok, message };
+  }
   const plan = deps.actions.checkRoadLine(roadAnchor, hoverTile, roadMode);
   if (plan.ok) {
     const n = plan.tiles.length;
@@ -172,6 +252,13 @@ export interface ToolResult {
 }
 
 export function createBuildToolsForState(): void {
+  // UI-084: live road actions for ramp, bridge and tunnel spans. SimActions.buildRoadLine
+  // keeps the structure checks, roadBuilt event and truck replanning in the live path; the
+  // simulation host bumps graphVersion so bridge and tunnel builds replan trucks too.
+  roadActions = createRoadToolActions(deps.sim.state, {
+    buildRoadLine: deps.actions.buildRoadLine,
+    host: deps.sim,
+  });
   railTool = createRailBuildTool(createRailBuildActions(deps.sim.state), {
     mode: railMode,
     orientation,
@@ -371,6 +458,7 @@ function commitAirport(tile: TileCoord): ToolResult {
 }
 
 export function bindBuildToolUi(): void {
+  mountRoadToolsPanel();
   for (const btn of document.querySelectorAll<HTMLButtonElement>('#transport-toolbar button[data-tool]')) {
     btn.addEventListener('click', () => {
       btn.blur();
@@ -456,6 +544,7 @@ export function setTool(next: Tool): void {
     clearActiveDealer();
     if (tool !== 'buytruck') {
       resetRoadLine();
+      if (roadToolMode !== 'road') syncRoadPanelMode(true);
       clearBuildToolTransient();
       tool = 'buytruck';
       hud.setTool(tool);
@@ -480,6 +569,7 @@ export function setTool(next: Tool): void {
     return;
   }
   resetRoadLine();
+  if (roadToolMode !== 'road') syncRoadPanelMode(true);
   clearBuildToolTransient();
   tool = next;
   hud.setTool(tool);
@@ -501,17 +591,25 @@ export function setTool(next: Tool): void {
 }
 
 export function setRoadModeFromKey(mode: RoadMode): void {
-  if (tool !== 'road' || roadMode === mode) return;
+  if (tool !== 'road' || (roadMode === mode && roadToolMode === 'road')) return;
+  const leavingSpanMode = roadToolMode !== 'road';
   roadMode = mode;
+  if (leavingSpanMode) {
+    roadToolMode = 'road';
+    resetRoadLine();
+    syncRoadPanelMode(true);
+  }
   deps.hud.setRoadMode(roadMode);
   deps.refreshVisual();
   if (deps.cursorActive()) deps.announceCursor();
 }
 
 export function setRoadModeFromHud(mode: RoadMode): void {
-  if (roadMode === mode) return;
+  if (roadMode === mode && roadToolMode === 'road') return;
   roadMode = mode;
+  roadToolMode = 'road';
   resetRoadLine();
+  syncRoadPanelMode(true);
   deps.hud.setRoadMode(mode);
   deps.refreshVisual();
   if (deps.cursorActive()) deps.announceCursor();
@@ -538,6 +636,38 @@ function commitRoadLine(from: TileCoord, to: TileCoord): ToolResult {
   hud.toast(message, 'info');
   deps.refreshVisual();
   return { ok: true, message };
+}
+
+// UI-084: ramp, bridge and tunnel spans commit through the RoadToolsPanel explicit-span
+// commit with the live road actions. Straight Road and Remove keep the legacy flow above.
+function commitRoadSpan(from: TileCoord, to: TileCoord): ToolResult {
+  const { sim, hud } = deps;
+  if (!roadActions) {
+    const message = 'Road build actions are not available.';
+    hud.toast(message, 'error');
+    deps.refreshVisual();
+    return { ok: false, message };
+  }
+  const mode = roadToolMode;
+  const info = ROAD_TOOL_INFO[mode];
+  if (roadTool && roadTool.getMode() !== mode) syncRoadPanelMode();
+  const res: RoadToolApplyResult = roadTool
+    ? roadTool.commit(sim.state, from, to, roadActions)
+    : applyRoadTool(sim.state, mode, from, to, roadActions);
+  if (!res.ok) {
+    const message = res.error ?? `Cannot build this ${info.label.toLowerCase()}.`;
+    if (res.error) hud.toast(res.error, 'error');
+    deps.refreshVisual();
+    return { ok: false, message };
+  }
+  const message = `Built ${info.label.toLowerCase()} for ${formatMoney(res.cost ?? 0)}.`;
+  hud.toast(message, 'info');
+  deps.refreshVisual();
+  return { ok: true, message };
+}
+
+function commitRoad(from: TileCoord, to: TileCoord): ToolResult {
+  return roadToolMode === 'road' ? commitRoadLine(from, to) : commitRoadSpan(from, to);
 }
 
 function applyBuildTool(tile: TileCoord): ToolResult {
@@ -636,7 +766,7 @@ export function applyCursorTool(tile: TileCoord): ToolResult {
       roadPressing = false;
       roadPressStart = null;
       roadDragging = false;
-      return commitRoadLine(start, tile);
+      return commitRoad(start, tile);
     }
     roadAnchor = { x: tile.x, y: tile.y };
     roadPressStart = { x: tile.x, y: tile.y };
@@ -677,7 +807,7 @@ export function finishRoadPointer(): void {
   if (dragged && start && end) {
     // Drag flow: build or remove the line when the mouse button goes up.
     roadAnchor = null;
-    commitRoadLine(start, end);
+    commitRoad(start, end);
   } else {
     deps.refreshVisual();
   }
@@ -712,7 +842,7 @@ export function handlePointerToolDown(tile: TileCoord): void {
       // Second click of the click-click flow.
       const start = roadAnchor;
       roadAnchor = null;
-      commitRoadLine(start, tile);
+      commitRoad(start, tile);
     } else {
       // First click: anchor the start tile. It becomes a drag or waits for the second click.
       roadAnchor = { x: tile.x, y: tile.y };
@@ -751,6 +881,7 @@ export function handleEscapeKey(): void {
   }
   if (roadAnchor) {
     resetRoadLine();
+    if (roadToolMode !== 'road') syncRoadPanelMode(true);
     deps.refreshVisual();
     if (deps.cursorActive()) deps.announceCursor('Road line cancelled.');
   } else if (railAnchor) {
@@ -772,6 +903,8 @@ export function resetBuildToolsForWorld(): void {
   hoverTile = null;
   lastPointer = null;
   roadMode = 'build';
+  roadToolMode = 'road';
+  syncRoadPanelMode(true);
   orientation = 0;
   tool = 'view';
   railAnchor = null;
@@ -782,5 +915,6 @@ export function clearBuildToolsForQuit(): void {
   hoverTile = null;
   lastPointer = null;
   roadAnchor = null;
+  syncRoadPanelMode(true);
   clearBuildToolTransient();
 }

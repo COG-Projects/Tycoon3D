@@ -43,6 +43,7 @@ import {
   roadMode,
   roadPreview,
   roadPressing,
+  roadToolMode,
   rotateFacing,
   selectedBuy,
   setHoverTile,
@@ -184,8 +185,15 @@ export function updateHoverVisual(): void {
   } else {
     switch (tool) {
       case 'road':
+        // UI-084: anchored span previews (ramp, bridge, tunnel) drive the hover color; without
+        // an anchor, bridge and tunnel ends are existing road tiles while Road and Ramp use
+        // the normal road tile check.
         if (roadAnchor) kind = preview?.valid ? 'good' : 'bad';
-        else kind = (roadMode === 'build' ? actions.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
+        else if (roadToolMode === 'bridge' || roadToolMode === 'tunnel') {
+          kind = sim.hasRoad(x, y) ? 'good' : 'bad';
+        } else {
+          kind = (roadMode === 'build' ? actions.checkRoad(x, y).ok : sim.hasRoad(x, y)) ? 'good' : 'bad';
+        }
         break;
       case 'bulldoze':
         kind = sim.hasRoad(x, y) || !!sim.depotAt(x, y) || !!sim.stationAt(x, y) ? 'good' : 'bad';
@@ -228,7 +236,7 @@ function tileTerrainAt(tile: TileCoord) {
 }
 
 function activeCursorToolLabel(): string {
-  if (tool === 'road') return `Road (${roadMode})`;
+  if (tool === 'road') return `Road (${roadToolMode === 'road' ? roadMode : roadToolMode})`;
   if (tool === 'rail') return `Rail (${RAIL_BUILD_INFO[railMode].label.toLowerCase()})`;
   if (tool === 'dock') return `Dock (${DOCK_KIND_DEFS[dockKind].label})`;
   if (tool === 'airport') return `Airport (${AIRPORT_BUILD_INFO[airportKind].label})`;
