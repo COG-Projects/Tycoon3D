@@ -5,6 +5,7 @@ import { COSTS } from '../../src/data/costs';
 import { getOrientation } from '../../src/data/orientation';
 import { createActions } from '../../src/sim/core/actions';
 import { createEventBus, type GameEvent } from '../../src/sim/core/events';
+import { findTruckMirror, getLiveTruckView } from '../../src/sim/fleet/state';
 import { Simulation } from '../../src/sim/simulation';
 import type { GameState, TileCoord, TruckState } from '../../src/sim/types';
 import type { RenderLayer } from '../../src/render/contracts';
@@ -217,6 +218,61 @@ describe('FND-010 UI and render seams', () => {
     const bare = readUiState({ state });
     expect(bare.truck?.orders[0]).toMatchObject({ label: '#9', detail: '' });
     expect(bare.profit).toBeNull();
+  });
+
+  test('readUiState reads the live truck from fleet state and yields null without one', () => {
+    const empty = Simulation.newGame(11);
+    expect(readUiState({ state: empty.state }).truck).toBeNull();
+    expect(readUiState({ state: empty.state }).counts.vehicles).toBe(0);
+
+    // A bought truck lives in state.vehicles; the seam reads it through the live truck view.
+    const sim = Simulation.newGame(11);
+    const size = 8;
+    sim.state.mapSize = size;
+    sim.state.heights = new Array<number>(size * size).fill(2);
+    sim.state.roads = new Array<boolean>(size * size).fill(false);
+    sim.state.roads[2 * size + 2] = true;
+    sim.state.money = 1_000_000;
+    expect(sim.buyTruck(2, 2).ok).toBe(true);
+    sim.tick();
+
+    const mirror = findTruckMirror(sim.state);
+    const live = getLiveTruckView(sim.state);
+    expect(mirror).not.toBeNull();
+    expect(live).not.toBeNull();
+    if (!mirror || !live) return;
+
+    const source: UiStateSource = {
+      state: sim.state,
+      describeOrder: (order) => ({ label: `Stop ${order.id}`, detail: order.load }),
+    };
+    const snapshot = readUiState(source);
+    expectFrozenTree(snapshot);
+    expect(snapshot.counts.vehicles).toBe(1);
+    expect(snapshot.truck).not.toBeNull();
+    expect(snapshot.truck?.id).toBe(live.id);
+    expect(snapshot.truck?.name).toBe(mirror.name);
+    expect(snapshot.truck?.typeId).toBe(mirror.typeId);
+    expect(snapshot.truck?.tile).toEqual({ x: mirror.tile.x, y: mirror.tile.y });
+    expect(snapshot.truck?.cargo).toBeNull();
+    expect(snapshot.profit).toBeNull();
+
+    // Changing the fleet vehicle changes the next snapshot; the frozen copy stays the same.
+    mirror.tile = { x: 5, y: 3 };
+    mirror.status = 'driving';
+    mirror.alert = 'No route';
+    mirror.units[0]!.cargo = { typeId: 'grain', amount: 4 };
+    const moved = readUiState(source);
+    expect(moved.truck?.tile).toEqual({ x: 5, y: 3 });
+    expect(moved.truck?.status).toBe('driving');
+    expect(moved.truck?.alert).toBe('No route');
+    expect(moved.truck?.cargo).toEqual({ typeId: 'grain', amount: 4 });
+    expect(snapshot.truck?.tile).toEqual({ x: 2, y: 2 });
+    expect(snapshot.truck?.cargo).toBeNull();
+
+    // Selling the live truck clears the snapshot truck view.
+    sim.state.truck = null;
+    expect(readUiState(source).truck).toBeNull();
   });
 
   test('UI action port exposes only UI action methods', () => {

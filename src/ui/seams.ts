@@ -7,6 +7,7 @@ import type {
   GameEventListener,
   TypedGameEventListener,
 } from '../sim/core/events';
+import { getLiveTruckView } from '../sim/fleet/state';
 import type { Simulation } from '../sim/simulation';
 import type {
   GameState,
@@ -158,7 +159,7 @@ export function readUiState(source: UiStateSource): UiStateSnapshot {
 
   let truck: UiTruckView | null = null;
   let profit: Readonly<TruckProfit> | null = null;
-  const t = s.truck;
+  const t = getLiveTruckView(s as GameState);
   if (t) {
     const orders: UiOrderView[] = [];
     for (const order of t.orders) {
